@@ -1,37 +1,63 @@
 package com.bbpillow.haku.surface.components
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.theme.HakuColors
+import com.bbpillow.haku.surface.theme.HakuRadius
 
-/** .hello: One UI roomy title area, small grey eyebrow over a big headline. */
+/** Screen title area with optional muted eyebrow over a 30sp Bold headline. */
 @Composable
 fun ScreenTitle(title: String, modifier: Modifier = Modifier, eyebrow: String? = null) {
-  Column(modifier.padding(start = 6.dp, end = 6.dp, top = 32.dp, bottom = 10.dp)) {
-    if (eyebrow != null) Text(eyebrow, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
+  Column(modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 6.dp)) {
+    if (eyebrow != null) Text(eyebrow, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
     Text(title, style = MaterialTheme.typography.headlineMedium, color = HakuColors.Ink)
   }
 }
 
-/** Row title with an optional grey trailing note ("ไฟล์ในเครื่องบ้าน · สื่อ + เอกสาร"). */
+/** Section header (18sp Bold) with an optional muted trailing note (13sp). */
 @Composable
 fun SectionHeader(title: String, modifier: Modifier = Modifier, trailing: String? = null) {
-  Row(modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-    Text(title, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink, modifier = Modifier.weight(1f))
+  Row(
+    modifier.fillMaxWidth().padding(horizontal = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(title, style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink, modifier = Modifier.weight(1f))
     if (trailing != null) Text(trailing, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
   }
 }
 
-/** .sec-lbl: small uppercase group label above a list card. */
+/** Small group label above a list card (13sp SemiBold, natural case). */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-  Text(text.uppercase(), style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted, modifier = modifier.padding(start = 4.dp))
+  Text(text, style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted, modifier = modifier.padding(start = 4.dp))
+}
+
+/** 44dp minimum touch target back icon button. */
+@Composable
+fun BackIconButton(onClick: () -> Unit, modifier: Modifier = Modifier, label: String = "กลับ") {
+  Box(
+    modifier
+      .size(44.dp)
+      .clip(HakuRadius.Button)
+      .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    Icon(HakuIcons.Back, contentDescription = label, tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
+  }
 }

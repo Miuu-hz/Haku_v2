@@ -45,6 +45,16 @@ object HakuIcons {
   )
   val Calendar = icon("Calendar", rect(4f, 5f, 16f, 15f, 3f), "M4 10h16M9 3v4M15 3v4")
   val Check = icon("Check", "M5 12l5 5L19 7")
+  val Flag: ImageVector = ImageVector.Builder("Flag", 24.dp, 24.dp, 24f, 24f).apply {
+    addPath(
+      pathData = addPathNodes("M6 21V4h12l-3 4 3 4H6"),
+      fill = SolidColor(Color.Black),
+      stroke = SolidColor(Color.Black),
+      strokeLineWidth = 2.0f,
+      strokeLineCap = StrokeCap.Round,
+      strokeLineJoin = StrokeJoin.Round,
+    )
+  }.build()
 }
 
 private fun icon(name: String, vararg paths: String): ImageVector {
