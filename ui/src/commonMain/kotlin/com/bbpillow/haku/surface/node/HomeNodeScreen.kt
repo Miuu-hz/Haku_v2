@@ -1,6 +1,5 @@
 package com.bbpillow.haku.surface.node
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,18 +20,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SectionHeader
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
-import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
 
 /**
@@ -47,19 +42,13 @@ import com.bbpillow.haku.surface.theme.SemanticTone
 fun HomeNodeScreen(onBack: () -> Unit, modifier: Modifier = Modifier, contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
     item {
-      Row(
-        Modifier
-          .defaultMinSize(minHeight = 44.dp)
-          .clip(HakuRadius.Button)
-          .clickable(role = Role.Button, onClick = onBack)
-          .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(HakuIcons.Back, null, tint = HakuColors.Muted, modifier = Modifier.size(20.dp))
-        Text("ความจำ", style = MaterialTheme.typography.labelLarge, color = HakuColors.Muted)
-      }
+      BackTitle(
+        title = "เครื่องที่บ้าน",
+        onBack = onBack,
+        eyebrow = "เชื่อมในวงเครือข่ายบ้าน",
+        backLabel = "ความจำ",
+      )
     }
-    item { ScreenTitle("เครื่องที่บ้าน", Modifier.padding(top = 0.dp), eyebrow = "เชื่อมในวงเครือข่ายบ้าน") }
     item {
       SurfaceCard(Modifier.fillMaxWidth()) {
         FlowRow(

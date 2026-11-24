@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,6 +27,7 @@ fun CapsuleButton(
   modifier: Modifier = Modifier,
   outline: Boolean = false,
   enabled: Boolean = true,
+  onClickLabel: String? = null,
 ) {
   val shape = HakuRadius.Button
   val bg = when {
@@ -43,10 +46,38 @@ fun CapsuleButton(
       .clip(shape)
       .background(bg, shape)
       .then(if (outline && enabled) Modifier.border(1.dp, HakuColors.LineStrong, shape) else Modifier)
-      .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+      .clickable(enabled = enabled, role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
       .padding(horizontal = 16.dp, vertical = 10.dp),
     contentAlignment = Alignment.Center,
   ) {
     Text(text, style = MaterialTheme.typography.labelLarge, color = contentColor)
   }
+}
+
+/** Monochrome switch styled with semantic ink/grey tokens. */
+@Composable
+fun HakuSwitch(
+  checked: Boolean,
+  onCheckedChange: ((Boolean) -> Unit)?,
+  modifier: Modifier = Modifier,
+  enabled: Boolean = true,
+) {
+  Switch(
+    checked = checked,
+    onCheckedChange = onCheckedChange,
+    modifier = modifier,
+    enabled = enabled,
+    colors = SwitchDefaults.colors(
+      checkedTrackColor = HakuColors.Ink,
+      checkedThumbColor = HakuColors.Surface,
+      uncheckedTrackColor = HakuColors.GreySoft,
+      uncheckedBorderColor = HakuColors.Muted,
+      uncheckedThumbColor = HakuColors.Muted,
+      disabledCheckedTrackColor = HakuColors.LineStrong,
+      disabledCheckedThumbColor = HakuColors.Surface,
+      disabledUncheckedTrackColor = HakuColors.GreySoft,
+      disabledUncheckedThumbColor = HakuColors.LineStrong,
+      disabledUncheckedBorderColor = HakuColors.LineStrong,
+    ),
+  )
 }

@@ -2,7 +2,6 @@ package com.bbpillow.haku.surface.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,10 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
@@ -70,7 +67,7 @@ fun ImportanceFlag(
   }
 }
 
-/** Selectable filter chip with 44dp min height, 8dp radius, and selected semantics. */
+/** Selectable filter chip with 44dp min height, 8dp radius, centered content, and selectable semantics. */
 @Composable
 fun FilterChip(
   text: String,
@@ -93,43 +90,22 @@ fun FilterChip(
       .clip(shape)
       .background(bg, shape)
       .then(if (!selected) Modifier.border(1.dp, HakuColors.LineStrong, shape) else Modifier)
-      .semantics { this.selected = selected }
-      .clickable(enabled = enabled, role = role, onClick = onClick)
-      .padding(horizontal = 14.dp, vertical = 8.dp),
+      .selectable(selected = selected, enabled = enabled, role = role, onClick = onClick)
+      .padding(horizontal = 10.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
   ) {
     if (selected) {
       Icon(HakuIcons.Check, contentDescription = null, tint = HakuColors.Surface, modifier = Modifier.size(14.dp))
     }
-    Text(text, style = MaterialTheme.typography.labelLarge, color = textColor)
+    Text(
+      text,
+      style = MaterialTheme.typography.labelLarge,
+      color = textColor,
+      maxLines = 1,
+      softWrap = false,
+    )
   }
-}
-
-/** Borderless chip in a set tone. */
-@Composable
-fun ToneChip(text: String, background: Color, textColor: Color, modifier: Modifier = Modifier) {
-  Text(
-    text,
-    style = MaterialTheme.typography.labelMedium,
-    color = textColor,
-    modifier = modifier
-      .background(background, HakuRadius.Chip)
-      .padding(horizontal = 8.dp, vertical = 3.dp),
-  )
-}
-
-/** Small neutral chip (counts, dates, status); dark = Ink surface. */
-@Composable
-fun StatChip(text: String, modifier: Modifier = Modifier, dark: Boolean = false) {
-  Text(
-    text,
-    style = MaterialTheme.typography.labelMedium,
-    color = if (dark) HakuColors.Surface else HakuColors.GreyInk,
-    modifier = modifier
-      .background(if (dark) HakuColors.Ink else HakuColors.GreySoft, HakuRadius.Chip)
-      .padding(horizontal = 8.dp, vertical = 3.dp),
-  )
 }
 
 /** Where a memory line came from; external data never becomes permanent memory. */
@@ -137,9 +113,6 @@ enum class Provenance(val label: String, val tone: SemanticTone) {
   User("คุณพิมพ์เอง", SemanticTone.GREY),
   System("ระบบสรุป", SemanticTone.VIOLET),
   External("ภายนอก", SemanticTone.GREY),
-  ;
-
-  val color: Color get() = tone.soft
 }
 
 /** Semantic provenance badge; External carries a lock icon and stays neutral grey. */

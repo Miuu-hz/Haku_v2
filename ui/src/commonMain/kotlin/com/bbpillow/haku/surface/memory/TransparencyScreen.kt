@@ -81,14 +81,18 @@ fun TransparencyScreen(
 
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
     item {
-      Box(Modifier.fillMaxWidth()) {
-        ScreenTitle("สิ่งที่ Haku จำ", eyebrow = "เปิดดูและลบได้ทุกบรรทัด")
+      Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (headerAction != null) {
+          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            headerAction()
+          }
+        }
         Row(
-          Modifier.align(Alignment.TopEnd),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.Top,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          headerAction?.invoke()
+          ScreenTitle("สิ่งที่ Haku จำ", Modifier.weight(1f), eyebrow = "เปิดดูและลบได้ทุกบรรทัด")
           Box(
             Modifier
               .size(44.dp)

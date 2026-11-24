@@ -41,8 +41,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,11 +58,11 @@ import com.bbpillow.haku.skill.McpServerRecord
 import com.bbpillow.haku.skill.McpServerStore
 import com.bbpillow.haku.skill.SkillRecord
 import com.bbpillow.haku.skill.SkillSource
-import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.ConfirmDialog
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.ScreenTitle
+import com.bbpillow.haku.surface.components.HakuSwitch
 import com.bbpillow.haku.surface.components.SectionLabel
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
@@ -108,9 +106,7 @@ fun ExtensionsScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackIconButton(onBack)
-
-    ScreenTitle("ความสามารถเสริม", eyebrow = "ทักษะในเครื่องและบริการภายนอก (MCP)")
+    BackTitle("ความสามารถเสริม", onBack, eyebrow = "ทักษะในเครื่องและบริการภายนอก (MCP)")
 
     SectionLabel("ทักษะ")
     SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 6.dp)) {
@@ -137,11 +133,10 @@ fun ExtensionsScreen(
             }
           }
           // ponytail: built-ins always on for now, show switch disabled with "เปิดอยู่เสมอ"
-          Switch(
+          HakuSwitch(
             checked = if (isBuiltIn) true else skill.enabled,
             onCheckedChange = if (isBuiltIn) null else ({ onToggleSkill(skill.name, it) }),
             enabled = !isBuiltIn,
-            colors = SwitchDefaults.colors(checkedTrackColor = HakuColors.Ink, checkedThumbColor = HakuColors.Surface),
           )
         }
         if (index < skills.lastIndex) HorizontalDivider(color = HakuColors.Line)
@@ -236,13 +231,12 @@ fun ExtensionsScreen(
                     color = if (tooManySlots) HakuColors.OrangeInk else HakuColors.Muted,
                   )
                 }
-                Switch(
+                HakuSwitch(
                   checked = tool.enabled && !tooManySlots,
                   onCheckedChange = { enabled ->
                     if (!tooManySlots) onToggleTool(server.url, tool.name, enabled)
                   },
                   enabled = !tooManySlots,
-                  colors = SwitchDefaults.colors(checkedTrackColor = HakuColors.Ink, checkedThumbColor = HakuColors.Surface),
                 )
               }
               if (idx < server.tools.lastIndex) HorizontalDivider(color = HakuColors.Line)

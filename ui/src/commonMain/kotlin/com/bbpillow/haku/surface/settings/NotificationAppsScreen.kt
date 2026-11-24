@@ -16,8 +16,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,10 +25,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.capture.notification.NotificationApp
-import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.ScreenTitle
+import com.bbpillow.haku.surface.components.HakuSwitch
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
@@ -55,9 +53,7 @@ fun NotificationAppsScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackIconButton(onBack)
-
-    ScreenTitle("แจ้งเตือนจากแอปแชท")
+    BackTitle("แจ้งเตือนจากแอปแชท", onBack)
 
     SurfaceCard(Modifier.fillMaxWidth()) {
       Row(
@@ -156,16 +152,9 @@ private fun AppRow(
         color = HakuColors.Muted,
       )
     }
-    Switch(
+    HakuSwitch(
       checked = checked,
       onCheckedChange = null,
-      colors = SwitchDefaults.colors(
-        checkedTrackColor = HakuColors.Ink,
-        checkedThumbColor = HakuColors.Surface,
-        uncheckedTrackColor = HakuColors.Track,
-        uncheckedThumbColor = HakuColors.Muted,
-        uncheckedBorderColor = HakuColors.Muted,
-      ),
     )
   }
 }

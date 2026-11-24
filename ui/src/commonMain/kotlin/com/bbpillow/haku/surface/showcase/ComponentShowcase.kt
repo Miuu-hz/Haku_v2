@@ -20,13 +20,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.AccentRow
-import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.BarSegment
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.EgressCounter
@@ -34,12 +35,12 @@ import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.FloatingNav
 import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
+import com.bbpillow.haku.surface.components.HakuSwitch
 import com.bbpillow.haku.surface.components.ImportanceFlag
 import com.bbpillow.haku.surface.components.NavItem
 import com.bbpillow.haku.surface.components.Provenance
 import com.bbpillow.haku.surface.components.ProvenanceBadge
 import com.bbpillow.haku.surface.components.ScreenBackdrop
-import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SectionHeader
 import com.bbpillow.haku.surface.components.SectionLabel
 import com.bbpillow.haku.surface.components.StackedBar
@@ -68,10 +69,11 @@ fun ComponentShowcase(modifier: Modifier = Modifier) {
 @Composable
 private fun KitGallery(modifier: Modifier = Modifier) {
   Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      BackIconButton(onClick = {})
-      ScreenTitle("Component kit", eyebrow = "สมุดงานเรียบ สีมีความหมาย")
-    }
+    BackTitle(
+      title = "Component kit",
+      onBack = {},
+      eyebrow = "สมุดงานเรียบ สีมีความหมาย",
+    )
 
     SectionLabel("6 สีความหมาย (SemanticTone)")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -87,19 +89,29 @@ private fun KitGallery(modifier: Modifier = Modifier) {
       }
     }
 
-    SectionLabel("ปุ่ม (CapsuleButton)")
+    SectionLabel("ปุ่มและสวิตช์ (CapsuleButton · HakuSwitch)")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       CapsuleButton("บันทึก", {})
       CapsuleButton("ยกเลิก", {}, outline = true)
       CapsuleButton("ไม่พร้อมใช้", {}, enabled = false)
     }
+    var switchOn by remember { mutableStateOf(true) }
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      HakuSwitch(checked = switchOn, onCheckedChange = { switchOn = it })
+      HakuSwitch(checked = false, onCheckedChange = {})
+      HakuSwitch(checked = true, onCheckedChange = null, enabled = false)
+      HakuSwitch(checked = false, onCheckedChange = null, enabled = false)
+    }
 
     SectionLabel("ตัวกรอง (FilterChip)")
     var filterIdx by remember { mutableIntStateOf(0) }
-    val filters = listOf("ทั้งหมด", "กำลังทำ", "รอตอบ", "เสร็จ")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val filters = listOf("ทั้งหมด", "กำลังทำ", "รอตอบ", "2K")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       filters.forEachIndexed { idx, label ->
-        FilterChip(label, selected = filterIdx == idx, onClick = { filterIdx = idx })
+        FilterChip(label, selected = filterIdx == idx, onClick = { filterIdx = idx }, modifier = Modifier.weight(1f))
       }
     }
 

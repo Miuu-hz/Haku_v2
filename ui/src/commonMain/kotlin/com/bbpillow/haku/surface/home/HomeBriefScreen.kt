@@ -33,13 +33,10 @@ import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.StackedBar
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
-import com.bbpillow.haku.surface.tasks.taskQuadrantColor
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
 import com.bbpillow.haku.task.TaskCounts
-import com.bbpillow.haku.task.TaskQuadrant
-import com.bbpillow.haku.task.TaskRules
 
 @Composable
 fun HomeBriefScreen(
@@ -234,39 +231,12 @@ private fun HomeTasksCard(taskCounts: TaskCounts, onOpenTasks: () -> Unit) {
         segments = listOf(
           BarSegment("ด่วน", urgentTotal.toFloat(), "$urgentTotal", HakuColors.Red),
           BarSegment("สำคัญ", taskCounts.important.toFloat(), "${taskCounts.important}", HakuColors.Blue),
-          BarSegment("ปกติ", taskCounts.someday.toFloat(), "${taskCounts.someday}", HakuColors.Grey),
+          BarSegment("สักวันหนึ่ง", taskCounts.someday.toFloat(), "${taskCounts.someday}", HakuColors.Grey),
         ),
         totalLabel = "งานค้าง $total",
       )
     } else {
       Text("ไม่มีงานค้าง", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-    }
-    Spacer(Modifier.height(10.dp))
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      val boxes = listOf(
-        TaskQuadrant.IMPORTANT_URGENT to taskCounts.importantUrgent,
-        TaskQuadrant.IMPORTANT to taskCounts.important,
-        TaskQuadrant.URGENT to taskCounts.urgent,
-        TaskQuadrant.SOMEDAY to taskCounts.someday,
-      )
-      boxes.forEach { (quadrant, count) ->
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = "$count",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = taskQuadrantColor(quadrant),
-          )
-          Text(
-            text = TaskRules.label(quadrant),
-            style = MaterialTheme.typography.bodySmall,
-            color = HakuColors.Muted,
-          )
-        }
-      }
     }
   }
 }

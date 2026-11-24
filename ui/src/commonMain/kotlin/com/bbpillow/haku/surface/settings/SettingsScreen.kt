@@ -18,8 +18,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,11 +28,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.capture.diary.AddressForm
 import com.bbpillow.haku.capture.diary.EndingParticle
-import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.ScreenTitle
+import com.bbpillow.haku.surface.components.HakuSwitch
 import com.bbpillow.haku.surface.components.SectionLabel
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
@@ -72,9 +70,7 @@ fun SettingsScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackIconButton(onBack)
-
-    ScreenTitle("ตั้งค่า")
+    BackTitle("ตั้งค่า", onBack)
 
     SectionLabel("AI ในเครื่อง")
     NavRow(HakuIcons.Box, "AI ในเครื่อง", state.activeModelLabel, onOpenLlmSettings)
@@ -138,10 +134,9 @@ fun SettingsScreen(
           Text("ล็อกแอป", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
           Text("ต้องสแกนนิ้วก่อนเปิดแอป", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
         }
-        Switch(
+        HakuSwitch(
           checked = state.lockEnabled,
           onCheckedChange = onToggleLock,
-          colors = SwitchDefaults.colors(checkedTrackColor = HakuColors.Ink, checkedThumbColor = HakuColors.Surface),
         )
       }
     }
@@ -222,10 +217,9 @@ private fun BriefRow(
     ) {
       Text(time, style = MaterialTheme.typography.labelLarge, color = HakuColors.Ink)
     }
-    Switch(
+    HakuSwitch(
       checked = on,
       onCheckedChange = onToggle,
-      colors = SwitchDefaults.colors(checkedTrackColor = HakuColors.Ink, checkedThumbColor = HakuColors.Surface),
     )
   }
 }

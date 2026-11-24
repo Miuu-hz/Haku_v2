@@ -125,7 +125,10 @@ fun HakuCallout(
             topLeft = Offset(half, half),
             size = Size(size.width - strokePx, size.height - strokePx),
             cornerRadius = CornerRadius(r, r),
-            style = Stroke(width = strokePx, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))),
+            style = Stroke(
+              width = strokePx,
+              pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())),
+            ),
           )
         } else {
           drawRect(HakuColors.Violet, topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
@@ -156,20 +159,6 @@ fun HighlightCard(modifier: Modifier = Modifier, content: @Composable ColumnScop
       .background(HakuColors.Surface, HakuRadius.Card)
       .border(1.5.dp, HakuColors.Ink, HakuRadius.Card)
       .padding(CardPadding),
-    content = content,
-  )
-}
-
-/** Subtle workspace board; legacy [color] parameter is ignored to preserve flat monochrome paper. */
-@Suppress("UNUSED_PARAMETER")
-@Composable
-fun PastelBoard(color: Color, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-  Column(
-    modifier
-      .clip(HakuRadius.Card)
-      .background(HakuColors.SurfaceSubtle, HakuRadius.Card)
-      .border(1.dp, HakuColors.Line, HakuRadius.Card)
-      .padding(16.dp),
     content = content,
   )
 }

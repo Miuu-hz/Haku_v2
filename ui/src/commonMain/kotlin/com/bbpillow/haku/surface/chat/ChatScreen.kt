@@ -173,12 +173,14 @@ fun ChatScreen(
             text = "เรื่องใหม่",
             onClick = onNewTopic,
             outline = true,
+            onClickLabel = "เริ่มเรื่องใหม่",
           )
         }
         CapsuleButton(
           text = engineLabel,
           onClick = onOpenLlmSettings,
           outline = true,
+          onClickLabel = "AI ในเครื่อง",
         )
       }
     }
@@ -403,7 +405,7 @@ private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (S
   }
 
   HakuCallout(
-    modifier = Modifier.widthIn(max = 340.dp).fillMaxWidth(),
+    modifier = Modifier.fillMaxWidth(),
     label = "Haku",
   ) {
     if (answer == null) {
@@ -705,7 +707,7 @@ private fun ToolSourceRow(
       }
     }
     if (showRefresh) {
-      CapsuleButton(text = "ดึงใหม่", onClick = onRefresh, outline = true)
+      CapsuleButton(text = "ดึงใหม่", onClick = onRefresh, outline = true, onClickLabel = "ดึงใหม่")
     }
   }
 }

@@ -59,6 +59,7 @@ fun ActionCard(
   val isProposed = proposal.status == ActionStatus.PENDING ||
     proposal.status == ActionStatus.RUNNING ||
     proposal.status == ActionStatus.NEEDS_PERMISSION
+  val calloutModifier = modifier.fillMaxWidth().animateContentSize()
   val cardModifier = modifier.widthIn(max = 340.dp).fillMaxWidth().animateContentSize()
 
   val body: @Composable () -> Unit = {
@@ -177,7 +178,7 @@ fun ActionCard(
   }
 
   if (isProposed) {
-    HakuCallout(modifier = cardModifier, label = "Haku เสนอ", dashed = true) { body() }
+    HakuCallout(modifier = calloutModifier, label = "Haku เสนอ", dashed = true) { body() }
   } else {
     SurfaceCard(modifier = cardModifier) { body() }
   }

@@ -16,16 +16,55 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 
-/** Screen title area with optional muted eyebrow over a 30sp Bold headline. */
+/** Screen title area with optional muted eyebrow over a 28sp Bold headline. */
 @Composable
 fun ScreenTitle(title: String, modifier: Modifier = Modifier, eyebrow: String? = null) {
-  Column(modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 6.dp)) {
+  Column(
+    modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+    verticalArrangement = Arrangement.spacedBy(2.dp),
+  ) {
     if (eyebrow != null) Text(eyebrow, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
     Text(title, style = MaterialTheme.typography.headlineMedium, color = HakuColors.Ink)
+  }
+}
+
+/** Back icon button paired with an optional eyebrow, heading-marked title, and optional trailing slot. */
+@Composable
+fun BackTitle(
+  title: String,
+  onBack: () -> Unit,
+  modifier: Modifier = Modifier,
+  eyebrow: String? = null,
+  backLabel: String = "กลับ",
+  trailing: (@Composable () -> Unit)? = null,
+) {
+  Row(
+    modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    BackIconButton(onClick = onBack, label = backLabel)
+    Column(
+      Modifier.weight(1f),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      if (eyebrow != null) {
+        Text(eyebrow, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+      }
+      Text(
+        title,
+        style = MaterialTheme.typography.headlineMedium,
+        color = HakuColors.Ink,
+        modifier = Modifier.semantics { heading() },
+      )
+    }
+    trailing?.invoke()
   }
 }
 

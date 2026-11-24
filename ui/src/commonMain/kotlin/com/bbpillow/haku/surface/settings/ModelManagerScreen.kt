@@ -32,11 +32,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.ConfirmDialog
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.onboarding.ActiveModel
@@ -70,16 +69,12 @@ fun ModelManagerScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackIconButton(onBack)
-
-    Row(
-      Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      ScreenTitle("AI ในเครื่อง", Modifier.weight(1f), eyebrow = "เลือก ดาวน์โหลด หรือนำเข้าโมเดล")
-      StatusChip("RAM ${state.ramGb} GB", SemanticTone.GREY)
-    }
+    BackTitle(
+      title = "AI ในเครื่อง",
+      onBack = onBack,
+      eyebrow = "เลือก ดาวน์โหลด หรือนำเข้าโมเดล",
+      trailing = { StatusChip("RAM ${state.ramGb} GB", SemanticTone.GREY) },
+    )
 
     state.message?.let { msg ->
       SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Orange) {

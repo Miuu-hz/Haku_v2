@@ -22,8 +22,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
@@ -37,9 +35,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
-import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
+import com.bbpillow.haku.surface.components.HakuSwitch
 import com.bbpillow.haku.surface.components.ImportanceFlag
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
@@ -70,7 +69,10 @@ fun TaskEditScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    TaskEditHeader(isNew = initial == null, onBack = onBack)
+    BackTitle(
+      title = if (initial == null) "เพิ่มงาน" else "แก้งาน",
+      onBack = onBack,
+    )
 
     TitleCard(title = title, onTitleChange = { title = it })
 
@@ -108,23 +110,6 @@ fun TaskEditScreen(
         onDelete()
       },
       onDismiss = { showDeleteDialog = false },
-    )
-  }
-}
-
-@Composable
-private fun TaskEditHeader(isNew: Boolean, onBack: () -> Unit) {
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    BackIconButton(onClick = onBack)
-    Text(
-      text = if (isNew) "เพิ่มงาน" else "แก้งาน",
-      style = MaterialTheme.typography.headlineMedium,
-      color = HakuColors.Ink,
-      modifier = Modifier.weight(1f),
     )
   }
 }
@@ -204,16 +189,9 @@ private fun ImportantCard(important: Boolean, onToggle: (Boolean) -> Unit) {
           ImportanceFlag("สำคัญ", SemanticTone.BLUE)
         }
       }
-      Switch(
+      HakuSwitch(
         checked = important,
         onCheckedChange = null,
-        colors = SwitchDefaults.colors(
-          checkedTrackColor = HakuColors.Ink,
-          checkedThumbColor = HakuColors.Surface,
-          uncheckedTrackColor = HakuColors.Track,
-          uncheckedThumbColor = HakuColors.Muted,
-          uncheckedBorderColor = HakuColors.Muted,
-        ),
       )
     }
     Spacer(Modifier.height(4.dp))
@@ -225,7 +203,6 @@ private fun ImportantCard(important: Boolean, onToggle: (Boolean) -> Unit) {
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActionButtons(
   title: String,
@@ -234,10 +211,9 @@ private fun ActionButtons(
   onSave: (TaskDraft) -> Unit,
   onDelete: (() -> Unit)?,
 ) {
-  FlowRow(
+  Column(
     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     val cleanTitle = TaskRules.cleanTitle(title)
     val canSave = cleanTitle != null
@@ -248,6 +224,7 @@ private fun ActionButtons(
           onSave(TaskDraft(title = clean, dueDay = dueDay, important = important))
         }
       },
+      modifier = Modifier.fillMaxWidth(),
       enabled = canSave,
     )
 
