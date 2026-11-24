@@ -69,7 +69,7 @@ fun PlainDayMap(map: TimelineMapState, modifier: Modifier = Modifier) {
     val at = map.points.map { Offset(it.x.toFloat() * size.width, it.y.toFloat() * size.height) }
     if (at.size > 1) {
       val route = Path().apply { at.forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) } }
-      drawPath(route, HakuColors.Gradient, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(route, HakuColors.Muted, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 
     val r = 9.dp.toPx()
@@ -93,7 +93,7 @@ fun PlainDayMap(map: TimelineMapState, modifier: Modifier = Modifier) {
         style = style,
       )
       if (pin.since != null) pill(HakuColors.Green, 5.dp.toPx(), Stroke(2.dp.toPx()))
-      pill(Color.White, 2.dp.toPx())
+      pill(HakuColors.Surface, 2.dp.toPx())
       pill(mapDot(pin.numbers.first()), 0f)
       drawText(text, topLeft = pinOffset - Offset(text.size.width / 2f, text.size.height / 2f))
 
@@ -101,7 +101,7 @@ fun PlainDayMap(map: TimelineMapState, modifier: Modifier = Modifier) {
         // a small white badge above-right of the dot, so the number stays readable
         val s = 14.dp.toPx()
         val badge = pinOffset + Offset(halfW - r * 0.3f, -r * 0.7f - s)
-        drawCircle(Color.White, s * 0.62f, badge + Offset(s / 2, s / 2))
+        drawCircle(HakuColors.Surface, s * 0.62f, badge + Offset(s / 2, s / 2))
         translate(badge.x, badge.y) { with(icon) { draw(Size(s, s), colorFilter = ColorFilter.tint(HakuColors.Ink)) } }
       }
     }
@@ -137,9 +137,9 @@ fun TimelineMiniMap(
           val firstPoint = pointsByNumber.getValue(pin.numbers.first())
           Row(
             modifier = Modifier
-              .heightIn(min = 48.dp)
-              .clip(HakuRadius.Pill)
-              .border(1.dp, HakuColors.Line, HakuRadius.Pill)
+              .heightIn(min = 44.dp)
+              .clip(HakuRadius.Button)
+              .border(1.dp, HakuColors.Line, HakuRadius.Button)
               .background(HakuColors.Surface)
               .clickable(
                 role = Role.Button,
@@ -153,7 +153,7 @@ fun TimelineMiniMap(
             Text(
               pin.badge,
               style = MaterialTheme.typography.labelMedium,
-              color = mapDot(pin.numbers.first()),
+              color = HakuColors.Ink,
             )
             Text(
               pin.label,
@@ -176,5 +176,6 @@ fun TimelineMiniMap(
   }
 }
 
-/** Same palette as the timeline row dots; a row with a map number takes its stop's colour. */
-internal fun mapDot(number: Int): Color = TimelineDots[(number - 1).mod(TimelineDots.size)]
+/** Neutral Ink colour for numbered map stops. */
+@Suppress("UNUSED_PARAMETER")
+internal fun mapDot(number: Int): Color = HakuColors.Ink

@@ -2,12 +2,16 @@ package com.bbpillow.haku.surface.plus
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,14 +20,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.HighlightCard
-import com.bbpillow.haku.surface.components.IconTile
-import com.bbpillow.haku.surface.components.PastelBoard
 import com.bbpillow.haku.surface.components.ScreenTitle
-import com.bbpillow.haku.surface.components.StatChip
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
-import com.bbpillow.haku.surface.theme.HakuTone
+import com.bbpillow.haku.surface.theme.SemanticTone
 
 /** What Plus adds; [soon] = not built yet, said plainly. */
 private val Benefits = listOf(
@@ -36,6 +37,7 @@ private val Benefits = listOf(
  * P9.4 Haku Plus. State-hoisted: [state] comes from PlayBilling; every price string is Play's own. The promise that
  * free memory is never locked or deleted sits above the prices on purpose.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlusScreen(
   state: PlusUiState,
@@ -48,9 +50,9 @@ fun PlusScreen(
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
     item { ScreenTitle("Haku Plus", eyebrow = "สนับสนุนให้ Haku ไปต่อ") }
     item {
-      PastelBoard(HakuColors.Mint, Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-          IconTile(HakuIcons.Lock, HakuTone.Mint)
+      SurfaceCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Icon(HakuIcons.Lock, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
           Text("ความจำของคุณฟรีตลอด ไม่ถูกล็อกหรือลบ", style = MaterialTheme.typography.titleSmall)
         }
         Text(
@@ -65,17 +67,22 @@ fun PlusScreen(
       SurfaceCard(Modifier.fillMaxWidth()) {
         Text("Plus เพิ่มอะไร", style = MaterialTheme.typography.titleSmall)
         Benefits.forEach { (text, soon) ->
-          Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("• $text", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false))
-            if (soon) StatChip("เร็ว ๆ นี้")
+          FlowRow(
+            Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Text("• $text", style = MaterialTheme.typography.bodyMedium)
+            if (soon) StatusChip("เร็ว ๆ นี้", SemanticTone.GREY)
           }
         }
       }
     }
     if (state.isPlus) {
       item {
-        HighlightCard(Modifier.fillMaxWidth()) {
-          Text("คุณเป็นสมาชิก Haku Plus แล้ว", style = MaterialTheme.typography.titleSmall)
+        SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Green) {
+          StatusChip("สมาชิก Plus", SemanticTone.GREEN, showCheck = true)
+          Text("คุณเป็นสมาชิก Haku Plus แล้ว", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
           Text("ขอบคุณที่สนับสนุน เปลี่ยนหรือยกเลิกได้ที่การสมัครใช้บริการใน Google Play", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
         }
       }
@@ -86,7 +93,7 @@ fun PlusScreen(
         SurfaceCard(Modifier.fillMaxWidth()) {
           Text(p.label, style = MaterialTheme.typography.titleSmall)
           Text(p.price, style = MaterialTheme.typography.titleLarge)
-          p.founderNote?.let { StatChip(it, Modifier.padding(top = 6.dp), dark = true) }
+          p.founderNote?.let { StatusChip(it, SemanticTone.GREY, Modifier.padding(top = 6.dp)) }
           CapsuleButton("สมัคร${p.label}", { onBuy(p.productId) }, Modifier.padding(top = 12.dp))
         }
       }

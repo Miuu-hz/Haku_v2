@@ -1,13 +1,9 @@
 package com.bbpillow.haku.surface.chat
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,17 +16,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.IconTile
 import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
-import com.bbpillow.haku.surface.theme.HakuRadius
-import com.bbpillow.haku.surface.theme.HakuTone
 
 @Composable
 fun A2aIntroScreen(
@@ -48,15 +41,7 @@ fun A2aIntroScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Box(
-      Modifier
-        .size(44.dp)
-        .clip(HakuRadius.Pill)
-        .clickable(role = Role.Button, onClickLabel = "กลับ", onClick = onBack),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(HakuIcons.Back, contentDescription = "กลับ", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
-    }
+    BackIconButton(onBack)
 
     ScreenTitle("A2A", eyebrow = "ให้ AI ของคุณคุยกับ AI อื่น")
 
@@ -64,9 +49,9 @@ fun A2aIntroScreen(
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          IconTile(HakuIcons.Spark, HakuTone.Mint, size = 40.dp)
+          Icon(HakuIcons.Spark, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
           Text("ระยะแรก: เชื่อมคอมของคุณเอง", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
         }
         Text(
@@ -108,18 +93,7 @@ fun A2aIntroScreen(
       }
     }
 
-    Box(
-      modifier = Modifier
-        .fillMaxWidth()
-        .defaultMinSize(minHeight = 48.dp)
-        .clip(HakuRadius.Pill)
-        .background(HakuColors.Ink)
-        .clickable(role = Role.Button, onClick = onStartPairing)
-        .padding(horizontal = 24.dp, vertical = 14.dp),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text("เริ่มจับคู่", style = MaterialTheme.typography.labelLarge, color = HakuColors.Surface)
-    }
+    CapsuleButton("เริ่มจับคู่", onStartPairing, Modifier.fillMaxWidth())
 
     if (pairingNotice != null) {
       Text(

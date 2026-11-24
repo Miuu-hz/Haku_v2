@@ -2,9 +2,12 @@ package com.bbpillow.haku.surface.stats
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -21,20 +24,21 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.capture.stats.PeriodKind
 import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.IconTile
-import com.bbpillow.haku.surface.components.PastelBoard
 import com.bbpillow.haku.surface.components.ScreenTitle
-import com.bbpillow.haku.surface.components.StatChip
+import com.bbpillow.haku.surface.components.SectionHeader
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
-import com.bbpillow.haku.surface.theme.HakuTone
+import com.bbpillow.haku.surface.theme.SemanticTone
 
 /**
  * P2.8 statistics: period tabs, the period's measured lines, and the comparison with the previous period. State-hoisted:
  * [state] comes from StatsPresenter. A locked tab or comparison (FREE) opens the existing Haku Plus screen.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatsScreen(
   state: StatsUiState,
@@ -47,21 +51,29 @@ fun StatsScreen(
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
     item {
       Row(
-        Modifier.clip(HakuRadius.Pill).clickable(role = Role.Button, onClick = onBack).padding(end = 12.dp, top = 4.dp, bottom = 4.dp),
+        Modifier
+          .defaultMinSize(minHeight = 44.dp)
+          .clip(HakuRadius.Button)
+          .clickable(role = Role.Button, onClick = onBack)
+          .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        Icon(HakuIcons.Back, null, tint = HakuColors.Muted, modifier = Modifier.size(20.dp))
-        Text("หน้าแรก", style = MaterialTheme.typography.labelLarge, color = HakuColors.Muted)
+        Icon(HakuIcons.Back, contentDescription = null, tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
+        Text("หน้าแรก", style = MaterialTheme.typography.labelLarge, color = HakuColors.Ink)
       }
     }
     item { ScreenTitle("สถิติ", eyebrow = "นับจากที่บันทึกไว้จริงเท่านั้น") }
     item {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         state.tabs.forEach { tab ->
-          StatChip(
-            if (tab.locked) "${tab.label} · Plus" else tab.label,
-            Modifier.clip(HakuRadius.Pill).clickable(role = Role.Tab) { onSelect(tab.kind) },
-            dark = tab.kind == state.selected,
+          FilterChip(
+            text = if (tab.locked) "${tab.label} · Plus" else tab.label,
+            selected = tab.kind == state.selected,
+            onClick = { onSelect(tab.kind) },
           )
         }
       }
@@ -73,23 +85,37 @@ fun StatsScreen(
     }
     item {
       SurfaceCard(Modifier.fillMaxWidth()) {
-        Text(state.tabs.first { it.kind == state.selected }.label, style = MaterialTheme.typography.titleSmall)
+        SectionHeader(state.tabs.first { it.kind == state.selected }.label)
         Spacer(Modifier.height(6.dp))
-        lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted, modifier = Modifier.padding(vertical = 2.dp)) }
+        lines.forEach {
+          Text(
+            it,
+            style = MaterialTheme.typography.bodyMedium,
+            color = HakuColors.Body,
+            modifier = Modifier.padding(vertical = 2.dp),
+          )
+        }
       }
     }
     state.comparison?.let { rows ->
       item {
         SurfaceCard(Modifier.fillMaxWidth()) {
-          Text("เทียบกับ${state.previousLabel}", style = MaterialTheme.typography.titleSmall)
+          SectionHeader("เทียบกับ${state.previousLabel}")
           Spacer(Modifier.height(6.dp))
-          rows.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted, modifier = Modifier.padding(vertical = 2.dp)) }
+          rows.forEach {
+            Text(
+              it,
+              style = MaterialTheme.typography.bodyMedium,
+              color = HakuColors.Body,
+              modifier = Modifier.padding(vertical = 2.dp),
+            )
+          }
         }
       }
     }
     if (state.comparisonLocked) {
       item {
-        StatChip("เทียบกับ${state.previousLabel}ใน Haku Plus", Modifier.clip(HakuRadius.Pill).clickable(role = Role.Button, onClick = onOpenPlus))
+        CapsuleButton("เทียบกับ${state.previousLabel}ใน Haku Plus", onOpenPlus, outline = true)
       }
     }
   }
@@ -98,10 +124,11 @@ fun StatsScreen(
 /** Month/year on FREE: says plainly that nothing is lost, then offers the Plus screen. */
 @Composable
 private fun LockedBoard(onOpenPlus: () -> Unit) {
-  PastelBoard(HakuColors.Lilac, Modifier.fillMaxWidth()) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-      IconTile(HakuIcons.Lock, HakuTone.Violet)
-      Text("สถิติรายเดือนและรายปีอยู่ใน Haku Plus", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+  SurfaceCard(Modifier.fillMaxWidth()) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      Icon(HakuIcons.Lock, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
+      Text("สถิติรายเดือนและรายปีอยู่ใน Haku Plus", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink, modifier = Modifier.weight(1f))
+      StatusChip("Haku Plus", SemanticTone.GREY)
     }
     Text(
       "ข้อมูลของคุณยังบันทึกอยู่ครบ ไม่มีอะไรถูกล็อกหรือลบ สัปดาห์นี้ดูได้ฟรีตลอด",

@@ -1,11 +1,10 @@
 package com.bbpillow.haku.surface.home
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,24 +22,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.surface.components.BarSegment
 import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.IconTile
-import com.bbpillow.haku.surface.components.PastelBoard
-import com.bbpillow.haku.surface.components.StatChip
+import com.bbpillow.haku.surface.components.StackedBar
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
-import com.bbpillow.haku.surface.components.ToneChip
-import com.bbpillow.haku.surface.components.hakuShadow
 import com.bbpillow.haku.surface.tasks.taskQuadrantColor
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
-import com.bbpillow.haku.surface.theme.HakuTone
+import com.bbpillow.haku.surface.theme.SemanticTone
 import com.bbpillow.haku.task.TaskCounts
 import com.bbpillow.haku.task.TaskQuadrant
 import com.bbpillow.haku.task.TaskRules
@@ -98,27 +93,20 @@ private fun HomeHeader(greeting: String, headline: String, onOpenPlus: () -> Uni
       Text(greeting, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
       Text(headline, style = MaterialTheme.typography.headlineMedium, color = HakuColors.Ink)
     }
-    ToneChip(
-      text = "Haku Plus",
-      background = HakuColors.Surface,
-      textColor = HakuColors.Ink,
-      modifier = Modifier.clip(HakuRadius.Pill).clickable(role = Role.Button, onClick = onOpenPlus),
-    )
+    CapsuleButton("Haku Plus", onOpenPlus, outline = true)
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StoryCard(state: HomeBriefUiState, onOpenDay: (String) -> Unit) {
-  Column(
-    Modifier
-      .fillMaxWidth()
-      .hakuShadow()
-      .clip(HakuRadius.Card)
-      .background(Brush.linearGradient(listOf(HakuColors.StoryTint, HakuColors.Surface)))
-      .clickable(role = Role.Button) { onOpenDay(state.storyDay) }
-      .padding(horizontal = 18.dp, vertical = 16.dp),
-  ) {
-    Text(state.storyTitle, style = MaterialTheme.typography.titleSmall)
+  val clickModifier = Modifier
+    .fillMaxWidth()
+    .clip(HakuRadius.Card)
+    .clickable(role = Role.Button) { onOpenDay(state.storyDay) }
+
+  val body: @Composable () -> Unit = {
+    Text(state.storyTitle, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
     Text(state.storyHeader, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
     Spacer(Modifier.height(6.dp))
     val summary = state.storySummary
@@ -129,11 +117,21 @@ private fun StoryCard(state: HomeBriefUiState, onOpenDay: (String) -> Unit) {
       else -> state.storyLines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body) }
     }
     if (state.storyLineCount > 0) {
-      Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        ToneChip("จากบันทึก ${state.storyLineCount} รายการ", HakuColors.ChipBlue, HakuColors.ChipBlueInk)
-        ToneChip("ดูทั้งหมด", HakuColors.ChipNeutral, HakuColors.Body)
+      FlowRow(
+        modifier = Modifier.padding(top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        StatusChip("จากบันทึก ${state.storyLineCount} รายการ", SemanticTone.GREY)
+        StatusChip("ดูทั้งหมด", SemanticTone.GREY)
       }
     }
+  }
+
+  if (state.storySummary != null) {
+    HakuCallout(modifier = clickModifier, label = "Haku") { body() }
+  } else {
+    SurfaceCard(modifier = clickModifier) { body() }
   }
 }
 
@@ -148,80 +146,74 @@ private fun DecisionsCard(
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Text("รอคุณตัดสิน", style = MaterialTheme.typography.titleSmall)
-      Spacer(Modifier.weight(1f))
-      ToneChip("${decisions.size}", HakuColors.ChipNeutral, HakuColors.Body)
+      Text("รอคุณตัดสิน", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink, modifier = Modifier.weight(1f))
+      StatusChip("${decisions.size}", SemanticTone.ORANGE)
     }
-    Spacer(Modifier.height(8.dp))
-    decisions.forEach { row ->
-      DecisionRowItem(row, onConfirm = { onConfirm(row.id) }, onDismiss = { onDismiss(row.id) })
+    Spacer(Modifier.height(10.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      decisions.forEach { row ->
+        DecisionRowItem(row, onConfirm = { onConfirm(row.id) }, onDismiss = { onDismiss(row.id) })
+      }
     }
     decisionMessage?.let { msg ->
       Text(
         text = msg,
         style = MaterialTheme.typography.bodySmall,
         color = HakuColors.Muted,
-        modifier = Modifier.padding(top = 4.dp),
+        modifier = Modifier.padding(top = 8.dp),
       )
     }
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DecisionRowItem(
   row: HomeDecisionRow,
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-    val stackButtons = maxWidth < 400.dp
-    if (stackButtons) {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-          verticalAlignment = Alignment.Top,
-        ) {
-          IconTile(HakuIcons.Calendar, HakuTone.Blue, size = 36.dp)
-          DecisionText(row, Modifier.weight(1f))
-        }
-        Row(
-          modifier = Modifier.padding(start = 48.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          CapsuleButton("เพิ่ม", onConfirm)
-          CapsuleButton("ไม่ใช่", onDismiss, outline = true)
-        }
-      }
-    } else {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        IconTile(HakuIcons.Calendar, HakuTone.Blue, size = 36.dp)
-        DecisionText(row, Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          CapsuleButton("เพิ่ม", onConfirm)
-          CapsuleButton("ไม่ใช่", onDismiss, outline = true)
-        }
-      }
+  HakuCallout(modifier = Modifier.fillMaxWidth(), label = "Haku เสนอ", dashed = true) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = Alignment.Top,
+    ) {
+      Icon(
+        HakuIcons.Calendar,
+        contentDescription = null,
+        tint = HakuColors.VioletInk,
+        modifier = Modifier.padding(top = 2.dp).size(20.dp),
+      )
+      DecisionText(row, Modifier.weight(1f))
+    }
+    FlowRow(
+      modifier = Modifier.padding(start = 32.dp, top = 6.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      CapsuleButton("เพิ่ม", onConfirm)
+      CapsuleButton("ไม่ใช่", onDismiss, outline = true)
     }
   }
 }
 
 @Composable
 private fun DecisionText(row: HomeDecisionRow, modifier: Modifier) {
-  Column(modifier) {
-    Text(row.heading, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+  Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Text(row.heading, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = HakuColors.Ink)
     Text(row.detail, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-    row.warning?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = HakuColors.Coral) }
+    row.warning?.let { StatusChip(it, SemanticTone.ORANGE, Modifier.padding(top = 4.dp)) }
   }
 }
 
 @Composable
 private fun HomeTasksCard(taskCounts: TaskCounts, onOpenTasks: () -> Unit) {
+  val total = taskCounts.importantUrgent + taskCounts.important + taskCounts.urgent + taskCounts.someday
+  val urgentTotal = taskCounts.importantUrgent + taskCounts.urgent
+
   SurfaceCard(
     modifier = Modifier
       .fillMaxWidth()
@@ -232,11 +224,24 @@ private fun HomeTasksCard(taskCounts: TaskCounts, onOpenTasks: () -> Unit) {
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Text("งานวันนี้", style = MaterialTheme.typography.titleSmall)
+      Text("งานวันนี้", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
       Spacer(Modifier.weight(1f))
       Icon(HakuIcons.Chevron, contentDescription = null, tint = HakuColors.Muted, modifier = Modifier.size(16.dp))
     }
     Spacer(Modifier.height(8.dp))
+    if (total > 0) {
+      StackedBar(
+        segments = listOf(
+          BarSegment("ด่วน", urgentTotal.toFloat(), "$urgentTotal", HakuColors.Red),
+          BarSegment("สำคัญ", taskCounts.important.toFloat(), "${taskCounts.important}", HakuColors.Blue),
+          BarSegment("ปกติ", taskCounts.someday.toFloat(), "${taskCounts.someday}", HakuColors.Grey),
+        ),
+        totalLabel = "งานค้าง $total",
+      )
+    } else {
+      Text("ไม่มีงานค้าง", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+    }
+    Spacer(Modifier.height(10.dp))
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -257,7 +262,7 @@ private fun HomeTasksCard(taskCounts: TaskCounts, onOpenTasks: () -> Unit) {
           )
           Text(
             text = TaskRules.label(quadrant),
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.bodySmall,
             color = HakuColors.Muted,
           )
         }
@@ -266,29 +271,35 @@ private fun HomeTasksCard(taskCounts: TaskCounts, onOpenTasks: () -> Unit) {
   }
 }
 
-/** Today's calendar: past rows muted, the next one in violet with a chip, the rest as "อีก N นัด". */
+/** Today's calendar: past rows muted, the next one in bold Ink with a grey chip, the rest as "อีก N นัด". */
 @Composable
 private fun AppointmentsCard(today: TodayAppointments?) {
   SurfaceCard(Modifier.fillMaxWidth()) {
     if (today == null) {
-      Text("วันนี้ไม่มีนัด", style = MaterialTheme.typography.titleSmall)
+      Text("วันนี้ไม่มีนัด", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
       return@SurfaceCard
     }
-    Text("วันนี้มีนัด", style = MaterialTheme.typography.titleSmall)
+    Text("วันนี้มีนัด", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
     Spacer(Modifier.height(6.dp))
     today.rows.forEach { row ->
-      val color = when {
-        row.isNext -> HakuColors.Violet
-        row.isPast -> HakuColors.Muted
-        else -> HakuColors.Ink
-      }
-      Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      val color = if (row.isPast) HakuColors.Muted else HakuColors.Ink
+      Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
         Text(row.timeText, style = MaterialTheme.typography.bodySmall, color = color)
-        Text(row.title, style = if (row.isNext) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium, color = color, modifier = Modifier.weight(1f))
-        if (row.isNext) ToneChip("ถัดไป", HakuColors.ChipViolet, HakuColors.ChipVioletInk)
+        Text(
+          text = row.title,
+          style = if (row.isNext) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+          fontWeight = if (row.isNext) FontWeight.Bold else null,
+          color = color,
+          modifier = Modifier.weight(1f),
+        )
+        if (row.isNext) StatusChip("ถัดไป", SemanticTone.GREY)
       }
     }
-    if (today.moreCount > 0) ToneChip("อีก ${today.moreCount} นัด", HakuColors.ChipNeutral, HakuColors.Body, Modifier.padding(top = 8.dp))
+    if (today.moreCount > 0) StatusChip("อีก ${today.moreCount} นัด", SemanticTone.GREY, Modifier.padding(top = 8.dp))
   }
 }
 
@@ -309,19 +320,16 @@ private fun StatsRow(stats: HomeStats, onOpenStats: () -> Unit) {
     StatNumberTile(
       value = durationText(stats.outOfHomeMinutes ?: 0),
       label = "เวลานอกบ้าน",
-      background = HakuColors.Surface,
       modifier = Modifier.weight(1f).fillMaxHeight(),
     )
     StatNumberTile(
       value = "${stats.placeCount}",
       label = "สถานที่",
-      background = HakuColors.StatSky,
       modifier = Modifier.weight(1f).fillMaxHeight(),
     )
     StatNumberTile(
       value = formatThousands(stats.steps ?: 0),
       label = "ก้าว",
-      background = HakuColors.Butter,
       modifier = Modifier.weight(1f).fillMaxHeight(),
     )
   }
@@ -331,48 +339,53 @@ private fun StatsRow(stats: HomeStats, onOpenStats: () -> Unit) {
 private fun StatNumberTile(
   value: String,
   label: String,
-  background: Color,
   modifier: Modifier = Modifier,
 ) {
   SurfaceCard(
     modifier = modifier,
-    color = background,
     padding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
   ) {
     Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = HakuColors.Ink)
     Spacer(Modifier.height(4.dp))
-    Text(label, style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted)
+    Text(label, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
   }
 }
 
-/** A4: one lilac board, read or "not interested". */
+/** A4: Haku learning callout, read or "not interested". */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LearningBoard(card: LearningCard, onRead: (LearningCard) -> Unit, onDismiss: (LearningCard) -> Unit) {
-  PastelBoard(HakuColors.Lilac, Modifier.fillMaxWidth()) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-      IconTile(HakuIcons.Book, HakuTone.Violet)
-      Text("เรื่องน่ารู้วันนี้", style = MaterialTheme.typography.titleSmall)
-    }
-    Text(card.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-    Text(card.summary, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 4.dp))
-    StatChip("จากเรื่องที่คุณสนใจ: ${card.topic}", Modifier.padding(top = 10.dp))
-    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+  HakuCallout(modifier = Modifier.fillMaxWidth(), label = "Haku") {
+    Text("เรื่องน่ารู้วันนี้", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+    Text(card.title, style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink, modifier = Modifier.padding(top = 6.dp))
+    Text(card.summary, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 2.dp))
+    StatusChip("จากเรื่องที่คุณสนใจ: ${card.topic}", SemanticTone.GREY, Modifier.padding(top = 8.dp))
+    FlowRow(
+      modifier = Modifier.padding(top = 10.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
       CapsuleButton("อ่าน", { onRead(card) })
       CapsuleButton("ไม่สนใจเรื่องนี้", { onDismiss(card) }, outline = true)
     }
-    Text("ที่มา: ${card.source}", style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 8.dp))
+    Text("ที่มา: ${card.source}", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 6.dp))
   }
 }
 
 @Composable
 private fun ModelLineStatus(line: String) {
-  Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  SurfaceCard(
+    modifier = Modifier.fillMaxWidth(),
+    padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
   ) {
-    Icon(HakuIcons.Box, contentDescription = null, tint = HakuColors.Green, modifier = Modifier.size(16.dp))
-    Text(line, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Icon(HakuIcons.Box, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(18.dp))
+      Text(line, style = MaterialTheme.typography.bodySmall, color = HakuColors.Body, modifier = Modifier.weight(1f))
+    }
   }
 }
 
@@ -380,9 +393,9 @@ private fun ModelLineStatus(line: String) {
 @Composable
 private fun DayOne(state: HomeBriefUiState, isCapturing: Boolean) {
   Column(Modifier.fillMaxWidth().padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-    IconTile(HakuIcons.Box, HakuTone.Violet, size = 112.dp)
+    Icon(HakuIcons.Box, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(40.dp))
     Text(state.greeting, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted, modifier = Modifier.padding(top = 32.dp))
-    Text(state.headline, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+    Text(state.headline, style = MaterialTheme.typography.headlineMedium, color = HakuColors.Ink, textAlign = TextAlign.Center)
     Text(
       "ใช้ชีวิตตามปกติ แล้วเย็นนี้กลับมาดูเรื่องราวของวันนี้",
       style = MaterialTheme.typography.bodyMedium,
@@ -394,14 +407,23 @@ private fun DayOne(state: HomeBriefUiState, isCapturing: Boolean) {
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CaptureStatus(isCapturing: Boolean) {
   SurfaceCard(padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      Box(Modifier.size(8.dp).background(if (isCapturing) HakuColors.Green else HakuColors.Line, CircleShape))
+    FlowRow(
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      StatusChip(
+        text = if (isCapturing) "กำลังบันทึก" else "ปิดอยู่",
+        tone = if (isCapturing) SemanticTone.GREEN else SemanticTone.ORANGE,
+      )
       Text(
-        if (isCapturing) "กำลังบันทึกการเดินทาง" else "ยังไม่ได้เปิดการบันทึกการเดินทาง",
+        text = if (isCapturing) "กำลังบันทึกการเดินทาง" else "ยังไม่ได้เปิดการบันทึกการเดินทาง",
         style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Body,
+        modifier = Modifier.align(Alignment.CenterVertically),
       )
     }
   }

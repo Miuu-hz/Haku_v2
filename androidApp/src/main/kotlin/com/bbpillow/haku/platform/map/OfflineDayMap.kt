@@ -61,10 +61,7 @@ import org.mapsforge.map.rendertheme.internal.MapsforgeThemes
 private const val TILE_CACHE_SIZE = 32
 
 private val StopColors = intArrayOf(
-  0xFFF0705A.toInt(),
-  0xFF7C5CF0.toInt(),
-  0xFFD9962B.toInt(),
-  0xFF2E9E6E.toInt(),
+  0xFF1F1F1C.toInt(),
 )
 
 /**
@@ -214,7 +211,7 @@ private fun updateMapContent(
 
   if (map.points.size >= 2) {
     val linePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
-      color = 0xFF7C5CF0.toInt()
+      color = 0xFF6B6B66.toInt()
       strokeWidth = 3f * density
       setStyle(Style.STROKE)
     }
@@ -264,7 +261,7 @@ private fun createMarkerBitmap(pin: TimelineMapPin, density: Float, resources: R
 
   if (pin.since != null) {
     paint.style = AndroidPaint.Style.STROKE
-    paint.color = 0xFF2E9E6E.toInt()
+    paint.color = 0xFF2E8B57.toInt()
     paint.strokeWidth = 2f * density
     pill(4.5f * density)
   }

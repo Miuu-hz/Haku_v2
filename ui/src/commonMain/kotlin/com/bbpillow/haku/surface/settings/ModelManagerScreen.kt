@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,19 +32,18 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.surface.components.BackIconButton
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.ConfirmDialog
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.HighlightCard
-import com.bbpillow.haku.surface.components.IconTile
 import com.bbpillow.haku.surface.components.ScreenTitle
-import com.bbpillow.haku.surface.components.StatChip
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.onboarding.ActiveModel
 import com.bbpillow.haku.surface.onboarding.ModelChoice
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
-import com.bbpillow.haku.surface.theme.HakuTone
+import com.bbpillow.haku.surface.theme.SemanticTone
 
 /**
  * On-device AI model manager ("AI ในเครื่อง"): built-in catalog models + user-imported `.litertlm` files.
@@ -70,24 +70,21 @@ fun ModelManagerScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Box(
-      Modifier
-        .size(36.dp)
-        .clip(HakuRadius.Pill)
-        .clickable(role = Role.Button, onClickLabel = "กลับ", onClick = onBack),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(HakuIcons.Back, contentDescription = "กลับ", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
-    }
+    BackIconButton(onBack)
 
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+      Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
       ScreenTitle("AI ในเครื่อง", Modifier.weight(1f), eyebrow = "เลือก ดาวน์โหลด หรือนำเข้าโมเดล")
-      StatChip("RAM ${state.ramGb} GB", Modifier.padding(top = 30.dp))
+      StatusChip("RAM ${state.ramGb} GB", SemanticTone.GREY)
     }
 
     state.message?.let { msg ->
-      SurfaceCard(Modifier.fillMaxWidth(), color = HakuColors.Peach) {
-        Text(msg, style = MaterialTheme.typography.bodySmall, color = HakuColors.Ink)
+      SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Orange) {
+        StatusChip("แจ้งเตือน", SemanticTone.ORANGE)
+        Text(msg, style = MaterialTheme.typography.bodySmall, color = HakuColors.Ink, modifier = Modifier.padding(top = 6.dp))
       }
     }
 
@@ -108,7 +105,7 @@ fun ModelManagerScreen(
         LinearProgressIndicator(
           progress = { state.importFraction },
           modifier = Modifier.fillMaxWidth().height(8.dp).clip(HakuRadius.Pill),
-          color = HakuColors.Violet,
+          color = HakuColors.Ink,
           trackColor = HakuColors.Track,
           strokeCap = StrokeCap.Round,
           drawStopIndicator = {},
@@ -160,7 +157,7 @@ private fun ModelCard(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      IconTile(HakuIcons.Box, if (card.isImported) HakuTone.Mint else HakuTone.Violet, size = 40.dp)
+      Icon(HakuIcons.Box, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
       Column(Modifier.weight(1f)) {
         val meta = buildString {
           append(card.sizeLabel)
@@ -173,8 +170,8 @@ private fun ModelCard(
         }
       }
       when (card.status) {
-        ModelStatus.ACTIVE -> StatChip("ใช้งานอยู่", dark = true)
-        ModelStatus.DOWNLOADED -> StatChip("พร้อมใช้")
+        ModelStatus.ACTIVE -> StatusChip("ใช้งานอยู่", SemanticTone.GREEN, showCheck = true)
+        ModelStatus.DOWNLOADED -> StatusChip("พร้อมใช้", SemanticTone.GREY)
         ModelStatus.DOWNLOADING, ModelStatus.NOT_DOWNLOADED -> {}
       }
     }
@@ -183,7 +180,7 @@ private fun ModelCard(
       Text(
         ModelManagerPresenter.RAM_WARNING_TEXT,
         style = MaterialTheme.typography.bodySmall,
-        color = HakuColors.Coral,
+        color = HakuColors.OrangeInk,
         modifier = Modifier.padding(top = 8.dp),
       )
     }
@@ -204,7 +201,7 @@ private fun ModelCard(
           LinearProgressIndicator(
             progress = { card.downloadFraction },
             modifier = Modifier.fillMaxWidth().height(10.dp).clip(HakuRadius.Pill),
-            color = HakuColors.Violet,
+            color = HakuColors.Ink,
             trackColor = HakuColors.Track,
             strokeCap = StrokeCap.Round,
             drawStopIndicator = {},
@@ -213,7 +210,7 @@ private fun ModelCard(
             val statusText = if (card.downloadPaused) "หยุดไว้ที่ $pct%" else "กำลังดาวน์โหลด $pct%"
             Text(statusText, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.weight(1f))
             ActionLink(if (card.downloadPaused) "ต่อ" else "หยุดชั่วคราว") { onPauseResume(!card.downloadPaused) }
-            ActionLink("ลบ", danger = true, onClick = onRequestDelete)
+            ActionLink("ลบ", muted = true, onClick = onRequestDelete)
           }
         }
       }
@@ -223,7 +220,7 @@ private fun ModelCard(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          ActionLink("ลบ", danger = true, onClick = onRequestDelete)
+          ActionLink("ลบ", muted = true, onClick = onRequestDelete)
           CapsuleButton("ใช้ตัวนี้", onSetActive)
         }
       }
@@ -233,28 +230,33 @@ private fun ModelCard(
           horizontalArrangement = Arrangement.End,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          ActionLink("ลบ", danger = true, onClick = onRequestDelete)
+          ActionLink("ลบ", muted = true, onClick = onRequestDelete)
         }
       }
     }
   }
 
   if (card.status == ModelStatus.ACTIVE) {
-    HighlightCard(Modifier.fillMaxWidth(), content = body)
+    SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Green, content = body)
   } else {
     SurfaceCard(Modifier.fillMaxWidth(), content = body)
   }
 }
 
 @Composable
-private fun ActionLink(text: String, danger: Boolean = false, onClick: () -> Unit) {
-  Text(
-    text,
-    style = MaterialTheme.typography.labelLarge,
-    color = if (danger) HakuColors.Coral else HakuColors.Ink,
+private fun ActionLink(text: String, muted: Boolean = false, onClick: () -> Unit) {
+  Box(
     modifier = Modifier
-      .clip(HakuRadius.Pill)
+      .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+      .clip(HakuRadius.Button)
       .clickable(role = Role.Button, onClick = onClick)
       .padding(horizontal = 12.dp, vertical = 8.dp),
-  )
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text,
+      style = MaterialTheme.typography.labelLarge,
+      color = if (muted) HakuColors.Muted else HakuColors.Ink,
+    )
+  }
 }
