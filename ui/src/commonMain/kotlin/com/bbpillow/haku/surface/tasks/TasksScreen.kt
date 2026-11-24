@@ -37,7 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.AccentRow
-import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.BarSegment
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
@@ -63,7 +63,7 @@ private enum class TaskFilter(val label: String) {
   ALL("ทั้งหมด"),
   URGENT("ด่วน"),
   IMPORTANT("สำคัญ"),
-  NORMAL("ปกติ"),
+  NORMAL("สักวันหนึ่ง"),
 }
 
 @Composable
@@ -104,7 +104,11 @@ fun TasksScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    TasksHeader(onBack = onBack, onAdd = onAdd)
+    BackTitle(
+      title = "งาน",
+      onBack = onBack,
+      trailing = { CapsuleButton("+ เพิ่มงาน", onAdd) },
+    )
 
     if (openTotal > 0) {
       SurfaceCard(Modifier.fillMaxWidth()) {
@@ -112,7 +116,7 @@ fun TasksScreen(
           segments = listOf(
             BarSegment("ด่วน", openUrgent.toFloat(), "$openUrgent", HakuColors.Red),
             BarSegment("สำคัญ", openImportant.toFloat(), "$openImportant", HakuColors.Blue),
-            BarSegment("ปกติ", openNormal.toFloat(), "$openNormal", HakuColors.Grey),
+            BarSegment("สักวันหนึ่ง", openNormal.toFloat(), "$openNormal", HakuColors.Grey),
           ),
           totalLabel = "งานค้าง $openTotal",
         )
@@ -170,24 +174,6 @@ fun TasksScreen(
   }
 }
 
-@Composable
-private fun TasksHeader(onBack: () -> Unit, onAdd: () -> Unit) {
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    BackIconButton(onClick = onBack)
-    Text(
-      text = "งาน",
-      style = MaterialTheme.typography.headlineMedium,
-      color = HakuColors.Ink,
-      modifier = Modifier.weight(1f),
-    )
-    CapsuleButton("+ เพิ่มงาน", onAdd)
-  }
-}
-
 private val CheckboxShape = RoundedCornerShape(4.dp)
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -201,7 +187,7 @@ private fun TaskRowItem(
 ) {
   val desc = if (row.isDone) "ยกเลิกเสร็จ ${row.title}" else "ทำเสร็จ ${row.title}"
   val isUrgent = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.URGENT
-  val isImportant = quadrant == TaskQuadrant.IMPORTANT
+  val isImportant = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.IMPORTANT
   val leftBar = when {
     !row.isDone && (isUrgent || row.isOverdue) -> HakuColors.Red
     !row.isDone && isImportant -> HakuColors.Blue

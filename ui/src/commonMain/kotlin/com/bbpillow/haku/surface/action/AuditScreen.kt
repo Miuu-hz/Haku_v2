@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -24,8 +22,8 @@ import com.bbpillow.haku.action.AuditRecord
 import com.bbpillow.haku.action.PermissionLevel
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
-import com.bbpillow.haku.surface.components.BackIconButton
-import com.bbpillow.haku.surface.components.ScreenTitle
+import com.bbpillow.haku.surface.components.BackTitle
+import com.bbpillow.haku.surface.components.HakuSwitch
 import com.bbpillow.haku.surface.components.SectionLabel
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
@@ -55,10 +53,7 @@ fun AuditScreen(
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     item {
-      BackIconButton(onBack)
-    }
-    item {
-      ScreenTitle("ประวัติการทำงาน", eyebrow = "ทุกคำสั่งที่ผ่านด่านสิทธิ์ของ Haku")
+      BackTitle("ประวัติการทำงาน", onBack = onBack, eyebrow = "ทุกคำสั่งที่ผ่านด่านสิทธิ์ของ Haku")
     }
     item {
       SurfaceCard(
@@ -90,13 +85,9 @@ fun AuditScreen(
               color = HakuColors.Muted,
             )
           }
-          Switch(
+          HakuSwitch(
             checked = stopped,
             onCheckedChange = onToggleStop,
-            colors = SwitchDefaults.colors(
-              checkedTrackColor = HakuColors.Orange,
-              checkedThumbColor = HakuColors.Surface,
-            ),
           )
         }
       }

@@ -1,13 +1,11 @@
 package com.bbpillow.haku.surface.stats
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,19 +17,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.capture.stats.PeriodKind
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SectionHeader
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
-import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
 
 /**
@@ -50,20 +45,13 @@ fun StatsScreen(
 ) {
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
     item {
-      Row(
-        Modifier
-          .defaultMinSize(minHeight = 44.dp)
-          .clip(HakuRadius.Button)
-          .clickable(role = Role.Button, onClick = onBack)
-          .padding(horizontal = 4.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        Icon(HakuIcons.Back, contentDescription = null, tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
-        Text("หน้าแรก", style = MaterialTheme.typography.labelLarge, color = HakuColors.Ink)
-      }
+      BackTitle(
+        title = "สถิติ",
+        onBack = onBack,
+        eyebrow = "นับจากที่บันทึกไว้จริงเท่านั้น",
+        backLabel = "หน้าแรก",
+      )
     }
-    item { ScreenTitle("สถิติ", eyebrow = "นับจากที่บันทึกไว้จริงเท่านั้น") }
     item {
       FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),

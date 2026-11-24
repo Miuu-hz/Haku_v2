@@ -26,8 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.bbpillow.haku.surface.components.BackIconButton
-import com.bbpillow.haku.surface.components.ScreenTitle
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
@@ -52,9 +51,7 @@ fun ChatHistoryScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackIconButton(onBack)
-
-    ScreenTitle("แชทก่อนหน้า", eyebrow = "เก็บในเครื่อง หายใน 7 วันถ้าไม่ปักหมุด")
+    BackTitle("แชทก่อนหน้า", onBack = onBack, eyebrow = "เก็บในเครื่อง หายใน 7 วันถ้าไม่ปักหมุด")
 
     LazyColumn(
       modifier = Modifier.fillMaxWidth().weight(1f),

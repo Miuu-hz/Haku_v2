@@ -23,8 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,6 +47,7 @@ import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
+import com.bbpillow.haku.surface.components.HakuSwitch
 import com.bbpillow.haku.surface.components.HighlightCard
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
@@ -249,10 +248,9 @@ private fun Permissions(state: OnboardingUiState, actions: OnboardingActions) {
         if (granted) {
           StatusChip("อนุญาตแล้ว", SemanticTone.GREEN, showCheck = true)
         } else {
-          Switch(
+          HakuSwitch(
             chosen,
             { actions.onTogglePermission(item.kind) },
-            colors = SwitchDefaults.colors(checkedTrackColor = HakuColors.Ink, checkedThumbColor = HakuColors.Surface),
           )
         }
       }

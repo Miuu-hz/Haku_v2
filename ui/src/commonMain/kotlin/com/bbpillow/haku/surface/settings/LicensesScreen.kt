@@ -22,8 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.bbpillow.haku.surface.components.BackIconButton
-import com.bbpillow.haku.surface.components.ScreenTitle
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
@@ -67,9 +66,7 @@ fun LicensesScreen(
         .padding(contentPadding),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      BackIconButton({ selectedNotice = null })
-
-      ScreenTitle(notice.license, eyebrow = notice.name)
+      BackTitle(notice.license, onBack = { selectedNotice = null }, eyebrow = notice.name)
 
       SurfaceCard(Modifier.fillMaxWidth()) {
         when {
@@ -87,9 +84,7 @@ fun LicensesScreen(
         .padding(contentPadding),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      BackIconButton(onBack)
-
-      ScreenTitle("สัญญาอนุญาตโอเพนซอร์ส")
+      BackTitle("สัญญาอนุญาตโอเพนซอร์ส", onBack)
 
       OpenSourceNotices.forEach { item ->
         val hasAsset = item.textAsset != null

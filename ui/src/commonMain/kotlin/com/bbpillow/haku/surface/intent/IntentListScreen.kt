@@ -25,9 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.ConfirmDialog
-import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
@@ -46,8 +45,7 @@ fun IntentListScreen(
 ) {
   var cancelling by remember { mutableStateOf<IntentItem?>(null) }
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    item { BackIconButton(onBack) }
-    item { ScreenTitle("ความตั้งใจค้างไว้", eyebrow = "พิมพ์ในแชต เช่น “ถ้าถึงที่ทำงานให้เตือนส่งรายงาน”") }
+    item { BackTitle("ความตั้งใจค้างไว้", onBack = onBack, eyebrow = "พิมพ์ในแชต เช่น “ถ้าถึงที่ทำงานให้เตือนส่งรายงาน”") }
     item {
       SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 2.dp)) {
         if (state.items.isEmpty()) {

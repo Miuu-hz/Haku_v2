@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -25,8 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.theme.HakuColors
@@ -52,8 +51,7 @@ fun DatePill(weekday: String, dayOfMonth: Int, selected: Boolean, onClick: () ->
       .clip(HakuRadius.Small)
       .background(if (selected) HakuColors.Ink else HakuColors.Surface, HakuRadius.Small)
       .then(if (!selected) Modifier.border(1.dp, HakuColors.Line, HakuRadius.Small) else Modifier)
-      .semantics { this.selected = selected }
-      .clickable(role = Role.Tab, onClick = onClick)
+      .selectable(selected = selected, role = Role.Tab, onClick = onClick)
       .padding(horizontal = 8.dp, vertical = 8.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {

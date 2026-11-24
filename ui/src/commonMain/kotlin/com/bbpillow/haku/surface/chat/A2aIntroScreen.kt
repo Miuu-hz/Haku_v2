@@ -18,10 +18,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
 
@@ -41,9 +40,7 @@ fun A2aIntroScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackIconButton(onBack)
-
-    ScreenTitle("A2A", eyebrow = "ให้ AI ของคุณคุยกับ AI อื่น")
+    BackTitle("A2A", onBack = onBack, eyebrow = "ให้ AI ของคุณคุยกับ AI อื่น")
 
     SurfaceCard(Modifier.fillMaxWidth()) {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

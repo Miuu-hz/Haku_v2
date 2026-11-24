@@ -73,14 +73,15 @@ fun DemoSeedButton(graph: AppGraph, onSeeded: () -> Unit, modifier: Modifier = M
       .clip(HakuRadius.Button)
       .background(HakuColors.Surface, HakuRadius.Button)
       .border(1.dp, HakuColors.LineStrong, HakuRadius.Button)
-      .clickable(role = Role.Button) { seed() }
+      .clickable(role = Role.Button, onClickLabel = "โหลดข้อมูลสาธิต") { seed() }
       .padding(horizontal = 12.dp, vertical = 8.dp),
     contentAlignment = Alignment.Center,
   ) {
     Text(
-      if (busy) "กำลังโหลด…" else "DEBUG · โหลดข้อมูลสาธิต",
+      if (busy) "กำลังโหลด…" else "DEBUG",
       style = MaterialTheme.typography.bodySmall,
       color = HakuColors.Muted,
+      maxLines = 1,
     )
   }
 }

@@ -13,8 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.bbpillow.haku.surface.components.BackIconButton
-import com.bbpillow.haku.surface.components.ScreenTitle
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
 
@@ -93,8 +92,7 @@ fun PrivacyNoticeScreen(
     modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackIconButton(onBack)
-    ScreenTitle("ประกาศความเป็นส่วนตัว", eyebrow = "ฉบับ $PRIVACY_NOTICE_VERSION")
+    BackTitle("ประกาศความเป็นส่วนตัว", onBack, eyebrow = "ฉบับ $PRIVACY_NOTICE_VERSION")
     PrivacyNoticeSections.forEach { (title, lines) ->
       SurfaceCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -7,9 +7,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -17,7 +15,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bbpillow.haku.ui.res.Res
 import com.bbpillow.haku.ui.res.anuphan_variable
-import com.bbpillow.haku.ui.res.outfit_variable
 import org.jetbrains.compose.resources.Font
 
 /** Design tokens for the "สมุดงานเรียบ สีมีความหมาย" (quiet workspace with semantic color) system. */
@@ -59,22 +56,6 @@ object HakuColors {
   val Grey = Color(0xFF8A8A84)     // ปกติ · ยังไม่เริ่ม · เสร็จ (default)
   val GreySoft = Color(0xFFEDEDEB)
   val GreyInk = Color(0xFF4A4A45)
-
-  // Compatibility aliases so every existing caller compiles after W1 alone (no gradients/pastels):
-  @Deprecated("Use HakuColors.Red / RedInk") val Coral = Red
-  @Deprecated("Use semantic HakuColors") val Butter = SurfaceSubtle
-  @Deprecated("Use HakuColors.BlueSoft") val Sky = BlueSoft
-  @Deprecated("Use HakuColors.VioletSoft") val Lilac = VioletSoft
-  @Deprecated("Use HakuColors.OrangeSoft") val Peach = OrangeSoft
-  @Deprecated("Use HakuColors.GreenSoft") val Mint = GreenSoft
-  @Deprecated("Use HakuColors.GreySoft") val ChipNeutral = GreySoft
-  @Deprecated("Use HakuColors.BlueSoft") val ChipBlue = BlueSoft
-  @Deprecated("Use HakuColors.BlueInk") val ChipBlueInk = BlueInk
-  @Deprecated("Use HakuColors.VioletSoft") val ChipViolet = VioletSoft
-  @Deprecated("Use HakuColors.VioletInk") val ChipVioletInk = VioletInk
-  @Deprecated("Use HakuColors.SurfaceSubtle") val StatSky = SurfaceSubtle
-  @Deprecated("Use HakuColors.SurfaceSubtle") val StoryTint = SurfaceSubtle
-  @Deprecated("Gradients removed; use solid semantic Color") val Gradient: Brush = SolidColor(Ink)
 }
 
 enum class SemanticTone(val strong: Color, val soft: Color, val ink: Color) {
@@ -84,16 +65,6 @@ enum class SemanticTone(val strong: Color, val soft: Color, val ink: Color) {
   GREEN(HakuColors.Green, HakuColors.GreenSoft, HakuColors.GreenInk),
   VIOLET(HakuColors.Violet, HakuColors.VioletSoft, HakuColors.VioletInk),
   GREY(HakuColors.Grey, HakuColors.GreySoft, HakuColors.GreyInk),
-}
-
-// Kept for W1 compilation; remapped to semantic pairs, never drawn as 3D gradients.
-@Deprecated("Use plain Icon or SemanticTone")
-enum class HakuTone(val light: Color, val deep: Color) {
-  Amber(HakuColors.OrangeSoft, HakuColors.Orange),
-  Blue(HakuColors.BlueSoft, HakuColors.Blue),
-  Violet(HakuColors.VioletSoft, HakuColors.Violet),
-  Mint(HakuColors.GreenSoft, HakuColors.Green),
-  Coral(HakuColors.RedSoft, HakuColors.Red),
 }
 
 object HakuRadius {
@@ -119,20 +90,16 @@ object HakuText {
 
 private val weights = listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
 
-// ponytail: Compose has no per-glyph fallback between two families, so Anuphan (Thai + Latin)
-// is the body font and Outfit (Latin only) is kept for display text and numbers.
+// Anuphan (Thai + Latin) is used for every typography slot so mixed Thai/digit headings never fall back to serif.
 @Composable
 private fun anuphan(): FontFamily = weights.map { Font(Res.font.anuphan_variable, it) }.let { remember(it) { FontFamily(it) } }
 
-@Composable
-private fun outfit(): FontFamily = weights.map { Font(Res.font.outfit_variable, it) }.let { remember(it) { FontFamily(it) } }
-
 private val hakuShapes = Shapes(small = HakuRadius.Small, medium = HakuRadius.Card, large = HakuRadius.Card)
 
-private fun hakuTypography(body: FontFamily, display: FontFamily) = Typography(
-  displayLarge = TextStyle(fontFamily = display, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 42.sp),
-  headlineMedium = TextStyle(fontFamily = body, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 39.sp),
-  titleLarge = TextStyle(fontFamily = display, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp),
+private fun hakuTypography(body: FontFamily) = Typography(
+  displayLarge = TextStyle(fontFamily = body, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 42.sp),
+  headlineMedium = TextStyle(fontFamily = body, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 44.sp),
+  titleLarge = TextStyle(fontFamily = body, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp),
   titleMedium = TextStyle(fontFamily = body, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 25.sp),
   titleSmall = TextStyle(fontFamily = body, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.sp),
   bodyLarge = TextStyle(fontFamily = body, fontSize = 15.sp, lineHeight = 24.sp),
@@ -146,8 +113,7 @@ private fun hakuTypography(body: FontFamily, display: FontFamily) = Typography(
 @Composable
 fun HakuTheme(content: @Composable () -> Unit) {
   val body = anuphan()
-  val display = outfit()
-  val typography = remember(body, display) { hakuTypography(body, display) }
+  val typography = remember(body) { hakuTypography(body) }
   MaterialTheme(
     colorScheme = lightColorScheme(
       primary = HakuColors.Ink,

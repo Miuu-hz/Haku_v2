@@ -3,6 +3,8 @@ package com.bbpillow.haku.surface.settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -16,8 +18,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,10 +29,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.ScreenTitle
+import com.bbpillow.haku.surface.components.HakuSwitch
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
@@ -60,9 +61,7 @@ fun LlmSettingsScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackIconButton(onBack)
-
-    ScreenTitle("AI ในเครื่อง")
+    BackTitle("AI ในเครื่อง", onBack)
 
     state.notice?.let { notice ->
       SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Orange) {
@@ -111,6 +110,7 @@ private fun MainCard(state: LlmSettingsUiState, onChange: (LlmSettings) -> Unit)
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ContextLengthRow(state: LlmSettingsUiState, onChange: (LlmSettings) -> Unit) {
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -123,11 +123,20 @@ private fun ContextLengthRow(state: LlmSettingsUiState, onChange: (LlmSettings) 
       Text(state.recommendedLabel, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
     }
     val selectedTokens = state.contextOptions.firstOrNull { it.selected }?.tokens ?: state.settings.contextTokens
-    StyleSegmented(
-      options = state.contextOptions.map { it.tokens to it.label },
-      selected = selectedTokens,
-      onSelect = { onChange(state.settings.copy(contextTokens = it)) },
-    )
+    FlowRow(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      state.contextOptions.forEach { option ->
+        FilterChip(
+          text = option.label,
+          selected = option.tokens == selectedTokens,
+          onClick = { onChange(state.settings.copy(contextTokens = option.tokens)) },
+          role = Role.RadioButton,
+        )
+      }
+    }
     Text(state.contextNote, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
   }
 }
@@ -160,10 +169,9 @@ private fun MtpRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
         color = HakuColors.Muted,
       )
     }
-    Switch(
+    HakuSwitch(
       checked = checked,
       onCheckedChange = onCheckedChange,
-      colors = SwitchDefaults.colors(checkedTrackColor = HakuColors.Ink, checkedThumbColor = HakuColors.Surface),
     )
   }
 }

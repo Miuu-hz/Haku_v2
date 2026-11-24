@@ -45,6 +45,7 @@ fun AppointmentCard(
   val isProposed = proposal.status == AppointmentStatus.PENDING ||
     proposal.status == AppointmentStatus.SAVING ||
     proposal.status == AppointmentStatus.NEEDS_PERMISSION
+  val calloutModifier = modifier.fillMaxWidth().animateContentSize()
   val cardModifier = modifier.widthIn(max = 340.dp).fillMaxWidth().animateContentSize()
 
   val body: @Composable () -> Unit = {
@@ -156,7 +157,7 @@ fun AppointmentCard(
   }
 
   if (isProposed) {
-    HakuCallout(modifier = cardModifier, label = "Haku เสนอ", dashed = true) { body() }
+    HakuCallout(modifier = calloutModifier, label = "Haku เสนอ", dashed = true) { body() }
   } else {
     SurfaceCard(modifier = cardModifier) { body() }
   }
