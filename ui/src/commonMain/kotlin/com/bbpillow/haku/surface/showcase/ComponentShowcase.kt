@@ -1,7 +1,11 @@
 package com.bbpillow.haku.surface.showcase
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,25 +25,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.surface.components.AccentRow
+import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.BarSegment
 import com.bbpillow.haku.surface.components.CapsuleButton
-import com.bbpillow.haku.surface.components.DonutChart
 import com.bbpillow.haku.surface.components.EgressCounter
+import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.FloatingNav
+import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.HighlightCard
-import com.bbpillow.haku.surface.components.IconTile
+import com.bbpillow.haku.surface.components.ImportanceFlag
 import com.bbpillow.haku.surface.components.NavItem
-import com.bbpillow.haku.surface.components.PastelBoard
 import com.bbpillow.haku.surface.components.Provenance
 import com.bbpillow.haku.surface.components.ProvenanceBadge
 import com.bbpillow.haku.surface.components.ScreenBackdrop
 import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SectionHeader
 import com.bbpillow.haku.surface.components.SectionLabel
-import com.bbpillow.haku.surface.components.StatChip
+import com.bbpillow.haku.surface.components.StackedBar
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
-import com.bbpillow.haku.surface.theme.HakuTone
+import com.bbpillow.haku.surface.theme.HakuRadius
+import com.bbpillow.haku.surface.theme.SemanticTone
 
 private val NavItems = listOf(
   NavItem(HakuIcons.Home, "หน้าแรก"),
@@ -48,7 +56,7 @@ private val NavItems = listOf(
   NavItem(HakuIcons.Grid, "ความจำ"),
 )
 
-/** Every kit component, for eyeballing against haku-mockup.html. Debug only. The Home Brief lives in surface/home. */
+/** Semantic component kit showcase ("สมุดงานเรียบ สีมีความหมาย"). Debug only. */
 @Composable
 fun ComponentShowcase(modifier: Modifier = Modifier) {
   ScreenBackdrop(modifier.fillMaxSize()) {
@@ -56,82 +64,102 @@ fun ComponentShowcase(modifier: Modifier = Modifier) {
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KitGallery(modifier: Modifier = Modifier) {
   Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-    Text("Component kit", style = MaterialTheme.typography.headlineMedium)
-
-    SectionLabel("Capsule buttons")
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      CapsuleButton("ใช้แบบนี้", {})
-      CapsuleButton("คัดลอก", {}, outline = true)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      BackIconButton(onClick = {})
+      ScreenTitle("Component kit", eyebrow = "สมุดงานเรียบ สีมีความหมาย")
     }
 
-    SectionLabel("Surface / highlight card")
-    SurfaceCard(Modifier.fillMaxWidth()) {
-      Text("คิวงานคืนนี้", style = MaterialTheme.typography.titleSmall)
-      Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("ถอดความประชุมทีมขาย", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        StatChip("กำลังทำ", dark = true)
-      }
-      Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("ย่อยความจำ (Dream)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        StatChip("รอ")
-      }
-    }
-    HighlightCard(Modifier.fillMaxWidth()) {
-      Text("ตัวอย่าง", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-      Text("มิ้นท์ วันนี้มีสามนัดนะคะ นัดแรก 09:30", style = MaterialTheme.typography.bodyMedium)
-    }
-
-    SectionLabel("Pastel boards + icon tiles")
-    val boards = listOf(
-      Triple(HakuColors.Butter, HakuTone.Amber, HakuIcons.File),
-      Triple(HakuColors.Sky, HakuTone.Blue, HakuIcons.Box),
-      Triple(HakuColors.Lilac, HakuTone.Violet, HakuIcons.Book),
-      Triple(HakuColors.Peach, HakuTone.Coral, HakuIcons.Lock),
-      Triple(HakuColors.Mint, HakuTone.Mint, HakuIcons.Temp),
-    )
-    boards.chunked(2).forEach { pair ->
-      Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        pair.forEach { (color, tone, icon) ->
-          PastelBoard(color, Modifier.weight(1f)) {
-            IconTile(icon, tone)
-            Spacer(Modifier.height(10.dp))
-            Text(tone.name, style = MaterialTheme.typography.titleLarge)
-            Text("HakuTone.${tone.name}", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-          }
+    SectionLabel("6 สีความหมาย (SemanticTone)")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      SemanticTone.entries.forEach { tone ->
+        Row(
+          Modifier.background(tone.soft, HakuRadius.Chip).padding(horizontal = 10.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Box(Modifier.size(10.dp).background(tone.strong, HakuRadius.Bar))
+          Text(tone.name, style = MaterialTheme.typography.labelMedium, color = tone.ink)
         }
-        if (pair.size == 1) Spacer(Modifier.weight(1f))
       }
     }
 
-    SectionLabel("Chips, provenance, egress")
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-      StatChip("ในเครื่อง · Gemma 4")
-      StatChip("ทุกอย่างอยู่ในเครื่อง", dark = true)
+    SectionLabel("ปุ่ม (CapsuleButton)")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      CapsuleButton("บันทึก", {})
+      CapsuleButton("ยกเลิก", {}, outline = true)
+      CapsuleButton("ไม่พร้อมใช้", {}, enabled = false)
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+
+    SectionLabel("ตัวกรอง (FilterChip)")
+    var filterIdx by remember { mutableIntStateOf(0) }
+    val filters = listOf("ทั้งหมด", "กำลังทำ", "รอตอบ", "เสร็จ")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      filters.forEachIndexed { idx, label ->
+        FilterChip(label, selected = filterIdx == idx, onClick = { filterIdx = idx })
+      }
+    }
+
+    SectionLabel("ธงความสำคัญ vs ป้ายสถานะ")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      ImportanceFlag("ด่วน", SemanticTone.RED)
+      ImportanceFlag("สำคัญ", SemanticTone.BLUE)
+      StatusChip("รอตอบ", SemanticTone.ORANGE)
+      StatusChip("กำลังทำ", SemanticTone.GREEN)
+      StatusChip("Haku ร่าง", SemanticTone.VIOLET)
+      StatusChip("เสร็จ", SemanticTone.GREY, showCheck = true)
+    }
+
+    SectionLabel("การ์ดและแถบสีซ้าย 4dp")
+    SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Red) {
+      Text("นัดด่วน · เลยกำหนด", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+      Text("ส่งเอกสารต่ออายุใบอนุญาตก่อน 15:00", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+    }
+    SurfaceCard(Modifier.fillMaxWidth()) {
+      AccentRow(leftBar = HakuColors.Blue) {
+        Text("งานสำคัญของซีซัน", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink, modifier = Modifier.weight(1f))
+        ImportanceFlag("สำคัญ", SemanticTone.BLUE)
+      }
+      AccentRow(leftBar = HakuColors.Green, divider = false) {
+        Text("กำลังดำเนินการ", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink, modifier = Modifier.weight(1f))
+        StatusChip("กำลังทำ", SemanticTone.GREEN)
+      }
+    }
+
+    SectionLabel("กล่องคำพูด Haku (HakuCallout)")
+    HakuCallout(Modifier.fillMaxWidth()) {
+      Text("มิ้นท์ วันนี้มีสามนัดนะคะ นัดแรก 09:30", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
+    }
+    HakuCallout(Modifier.fillMaxWidth(), label = "Haku เสนอ", dashed = true) {
+      Text("14:00 โทรยืนยันนัดตรวจสุขภาพ", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
+    }
+
+    SectionLabel("แถบสัดส่วน (StackedBar)")
+    SurfaceCard(Modifier.fillMaxWidth()) {
+      StackedBar(
+        segments = listOf(
+          BarSegment("กำลังทำ", 3f, "3", HakuColors.Green),
+          BarSegment("รอตอบ", 2f, "2", HakuColors.Orange),
+          BarSegment("เสร็จ", 4f, "4", HakuColors.Grey, hatched = true),
+        ),
+        totalLabel = "รวม 9 งาน",
+      )
+    }
+
+    SectionLabel("ที่มาข้อมูลและการส่งออก")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Provenance.entries.forEach { ProvenanceBadge(it) }
     }
     EgressCounter(0)
+    EgressCounter(2)
 
-    SectionLabel("Headers")
-    Column {
-      ScreenTitle("สิ่งที่ Haku จำ", eyebrow = "เปิดดูและลบได้ทุกบรรทัด")
-      SectionHeader("ไฟล์ในเครื่องบ้าน", trailing = "สื่อ + เอกสาร")
-    }
-
-    SectionLabel("Donut chart")
-    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-      DonutChart(0.25f, size = 80.dp)
-      DonutChart(0.7f)
-      DonutChart(0.95f, size = 140.dp)
-    }
-
-    SectionLabel("Floating nav")
-    var tab by remember { mutableIntStateOf(2) }
+    SectionLabel("หัวข้อและแถบนำทาง")
+    SectionHeader("ไฟล์ในเครื่องบ้าน", trailing = "สื่อ + เอกสาร")
+    var tab by remember { mutableIntStateOf(0) }
     FloatingNav(NavItems, tab, { tab = it })
-    Spacer(Modifier.size(24.dp))
+    Spacer(Modifier.height(16.dp))
   }
 }

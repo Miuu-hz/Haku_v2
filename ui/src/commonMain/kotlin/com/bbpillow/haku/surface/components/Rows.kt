@@ -1,6 +1,7 @@
 package com.bbpillow.haku.surface.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,11 +9,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -24,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.theme.HakuColors
@@ -40,14 +43,16 @@ fun MemoryProvenance.badge(): Provenance = when (this) {
 /** Timeline: system-written lines carry no badge (every line would say the same); typed or outside lines do. */
 fun MemoryProvenance.timelineBadge(): Provenance? = badge().takeIf { it != Provenance.System }
 
-/** .dates span: one day pill of the timeline date strip, black when selected. */
+/** One day pill of the timeline date strip: Ink when selected, bordered Surface when unselected. */
 @Composable
 fun DatePill(weekday: String, dayOfMonth: Int, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
   Column(
     modifier
-      .widthIn(min = 48.dp)
+      .defaultMinSize(minWidth = 48.dp, minHeight = 44.dp)
       .clip(HakuRadius.Small)
-      .background(if (selected) HakuColors.Ink else HakuColors.Surface)
+      .background(if (selected) HakuColors.Ink else HakuColors.Surface, HakuRadius.Small)
+      .then(if (!selected) Modifier.border(1.dp, HakuColors.Line, HakuRadius.Small) else Modifier)
+      .semantics { this.selected = selected }
       .clickable(role = Role.Tab, onClick = onClick)
       .padding(horizontal = 8.dp, vertical = 8.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -58,9 +63,8 @@ fun DatePill(weekday: String, dayOfMonth: Int, selected: Boolean, onClick: () ->
 }
 
 /**
- * .ev: grey time, colored dot, compact white card (h5 title + grey sub-line); the trip that led here sits above the card
- * like the mockup's .travel line. [provenance] = null for lines the system wrote (the common case, no badge); pass a badge
- * only for what the user typed or what came from outside. Tap to edit.
+ * Grey time, colored dot, flat white card (title + grey sub-line); the trip that led here sits above the card.
+ * [provenance] = null for lines the system wrote (no badge); pass a badge only for what the user typed or external lines.
  */
 @Composable
 fun TimelineRow(
@@ -75,17 +79,17 @@ fun TimelineRow(
   val parts = DiaryLineParts.of(text)
   Column(modifier.fillMaxWidth()) {
     parts.travel?.let {
-      Text(it, style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted, modifier = Modifier.padding(start = 68.dp, bottom = 4.dp))
+      Text(it, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(start = 68.dp, bottom = 4.dp))
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text(time, style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted, modifier = Modifier.width(42.dp).padding(top = 13.dp))
+      Text(time, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(42.dp).padding(top = 13.dp))
       // [marker] = the stop's number on the timeline mini map; the slot is always 18dp so rows line up either way
       Box(Modifier.padding(top = 12.dp).size(18.dp), contentAlignment = Alignment.Center) {
         if (marker == null) {
           Box(Modifier.size(10.dp).background(dot, CircleShape))
         } else {
           Box(Modifier.size(18.dp).background(dot, CircleShape), contentAlignment = Alignment.Center) {
-            Text("$marker", style = MaterialTheme.typography.labelSmall, color = HakuColors.Surface)
+            Text("$marker", style = MaterialTheme.typography.bodySmall, color = HakuColors.Surface)
           }
         }
       }
@@ -124,7 +128,7 @@ internal data class DiaryLineParts(val title: String, val travel: String?, val d
   }
 }
 
-/** .mem-row: title with a grey sub-line, provenance badge and a coral "ลืม" action. Put several in one SurfaceCard. */
+/** Title with a grey sub-line, provenance badge and an Ink "ลืม" action (44dp touch target). Put several in one SurfaceCard. */
 @Composable
 fun MemoryRow(
   title: String,
@@ -135,25 +139,29 @@ fun MemoryRow(
   divider: Boolean = true,
 ) {
   Column(modifier.fillMaxWidth()) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
       Column(Modifier.weight(1f)) {
         Text(title, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
-        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
       }
       ProvenanceBadge(provenance)
-      Spacer(Modifier.width(8.dp))
-      Text(
-        "ลืม",
-        style = MaterialTheme.typography.labelLarge,
-        color = HakuColors.Coral,
-        modifier = Modifier.clip(HakuRadius.Pill).clickable(role = Role.Button, onClick = onForget).padding(horizontal = 10.dp, vertical = 6.dp),
-      )
+      Spacer(Modifier.width(4.dp))
+      Box(
+        Modifier
+          .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+          .clip(HakuRadius.Button)
+          .clickable(role = Role.Button, onClick = onForget)
+          .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text("ลืม", style = MaterialTheme.typography.labelLarge, color = HakuColors.Ink)
+      }
     }
     if (divider) HorizontalDivider(color = HakuColors.Line)
   }
 }
 
-/** One UI style confirm: black pill confirms, light pill cancels; optional [content] under the message. */
+/** Confirmation dialog: dark button confirms, outlined button cancels; optional [content] under the message. */
 @Composable
 fun ConfirmDialog(
   title: String,
