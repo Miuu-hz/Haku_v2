@@ -27,12 +27,9 @@ class PlaceStoreTest {
     assertEquals(PlaceRecord("p1", 13.75, 100.5, "บ้าน", PlaceCategory.HOME, true), saved)
   }
 
-  @Test fun confirmUnknownAndDelete() {
+  @Test fun confirmUnknownChangesNothing() {
     val store = store()
     assertFalse(store.confirm("nope", "x", PlaceCategory.OTHER))
-    store.addNew(listOf(PlaceRecord("p1", 1.0, 2.0)))
-    assertTrue(store.delete("p1"))
-    assertFalse(store.delete("p1"))
     assertTrue(store.list().isEmpty())
   }
 

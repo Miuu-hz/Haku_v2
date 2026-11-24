@@ -1,6 +1,5 @@
 package com.bbpillow.haku.memory.index
 
-import com.bbpillow.haku.memory.CategorySummary
 import com.bbpillow.haku.memory.CoreFactInput
 import com.bbpillow.haku.memory.DailyEventInput
 import com.bbpillow.haku.memory.MemoryFormat
@@ -39,8 +38,6 @@ class IndexedMemoryRepository(
 
   override fun appendDaily(input: DailyEventInput): MemoryRecord =
     delegate.appendDaily(input).let { it.indexAs(MemoryLevel.DAILY, MemoryFormat.dayOf(it.atEpochMs)) }
-
-  override fun deleteDay(day: String): Boolean = delegate.deleteDay(day).also { dropGroup(MemoryLevel.DAILY, day) }
 
   override fun deleteDaily(day: String, id: String): Boolean =
     delegate.deleteDaily(day, id).also { if (it) drop(MemoryRef(MemoryLevel.DAILY, day, id)) }
@@ -100,16 +97,6 @@ class MemoryIndexer(private val memory: MemoryRepository, private val index: Sea
     for (c in memory.listCategories()) collect(MemoryLevel.CORE, c.slug, inputs, quarantined)
     collect(MemoryLevel.STANDING, "", inputs, quarantined)
     collect(MemoryLevel.INTENTION, "", inputs, quarantined)
-    index.indexAll(inputs)
-    return RebuildReport(inputs.size, quarantined)
-  }
-
-  /** One file changed or vanished (the watcher's job): drop its rows, re-read the file. */
-  fun resync(level: MemoryLevel, group: String): RebuildReport {
-    index.removeGroup(level, group)
-    val inputs = mutableListOf<IndexRecordInput>()
-    val quarantined = mutableListOf<MemoryRef>()
-    collect(level, group, inputs, quarantined)
     index.indexAll(inputs)
     return RebuildReport(inputs.size, quarantined)
   }

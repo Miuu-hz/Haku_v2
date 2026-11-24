@@ -5,7 +5,6 @@ interface MemoryRepository {
   // short-term
   fun appendDaily(input: DailyEventInput): MemoryRecord
   fun readDay(day: String): List<MemoryRecord>
-  fun deleteDay(day: String): Boolean
 
   /** Remove one daily record (user delete from the timeline). [day] is the file's UTC day, see [MemoryFormat.dayOf]. */
   fun deleteDaily(day: String, id: String): Boolean

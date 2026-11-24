@@ -301,4 +301,38 @@ class DefaultActionGateTest {
     assertNull(CalendarAddArgs.toProposal(request.copy(action = "other.action")))
     assertNull(CalendarAddArgs.toProposal(request.copy(detail = "ไม่มีตัวคั่น")))
   }
+
+  @Test
+  fun aFloodFromNotificationsDoesNotUseUpTheUsersOwnTurns() = runTest {
+    val g = gate(FakeActionHandler(CalendarAddArgs.ACTION, PermissionLevel.CONFIRM))
+    repeat(DefaultActionGate.MAX_SUBMITS_PER_WINDOW + 3) { i ->
+      g.submit(req(args = mapOf("title" to "สแปม $i", "startUtcMs" to "1", "endUtcMs" to "2"), origin = ActionOrigin.NOTIFICATION_RULE))
+    }
+    assertIs<ActionDecision.Blocked>(g.submit(req(args = mapOf("title" to "อีก"), origin = ActionOrigin.NOTIFICATION_RULE)))
+    assertIs<ActionDecision.AwaitingUser>(g.submit(req(origin = ActionOrigin.CHAT_RULE)))
+  }
+
+  @Test
+  fun theEmergencyStopIsKeptAndRestored() = runTest {
+    val kept = mutableListOf<Boolean>()
+    val handler = FakeActionHandler(CalendarAddArgs.ACTION, PermissionLevel.CONFIRM)
+    val g = DefaultActionGate(listOf(handler), audit::append, { now }, { "p-${nextId++}" }, onStoppedChange = kept::add)
+    g.stopAll()
+    g.resume()
+    assertEquals(listOf(true, false), kept)
+    val restarted = DefaultActionGate(listOf(handler), audit::append, { now }, { "p-${nextId++}" }, initiallyStopped = true)
+    assertTrue(restarted.stopped.value)
+    assertIs<ActionDecision.Blocked>(restarted.submit(req()))
+  }
+
+  @Test
+  fun clearedCardsCanNoLongerRun() = runTest {
+    val handler = FakeActionHandler(CalendarAddArgs.ACTION, PermissionLevel.CONFIRM)
+    val g = gate(handler)
+    val id = assertIs<ActionDecision.AwaitingUser>(g.submit(req())).proposal.id
+    g.clear()
+    assertTrue(g.proposals.value.isEmpty())
+    assertNull(g.confirm(id))
+    assertEquals(0, handler.runs)
+  }
 }

@@ -92,14 +92,6 @@ class CaptureEventStoreTest {
     assertFalse(CaptureEventStore(second).append(CaptureEvent("x", 1, CaptureSource.DwellEnd)))
   }
 
-  @Test fun retentionPurgeRemovesOldRowsWithoutTombstones() {
-    val store = memory()
-    store.appendAll((1L..5L).map { CaptureEvent("e$it", it, CaptureSource.DeviceSignal(DeviceSignalKind.UNLOCK)) })
-    assertEquals(2, store.purgeBefore(3))
-    assertEquals(listOf("e3", "e4", "e5"), store.query(all(0, 99)).map { it.id })
-    assertTrue(store.append(CaptureEvent("e1", 1, CaptureSource.DeviceSignal(DeviceSignalKind.UNLOCK))))
-  }
-
   /** P2.1 pass criterion: 100k events, range query under 30 ms. */
   @Test fun rangeQueryOver100kEventsIsUnder30ms() {
     val store = memory()

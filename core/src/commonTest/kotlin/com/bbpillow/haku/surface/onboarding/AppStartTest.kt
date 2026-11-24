@@ -46,6 +46,13 @@ class AppStartTest {
   }
 
   @Test
+  fun mainNeverStartsCaptureTheUserTurnedOff() {
+    val all = PermissionKind.entries.toSet()
+    assertFalse(AppStart.shouldStartCaptureOnMain(all, captureEnabled = false, wasForceStopped = false, turnedOffByUser = true))
+    assertFalse(AppStart.shouldStartCaptureOnMain(all, captureEnabled = false, wasForceStopped = true, turnedOffByUser = true))
+  }
+
+  @Test
   fun mainStartsCalendarOnlyCaptureToo() {
     assertTrue(AppStart.shouldStartCaptureOnMain(setOf(PermissionKind.CALENDAR), captureEnabled = false, wasForceStopped = false))
   }

@@ -2,6 +2,7 @@ package com.bbpillow.haku.surface.timeline
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,20 +17,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.ConfirmDialog
 import com.bbpillow.haku.surface.components.DatePill
-import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.components.TimelineRow
 import com.bbpillow.haku.surface.components.timelineBadge
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
-
-internal val TimelineDots = listOf(HakuColors.Grey)
 
 /**
  * Screen 2 of haku-mockup.html (asset C1-C3): date strip, BE header, mini map of the day's stops, the day's diary lines. Tap a line to edit or
@@ -41,24 +40,41 @@ fun TimelineScreen(
   onSelectDay: (String) -> Unit,
   onEdit: (TimelineLine, String) -> Unit,
   onDelete: (TimelineLine) -> Unit,
+  onBack: () -> Unit,
   mapDrawing: @Composable (TimelineMapState, Modifier) -> Unit = { m, mod -> PlainDayMap(m, mod) },
   onOpenPin: ((TimelineMapPoint) -> Unit)? = null,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-  onBack: (() -> Unit)? = null,
+  /** The line just deleted can come back; null = nothing to undo. */
+  onUndoDelete: (() -> Unit)? = null,
+  /** A save or delete that failed, in Thai; null = nothing to say. */
+  message: String? = null,
 ) {
   var editing by remember { mutableStateOf<TimelineLine?>(null) }
   var deleting by remember { mutableStateOf<TimelineLine?>(null) }
 
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    item {
-      if (onBack != null) {
-        BackTitle("บันทึกประจำวัน", onBack = onBack, eyebrow = state.header)
-      } else {
-        ScreenTitle("ไทม์ไลน์", eyebrow = state.header)
+    item { BackTitle("บันทึกประจำวัน", onBack = onBack, eyebrow = state.header) }
+    item { DateStrip(state, onSelectDay) }
+    if (message != null || onUndoDelete != null) {
+      item {
+        SurfaceCard(Modifier.fillMaxWidth()) {
+          Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Text(
+              message ?: "ลบรายการแล้ว",
+              style = MaterialTheme.typography.bodyMedium,
+              color = if (message != null) HakuColors.OrangeInk else HakuColors.Ink,
+              modifier = Modifier.weight(1f),
+            )
+            onUndoDelete?.let { CapsuleButton("เลิกทำ", it, outline = true, onClickLabel = "เอารายการที่ลบกลับมา") }
+          }
+        }
       }
     }
-    item { DateStrip(state, onSelectDay) }
     val map = state.map
     if (map != null) {
       item { TimelineMiniMap(map, Modifier.padding(top = 4.dp), mapDrawing, onOpenPin) }

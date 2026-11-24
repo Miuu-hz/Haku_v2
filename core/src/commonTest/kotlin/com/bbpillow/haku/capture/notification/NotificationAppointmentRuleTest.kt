@@ -44,6 +44,13 @@ class NotificationAppointmentRuleTest {
     assertTrue(offer.detail.endsWith(" · 10:00–11:00"), offer.detail)
   }
 
+  @Test fun `very long text is cut before parsing and the title is capped`() {
+    val long = rule.offer(chat("x\nนัดประชุม " + "ก".repeat(1_000) + " พรุ่งนี้ 10:00"), tz)
+    assertNotNull(long)
+    assertTrue(long.title.length <= NotificationAppointmentRule.MAX_TITLE_CHARS)
+    assertNull(rule.offer(chat("x\n" + "ก".repeat(NotificationAppointmentRule.MAX_TEXT_CHARS) + " นัดประชุม พรุ่งนี้ 10:00"), tz))
+  }
+
   @Test fun `every allowlisted app is accepted`() {
     NotificationAppointmentRule.CHAT_APPS.forEachIndexed { i, app ->
       assertNotNull(rule.offer(chat("x\nนัดประชุม ${i + 8}:30 พรุ่งนี้", app = app), tz), app)

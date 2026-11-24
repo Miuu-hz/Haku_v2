@@ -48,7 +48,7 @@ class VectorStoreTest {
     assertEquals(1, v.count())
   }
 
-  @Test fun `deleting a line, a day, or everything deletes its vectors`() {
+  @Test fun `deleting a line or everything deletes its vectors`() {
     val one = rig.daily("ไปวิ่งสวนลุมพินี", "2026-09-29T02:00:00.000Z")
     val two = rig.daily("ไปร้านกาแฟ", "2026-09-29T05:00:00.000Z")
     val other = rig.daily("ประชุมกับทีม", "2026-09-20T05:00:00.000Z")
@@ -57,7 +57,7 @@ class VectorStoreTest {
     rig.memory.deleteDaily("2026-09-29", one.id)
     assertEquals(setOf(MemoryRef(MemoryLevel.DAILY, "2026-09-29", two.id).key, MemoryRef(MemoryLevel.DAILY, "2026-09-20", other.id).key), v.ids("m1"))
 
-    rig.memory.deleteDay("2026-09-29")
+    rig.memory.deleteDaily("2026-09-29", two.id)
     assertEquals(setOf(MemoryRef(MemoryLevel.DAILY, "2026-09-20", other.id).key), v.ids("m1"))
 
     rig.memory.deleteAll() // forget everything

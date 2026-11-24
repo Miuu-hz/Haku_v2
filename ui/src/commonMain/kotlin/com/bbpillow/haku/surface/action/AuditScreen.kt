@@ -80,7 +80,7 @@ fun AuditScreen(
               }
             }
             Text(
-              text = if (stopped) "ระงับทุกคำสั่งอยู่ เปิดเพื่อหยุดบล็อก" else "ยกเลิกคำสั่งที่รอยืนยันและบล็อกคำสั่งใหม่ทันที",
+              text = if (stopped) "ระงับทุกคำสั่งอยู่ ปิดสวิตช์เพื่อให้ทำงานต่อ" else "ยกเลิกคำสั่งที่รอยืนยันและบล็อกคำสั่งใหม่ทันที",
               style = MaterialTheme.typography.bodySmall,
               color = HakuColors.Muted,
             )

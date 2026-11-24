@@ -20,18 +20,21 @@ class DefaultActionGate(
   private val onAudit: (AuditRecord) -> Unit,
   private val clock: () -> Long,
   private val newId: () -> String,
+  /** The emergency stop as it was kept, so it holds after the process dies; every change goes to [onStoppedChange]. */
+  initiallyStopped: Boolean = false,
+  private val onStoppedChange: (Boolean) -> Unit = {},
 ) : ActionGate {
   private val handlersByAction = handlers.associateBy { it.action }
   private val _proposals = MutableStateFlow<List<ActionProposalRecord>>(emptyList())
   override val proposals: StateFlow<List<ActionProposalRecord>> = _proposals.asStateFlow()
 
-  private val _stopped = MutableStateFlow(false)
+  private val _stopped = MutableStateFlow(initiallyStopped)
   val stopped: StateFlow<Boolean> = _stopped.asStateFlow()
 
   // ponytail: single gate mutex serializes state transitions, rate-limit history, and non-thread-safe audit writes.
   // Never held across handler.run(), so non-suspend dismiss/stopAll/resume can acquire it without suspension.
   private val mutex = Mutex()
-  private val submitHistory = mutableMapOf<String, MutableList<Long>>()
+  private val submitHistory = mutableMapOf<Pair<String, ActionOrigin>, MutableList<Long>>()
 
   override suspend fun submit(request: ActionRequestInput): ActionDecision {
     val autoProposal: ActionProposalRecord
@@ -48,7 +51,8 @@ class DefaultActionGate(
         recordAudit(newId(), request, handler.level, ActionStatus.BLOCKED, now)
         return ActionDecision.Blocked(BlockReason.STOPPED)
       }
-      val history = submitHistory.getOrPut(request.action) { mutableListOf() }
+      // per origin: a flood of chat messages must not use up the user's own turns
+      val history = submitHistory.getOrPut(request.action to request.origin) { mutableListOf() }
       history.removeAll { now - it >= RATE_LIMIT_WINDOW_MS }
       if (history.size >= MAX_SUBMITS_PER_WINDOW) {
         recordAudit(newId(), request, handler.level, ActionStatus.BLOCKED, now)
@@ -131,6 +135,7 @@ class DefaultActionGate(
 
   override fun stopAll() = withSyncLock {
     _stopped.value = true
+    onStoppedChange(true)
     val now = clock()
     val dismissed = mutableListOf<ActionProposalRecord>()
     _proposals.update { list ->
@@ -147,6 +152,13 @@ class DefaultActionGate(
 
   override fun resume() = withSyncLock {
     _stopped.value = false
+    onStoppedChange(false)
+  }
+
+  /** Forget everything: cards hold titles from the user's chats, and a forgotten one must not run any more. */
+  fun clear() = withSyncLock {
+    _proposals.value = emptyList()
+    submitHistory.clear()
   }
 
   private suspend fun runHandler(handler: ActionHandler, arguments: Map<String, String>): ActionResultOutput =

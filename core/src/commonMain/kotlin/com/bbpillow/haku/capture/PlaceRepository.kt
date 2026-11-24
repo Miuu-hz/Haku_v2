@@ -10,8 +10,6 @@ interface PlaceRepository {
   /** User accepts a guess or names a place. Returns false when the id is unknown. */
   fun confirm(id: String, label: String, category: PlaceCategory): Boolean
 
-  fun delete(id: String): Boolean
-
   /**
    * Haku's own name for a place, set once: false when the id is unknown or it already has one. A confirmed label still wins.
    * ponytail: default no-op for the read-only fakes; only PlaceStore persists it.

@@ -34,14 +34,12 @@ import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 enum class BriefPeriod { MORNING, MIDDAY, EVENING }
 
 /**
- * Numbers for the story day, all measured. [outOfHomeFraction]/[outOfHomeMinutes] are null without a confirmed home
- * or without any recorded stay; [steps] is null until a step source exists. Never filled with estimates.
+ * Numbers for the story day, all measured. [outOfHomeMinutes] is null without a confirmed home or any recorded stay.
+ * Never filled with estimates.
  */
 data class HomeStats(
   val placeCount: Int,
-  val outOfHomeFraction: Float? = null,
   val outOfHomeMinutes: Int? = null,
-  val steps: Int? = null,
 )
 
 /**
@@ -55,9 +53,6 @@ data class AppointmentRow(val title: String, val timeText: String, val isPast: B
 
 /** "วันนี้มีนัด" card: at most [HomeBriefPresenter.APPOINTMENT_ROWS] rows; [moreCount] = today's appointments not shown. */
 data class TodayAppointments(val rows: List<AppointmentRow>, val moreCount: Int)
-
-/** A4 learning card. Nothing produces it yet (P5.x); the slot stays empty until then. */
-data class LearningCard(val title: String, val summary: String, val topic: String, val source: String)
 
 /**
  * One row of "รอคุณตัดสิน". [id] goes back to the confirm and dismiss calls.
@@ -82,7 +77,6 @@ data class HomeBriefUiState(
   val stats: HomeStats?,
   val storySummary: String? = null,
   val weekly: WeeklyCard? = null,
-  val learning: LearningCard? = null,
   val isDayOne: Boolean = false,
   /** Null when today has no appointment; the card then says so. */
   val appointments: TodayAppointments? = null,
@@ -246,7 +240,7 @@ class HomeBriefPresenter(
     val covered = visits.maxOf { it.endUtcMs } - visits.minOf { it.startUtcMs }
     val home = visits.filter { it.placeId in homeIds }.sumOf { it.endUtcMs - it.startUtcMs }
     val out = (covered - home).coerceAtLeast(0)
-    return HomeStats(placeCount, out.toFloat() / covered, (out / MIN_MS).toInt())
+    return HomeStats(placeCount, (out / MIN_MS).toInt())
   }
 
   /**

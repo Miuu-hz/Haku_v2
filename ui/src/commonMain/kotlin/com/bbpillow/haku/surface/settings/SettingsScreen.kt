@@ -39,9 +39,9 @@ import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 
 /**
- * Settings screen ("ตั้งค่า") opened from the gear icon on the Memory tab.
+ * Settings screen ("ตั้งค่า") opened from the notes tab and the memory page.
  * Sections: (a) AI ในเครื่อง, (b) คำลงท้าย, (c) สรุปประจำวัน (P5.2, both off by default), (d) ล็อกแอป,
- * (e) ความสามารถเสริม, (f) ความเป็นส่วนตัว (P5.8 notification access, P4.1 audit, PDPA notice). State-hoisted.
+ * (e) ความสามารถเสริม, (f) ความเป็นส่วนตัว (capture on/off, P5.8 notification access, P4.1 audit, PDPA notice). State-hoisted.
  */
 @Composable
 fun SettingsScreen(
@@ -61,6 +61,8 @@ fun SettingsScreen(
   onOpenAudit: () -> Unit = {},
   onOpenPrivacyNotice: () -> Unit = {},
   onOpenLicenses: () -> Unit = {},
+  captureOn: Boolean = false,
+  onToggleCapture: (Boolean) -> Unit = {},
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
   Column(
@@ -145,6 +147,24 @@ fun SettingsScreen(
     NavRow(HakuIcons.Spark, "ความสามารถเสริม", "ทักษะในเครื่องและบริการภายนอก (MCP)", onOpenExtensions)
 
     SectionLabel("ความเป็นส่วนตัว", Modifier.padding(top = 4.dp))
+    SurfaceCard(Modifier.fillMaxWidth()) {
+      Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Icon(HakuIcons.Route, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
+        Column(Modifier.weight(1f)) {
+          Text("บันทึกการเดินทางและนัดอัตโนมัติ", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+          Text(
+            if (captureOn) "เปิดอยู่ · ปิดแล้วจะหยุดอ่านตำแหน่งและปฏิทินทันที บันทึกเดิมยังอยู่" else "ปิดอยู่ · Haku ไม่อ่านตำแหน่งและปฏิทิน",
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.Muted,
+          )
+        }
+        HakuSwitch(checked = captureOn, onCheckedChange = onToggleCapture)
+      }
+    }
     // P5.8: the reason is on screen before the system page opens (Play prominent disclosure, PDPA s.23)
     NavRow(
       HakuIcons.File, "อ่านนัดจากแจ้งเตือนแชท",

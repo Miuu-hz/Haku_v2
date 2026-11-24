@@ -1,6 +1,5 @@
 package com.bbpillow.haku.memory.dream
 
-import com.bbpillow.haku.capture.CaptureEvent
 import com.bbpillow.haku.capture.SyntheticWeek
 import com.bbpillow.haku.capture.diary.DiaryComposeInput
 import com.bbpillow.haku.capture.diary.DiaryComposer

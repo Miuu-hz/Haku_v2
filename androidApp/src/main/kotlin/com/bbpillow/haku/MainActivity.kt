@@ -1,5 +1,7 @@
 package com.bbpillow.haku
 
+import android.content.Intent
+import android.content.Context
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.os.Bundle
@@ -21,7 +23,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,7 @@ class MainActivity : FragmentActivity() {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     val graph = (application as HakuApplication).graph
+    if (savedInstanceState == null) openRequestedTab(intent)
     setContent {
       HakuTheme {
         // safeDrawingPadding consumes the insets, so the screens below do not pad twice
@@ -63,17 +65,39 @@ class MainActivity : FragmentActivity() {
     }
   }
 
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    openRequestedTab(intent)
+  }
+
+  /** Another app can send this too: it only ever picks one of the four tabs, behind the app lock. */
+  private fun openRequestedTab(intent: Intent) {
+    val tab = intent.getIntExtra(EXTRA_TAB, NO_TAB)
+    if (tab in TAB_NOTES..TAB_FOLLOW) (application as HakuApplication).graph.openTab.value = tab
+  }
+
   /** P3.5: edits, deletes, lock or capture switched in the app show on the widget once the user leaves. */
   override fun onStop() {
     super.onStop()
     HakuWidget.refresh(this)
+  }
+
+  companion object {
+    private const val EXTRA_TAB = "tab"
+    private const val NO_TAB = -1
+
+    /** A notification's tap: the app as it is (a chat being answered goes on), on [tab]. */
+    fun intent(context: Context, tab: Int): Intent = Intent(context, MainActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      .putExtra(EXTRA_TAB, tab)
   }
 }
 
 @Composable
 private fun AppRoot(graph: AppGraph, activity: FragmentActivity) {
   var record by remember { mutableStateOf<ProfileRecord?>(null) }
-  var unlocked by rememberSaveable { mutableStateOf(false) }
+  // never saved: a process the system killed must come back locked, however long it was away
+  var unlocked by remember { mutableStateOf(false) }
   var loadAttempt by remember { mutableIntStateOf(0) }
   var loadFailed by remember { mutableStateOf(false) }
   // never default to ProfileRecord() on a failed read: that would look "not onboarded", skip the lock and overwrite the real profile
@@ -125,7 +149,7 @@ private fun AppRoot(graph: AppGraph, activity: FragmentActivity) {
         (profile.model as? ActiveModel.Catalog)?.let { graph.downloader.resumeIfPartial(it.choice) }
         val lastExit = activity.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 1).firstOrNull()
         val wasForceStopped = lastExit?.reason == ApplicationExitInfo.REASON_USER_REQUESTED
-        if (AppStart.shouldStartCaptureOnMain(grantedKinds(activity), CaptureController.isEnabled(activity), wasForceStopped)) CaptureController.start(activity)
+        if (AppStart.shouldStartCaptureOnMain(grantedKinds(activity), CaptureController.isEnabled(activity), wasForceStopped, CaptureController.isTurnedOff(activity))) CaptureController.start(activity)
         NightlyWorker.schedule(activity) // onboarded from here on; UPDATE keeps the timing, refreshes constraints
         // cheap check (row count + a directory list); the rebuild itself queues on the DB thread, the screen does not wait
         graph.scope.launch { graph.safeIo { rebuildIndexIfEmpty() }?.let { Log.i("HakuIndex", "index rebuilt: ${it.indexed} records") } }
@@ -164,6 +188,11 @@ suspend fun <T> AppGraph.safeIo(block: AppGraph.Data.() -> T): T? = try {
 } catch (e: CancellationException) {
   throw e
 } catch (e: Exception) {
-  Log.e("HakuShell", "data call failed", e)
+  logFailure("HakuShell", "data call failed", e)
   null
+}
+
+/** A message from the model, a tool or a store can quote the user's own words: release logs get the type only. */
+internal fun logFailure(tag: String, what: String, e: Throwable) {
+  if (BuildConfig.DEBUG) Log.e(tag, what, e) else Log.e(tag, "$what: ${e::class.simpleName}")
 }

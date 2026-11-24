@@ -44,6 +44,7 @@ fun NotesScreen(
   onSaveQuickNote: () -> Unit,
   onOpenTodayTimeline: () -> Unit,
   onOpenMemory: () -> Unit,
+  onOpenPlaces: () -> Unit,
   onOpenStats: () -> Unit,
   onOpenSettings: () -> Unit,
   onOpenDay: (String) -> Unit,
@@ -110,6 +111,7 @@ fun NotesScreen(
       SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
         PageShortcutRow(HakuIcons.Book, "บันทึกประจำวัน", "เปิดดูและแก้บันทึกของวันนี้", onOpenTodayTimeline)
         PageShortcutRow(HakuIcons.Grid, "ความจำของ Haku", "สิ่งที่จำ การเชื่อมต่อ ส่งออก และลืมข้อมูล", onOpenMemory)
+        PageShortcutRow(HakuIcons.Route, "สถานที่ของคุณ", "ตั้งชื่อที่ที่ไปบ่อย แล้วบันทึกจะใช้ชื่อนั้น", onOpenPlaces)
         PageShortcutRow(HakuIcons.Chart, "สรุปสัปดาห์", "สถิติจากข้อมูลที่บันทึกไว้จริง", onOpenStats)
         PageShortcutRow(HakuIcons.Settings, "ตั้งค่า", "AI ในเครื่อง คำลงท้าย สรุป และความเป็นส่วนตัว", onOpenSettings, divider = false)
       }

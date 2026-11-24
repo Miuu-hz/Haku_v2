@@ -7,8 +7,7 @@ import com.bbpillow.haku.action.ActionRequestInput
  * P5.8 seam between the OS entry points (notification listener, text-selection activity, offer receiver) and the
  * action gate. They only talk to these three lambdas, so none of them knows about `AppGraph`.
  *
- * wiring: Claude: set all three once in `HakuApplication.onCreate` after `graph` exists, e.g.
- * see there. Unset (null) = offers are dropped and buttons say "expired".
+ * Set once in `HakuApplication.onCreate` after `graph` exists. Unset (null) = offers are dropped and buttons say "expired".
  */
 object AppointmentOfferHooks {
   /**

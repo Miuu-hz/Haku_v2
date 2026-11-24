@@ -151,15 +151,6 @@ class MemoryStoreTest {
     assertEquals(emptyList(), s.readStanding() + s.readIntentions())
   }
 
-  @Test fun `daily file can be deleted by the user`() {
-    val s = store()
-    s.appendDaily(daily("x"))
-    val day = MemoryFormat.dayOf(t0)
-    assertTrue(s.deleteDay(day))
-    assertFalse(s.deleteDay(day))
-    assertEquals(emptyList(), s.readDay(day))
-  }
-
   @Test fun `dream report is stored per day as readable text`() {
     val s = store()
     assertNull(s.readDreamReport("2026-09-30"))

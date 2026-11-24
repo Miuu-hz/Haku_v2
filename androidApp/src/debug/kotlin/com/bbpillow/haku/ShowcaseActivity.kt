@@ -4,13 +4,15 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -19,8 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import com.bbpillow.haku.capture.PlaceCategory
 import com.bbpillow.haku.capture.PlaceGuessOutput
 import com.bbpillow.haku.capture.PlaceRecord
@@ -33,7 +33,6 @@ import com.bbpillow.haku.surface.home.BriefPeriod
 import com.bbpillow.haku.surface.home.HomeBriefScreen
 import com.bbpillow.haku.surface.home.HomeBriefUiState
 import com.bbpillow.haku.surface.home.HomeStats
-import com.bbpillow.haku.surface.home.LearningCard
 import com.bbpillow.haku.surface.memory.MemoryCategoryItem
 import com.bbpillow.haku.surface.memory.MemoryFact
 import com.bbpillow.haku.surface.memory.TransparencyScreen
@@ -93,6 +92,7 @@ private fun ShowcaseTabs(start: Int) {
               timeline = timeline.copy(lines = timeline.lines.map { if (it == line) it.copy(text = text.trim(), provenance = Provenance.USER_TYPED) else it })
             },
             onDelete = { line -> timeline = timeline.copy(lines = timeline.lines - line) },
+            onBack = { tab = 0 },
           )
           3 -> Column {
             Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -104,8 +104,6 @@ private fun ShowcaseTabs(start: Int) {
               home,
               isCapturing = !home.isDayOne,
               onOpenDay = { tab = 1 },
-              onReadLearning = {},
-              onDismissLearning = { home = home.copy(learning = null) },
             )
           }
           4 -> FakeOnboarding()
@@ -114,6 +112,7 @@ private fun ShowcaseTabs(start: Int) {
             onForget = { f ->
               memory = memory.copy(categories = memory.categories.map { c -> (c.facts - f).let { c.copy(facts = it, count = it.size) } })
             },
+            onBack = { tab = 0 },
           )
         }
       }
@@ -142,13 +141,7 @@ private fun fakeHome(period: BriefPeriod?): HomeBriefUiState {
     storyHeader = ThaiDateFormat.dayHeader(day),
     storyLines = listOf("08:12 ออกจากบ้าน", "08:45 ถึงที่ทำงาน ใช้เวลาเดินทางราว 30 นาที", "12:30 ร้านข้าวมันไก่ อยู่ราว 40 นาที"),
     storyLineCount = 5,
-    stats = if (morning) HomeStats(3) else HomeStats(4, 0.7f, 545, steps = 7420),
-    learning = LearningCard(
-      "ทำไมการเดินหลังอาหารช่วยเรื่องน้ำตาล",
-      "เดินเบา ๆ 10–15 นาทีหลังมื้อช่วยให้กล้ามเนื้อดึงน้ำตาลไปใช้ ระดับน้ำตาลจึงขึ้นช้าลง",
-      "สุขภาพ",
-      "Wikipedia",
-    ).takeIf { !morning },
+    stats = if (morning) HomeStats(3) else HomeStats(4, 545),
   )
 }
 
@@ -162,7 +155,6 @@ private object NoPlaces : PlaceRepository {
   override fun list() = emptyList<PlaceRecord>()
   override fun addNew(places: List<PlaceRecord>) = 0
   override fun confirm(id: String, label: String, category: PlaceCategory) = true
-  override fun delete(id: String) = false
   override fun deleteAll() = Unit
 }
 

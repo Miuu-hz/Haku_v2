@@ -1,5 +1,6 @@
 package com.bbpillow.haku
 
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -41,10 +42,14 @@ internal fun PlanTab(
     onDispose { lifecycle.removeObserver(observer) }
   }
   val scope = rememberCoroutineScope()
+  val context = LocalContext.current
 
   LaunchedEffect(tasksVersion, weekOffset, offersVersion, resumes) {
     val now = System.currentTimeMillis()
-    val loaded = graph.safeIo { tasksPresenter.load() to planWeek.load(now, weekOffset) } ?: return@LaunchedEffect
+    val loaded = graph.safeIo {
+      syncCalendar(now)
+      tasksPresenter.load() to planWeek.load(now, weekOffset)
+    } ?: return@LaunchedEffect
     tasksState = loaded.first
     weekState = loaded.second
   }
@@ -56,8 +61,7 @@ internal fun PlanTab(
     weekState = ws,
     onToggleDone = { id ->
       scope.launch {
-        graph.safeIo { tasksPresenter.toggleDone(id) }
-        onTasksChanged()
+        if (graph.safeIo { tasksPresenter.toggleDone(id) } != null) onTasksChanged() else context.toastNotSaved()
       }
     },
     onOpenTask = onOpenTask,

@@ -51,9 +51,4 @@ object CalendarReader {
       }
     }
   }
-
-  fun read(context: Context, nowUtcMs: Long): List<CalendarRowInput> {
-    val (from, to) = window(nowUtcMs)
-    return read(context, from, to)
-  }
 }

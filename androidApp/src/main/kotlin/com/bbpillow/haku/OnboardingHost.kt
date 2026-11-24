@@ -35,7 +35,7 @@ import com.bbpillow.haku.surface.onboarding.ProfileRecord
 import kotlinx.coroutines.launch
 
 /** Manifest names behind each consent card (docs/permissions.md). Background location is asked on its own, last. */
-private fun manifestNames(kind: PermissionKind): List<String> = when (kind) {
+internal fun manifestNames(kind: PermissionKind): List<String> = when (kind) {
   PermissionKind.LOCATION -> listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
   PermissionKind.ACTIVITY -> listOf(Manifest.permission.ACTIVITY_RECOGNITION)
   PermissionKind.CALENDAR -> listOf(Manifest.permission.READ_CALENDAR)

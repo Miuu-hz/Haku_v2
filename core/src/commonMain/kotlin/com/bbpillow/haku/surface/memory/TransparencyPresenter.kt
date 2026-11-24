@@ -1,13 +1,18 @@
 package com.bbpillow.haku.surface.memory
 
+import com.bbpillow.haku.capture.PlaceRepository
+import com.bbpillow.haku.capture.diary.DiaryComposer
+import com.bbpillow.haku.capture.diary.DiaryLineKind
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.CoreCategories
 import com.bbpillow.haku.memory.MemoryExport
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.memory.MemoryRepository
+import com.bbpillow.haku.memory.NoteInput
 import com.bbpillow.haku.memory.Provenance
 import com.bbpillow.haku.network.ConnectionRecord
 import com.bbpillow.haku.network.ConnectionRepository
+import com.bbpillow.haku.surface.note.QuickNote
 import com.bbpillow.haku.surface.settings.ModelManagerPresenter
 
 /** One remembered fact. [date] is the local short Thai date it was recorded (`23 ก.ย.`). */
@@ -21,6 +26,12 @@ data class MemoryCategoryItem(
   val count: Int,
   val facts: List<MemoryFact>,
 )
+
+/** One "always do this" line the user wrote; the chat reads all of them before every answer. */
+data class StandingItem(val id: String, val text: String)
+
+/** A line type the diary stopped writing after three deletes. [text] e.g. "ถึงร้านกาแฟ". */
+data class StoppedLine(val typeKey: String, val text: String)
 
 /** One night's Dream report: [day] as stored, [title] the Thai date, [text] the Thai report as written by the engine. */
 data class DreamReportItem(val day: String, val title: String, val text: String)
@@ -39,6 +50,8 @@ data class TransparencyUiState(
   val dreamReports: List<DreamReportItem> = emptyList(),
   val connections: List<ConnectionItem> = emptyList(),
   val connectionsTotal: String = "",
+  val standing: List<StandingItem> = emptyList(),
+  val stoppedLines: List<StoppedLine> = emptyList(),
 )
 
 /** "What Haku remembers about you" (P3.4, assets E1/E2/E3): core memory by category, forget per fact, connections. Stateless. */
@@ -47,6 +60,8 @@ class TransparencyPresenter(
   private val forgetAll: ForgetEverything,
   private val connections: ConnectionRepository,
   private val tzOffsetMinutes: Int,
+  private val diary: DiaryComposer,
+  private val places: PlaceRepository,
   private val nowMs: () -> Long,
 ) {
   fun load(): TransparencyUiState {
@@ -76,7 +91,22 @@ class TransparencyPresenter(
     },
     connections = connections,
     connectionsTotal = connectionsTotal,
+    standing = memory.readStanding().map { StandingItem(it.id, it.text) },
+    stoppedLines = stoppedLines(),
   )
+
+  private fun stoppedLines(): List<StoppedLine> {
+    val names = places.list().associate { p -> p.id to (p.label.takeIf { p.confirmed } ?: p.autoName) }
+    return diary.suppressedTypes().map { type ->
+      val what = type.typeKey.substringAfter(':')
+      val text = when (type.typeKey.substringBefore(':')) {
+        DiaryLineKind.ARRIVE.name -> "ถึง ${names[what] ?: UNNAMED_PLACE}"
+        DiaryLineKind.DEPART.name -> "ออกจาก ${names[what] ?: UNNAMED_PLACE}"
+        else -> "นัด “$what”"
+      }
+      StoppedLine(type.typeKey, text)
+    }
+  }
 
   private fun localDay(ms: Long) = MemoryFormat.dayOf(ms + tzOffsetMinutes * 60_000L)
 
@@ -99,6 +129,24 @@ class TransparencyPresenter(
     return load()
   }
 
+  /** Null when [text] is blank: nothing to keep. */
+  fun addStanding(text: String): TransparencyUiState? {
+    val line = QuickNote.clean(text) ?: return null
+    memory.addStanding(NoteInput(line, Provenance.USER_TYPED, nowMs()))
+    return load()
+  }
+
+  fun deleteStanding(id: String): TransparencyUiState {
+    memory.deleteStanding(id)
+    return load()
+  }
+
+  /** The diary writes this line type again from the next compose on. */
+  fun resumeLine(typeKey: String): TransparencyUiState {
+    diary.unsuppress(typeKey)
+    return load()
+  }
+
   /** Forget everything Haku captured or wrote; the screen must have asked for a strong confirm first. */
   fun forgetEverything(): TransparencyUiState {
     forgetAll.run()
@@ -110,6 +158,7 @@ class TransparencyPresenter(
 
   private companion object {
     const val MAX_DREAM_REPORTS = 7
+    const val UNNAMED_PLACE = "สถานที่ที่ยังไม่มีชื่อ"
 
     // the store's descriptions are English prompts for the model; the user reads these
     val thaiNames = mapOf(

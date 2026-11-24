@@ -56,7 +56,7 @@ class DemoSeedTest {
   private val free = object : Entitlements { override val plan = Plan.FREE }
   private val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(free))
   private val timeline = TimelinePresenter(diary, memory, summaries, tz)
-  private val transparency = TransparencyPresenter(memory, forget, connections, tz) { now }
+  private val transparency = TransparencyPresenter(memory, forget, connections, tz, diary, places) { now }
 
   // Thursday 2026-10-01 20:00 Bangkok, the mockup's evening
   private val now = MemoryFormat.parseUtc("2026-10-01T13:00:00.000Z")!!

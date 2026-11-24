@@ -269,4 +269,17 @@ class PendingOfferStoreTest {
     val offer = PendingOffers.of(proposal, null, 1000L)
     assertNull(offer)
   }
+
+  @Test fun keepsOnlyTheNewestOffers() {
+    val store = PendingOfferStore(openDb())
+    repeat(PendingOfferStore.MAX_KEPT + 5) { i ->
+      store.put(
+        PendingOfferRecord("off$i", "key$i", "นัด $i", "d", 1_000L + i, 9_000L, false, ActionOrigin.NOTIFICATION_RULE, "LINE", null, i.toLong(), 9_000L),
+      )
+    }
+    val kept = store.active(0L).map { it.id }
+    assertEquals(PendingOfferStore.MAX_KEPT, kept.size)
+    assertNull(store.find("off4"))
+    assertNotNull(store.find("off${PendingOfferStore.MAX_KEPT + 4}"))
+  }
 }

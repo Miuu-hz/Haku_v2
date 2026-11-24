@@ -29,7 +29,6 @@ private class RecordingPlaces : PlaceRepository {
     confirmed += Triple(id, label, category)
     return true
   }
-  override fun delete(id: String) = false
   override fun deleteAll() = Unit
 }
 

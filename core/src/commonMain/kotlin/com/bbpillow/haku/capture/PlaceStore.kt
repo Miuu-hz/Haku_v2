@@ -55,11 +55,6 @@ class PlaceStore(private val db: SQLiteConnection) : PlaceRepository {
     changes() > 0
   }
 
-  override fun delete(id: String): Boolean = inTransaction {
-    run("DELETE FROM places WHERE id = ?") { it.bindText(1, id) }
-    changes() > 0
-  }
-
   override fun setAutoName(id: String, name: String, replace: Boolean): Boolean = inTransaction {
     run("UPDATE places SET auto_name = ? WHERE id = ? AND confirmed = 0" + if (replace) "" else " AND auto_name IS NULL") {
       it.bindText(1, name)

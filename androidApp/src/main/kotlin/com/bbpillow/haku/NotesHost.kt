@@ -1,5 +1,8 @@
 package com.bbpillow.haku
 
+import com.bbpillow.haku.surface.places.PlacesUiState
+import com.bbpillow.haku.surface.places.PlacesScreen
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,8 +36,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val DAY_MS = 86_400_000L
+private const val NOT_FORGOTTEN = "ลบไม่สำเร็จ ข้อมูลยังอยู่ ลองอีกครั้ง"
+private const val NOT_ALL_FORGOTTEN = "ลบได้ไม่ครบ กดลืมทุกอย่างอีกครั้งเพื่อลบส่วนที่เหลือ"
 
-enum class NotesSub { TIMELINE, MEMORY, STATS }
+enum class NotesSub { TIMELINE, MEMORY, PLACES, STATS }
 
 @Composable
 internal fun NotesTab(
@@ -48,7 +53,7 @@ internal fun NotesTab(
   onOpenSettings: () -> Unit,
   onForgotEverything: () -> Unit,
   contentPadding: PaddingValues,
-  draft: MutableState<String> = rememberSaveable { mutableStateOf("") },
+  draft: MutableState<String>,
 ) {
   BackHandler(enabled = sub != null) { onCloseSub() }
   val context = LocalContext.current
@@ -96,6 +101,10 @@ internal fun NotesTab(
       )
       return
     }
+    NotesSub.PLACES -> {
+      PlacesSubHost(graph, onBack = onCloseSub, contentPadding = contentPadding)
+      return
+    }
     NotesSub.STATS -> {
       StatsTab(
         graph = graph,
@@ -136,6 +145,7 @@ internal fun NotesTab(
       onOpenSub(NotesSub.TIMELINE)
     },
     onOpenMemory = { onOpenSub(NotesSub.MEMORY) },
+    onOpenPlaces = { onOpenSub(NotesSub.PLACES) },
     onOpenStats = { onOpenSub(NotesSub.STATS) },
     onOpenSettings = onOpenSettings,
     onOpenDay = { day ->
@@ -144,6 +154,30 @@ internal fun NotesTab(
     },
     savingNote = savingNote,
     noteMessage = noteMessage,
+    contentPadding = contentPadding,
+  )
+}
+
+@Composable
+private fun PlacesSubHost(graph: AppGraph, onBack: () -> Unit, contentPadding: PaddingValues) {
+  val scope = rememberCoroutineScope()
+  var state by remember { mutableStateOf<PlacesUiState?>(null) }
+  var message by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(Unit) { state = graph.safeIo { placeNames.load(System.currentTimeMillis()) } }
+  val s = state ?: return
+  PlacesScreen(
+    s,
+    onRename = { id, name, category ->
+      scope.launch {
+        val next = graph.safeIo {
+          if (placeNames.rename(id, name, category, profile.load().style)) placeNames.load(System.currentTimeMillis()) else null
+        }
+        message = if (next == null) NOT_SAVED else null
+        state = next ?: state
+      }
+    },
+    onBack = onBack,
+    message = message,
     contentPadding = contentPadding,
   )
 }
@@ -159,6 +193,7 @@ private fun MemorySubHost(
 ) {
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
+  var message by remember { mutableStateOf<String?>(null) }
   var intentsOpen by rememberSaveable { mutableStateOf(false) }
   var nodeOpen by rememberSaveable { mutableStateOf(false) }
 
@@ -171,7 +206,7 @@ private fun MemorySubHost(
     list?.let { l ->
       IntentListScreen(
         l,
-        onCancel = { item -> scope.launch { graph.safeIo { intentList.cancel(item.id) }?.let { list = it } } },
+        onCancel = { item -> scope.launch { list = graph.safeIo { intentList.cancel(item.id) } ?: list.also { context.toastNotSaved() } } },
         onBack = { intentsOpen = false },
         contentPadding = contentPadding,
       )
@@ -189,28 +224,45 @@ private fun MemorySubHost(
   // SAF: the user picks where the file goes; nothing is sent anywhere (not egress)
   val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
     if (uri != null) scope.launch {
-      val text = graph.safeIo { transparency.exportMarkdown() } ?: return@launch
-      withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } }
+      val text = graph.safeIo { transparency.exportMarkdown() }
+      val written = text != null && withContext(Dispatchers.IO) {
+        // the place the user picked can be gone, full or refuse writing (a cloud drive offline)
+        runCatching { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } != null }.getOrDefault(false)
+      }
+      message = if (written) null else "ส่งออกไม่สำเร็จ ลองเลือกที่เก็บอื่น"
+      if (written) Toast.makeText(context, "ส่งออกแล้ว", Toast.LENGTH_SHORT).show()
     }
   }
   val s = state ?: return
+  // a delete that failed must never look done (PDPA s.33): the page keeps the old rows and says so
+  fun change(failed: String = NOT_SAVED, block: suspend () -> TransparencyUiState?) {
+    scope.launch {
+      val next = block()
+      message = if (next == null) failed else null
+      state = next ?: state
+    }
+  }
   TransparencyScreen(
     s,
-    onForget = { fact -> scope.launch { graph.safeIo { transparency.forget(fact) }?.let { state = it } } },
-    onForgetCategory = { slug -> scope.launch { graph.safeIo { transparency.forgetCategory(slug) }?.let { state = it } } },
+    onForget = { fact -> change(NOT_FORGOTTEN) { graph.safeIo { transparency.forget(fact) } } },
+    onBack = onBack,
+    onForgetCategory = { slug -> change(NOT_FORGOTTEN) { graph.safeIo { transparency.forgetCategory(slug) } } },
     onForgetEverything = {
-      scope.launch {
+      change(NOT_ALL_FORGOTTEN) {
         onForgotEverything()
-        graph.safeIo { transparency.forgetEverything() }?.let { state = it }
+        graph.forgetEverything()
       }
     },
+    onAddStanding = { text -> change { graph.safeIo { transparency.addStanding(text) } } },
+    onDeleteStanding = { item -> change(NOT_FORGOTTEN) { graph.safeIo { transparency.deleteStanding(item.id) } } },
+    onResumeLine = { line -> change { graph.safeIo { transparency.resumeLine(line.typeKey) } } },
+    message = message,
     onExport = { picker.launch("haku-memory.md") },
     onOpenPlus = onOpenPlus,
     onOpenHomeNode = { nodeOpen = true },
     onOpenSettings = onOpenSettings,
     onOpenIntentions = { intentsOpen = true },
     contentPadding = contentPadding,
-    onBack = onBack,
     // debug builds only (release DemoTools draws nothing)
     headerAction = { DemoSeedButton(graph, { scope.launch { graph.safeIo { transparency.load() }?.let { state = it } } }) },
   )

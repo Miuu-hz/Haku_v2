@@ -33,7 +33,6 @@ internal class FakeEvents(events: List<CaptureEvent>) : CaptureEventRepository {
     all.removeAll { it.source is CaptureSource.CalendarEntry && it.timeUtcMs >= fromUtcMs && it.timeUtcMs < toUtcMs }
     return events.count(::append)
   }
-  override fun purgeBefore(cutoffUtcMs: Long) = 0
   override fun forgetAll() = all.size.also { all.clear() }
 }
 
@@ -41,7 +40,6 @@ internal class FakePlaces(private val places: List<PlaceRecord>) : PlaceReposito
   override fun list() = places
   override fun addNew(places: List<PlaceRecord>) = 0
   override fun confirm(id: String, label: String, category: PlaceCategory) = false
-  override fun delete(id: String) = false
   override fun deleteAll() = Unit
 }
 
@@ -228,8 +226,7 @@ class DiaryComposerTest {
     assertTrue(again.written.isEmpty())
     assertEquals(1, again.suppressed)
     // even with another style and after the day files are wiped
-    memory.deleteDay("2026-09-08")
-    memory.deleteDay("2026-09-07")
+    listOf("2026-09-08", "2026-09-07").forEach { d -> memory.readDay(d).forEach { memory.deleteDaily(d, it.id) } }
     val fresh = c.compose(input(tuesday, DiaryStyle(EndingParticle.KA)))
     assertTrue(fresh.written.none { it.id == victim.id })
     assertFalse(c.readDay(tuesday, tz).any { it.text == victim.text })

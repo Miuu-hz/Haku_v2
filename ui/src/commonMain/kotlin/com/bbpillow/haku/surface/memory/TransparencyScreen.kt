@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -27,24 +29,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.BackTitle
+import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.ConfirmDialog
 import com.bbpillow.haku.surface.components.EgressCounter
 import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.MemoryRow
-import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SectionHeader
 import com.bbpillow.haku.surface.components.SectionLabel
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.components.badge
+import com.bbpillow.haku.surface.note.QuickNote
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
@@ -58,6 +63,7 @@ import com.bbpillow.haku.surface.theme.SemanticTone
 fun TransparencyScreen(
   state: TransparencyUiState,
   onForget: (MemoryFact) -> Unit,
+  onBack: () -> Unit,
   onForgetCategory: (String) -> Unit = {},
   onForgetEverything: () -> Unit = {},
   /** Ask the OS for a place to save the export (Android: ACTION_CREATE_DOCUMENT); the user picks it, so it is not egress. */
@@ -74,7 +80,12 @@ fun TransparencyScreen(
   headerAction: (@Composable () -> Unit)? = null,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-  onBack: (() -> Unit)? = null,
+  onAddStanding: (String) -> Unit = {},
+  onDeleteStanding: (StandingItem) -> Unit = {},
+  /** The diary writes this line type again. */
+  onResumeLine: (StoppedLine) -> Unit = {},
+  /** A change that failed, in Thai; null = nothing to say. */
+  message: String? = null,
 ) {
   var forgetting by remember { mutableStateOf<MemoryFact?>(null) }
   var forgettingCategory by remember { mutableStateOf<MemoryCategoryItem?>(null) }
@@ -100,23 +111,13 @@ fun TransparencyScreen(
             Icon(HakuIcons.Settings, contentDescription = "ตั้งค่า", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
           }
         }
-        if (onBack != null) {
-          BackTitle(
-            title = "ความจำของ Haku",
-            onBack = onBack,
-            eyebrow = "เปิดดูและลบได้ทุกบรรทัด",
-            trailing = settingsButton,
-          )
-        } else {
-          Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            ScreenTitle("สิ่งที่ Haku จำ", Modifier.weight(1f), eyebrow = "เปิดดูและลบได้ทุกบรรทัด")
-            settingsButton()
-          }
-        }
+        BackTitle(
+          title = "ความจำของ Haku",
+          onBack = onBack,
+          eyebrow = "เปิดดูและลบได้ทุกบรรทัด",
+          trailing = settingsButton,
+        )
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = HakuColors.OrangeInk, modifier = Modifier.padding(start = 4.dp)) }
       }
     }
     item { EgressCounter(state.egressToday) }
@@ -129,6 +130,24 @@ fun TransparencyScreen(
           }
           c.facts.forEachIndexed { i, f ->
             MemoryRow(f.text, f.date, f.provenance.badge(), onForget = { forgetting = f }, divider = i < c.facts.lastIndex)
+          }
+        }
+      }
+    }
+    item {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionHeader("คำสั่งประจำ", Modifier.padding(top = 8.dp), trailing = "${state.standing.size} ข้อ")
+        StandingCard(state.standing, onAddStanding, onDeleteStanding)
+      }
+    }
+    if (state.stoppedLines.isNotEmpty()) {
+      item {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          SectionHeader("บรรทัดที่ Haku หยุดจด", Modifier.padding(top = 8.dp), trailing = "เพราะคุณลบ 3 ครั้ง")
+          SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 2.dp)) {
+            state.stoppedLines.forEachIndexed { i, line ->
+              TextActionRow(line.text, "จดต่อ", { onResumeLine(line) }, divider = i < state.stoppedLines.lastIndex)
+            }
           }
         }
       }
@@ -188,6 +207,68 @@ fun TransparencyScreen(
     ) {
       OutlinedTextField(typed, { typed = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
     }
+  }
+}
+
+/** "Always do this" lines: the chat reads every one before it answers, so they are short and the user's own words. */
+@Composable
+private fun StandingCard(items: List<StandingItem>, onAdd: (String) -> Unit, onDelete: (StandingItem) -> Unit) {
+  var draft by rememberSaveable { mutableStateOf("") }
+  var deleting by remember { mutableStateOf<StandingItem?>(null) }
+  val canAdd = QuickNote.clean(draft) != null
+  val add = { if (canAdd) { onAdd(draft); draft = "" } }
+  SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)) {
+    if (items.isEmpty()) {
+      Text("บอกสิ่งที่อยากให้ Haku ทำทุกครั้ง เช่น ตอบสั้นๆ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+    }
+    items.forEach { item -> TextActionRow(item.text, "ลบ", { deleting = item }) }
+    Row(
+      Modifier.fillMaxWidth().padding(top = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      OutlinedTextField(
+        value = draft,
+        onValueChange = { draft = it.take(QuickNote.MAX_CHARS) },
+        modifier = Modifier.weight(1f),
+        placeholder = { Text("คำสั่งใหม่", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted) },
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = HakuColors.Ink),
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { add() }),
+      )
+      CapsuleButton("เพิ่ม", { add() }, outline = true, enabled = canAdd)
+    }
+  }
+  deleting?.let { item ->
+    ConfirmDialog(
+      title = "ลบคำสั่งนี้?",
+      message = "\"${item.text}\" จะไม่ถูกใช้ในคำตอบอีก",
+      confirmText = "ลบ",
+      onConfirm = { onDelete(item); deleting = null },
+      onDismiss = { deleting = null },
+    )
+  }
+}
+
+/** One line of text with one quiet text button. */
+@Composable
+private fun TextActionRow(text: String, action: String, onAction: () -> Unit, divider: Boolean = true) {
+  Column {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+      Text(text, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink, modifier = Modifier.weight(1f))
+      Box(
+        Modifier
+          .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+          .clip(HakuRadius.Button)
+          .clickable(role = Role.Button, onClickLabel = "$action $text", onClick = onAction)
+          .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(action, style = MaterialTheme.typography.labelLarge, color = HakuColors.Ink)
+      }
+    }
+    if (divider) HorizontalDivider(color = HakuColors.Line)
   }
 }
 

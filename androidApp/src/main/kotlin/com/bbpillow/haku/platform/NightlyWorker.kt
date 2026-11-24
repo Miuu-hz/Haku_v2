@@ -144,7 +144,7 @@ class NightlyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
       if (unconfirmed.isEmpty()) return
 
       // Step 1: Calendar-derived place names (overlap >= 50% or >= 30 min)
-      val calendarUpdated = if (visits.isNotEmpty()) {
+      val calendarUpdated = if (visits.isNotEmpty() && CaptureController.isEnabled(applicationContext)) {
         val minStart = maxOf(visits.minOf { it.startUtcMs }, now - 60 * 86_400_000L)
         val maxEnd = visits.maxOf { it.endUtcMs }
         val calendarEvents = CalendarReader.read(applicationContext, minStart, maxEnd + 86_400_000L)

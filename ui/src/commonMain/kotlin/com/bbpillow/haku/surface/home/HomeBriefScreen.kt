@@ -53,8 +53,6 @@ fun HomeBriefScreen(
   state: HomeBriefUiState,
   isCapturing: Boolean,
   onOpenDay: (String) -> Unit,
-  onReadLearning: (LearningCard) -> Unit,
-  onDismissLearning: (LearningCard) -> Unit,
   modifier: Modifier = Modifier,
   /** The header's Haku Plus chip (P9.4). */
   onOpenPlus: () -> Unit = {},
@@ -78,7 +76,7 @@ fun HomeBriefScreen(
     item { HomeHeader(state.greeting, state.todayLabel.ifEmpty { state.headline }, onOpenPlus) }
     val apptCount = state.appointments?.let { it.rows.size + it.moreCount } ?: 0
     val stats = state.stats
-    val hasStats = stats != null && (stats.placeCount > 0 || stats.outOfHomeMinutes != null || stats.steps != null)
+    val hasStats = stats != null && (stats.placeCount > 0 || stats.outOfHomeMinutes != null)
     if (apptCount > 0 || state.decisions.isNotEmpty() || hasStats) {
       item { HomeProperties(state, apptCount, hasStats, onOpenStats) }
     }
@@ -99,7 +97,6 @@ fun HomeBriefScreen(
     state.weekly?.let { weekly ->
       item { WeeklySection(weekly, onOpenStats, onOpenPlus) }
     }
-    state.learning?.let { card -> item { LearningBoard(card, onReadLearning, onDismissLearning) } }
     modelLine?.let { line -> item { ModelLineStatus(line) } }
     // the design has no capture line; it stays only for the case the user must act on
     if (!isCapturing) item { CaptureStatus(isCapturing = false) }
@@ -185,14 +182,6 @@ private fun HomeProperties(
             icon = HakuIcons.Sun,
             label = "นอกบ้าน",
             chipText = durationText(mins),
-            tone = SemanticTone.GREY,
-          )
-        }
-        stats.steps?.let { steps ->
-          PropertyRow(
-            icon = HakuIcons.Walk,
-            label = "ก้าว",
-            chipText = formatThousands(steps),
             tone = SemanticTone.GREY,
           )
         }
@@ -528,27 +517,6 @@ private fun AppointmentsCard(today: TodayAppointments?) {
   }
 }
 
-/** A4: Haku learning callout, read or "not interested". */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LearningBoard(card: LearningCard, onRead: (LearningCard) -> Unit, onDismiss: (LearningCard) -> Unit) {
-  HakuCallout(modifier = Modifier.fillMaxWidth(), label = "Haku") {
-    Text("เรื่องน่ารู้วันนี้", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
-    Text(card.title, style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink, modifier = Modifier.padding(top = 6.dp))
-    Text(card.summary, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 2.dp))
-    StatusChip("จากเรื่องที่คุณสนใจ: ${card.topic}", SemanticTone.GREY, Modifier.padding(top = 8.dp))
-    FlowRow(
-      modifier = Modifier.padding(top = 10.dp),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      CapsuleButton("อ่าน", { onRead(card) })
-      CapsuleButton("ไม่สนใจเรื่องนี้", { onDismiss(card) }, outline = true)
-    }
-    Text("ที่มา: ${card.source}", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 6.dp))
-  }
-}
-
 @Composable
 private fun ModelLineStatus(line: String) {
   SurfaceCard(
@@ -615,5 +583,3 @@ private fun durationText(minutes: Int): String {
     else -> "$h ชม. $m นาที"
   }
 }
-
-private fun formatThousands(n: Int): String = n.toString().reversed().chunked(3).joinToString(",").reversed()
