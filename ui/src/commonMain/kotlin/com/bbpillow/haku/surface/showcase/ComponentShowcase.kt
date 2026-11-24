@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.AccentRow
+import com.bbpillow.haku.surface.components.AskHakuFab
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.BarSegment
 import com.bbpillow.haku.surface.components.CapsuleButton
@@ -51,10 +52,10 @@ import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
 
 private val NavItems = listOf(
-  NavItem(HakuIcons.Home, "หน้าแรก"),
-  NavItem(HakuIcons.Route, "ไทม์ไลน์"),
-  NavItem(HakuIcons.Chat, "แชท"),
-  NavItem(HakuIcons.Grid, "ความจำ"),
+  NavItem(HakuIcons.File, "โน้ต"),
+  NavItem(HakuIcons.Sun, "วันนี้"),
+  NavItem(HakuIcons.Calendar, "แผน"),
+  NavItem(HakuIcons.Board, "ตามงาน"),
 )
 
 /** Semantic component kit showcase ("สมุดงานเรียบ สีมีความหมาย"). Debug only. */
@@ -172,6 +173,9 @@ private fun KitGallery(modifier: Modifier = Modifier) {
     SectionHeader("ไฟล์ในเครื่องบ้าน", trailing = "สื่อ + เอกสาร")
     var tab by remember { mutableIntStateOf(0) }
     FloatingNav(NavItems, tab, { tab = it })
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+      AskHakuFab(onClick = {})
+    }
     Spacer(Modifier.height(16.dp))
   }
 }

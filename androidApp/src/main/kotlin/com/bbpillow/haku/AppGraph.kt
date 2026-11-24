@@ -76,7 +76,9 @@ import com.bbpillow.haku.surface.home.HomeBriefPresenter
 import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import com.bbpillow.haku.surface.memory.ForgetEverything
 import com.bbpillow.haku.surface.memory.TransparencyPresenter
+import com.bbpillow.haku.surface.note.NotesPresenter
 import com.bbpillow.haku.surface.note.QuickNote
+import com.bbpillow.haku.surface.plan.PlanWeekPresenter
 import com.bbpillow.haku.surface.onboarding.ActiveModel
 import com.bbpillow.haku.surface.onboarding.ModelChoice
 import com.bbpillow.haku.surface.onboarding.OnboardingPresenter
@@ -181,6 +183,8 @@ class AppGraph(val app: Application) {
     /** P2.7 evening summaries, one file per local day (written by NightlyWorker, read by Home). */
     val summaries = EveningSummaryStore(DataKeys.files, app.filesDir.resolve("summaries").path.toPath())
     val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks)
+    val notes = NotesPresenter(diary, tz)
+    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz)
     /** P5.3 standing intentions (INTENTIONS.md): chat adds them, capture and typed notes fire them. */
     val intents = IntentService(memory, places, pipeline)
     val intentCommand = IntentCommand(intents)

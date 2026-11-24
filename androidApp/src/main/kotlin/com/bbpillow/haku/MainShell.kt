@@ -26,8 +26,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
@@ -74,17 +78,14 @@ import com.bbpillow.haku.surface.chat.ChatSessionState
 import com.bbpillow.haku.surface.chat.ChatSessionSummary
 import com.bbpillow.haku.surface.chat.toSession
 import com.bbpillow.haku.surface.chat.ChatTurn
+import com.bbpillow.haku.surface.components.AskHakuFab
+import com.bbpillow.haku.surface.components.AskHakuFabSize
 import com.bbpillow.haku.surface.components.FloatingNav
 import com.bbpillow.haku.surface.components.FloatingNavHeight
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.NavItem
 import com.bbpillow.haku.surface.home.HomeBriefScreen
 import com.bbpillow.haku.surface.home.HomeBriefUiState
-import com.bbpillow.haku.surface.intent.IntentListScreen
-import com.bbpillow.haku.surface.intent.IntentListUiState
-import com.bbpillow.haku.surface.memory.TransparencyScreen
-import com.bbpillow.haku.surface.memory.TransparencyUiState
-import com.bbpillow.haku.surface.node.HomeNodeScreen
 import com.bbpillow.haku.surface.onboarding.ActiveModel
 import com.bbpillow.haku.surface.onboarding.ModelChoice
 import com.bbpillow.haku.surface.onboarding.ModelKind
@@ -116,8 +117,6 @@ import com.bbpillow.haku.surface.stats.StatsScreen
 import com.bbpillow.haku.surface.stats.StatsUiState
 import com.bbpillow.haku.surface.tasks.TaskDraft
 import com.bbpillow.haku.surface.tasks.TaskEditScreen
-import com.bbpillow.haku.surface.tasks.TasksScreen
-import com.bbpillow.haku.surface.tasks.TasksUiState
 import com.bbpillow.haku.surface.timeline.TimelineScreen
 import com.bbpillow.haku.surface.timeline.TimelineUiState
 import com.bbpillow.haku.thinking.GenerateEvent
@@ -139,29 +138,36 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 private val NavItems = listOf(
-  NavItem(HakuIcons.Home, "หน้าแรก"),
-  NavItem(HakuIcons.Route, "ไทม์ไลน์"),
-  NavItem(HakuIcons.Chat, "ถาม Haku"),
-  NavItem(HakuIcons.Grid, "ความจำ"),
+  NavItem(HakuIcons.File, "โน้ต"),
+  NavItem(HakuIcons.Sun, "วันนี้"),
+  NavItem(HakuIcons.Calendar, "แผน"),
+  NavItem(HakuIcons.Board, "ตามงาน"),
 )
-private const val TAB_HOME = 0
-private const val TAB_TIMELINE = 1
-private const val TAB_CHAT = 2
+private const val TAB_NOTES = 0
+private const val TAB_TODAY = 1
+private const val TAB_PLAN = 2
+private const val TAB_FOLLOW = 3
 private const val PAIRING_NOT_READY = "รุ่นทดสอบนี้ยังจับคู่กับคอมไม่ได้ จะเปิดให้ใช้ในรุ่นถัดไป"
-private const val OFFER_NOT_POSSIBLE = "เพิ่มนัดนี้ไม่ได้ ข้อเสนออาจหมดอายุ หรือคำสั่งถูกหยุดอยู่"
-private const val CALENDAR_PERMISSION_NEEDED = "ต้องอนุญาตปฏิทินก่อนจึงจะเพิ่มนัดได้"
 private const val NEW_TASK = "new"
 
 private const val DAY_MS = 86_400_000L
 
 private val NavMargin = 12.dp
 
-/** Room under every tab so the last row (and the chat input) clears the floating nav with a gap. */
-private val TabPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = NavMargin + FloatingNavHeight + 24.dp)
+/** Padding for full-screen overlays where [FloatingNav] and [AskHakuFab] are hidden. */
+internal val FullScreenPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)
+
+/** Room under every tab so the last row clears both [FloatingNav] and [AskHakuFab]. */
+internal val TabPadding = PaddingValues(
+  start = 20.dp,
+  end = 20.dp,
+  top = 16.dp,
+  bottom = NavMargin + FloatingNavHeight + AskHakuFabSize + 28.dp,
+)
 
 /**
- * Four tabs over one [FloatingNav] (mockup: home, timeline, chat, memory). Home Node, Settings, Model Manager, and
- * Haku Plus open as sub-screens without a nav library; back closes the top-most sub-screen.
+ * Four tabs over one [FloatingNav] (notes, today, plan, follow) with a floating [AskHakuFab] chat overlay.
+ * Full-screen overlays hide bottom chrome; back closes the top-most overlay or nested sub-page.
  */
 @Composable
 fun MainShell(
@@ -169,27 +175,29 @@ fun MainShell(
   activity: FragmentActivity,
   onProfileChanged: (ProfileRecord) -> Unit = {},
 ) {
-  var tab by rememberSaveable { mutableIntStateOf(0) }
-  var day by rememberSaveable { mutableStateOf<String?>(null) }
+  var tab by rememberSaveable { mutableIntStateOf(TAB_TODAY) }
+  var chatOpen by rememberSaveable { mutableStateOf(false) }
+  var editingTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+  var tasksVersion by rememberSaveable { mutableIntStateOf(0) }
+  var notesSub by rememberSaveable { mutableStateOf<NotesSub?>(null) }
+  var timelineDay by rememberSaveable { mutableStateOf<String?>(null) }
+  var homeStatsOpen by rememberSaveable { mutableStateOf(false) }
   var plusOpen by rememberSaveable { mutableStateOf(false) }
-  var nodeOpen by rememberSaveable { mutableStateOf(false) }
   var settingsOpen by rememberSaveable { mutableStateOf(false) }
   // here, not in SettingsTab: the models page replaces SettingsTab, and back from it must land on the LLM page again
   val settingsPage = rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
   var modelsOpen by rememberSaveable { mutableStateOf(false) }
-  var statsOpen by rememberSaveable { mutableStateOf(false) }
-  var tasksOpen by rememberSaveable { mutableStateOf(false) }
   var chatMode by rememberSaveable { mutableStateOf(ChatMode.GENERAL) }
   var a2aOpen by rememberSaveable { mutableStateOf(false) }
   var pairingNotice by rememberSaveable { mutableStateOf<String?>(null) }
   // the chat's model chip lands on the LLM page: back from there returns to the chat, not to the settings list
   var llmFromChat by rememberSaveable { mutableStateOf(false) }
   val closeSettings = { settingsOpen = false; llmFromChat = false; settingsPage.value = SettingsPage.MAIN }
-  // the conversation lives as long as the shell, so switching tabs keeps it
+  // the conversation lives as long as the shell, so opening/closing chat or switching tabs keeps it
   var chatTurns by remember { mutableStateOf(listOf<ChatTurn>()) }
   var chatSession by remember { mutableStateOf(ChatSessionState(System.currentTimeMillis())) }
   val chatStop = remember { ChatStop() }
-  val shellScope = rememberCoroutineScope() // an answer still lands if the user switches tabs while it is being written
+  val shellScope = rememberCoroutineScope() // an answer still lands if the user closes chat while it is being written
   val dl by graph.downloader.state.collectAsState()
   val imp by graph.importer.state.collectAsState()
   LaunchedEffect(dl?.done, imp?.done) {
@@ -207,71 +215,130 @@ fun MainShell(
   BackHandler(enabled = !plusOpen && modelsOpen) { modelsOpen = false }
   BackHandler(enabled = !plusOpen && !modelsOpen && settingsOpen) { closeSettings() }
   BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && a2aOpen) { a2aOpen = false }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && nodeOpen && tab == NavItems.lastIndex) { nodeOpen = false }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && statsOpen && tab == TAB_HOME) { statsOpen = false }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && tasksOpen && tab == TAB_HOME) { tasksOpen = false }
-  Box(Modifier.fillMaxSize()) {
-    if (plusOpen) {
-      PlusTab(graph, activity) { plusOpen = false }
-      return@Box
-    }
-    if (modelsOpen) {
-      ModelManagerTab(graph, activity, onProfileChanged) { modelsOpen = false }
-      return@Box
-    }
-    if (settingsOpen) {
-      SettingsTab(
-        settingsPage,
-        graph,
-        activity,
-        { modelsOpen = true },
-        onProfileChanged,
-        onLlmBack = { if (llmFromChat) closeSettings() else settingsPage.value = SettingsPage.MAIN },
-        onClose = closeSettings,
-      )
-      return@Box
-    }
-    if (a2aOpen) {
-      // ponytail: no pairing in the app yet (P7.0 comes after the closed beta), so the button says so instead of pretending
-      A2aIntroScreen(
-        onBack = { a2aOpen = false },
-        onStartPairing = { pairingNotice = PAIRING_NOT_READY },
-        pairingNotice = pairingNotice,
-        contentPadding = TabPadding,
-      )
-      return@Box
-    }
-    val openDay = { d: String -> day = d; tab = TAB_TIMELINE }
-    when (tab) {
-      TAB_HOME -> when {
-        statsOpen -> StatsTab(graph, { plusOpen = true }) { statsOpen = false }
-        tasksOpen -> TasksTab(graph) { tasksOpen = false }
-        else -> HomeTab(graph, CaptureController.isEnabled(activity), openDay, { plusOpen = true }, { statsOpen = true }) { tasksOpen = true }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId != null) { editingTaskId = null }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && chatOpen) { chatOpen = false }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && !chatOpen && tab == TAB_TODAY && homeStatsOpen) { homeStatsOpen = false }
+
+  val openDay = { d: String ->
+    chatOpen = false
+    timelineDay = d
+    notesSub = NotesSub.TIMELINE
+    tab = TAB_NOTES
+  }
+
+  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
+      when {
+        plusOpen -> PlusTab(graph, activity) { plusOpen = false }
+        modelsOpen -> ModelManagerTab(graph, activity, onProfileChanged) { modelsOpen = false }
+        settingsOpen -> SettingsTab(
+          settingsPage,
+          graph,
+          activity,
+          { modelsOpen = true },
+          onProfileChanged,
+          onLlmBack = { if (llmFromChat) closeSettings() else settingsPage.value = SettingsPage.MAIN },
+          onClose = closeSettings,
+        )
+        a2aOpen -> A2aIntroScreen(
+          onBack = { a2aOpen = false },
+          onStartPairing = { pairingNotice = PAIRING_NOT_READY },
+          pairingNotice = pairingNotice,
+          contentPadding = FullScreenPadding,
+        )
+        editingTaskId != null -> TaskEditTab(
+          graph = graph,
+          id = editingTaskId!!,
+          onClosed = { editingTaskId = null; tasksVersion++ },
+          onBack = { editingTaskId = null },
+        )
+        chatOpen -> ChatTab(
+          graph = graph,
+          scope = shellScope,
+          turns = chatTurns,
+          onTurns = { chatTurns = it },
+          session = chatSession,
+          onSession = { chatSession = it },
+          chatStop = chatStop,
+          onOpenDay = openDay,
+          onOpenLlmSettings = { llmFromChat = true; settingsPage.value = SettingsPage.LLM; settingsOpen = true },
+          mode = chatMode,
+          // A2A has nowhere to send work until a PC is paired, so it explains itself and the chat keeps its mode
+          onSelectMode = { if (it == ChatMode.A2A) { pairingNotice = null; a2aOpen = true } else chatMode = it },
+          onBack = { chatOpen = false },
+        )
+        else -> {
+          when (tab) {
+            TAB_NOTES -> NotesTab(
+              graph = graph,
+              sub = notesSub,
+              timelineDay = timelineDay,
+              onTimelineDay = { timelineDay = it },
+              onOpenSub = { notesSub = it },
+              onCloseSub = { notesSub = null; timelineDay = null },
+              onOpenPlus = { plusOpen = true },
+              onOpenSettings = { settingsOpen = true },
+              // forget-everything takes the chat on screen too, not only the saved copy
+              onForgotEverything = {
+                chatStop.discard()
+                chatTurns = emptyList()
+                chatSession = ChatSessionState(System.currentTimeMillis())
+              },
+              contentPadding = TabPadding,
+            )
+            TAB_TODAY -> if (homeStatsOpen) {
+              StatsTab(graph, { plusOpen = true }, onBack = { homeStatsOpen = false }, contentPadding = TabPadding)
+            } else {
+              HomeTab(
+                graph = graph,
+                isCapturing = CaptureController.isEnabled(activity),
+                tasksVersion = tasksVersion,
+                onOpenDay = openDay,
+                onOpenPlus = { plusOpen = true },
+                onOpenStats = { homeStatsOpen = true },
+                onOpenTasks = { tab = TAB_PLAN },
+                onOpenTask = { editingTaskId = it },
+              )
+            }
+            TAB_PLAN -> PlanTab(
+              graph = graph,
+              tasksVersion = tasksVersion,
+              onOpenTask = { editingTaskId = it },
+              onAddTask = { editingTaskId = NEW_TASK },
+              onTasksChanged = { tasksVersion++ },
+              contentPadding = TabPadding,
+            )
+            else -> FollowTab(
+              graph = graph,
+              tasksVersion = tasksVersion,
+              onOpenTask = { editingTaskId = it },
+              onTasksChanged = { tasksVersion++ },
+              contentPadding = TabPadding,
+            )
+          }
+          val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+          if (!imeVisible) {
+            AskHakuFab(
+              onClick = { chatOpen = true },
+              modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = NavMargin + FloatingNavHeight + 12.dp),
+            )
+            FloatingNav(
+              NavItems,
+              tab,
+              {
+                tab = it
+                notesSub = null
+                homeStatsOpen = false
+                editingTaskId = null
+              },
+              Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = NavMargin),
+            )
+          }
+        }
       }
-      TAB_TIMELINE -> TimelineTab(graph, day) { day = it }
-      TAB_CHAT -> ChatTab(
-        graph,
-        shellScope,
-        chatTurns,
-        { chatTurns = it },
-        chatSession,
-        { chatSession = it },
-        chatStop,
-        openDay,
-        onOpenLlmSettings = { llmFromChat = true; settingsPage.value = SettingsPage.LLM; settingsOpen = true },
-        mode = chatMode,
-        // A2A has nowhere to send work until a PC is paired, so it explains itself and the chat keeps its mode
-        onSelectMode = { if (it == ChatMode.A2A) { pairingNotice = null; a2aOpen = true } else chatMode = it },
-      )
-      else -> if (nodeOpen) HomeNodeScreen(onBack = { nodeOpen = false }, contentPadding = TabPadding)
-      // forget-everything takes the chat on screen too, not only the saved copy
-      else MemoryTab(graph, { plusOpen = true }, { nodeOpen = true }, { settingsOpen = true }) {
-        chatStop.discard()
-        chatTurns = emptyList()
-        chatSession = ChatSessionState(System.currentTimeMillis())
-      }
     }
-    FloatingNav(NavItems, tab, { tab = it; nodeOpen = false; statsOpen = false }, Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = NavMargin))
   }
 }
 
@@ -285,7 +352,7 @@ private fun PlusTab(graph: AppGraph, activity: FragmentActivity, onClose: () -> 
     onBuy = { graph.billing.buy(activity, it) },
     onRestore = { scope.launch { graph.billing.restore() } },
     onBack = onClose,
-    contentPadding = TabPadding,
+    contentPadding = FullScreenPadding,
   )
 }
 
@@ -352,13 +419,13 @@ private fun SettingsTab(
     SettingsPage.EXTENSIONS -> return ExtensionsTab(graph) { page = SettingsPage.MAIN }
     SettingsPage.LLM -> return LlmSettingsHost(graph, onOpenModels, onLlmBack)
     SettingsPage.AUDIT -> return AuditTab(graph) { page = SettingsPage.MAIN }
-    SettingsPage.PRIVACY -> return PrivacyNoticeScreen(onBack = { page = SettingsPage.MAIN }, contentPadding = TabPadding)
+    SettingsPage.PRIVACY -> return PrivacyNoticeScreen(onBack = { page = SettingsPage.MAIN }, contentPadding = FullScreenPadding)
     SettingsPage.LICENSES -> return LicensesScreen(
       onBack = { page = SettingsPage.MAIN },
       loadText = { asset ->
         withContext(Dispatchers.IO) { runCatching { activity.assets.open("licenses/$asset").bufferedReader().use { it.readText() } }.getOrNull() }
       },
-      contentPadding = TabPadding,
+      contentPadding = FullScreenPadding,
     )
     SettingsPage.NOTIFICATION_APPS -> return NotificationAppsHost(activity, notifOn) { page = SettingsPage.MAIN }
     SettingsPage.MAIN -> Unit
@@ -414,7 +481,7 @@ private fun SettingsTab(
       ) ?: 0
       android.app.TimePickerDialog(activity, { _, h, m -> update(syncBriefs) { setBriefTime(kind, h * 60 + m, it) } }, current / 60, current % 60, true).show()
     },
-    contentPadding = TabPadding,
+    contentPadding = FullScreenPadding,
   )
 }
 
@@ -446,7 +513,7 @@ private fun NotificationAppsHost(activity: FragmentActivity, systemAccessOn: Boo
       }
     },
     onBack = onBack,
-    contentPadding = TabPadding,
+    contentPadding = FullScreenPadding,
   )
 }
 
@@ -470,7 +537,7 @@ private fun LlmSettingsHost(graph: AppGraph, onOpenModels: () -> Unit, onBack: (
     onOpenModels = onOpenModels,
     onChange = apply,
     onResetDefaults = { apply(LlmDefaults.forDevice(graph.llmSettings.totalMemBytes)) },
-    contentPadding = TabPadding,
+    contentPadding = FullScreenPadding,
   )
 }
 
@@ -533,7 +600,7 @@ private fun ExtensionsTab(graph: AppGraph, onBack: () -> Unit) {
       addError = null
       addedServer = null
     },
-    contentPadding = TabPadding,
+    contentPadding = FullScreenPadding,
   )
 }
 
@@ -549,7 +616,7 @@ private fun AuditTab(graph: AppGraph, onBack: () -> Unit) {
     stopped = stopped,
     onToggleStop = { stop -> if (stop) gate.stopAll() else gate.resume() },
     onBack = onBack,
-    contentPadding = TabPadding,
+    contentPadding = FullScreenPadding,
   )
 }
 
@@ -711,7 +778,7 @@ private fun ModelManagerTab(
       clearErrors()
       importPicker.launch(arrayOf("*/*"))
     },
-    contentPadding = TabPadding,
+    contentPadding = FullScreenPadding,
   )
 }
 
@@ -719,27 +786,17 @@ private fun ModelManagerTab(
 private fun HomeTab(
   graph: AppGraph,
   isCapturing: Boolean,
+  tasksVersion: Int,
   onOpenDay: (String) -> Unit,
   onOpenPlus: () -> Unit,
   onOpenStats: () -> Unit,
   onOpenTasks: () -> Unit,
+  onOpenTask: (String) -> Unit,
 ) {
   var state by remember { mutableStateOf<HomeBriefUiState?>(null) }
-  var decisionMessage by remember { mutableStateOf<String?>(null) }
   var modelLine by remember { mutableStateOf<String?>(null) }
   val offersVersion by graph.offersVersion.collectAsState()
-  val context = LocalContext.current
-  // graph.scope: a calendar write that has started must finish even if the user leaves this tab
-  val confirm = { id: String ->
-    graph.scope.launch { decisionMessage = graph.confirmOffer(id)?.message ?: OFFER_NOT_POSSIBLE }
-    Unit
-  }
-  var waitingForPermission by remember { mutableStateOf<String?>(null) }
-  val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-    val id = waitingForPermission ?: return@rememberLauncherForActivityResult
-    waitingForPermission = null
-    if (CalendarWriter.canWrite(context)) confirm(id) else decisionMessage = CALENDAR_PERMISSION_NEEDED
-  }
+  val decisionsHandler = rememberOfferDecisionHandler(graph)
   LaunchedEffect(Unit) {
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
     val label = graph.safeIo { modelManager.activeModelLabel(installed) } ?: ModelManagerPresenter.NO_MODEL_LABEL
@@ -753,9 +810,9 @@ private fun HomeTab(
     lifecycle.addObserver(observer)
     onDispose { lifecycle.removeObserver(observer) }
   }
-  // reload when the plan changes (file read at start, a purchase, a restore)
+  // reload when the plan, offers, or tasks change (file read at start, a purchase, a restore)
   val entitlements by graph.billing.entitlements.collectAsState()
-  LaunchedEffect(entitlements.plan, offersVersion, resumes) {
+  LaunchedEffect(entitlements.plan, offersVersion, tasksVersion, resumes) {
     val now = System.currentTimeMillis()
     state = graph.safeIo {
       // the brief reads yesterday in the morning and today later on; write both before reading
@@ -777,45 +834,10 @@ private fun HomeTab(
     onOpenStats = onOpenStats,
     modelLine = modelLine,
     onOpenTasks = onOpenTasks,
-    onConfirmDecision = { id ->
-      decisionMessage = null
-      if (CalendarWriter.canWrite(context)) {
-        confirm(id)
-      } else {
-        waitingForPermission = id
-        calendarPermission.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
-      }
-    },
-    onDismissDecision = { id ->
-      decisionMessage = null
-      graph.scope.launch { graph.dismissOffer(id) }
-    },
-    decisionMessage = decisionMessage,
-  )
-}
-
-/** The four boxes, and the add/edit form over them. */
-@Composable
-private fun TasksTab(graph: AppGraph, onBack: () -> Unit) {
-  var state by remember { mutableStateOf<TasksUiState?>(null) }
-  var reload by remember { mutableIntStateOf(0) }
-  var editing by rememberSaveable { mutableStateOf<String?>(null) } // a task id, or NEW_TASK
-  val scope = rememberCoroutineScope()
-  LaunchedEffect(reload) { state = graph.safeIo { tasksPresenter.load() } }
-  BackHandler(enabled = editing != null) { editing = null }
-  val id = editing
-  if (id != null) {
-    TaskEditTab(graph, id, onClosed = { editing = null; reload++ }, onBack = { editing = null })
-    return
-  }
-  val s = state ?: return
-  TasksScreen(
-    state = s,
-    onToggleDone = { task -> scope.launch { graph.safeIo { tasksPresenter.toggleDone(task) }; reload++ } },
-    onOpenTask = { editing = it },
-    onAdd = { editing = NEW_TASK },
-    onBack = onBack,
-    contentPadding = TabPadding,
+    onOpenTask = onOpenTask,
+    onConfirmDecision = decisionsHandler.onConfirm,
+    onDismissDecision = decisionsHandler.onDismiss,
+    decisionMessage = decisionsHandler.message,
   )
 }
 
@@ -842,12 +864,17 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
     },
     onDelete = if (isNew) null else ({ scope.launch { graph.safeIo { tasksPresenter.delete(id) }; onClosed() } }),
     onBack = onBack,
-    contentPadding = TabPadding,
+    contentPadding = FullScreenPadding,
   )
 }
 
 @Composable
-private fun StatsTab(graph: AppGraph, onOpenPlus: () -> Unit, onBack: () -> Unit) {
+internal fun StatsTab(
+  graph: AppGraph,
+  onOpenPlus: () -> Unit,
+  onBack: () -> Unit,
+  contentPadding: PaddingValues = TabPadding,
+) {
   var kind by rememberSaveable { mutableStateOf(PeriodKind.WEEK) }
   var state by remember { mutableStateOf<StatsUiState?>(null) }
   val entitlements by graph.billing.entitlements.collectAsState()
@@ -856,11 +883,17 @@ private fun StatsTab(graph: AppGraph, onOpenPlus: () -> Unit, onBack: () -> Unit
     state = graph.safeIo { home.stats.load(kind, now, profile.load().style) }
   }
   val s = state ?: return
-  StatsScreen(s, onSelect = { kind = it }, onOpenPlus = onOpenPlus, onBack = onBack, contentPadding = TabPadding)
+  StatsScreen(s, onSelect = { kind = it }, onOpenPlus = onOpenPlus, onBack = onBack, contentPadding = contentPadding)
 }
 
 @Composable
-private fun TimelineTab(graph: AppGraph, selected: String?, onSelectDay: (String) -> Unit) {
+internal fun TimelineTab(
+  graph: AppGraph,
+  selected: String?,
+  onSelectDay: (String) -> Unit,
+  onBack: (() -> Unit)? = null,
+  contentPadding: PaddingValues = TabPadding,
+) {
   var today by remember { mutableStateOf(graph.today(System.currentTimeMillis())) }
   // stale after midnight if the app stayed open: recompute whenever it comes back to the foreground
   val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -889,7 +922,8 @@ private fun TimelineTab(graph: AppGraph, selected: String?, onSelectDay: (String
       if (file != null && !mapBroken) OfflineDayMap(m, file, mod) { mapBroken = true } else PlainDayMap(m, mod)
     },
     onOpenPin = { GoogleMapsPin.open(context, it.lat, it.lon) },
-    contentPadding = TabPadding,
+    contentPadding = contentPadding,
+    onBack = onBack,
   )
 }
 
@@ -906,6 +940,7 @@ private fun ChatTab(
   onOpenLlmSettings: () -> Unit,
   mode: ChatMode,
   onSelectMode: (ChatMode) -> Unit,
+  onBack: () -> Unit,
 ) {
   val context = LocalContext.current
   // read once per visit: the LLM page replaces this tab, so a changed context size re-reads on the way back
@@ -1022,7 +1057,7 @@ private fun ChatTab(
           savedChats = graph.safeIo { chatHistory.setPinned(id, !pinned); chatHistory.sessions() } ?: savedChats
         }
       },
-      contentPadding = TabPadding,
+      contentPadding = FullScreenPadding,
     )
     return
   }
@@ -1109,7 +1144,8 @@ private fun ChatTab(
     nowUtcMs = System::currentTimeMillis,
     mentionSkills = mentionSkills,
     mentionServiceNames = mentionServiceNames,
-    contentPadding = TabPadding,
+    contentPadding = FullScreenPadding,
+    onBack = onBack,
   )
 }
 
@@ -1362,55 +1398,4 @@ private suspend fun modelConfigOrNull(graph: AppGraph): ModelConfig? = try {
 } catch (e: Exception) {
   Log.e("HakuShell", "model config unavailable", e)
   null
-}
-
-@Composable
-private fun MemoryTab(
-  graph: AppGraph,
-  onOpenPlus: () -> Unit,
-  onOpenHomeNode: () -> Unit,
-  onOpenSettings: () -> Unit,
-  onForgotEverything: () -> Unit,
-) {
-  val scope = rememberCoroutineScope()
-  val context = LocalContext.current
-  var intentsOpen by rememberSaveable { mutableStateOf(false) } // P5.3 sub-screen of this tab
-  if (intentsOpen) {
-    var list by remember { mutableStateOf<IntentListUiState?>(null) }
-    LaunchedEffect(Unit) { list = graph.safeIo { intentList.load() } }
-    BackHandler { intentsOpen = false }
-    list?.let { l ->
-      IntentListScreen(l, onCancel = { item -> scope.launch { graph.safeIo { intentList.cancel(item.id) }?.let { list = it } } }, onBack = { intentsOpen = false }, contentPadding = TabPadding)
-    }
-    return
-  }
-  var state by remember { mutableStateOf<TransparencyUiState?>(null) }
-  LaunchedEffect(Unit) { state = graph.safeIo { transparency.load() } }
-  // SAF: the user picks where the file goes; nothing is sent anywhere (not egress)
-  val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
-    if (uri != null) scope.launch {
-      val text = graph.safeIo { transparency.exportMarkdown() } ?: return@launch
-      withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } }
-    }
-  }
-  val s = state ?: return
-  TransparencyScreen(
-    s,
-    onForget = { fact -> scope.launch { graph.safeIo { transparency.forget(fact) }?.let { state = it } } },
-    onForgetCategory = { slug -> scope.launch { graph.safeIo { transparency.forgetCategory(slug) }?.let { state = it } } },
-    onForgetEverything = {
-      scope.launch {
-        onForgotEverything()
-        graph.safeIo { transparency.forgetEverything() }?.let { state = it }
-      }
-    },
-    onExport = { picker.launch("haku-memory.md") },
-    onOpenPlus = onOpenPlus,
-    onOpenHomeNode = onOpenHomeNode,
-    onOpenSettings = onOpenSettings,
-    onOpenIntentions = { intentsOpen = true },
-    contentPadding = TabPadding,
-    // debug builds only (release DemoTools draws nothing)
-    headerAction = { DemoSeedButton(graph, { scope.launch { graph.safeIo { transparency.load() }?.let { state = it } } }) },
-  )
 }

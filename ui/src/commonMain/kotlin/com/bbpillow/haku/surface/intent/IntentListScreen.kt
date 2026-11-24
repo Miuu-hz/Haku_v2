@@ -97,6 +97,7 @@ fun IntentListScreen(
       confirmText = "ยกเลิกรายการ",
       onConfirm = { onCancel(item); cancelling = null },
       onDismiss = { cancelling = null },
+      dismissText = "ไม่ยกเลิก",
     )
   }
 }

@@ -274,4 +274,55 @@ class TasksPresenterTest {
 
     assertNull(presenter.draftOf("unknown-id"))
   }
+
+  @Test fun flatRowsSortAcrossQuadrantsNullDueLastDoneTodayAtEndAndExcludeYesterdayAndCalendar() {
+    val repo = InMemoryTaskRepository()
+    val calEvent = CaptureEvent("cal-1", fixedNow + 3_600_000L, CaptureSource.CalendarEntry("หมอฟัน"))
+    val presenter = TasksPresenter(repo, tzOffsetMinutes, { fixedNow }, ::nextId, FakeEvents(listOf(calEvent)))
+
+    val dueToday = TaskRules.dueOfDay("2026-11-05", tzOffsetMinutes)
+    val dueTomorrow = TaskRules.dueOfDay("2026-11-06", tzOffsetMinutes)
+    val dueLater = TaskRules.dueOfDay("2026-11-10", tzOffsetMinutes)
+    val doneYesterday = requireNotNull(MemoryFormat.parseUtc("2026-11-04T08:00:00.000Z"))
+    val doneEarlierToday = requireNotNull(MemoryFormat.parseUtc("2026-11-05T01:00:00.000Z"))
+    val doneLaterToday = requireNotNull(MemoryFormat.parseUtc("2026-11-05T02:00:00.000Z"))
+
+    listOf(
+      TaskRecord("someday-nodue-2", "Someday 2", null, false, createdUtcMs = 200L),
+      TaskRecord("important-nodue-1", "Important 1", null, true, createdUtcMs = 100L),
+      TaskRecord("important-later", "Important later", dueLater, true, createdUtcMs = 50L),
+      TaskRecord("urgent-tomorrow", "Urgent tomorrow", dueTomorrow, false, createdUtcMs = 60L),
+      TaskRecord("iu-overdue", "Overdue IU", fixedNow - 1000L, true, createdUtcMs = 70L),
+      TaskRecord("done-later", "Done later", dueToday, false, createdUtcMs = 10L, doneUtcMs = doneLaterToday),
+      TaskRecord("done-earlier", "Done earlier", dueToday, true, createdUtcMs = 20L, doneUtcMs = doneEarlierToday),
+      TaskRecord("done-yesterday", "Done yesterday", dueToday, true, createdUtcMs = 5L, doneUtcMs = doneYesterday),
+    ).forEach(repo::put)
+
+    val state = presenter.load()
+    assertEquals(
+      listOf(
+        "iu-overdue",
+        "urgent-tomorrow",
+        "important-later",
+        "important-nodue-1",
+        "someday-nodue-2",
+        "done-earlier",
+        "done-later",
+      ),
+      state.flatRows.map { it.id },
+    )
+    assertFalse(state.flatRows.any { it.id == "cal-1" || it.id == "done-yesterday" })
+
+    val byId = state.flatRows.associateBy { it.id }
+    assertEquals(TaskQuadrant.IMPORTANT_URGENT, byId["iu-overdue"]?.quadrant)
+    assertTrue(byId["iu-overdue"]?.isOverdue == true)
+    assertEquals("วันนี้", byId["iu-overdue"]?.dueText)
+    assertEquals(TaskQuadrant.URGENT, byId["urgent-tomorrow"]?.quadrant)
+    assertEquals("พรุ่งนี้", byId["urgent-tomorrow"]?.dueText)
+    assertEquals(TaskQuadrant.IMPORTANT, byId["important-later"]?.quadrant)
+    assertEquals("10 พ.ย.", byId["important-later"]?.dueText)
+    assertNull(byId["important-nodue-1"]?.dueText)
+    assertEquals(TaskQuadrant.SOMEDAY, byId["someday-nodue-2"]?.quadrant)
+    assertTrue(byId["done-earlier"]?.isDone == true)
+  }
 }

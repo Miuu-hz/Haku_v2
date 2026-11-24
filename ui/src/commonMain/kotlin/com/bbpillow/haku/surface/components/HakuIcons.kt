@@ -44,6 +44,13 @@ object HakuIcons {
     "M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6",
   )
   val Calendar = icon("Calendar", rect(4f, 5f, 16f, 15f, 3f), "M4 10h16M9 3v4M15 3v4")
+  val Sun = icon(
+    "Sun",
+    circle(12f, 12f, 4f),
+    "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+  )
+  val Board = icon("Board", rect(3f, 4f, 7f, 16f, 1.5f), rect(14f, 4f, 7f, 10f, 1.5f))
+  val Table = icon("Table", rect(4f, 4f, 16f, 16f, 2f), "M4 10h16M10 10v10")
   val Check = icon("Check", "M5 12l5 5L19 7")
   val Flag: ImageVector = ImageVector.Builder("Flag", 24.dp, 24.dp, 24f, 24f).apply {
     addPath(

@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuCallout
@@ -133,6 +134,7 @@ fun ChatScreen(
   nowUtcMs: () -> Long = { 0L },
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+  onBack: (() -> Unit)? = null,
 ) {
   val clipboard = LocalClipboardManager.current
   // TextFieldValue, not String: a picked mention must leave the cursor after it
@@ -162,7 +164,11 @@ fun ChatScreen(
       modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      ScreenTitle("ถาม Haku", Modifier.fillMaxWidth(), eyebrow = "ถามได้ทุกเรื่อง เรื่องของคุณตอบจากบันทึก")
+      if (onBack != null) {
+        BackTitle("ถาม Haku", onBack = onBack, eyebrow = "ถามได้ทุกเรื่อง เรื่องของคุณตอบจากบันทึก")
+      } else {
+        ScreenTitle("ถาม Haku", Modifier.fillMaxWidth(), eyebrow = "ถามได้ทุกเรื่อง เรื่องของคุณตอบจากบันทึก")
+      }
       @OptIn(ExperimentalLayoutApi::class)
       FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -2,7 +2,9 @@ package com.bbpillow.haku.surface.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,5 +67,32 @@ fun FloatingNav(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit, mo
         Text(item.label, style = HakuText.micro, color = tint, maxLines = 1)
       }
     }
+  }
+}
+
+/** Size of [AskHakuFab]. */
+val AskHakuFabSize = 56.dp
+
+/** Round floating button opening the Haku chat screen. */
+@Composable
+fun AskHakuFab(
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Box(
+    modifier = modifier
+      .size(AskHakuFabSize)
+      .hakuShadow(CircleShape, elevation = 8.dp)
+      .clip(CircleShape)
+      .background(HakuColors.Ink, CircleShape)
+      .clickable(role = Role.Button, onClickLabel = "ถาม Haku", onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    Icon(
+      imageVector = HakuIcons.Chat,
+      contentDescription = "ถาม Haku",
+      tint = HakuColors.Surface,
+      modifier = Modifier.size(24.dp),
+    )
   }
 }
