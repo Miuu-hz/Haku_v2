@@ -1,13 +1,5 @@
 package com.bbpillow.haku.surface.chat
 
-import com.bbpillow.haku.action.ActionProposalRecord
-import com.bbpillow.haku.action.CalendarAddArgs
-import com.bbpillow.haku.skill.MentionOption
-import com.bbpillow.haku.skill.MentionParser
-import com.bbpillow.haku.skill.SkillRecord
-import com.bbpillow.haku.surface.action.ActionCard
-import com.bbpillow.haku.memory.MemoryFormat
-import com.bbpillow.haku.skill.ToolSource
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,9 +17,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -57,8 +49,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -77,13 +69,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
+import com.bbpillow.haku.action.ActionProposalRecord
+import com.bbpillow.haku.action.CalendarAddArgs
+import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.skill.MentionOption
+import com.bbpillow.haku.skill.MentionParser
+import com.bbpillow.haku.skill.SkillRecord
+import com.bbpillow.haku.skill.ToolSource
+import com.bbpillow.haku.surface.action.ActionCard
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.components.hakuShadow
@@ -91,6 +89,7 @@ import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
 import com.bbpillow.haku.thinking.LlmDefaults
+import kotlinx.coroutines.delay
 
 /** One question and its answer; [answer] = null while Haku is still looking, [partial] is the text so far while [answer] == null. */
 data class ChatTurn(val question: String, val answer: ChatAnswerOutput?, val partial: String = "", val progress: String = "")
@@ -134,7 +133,7 @@ fun ChatScreen(
   nowUtcMs: () -> Long = { 0L },
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-  onBack: (() -> Unit)? = null,
+  onBack: () -> Unit,
 ) {
   val clipboard = LocalClipboardManager.current
   // TextFieldValue, not String: a picked mention must leave the cursor after it
@@ -164,11 +163,7 @@ fun ChatScreen(
       modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      if (onBack != null) {
-        BackTitle("ถาม Haku", onBack = onBack, eyebrow = "ถามได้ทุกเรื่อง เรื่องของคุณตอบจากบันทึก")
-      } else {
-        ScreenTitle("ถาม Haku", Modifier.fillMaxWidth(), eyebrow = "ถามได้ทุกเรื่อง เรื่องของคุณตอบจากบันทึก")
-      }
+      BackTitle("ถาม Haku", onBack = onBack, eyebrow = "ถามได้ทุกเรื่อง เรื่องของคุณตอบจากบันทึก")
       @OptIn(ExperimentalLayoutApi::class)
       FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),

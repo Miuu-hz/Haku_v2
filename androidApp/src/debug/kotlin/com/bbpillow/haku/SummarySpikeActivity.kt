@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
-import okio.FileSystem
 import okio.Path.Companion.toPath
 
 // ponytail: P2.7 device check, not product UI. Builds the diary for the day, then the evening summary with the real model.

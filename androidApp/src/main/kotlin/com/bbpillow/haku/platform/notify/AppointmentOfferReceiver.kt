@@ -17,7 +17,6 @@ class AppointmentOfferReceiver : BroadcastReceiver() {
     val app = context.applicationContext
     when (intent.action) {
       AppointmentOfferNotifier.ACTION_DISMISS -> {
-        // wiring: Claude (confirm/dismiss are set from the Application, see AppointmentOfferHooks)
         AppointmentOfferHooks.dismiss?.invoke(id)
         AppointmentOfferNotifier.cancel(app, id)
       }
@@ -25,7 +24,6 @@ class AppointmentOfferReceiver : BroadcastReceiver() {
         val pending = goAsync()
         (app as HakuApplication).graph.scope.launch {
           try {
-            // wiring: Claude (confirm/dismiss are set from the Application, see AppointmentOfferHooks)
             val record = AppointmentOfferHooks.confirm?.invoke(id)
             when {
               record == null -> AppointmentOfferNotifier.showExpired(app, id)

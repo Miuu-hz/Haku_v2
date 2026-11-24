@@ -24,13 +24,12 @@ data class PromotedFact(
   val category: String,
   val factId: String,
   val text: String,
-  val themeKey: String,
   val score: Double,
   val days: Int,
   val sourceIds: List<String>,
 )
 
-enum class HoldReason { TOO_FEW_DAYS, PROVENANCE, LOW_SCORE, FORGOTTEN, REJECTED, ALREADY_KNOWN, BUDGET, SOURCE_MISSING }
+enum class HoldReason { TOO_FEW_DAYS, PROVENANCE, LOW_SCORE, FORGOTTEN, ALREADY_KNOWN, BUDGET, SOURCE_MISSING }
 
 data class HeldBackTheme(val subject: String, val reason: HoldReason, val days: Int, val sourceIds: List<String>)
 
@@ -46,11 +45,3 @@ data class DreamOutput(
 )
 
 enum class ThemeKind { PLACE, CALENDAR, NOTE }
-
-/** What a model is asked to phrase. [sourceTexts] are the records that support the fact. */
-data class PhraseInput(val kind: ThemeKind, val subject: String, val days: Int, val sourceTexts: List<String>)
-
-/** Optional model hook. Null or a rejected phrase falls back to the template; the model never decides promotion. */
-fun interface FactPhraser {
-  suspend fun phrase(input: PhraseInput): String?
-}

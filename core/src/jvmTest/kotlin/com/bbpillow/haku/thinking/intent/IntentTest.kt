@@ -39,7 +39,6 @@ private class FakePlaces(var places: List<PlaceRecord> = emptyList()) : PlaceRep
   override fun list() = places
   override fun addNew(places: List<PlaceRecord>) = 0
   override fun confirm(id: String, label: String, category: PlaceCategory) = false
-  override fun delete(id: String) = false
   override fun deleteAll() {}
 }
 

@@ -6,6 +6,7 @@ import com.bbpillow.haku.memory.DailyEventInput
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.memory.MemoryRepository
 import com.bbpillow.haku.memory.Provenance
+import com.bbpillow.haku.surface.note.QuickNote
 import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 
 /** One pill of the date strip: `2026-09-24` shows as `พฤ` over `24`. */
@@ -108,8 +109,8 @@ class TimelinePresenter(
    * memory and the generator must not overwrite it (the original generated line is tombstoned). Blank = no change.
    */
   fun edit(state: TimelineUiState, line: TimelineLine, newText: String): TimelineUiState {
-    val text = newText.trim()
-    if (text.isEmpty() || text == line.text) return state
+    val text = QuickNote.clean(newText) ?: return state
+    if (text == line.text) return state
     // append before removing, so a crash in between duplicates a line instead of losing the user's text
     memory.appendDaily(DailyEventInput("${line.time} $text", Provenance.USER_TYPED, line.atEpochMs))
     remove(line, countsAsStrike = false) // replaced by the user's own words, not rejected

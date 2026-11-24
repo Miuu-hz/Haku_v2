@@ -35,7 +35,6 @@ private class MemPlaces : PlaceRepository {
     rows[id] = p.copy(label = label, category = category, confirmed = true)
     return true
   }
-  override fun delete(id: String) = rows.remove(id) != null
   override fun deleteAll() = rows.clear()
 }
 
@@ -79,7 +78,7 @@ class PlaceConfirmFlowTest {
       },
       StatsSummarizer(object : Entitlements { override val plan = Plan.FREE }),
     ).load(at(1, 20)).stats
-    assertNotNull(assertNotNull(stats).outOfHomeFraction)
+    assertNotNull(assertNotNull(stats).outOfHomeMinutes)
   }
 
   @Test fun placeIdsAreStableAcrossRuns() {

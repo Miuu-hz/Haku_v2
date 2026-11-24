@@ -1,5 +1,11 @@
 package com.bbpillow.haku
 
+import kotlinx.coroutines.CoroutineExceptionHandler
+import com.bbpillow.haku.surface.places.PlacesPresenter
+import com.bbpillow.haku.surface.memory.TransparencyUiState
+import com.bbpillow.haku.platform.signals.CalendarReader
+import androidx.core.app.NotificationManagerCompat
+import android.content.Context
 import com.bbpillow.haku.action.ActionDecision
 import com.bbpillow.haku.action.ActionProposalRecord
 import com.bbpillow.haku.action.ActionStatus
@@ -127,7 +133,12 @@ class AppGraph(val app: Application) {
   private val tz = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
 
   /** Outlives activities (fold/unfold, backgrounding) so the model download keeps going. */
-  val scope = CoroutineScope(SupervisorJob())
+  val scope = CoroutineScope(
+    SupervisorJob() + CoroutineExceptionHandler { _, e -> logFailure("HakuShell", "background work failed", e) }, // one failed job must not take the app down
+  )
+
+  /** The tab a notification tap asks for; the shell takes it once it is on screen (so after the app lock). */
+  val openTab = MutableStateFlow<Int?>(null)
 
   /** P9.4 Haku Plus. Built on first use (not in worker processes that never ask); the file goes through the capture thread. */
   val billing by lazy {
@@ -146,8 +157,10 @@ class AppGraph(val app: Application) {
   /** The stores and presenters. Touch only inside [io]: their constructors create tables. */
   inner class Data {
     private val db = CaptureController.connection(app)
-    /** D11: seal any pre-D11 plaintext files once, before the stores below read them. */
-    private val legacySealed = DataKeys.sealLegacyFiles(app)
+    init {
+      DataKeys.sealLegacyFiles(app) // D11: any pre-D11 plaintext files, once, before the stores below read them
+    }
+
     val profile = ProfileStore(DataKeys.files, app.filesDir.resolve("profile.txt").path.toPath())
     /** MCP servers are settings (D11 encrypted), not personal memory: untouched by ForgetEverything. */
     val mcpServers = McpServerStore(DataKeys.files, app.filesDir.resolve("mcp").path.toPath())
@@ -184,7 +197,10 @@ class AppGraph(val app: Application) {
     val summaries = EveningSummaryStore(DataKeys.files, app.filesDir.resolve("summaries").path.toPath())
     val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks)
     val notes = NotesPresenter(diary, tz)
-    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz)
+    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz) { from, to ->
+      if (CaptureController.isEnabled(app)) runCatching { CalendarReader.read(app, from, to) }.getOrDefault(emptyList()) else emptyList()
+    }
+    val placeNames = PlacesPresenter(places, events, diary, tz)
     /** P5.3 standing intentions (INTENTIONS.md): chat adds them, capture and typed notes fire them. */
     val intents = IntentService(memory, places, pipeline)
     val intentCommand = IntentCommand(intents)
@@ -200,12 +216,19 @@ class AppGraph(val app: Application) {
     /** P3.5 widget / lock-screen / notification-reply notes (write-only). */
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
-      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks), connections, tz, System::currentTimeMillis,
+      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks), connections, tz,
+      diary, places, System::currentTimeMillis,
     )
     val onboarding = OnboardingPresenter(profile, places)
     val modelManager = ModelManagerPresenter(profile)
     /** P3.3: retrieval runs here (DB thread); the model part of [ChatPresenter.answer] runs outside [io]. */
     val chat = ChatPresenter(memory, index, pipeline, tz, thaiSynonyms, nowState = NowStateBuilder(events, places, tz)::build)
+
+    /** Today's and tomorrow's appointments as the phone calendar has them now; a failure leaves the last read in place. */
+    fun syncCalendar(nowUtcMs: Long) {
+      runCatching { CaptureController.refreshCalendar(app, nowUtcMs) }
+        .onFailure { Log.e("HakuShell", "calendar read failed: ${it::class.simpleName}") }
+    }
 
     /** Posts what [check] fired. A failure here never breaks capture or the note write that triggered it. */
     fun fireIntents(check: () -> List<IntentFireOutput>) {
@@ -249,7 +272,7 @@ class AppGraph(val app: Application) {
 
     /**
      * A fresh engine per run on purpose: it caches Dream's ledger at construction, and forget-everything must not be
-     * undone by a stale copy written back. ponytail: template wording only; pass a FactPhraser over the model later.
+     * undone by a stale copy written back.
      */
     fun dreamEngine() = DreamEngine(memory, TextPipeline(IcuWordSegmenter()))
 
@@ -266,6 +289,8 @@ class AppGraph(val app: Application) {
 
   private val data by lazy { Data() }
 
+  private val actionPrefs by lazy { app.getSharedPreferences("actions", Context.MODE_PRIVATE) }
+
   /** P4.1 the one road for actions (chat card, chat notifications, model tools). Audit lines go to the DB thread. */
   val actionGate by lazy {
     DefaultActionGate(
@@ -276,6 +301,8 @@ class AppGraph(val app: Application) {
       onAudit = { record -> scope.launch { io { audit.append(record) } } },
       clock = System::currentTimeMillis,
       newId = { UUID.randomUUID().toString() },
+      initiallyStopped = actionPrefs.getBoolean(KEY_STOPPED, false),
+      onStoppedChange = { actionPrefs.edit().putBoolean(KEY_STOPPED, it).apply() },
     )
   }
 
@@ -288,6 +315,7 @@ class AppGraph(val app: Application) {
     rememberToolResult(record)
     val appointment = CalendarAddArgs.toProposal(record) ?: return@also // not a calendar.add
     val note = "นัด ${appointment.title} ${appointment.dayLabel} ${appointment.timeLabel}"
+    safeIo { syncCalendar(System.currentTimeMillis()) } // so Home and the plan show it at once
     if (safeIo { quickNote.save(QuickNoteInput(note, System.currentTimeMillis())) } != null) HakuWidget.refresh(app)
   }
 
@@ -317,6 +345,19 @@ class AppGraph(val app: Application) {
     }
     if (record?.status == ActionStatus.DONE) forgetOffer(id)
     record
+  }
+
+  /**
+   * Forget everything, beyond the stores: cards in RAM, notifications still on screen and the widget show the same data.
+   * Null = it did not finish; asking again goes on from there.
+   */
+  suspend fun forgetEverything(): TransparencyUiState? {
+    val state = safeIo { transparency.forgetEverything() } ?: return null
+    actionGate.clear()
+    NotificationManagerCompat.from(app).cancelAll()
+    offersVersion.update { it + 1 }
+    HakuWidget.refresh(app)
+    return state
   }
 
   /** The user's tap on [ไม่ใช่], from Home or the heads-up. */
@@ -606,6 +647,7 @@ class AppGraph(val app: Application) {
   }
 
   private companion object {
+    const val KEY_STOPPED = "stopped"
     const val SEMANTIC_CHAT = true
     const val RELOADING_NOTICE = "กำลังโหลดโมเดลใหม่"
     const val LOAD_FAILED_NOTICE = "โหลดโมเดลไม่สำเร็จ ลองเปลี่ยนตัวประมวลผลหรือโมเดล"

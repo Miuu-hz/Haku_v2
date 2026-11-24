@@ -69,12 +69,6 @@ sealed interface SlotResult {
   data class Missing(val slots: List<String>) : SlotResult
 }
 
-/** Installed skills (built-in + imported + MCP tools). Enabled flags persist through the sealed file system. */
-interface SkillRepository {
-  fun all(): List<SkillRecord>
-  fun setEnabled(name: String, enabled: Boolean)
-}
-
 /** Chooses the skill for a message nobody mentioned. Implementation: EmbeddingGemma cosine over [SkillRecord.description]. */
 interface SkillPicker {
   /** Best enabled skill above the confidence floor, or null = plain chat. */

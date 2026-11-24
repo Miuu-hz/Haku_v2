@@ -1,5 +1,6 @@
 package com.bbpillow.haku.platform.capture
 
+import com.bbpillow.haku.logFailure
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
@@ -53,6 +54,7 @@ object CaptureController {
   const val TAG = "HakuCapture"
   private const val PREFS = "capture"
   private const val KEY_ENABLED = "enabled"
+  private const val KEY_TURNED_OFF = "turned-off"
   private const val GEOFENCE_ID = "open-dwell"
   private const val REQUEST_ACTIVITY = 1
   private const val REQUEST_GEOFENCE = 2
@@ -72,10 +74,13 @@ object CaptureController {
 
   fun isEnabled(context: Context) = prefs(context).getBoolean(KEY_ENABLED, false)
 
+  /** The user turned capture off in Settings: only they turn it on again. */
+  fun isTurnedOff(context: Context) = prefs(context).getBoolean(KEY_TURNED_OFF, false)
+
   /** Turns capture on and (re)registers everything. Also called after boot / app update. Missing permissions are skipped and logged. */
   fun start(context: Context) {
     val app = context.applicationContext
-    prefs(app).edit().putBoolean(KEY_ENABLED, true).apply()
+    prefs(app).edit().putBoolean(KEY_ENABLED, true).putBoolean(KEY_TURNED_OFF, false).apply()
     requestActivityTransitions(app)
     DeviceSignalReceiver.register(app)
     io.execute {
@@ -83,14 +88,15 @@ object CaptureController {
         val now = System.currentTimeMillis()
         recorder(app).openDwell(now)?.place?.let { fence(app, it) }
         catchUp(app, now)
-      }.onFailure { Log.e(TAG, "start catch-up failed", it) }
+      }.onFailure { logFailure(TAG, "start catch-up failed", it) }
     }
     Log.i(TAG, "capture started")
   }
 
+  /** The user's switch in Settings (PDPA s.19): nothing is captured from here on, what was captured stays. */
   fun stop(context: Context) {
     val app = context.applicationContext
-    prefs(app).edit().putBoolean(KEY_ENABLED, false).apply()
+    prefs(app).edit().putBoolean(KEY_ENABLED, false).putBoolean(KEY_TURNED_OFF, true).apply()
     runCatching { ActivityRecognition.getClient(app).removeActivityTransitionUpdates(wakeIntent(app, REQUEST_ACTIVITY)) }
     LocationServices.getGeofencingClient(app).removeGeofences(listOf(GEOFENCE_ID))
     DeviceSignalReceiver.unregister(app)
@@ -113,7 +119,7 @@ object CaptureController {
       try {
         block(recorder(app))
       } catch (t: Throwable) {
-        Log.e(TAG, "capture work failed", t)
+        logFailure(TAG, "capture work failed", t)
       } finally {
         pending.finish()
       }
@@ -147,9 +153,14 @@ object CaptureController {
     val rec = recorder(context)
     val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     battery?.let { rec.recordCharging(it.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0, nowUtcMs, confidence = 0.5) }
-    CalendarReader.window(nowUtcMs).let { (from, to) ->
-      rec.recordCalendar(CalendarReader.read(context, nowUtcMs), from, to)
-    }
+    refreshCalendar(context, nowUtcMs)
+  }
+
+  /** Yesterday to tomorrow from the phone calendar; nothing while capture is off. On [dispatcher] like every DB touch. */
+  fun refreshCalendar(context: Context, nowUtcMs: Long) {
+    if (!isEnabled(context)) return
+    val (from, to) = CalendarReader.window(nowUtcMs)
+    recorder(context).recordCalendar(CalendarReader.read(context, from, to), from, to)
   }
 
   /**

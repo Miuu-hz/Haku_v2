@@ -1,5 +1,7 @@
 package com.bbpillow.haku
 
+import com.bbpillow.haku.surface.onboarding.PermissionKind
+import com.bbpillow.haku.surface.onboarding.AppStart
 import com.bbpillow.haku.skill.MentionParser
 import com.bbpillow.haku.skill.Mention
 import com.bbpillow.haku.skill.SkillRecord
@@ -47,7 +49,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -102,10 +103,6 @@ import com.bbpillow.haku.surface.settings.LlmSettingsScreen
 import com.bbpillow.haku.surface.settings.NotificationAppsScreen
 import com.bbpillow.haku.capture.notification.NotificationApps
 import com.bbpillow.haku.platform.NotificationAppsPrefs
-import com.bbpillow.haku.platform.map.GoogleMapsPin
-import com.bbpillow.haku.platform.map.OfflineDayMap
-import com.bbpillow.haku.platform.map.OfflineMaps
-import com.bbpillow.haku.surface.timeline.PlainDayMap
 import com.bbpillow.haku.surface.settings.ModelManagerPresenter
 import com.bbpillow.haku.surface.settings.ModelManagerScreen
 import com.bbpillow.haku.surface.settings.ModelManagerUiState
@@ -118,8 +115,6 @@ import com.bbpillow.haku.surface.stats.StatsScreen
 import com.bbpillow.haku.surface.stats.StatsUiState
 import com.bbpillow.haku.surface.tasks.TaskDraft
 import com.bbpillow.haku.surface.tasks.TaskEditScreen
-import com.bbpillow.haku.surface.timeline.TimelineScreen
-import com.bbpillow.haku.surface.timeline.TimelineUiState
 import com.bbpillow.haku.thinking.GenerateEvent
 import com.bbpillow.haku.thinking.GenerateInput
 import com.bbpillow.haku.thinking.GenerateOutput
@@ -144,10 +139,10 @@ private val NavItems = listOf(
   NavItem(HakuIcons.Calendar, "แผน"),
   NavItem(HakuIcons.Board, "ตามงาน"),
 )
-private const val TAB_NOTES = 0
-private const val TAB_TODAY = 1
-private const val TAB_PLAN = 2
-private const val TAB_FOLLOW = 3
+internal const val TAB_NOTES = 0
+internal const val TAB_TODAY = 1
+internal const val TAB_PLAN = 2
+internal const val TAB_FOLLOW = 3
 private const val PAIRING_NOT_READY = "รุ่นทดสอบนี้ยังจับคู่กับคอมไม่ได้ จะเปิดให้ใช้ในรุ่นถัดไป"
 private const val NEW_TASK = "new"
 
@@ -228,6 +223,17 @@ fun MainShell(
     notesSub = null
     homeStatsOpen = false
     editingTaskId = null
+  }
+  val requestedTab by graph.openTab.collectAsState()
+  LaunchedEffect(requestedTab) {
+    val next = requestedTab ?: return@LaunchedEffect
+    graph.openTab.value = null
+    plusOpen = false
+    modelsOpen = false
+    closeSettings()
+    a2aOpen = false
+    chatOpen = false // the conversation itself stays, and so does an answer being written
+    switchTab(next)
   }
   val openDay = { d: String ->
     if (tab != TAB_NOTES) tabStateHolder.removeState(tab)
@@ -423,6 +429,17 @@ private fun SettingsTab(
     lifecycle.addObserver(observer)
     onDispose { lifecycle.removeObserver(observer) }
   }
+  // P2.2 / PDPA s.19: capture is turned off as easily as it was turned on
+  var capturing by remember { mutableStateOf(CaptureController.isEnabled(activity)) }
+  val startCapture = {
+    if (AppStart.shouldStartCapture(grantedKinds(activity))) {
+      CaptureController.start(activity)
+      capturing = true
+    } else {
+      Toast.makeText(activity, "ต้องอนุญาตตำแหน่งกับการเคลื่อนไหว หรือปฏิทินก่อน", Toast.LENGTH_LONG).show()
+    }
+  }
+  val capturePermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { startCapture() }
   var page by pageState
   BackHandler(enabled = page != SettingsPage.MAIN) { if (page == SettingsPage.LLM) onLlmBack() else page = SettingsPage.MAIN }
   when (page) {
@@ -491,9 +508,19 @@ private fun SettingsTab(
       ) ?: 0
       android.app.TimePickerDialog(activity, { _, h, m -> update(syncBriefs) { setBriefTime(kind, h * 60 + m, it) } }, current / 60, current % 60, true).show()
     },
+    captureOn = capturing,
+    onToggleCapture = { on ->
+      when {
+        !on -> { CaptureController.stop(activity); capturing = false }
+        AppStart.shouldStartCapture(grantedKinds(activity)) -> startCapture()
+        else -> capturePermissions.launch(CAPTURE_KINDS.flatMap(::manifestNames).toTypedArray())
+      }
+    },
     contentPadding = FullScreenPadding,
   )
 }
+
+private val CAPTURE_KINDS = listOf(PermissionKind.LOCATION, PermissionKind.ACTIVITY, PermissionKind.CALENDAR)
 
 private enum class SettingsPage { MAIN, EXTENSIONS, AUDIT, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS }
 
@@ -825,6 +852,7 @@ private fun HomeTab(
   LaunchedEffect(entitlements.plan, offersVersion, tasksVersion, resumes) {
     val now = System.currentTimeMillis()
     state = graph.safeIo {
+      syncCalendar(now)
       // the brief reads yesterday in the morning and today later on; write both before reading
       compose(graph.today(now - DAY_MS))
       compose(graph.today(now))
@@ -836,9 +864,6 @@ private fun HomeTab(
     s,
     isCapturing = isCapturing,
     onOpenDay = onOpenDay,
-    // ponytail: nothing produces learning cards until P5.x, so these never fire yet
-    onReadLearning = {},
-    onDismissLearning = { state = s.copy(learning = null) },
     contentPadding = TabPadding,
     onOpenPlus = onOpenPlus,
     onOpenStats = onOpenStats,
@@ -864,15 +889,16 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
   }
   if (!ready) return
   val scope = rememberCoroutineScope()
+  val context = LocalContext.current
   val now = System.currentTimeMillis()
   TaskEditScreen(
     initial = initial,
     todayDay = graph.today(now),
     tomorrowDay = graph.today(now + DAY_MS),
     onSave = { draft ->
-      scope.launch { if (graph.safeIo { tasksPresenter.save(id.takeUnless { isNew }, draft) } == true) onClosed() }
+      scope.launch { if (graph.safeIo { tasksPresenter.save(id.takeUnless { isNew }, draft) } == true) onClosed() else context.toastNotSaved() }
     },
-    onDelete = if (isNew) null else ({ scope.launch { graph.safeIo { tasksPresenter.delete(id) }; onClosed() } }),
+    onDelete = if (isNew) null else ({ scope.launch { if (graph.safeIo { tasksPresenter.delete(id) } != null) onClosed() else context.toastNotSaved() } }),
     onBack = onBack,
     contentPadding = FullScreenPadding,
   )
@@ -894,47 +920,6 @@ internal fun StatsTab(
   }
   val s = state ?: return
   StatsScreen(s, onSelect = { kind = it }, onOpenPlus = onOpenPlus, onBack = onBack, contentPadding = contentPadding)
-}
-
-@Composable
-internal fun TimelineTab(
-  graph: AppGraph,
-  selected: String?,
-  onSelectDay: (String) -> Unit,
-  onBack: (() -> Unit)? = null,
-  contentPadding: PaddingValues = TabPadding,
-) {
-  var today by remember { mutableStateOf(graph.today(System.currentTimeMillis())) }
-  // stale after midnight if the app stayed open: recompute whenever it comes back to the foreground
-  val lifecycle = LocalLifecycleOwner.current.lifecycle
-  DisposableEffect(lifecycle) {
-    val observer = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) today = graph.today(System.currentTimeMillis()) }
-    lifecycle.addObserver(observer)
-    onDispose { lifecycle.removeObserver(observer) }
-  }
-  val day = selected ?: today
-  val scope = rememberCoroutineScope()
-  var state by remember { mutableStateOf<TimelineUiState?>(null) }
-  LaunchedEffect(day, today) { state = graph.safeIo { compose(day); timeline.load(day, today) } }
-  val s = state ?: return
-  val context = LocalContext.current
-  var mapBroken by remember { mutableStateOf(false) }
-  val mapFile by produceState<java.io.File?>(null, s.map) {
-    value = s.map?.let { m -> withContext(Dispatchers.IO) { OfflineMaps.fileFor(context, m) } }
-  }
-  TimelineScreen(
-    s,
-    onSelectDay = onSelectDay,
-    onEdit = { line, text -> scope.launch { graph.safeIo { timeline.edit(s, line, text) }?.let { state = it } } },
-    onDelete = { line -> scope.launch { graph.safeIo { timeline.delete(s, line) }?.let { state = it } } },
-    mapDrawing = { m, mod ->
-      val file = mapFile
-      if (file != null && !mapBroken) OfflineDayMap(m, file, mod) { mapBroken = true } else PlainDayMap(m, mod)
-    },
-    onOpenPin = { GoogleMapsPin.open(context, it.lat, it.lon) },
-    contentPadding = contentPadding,
-    onBack = onBack,
-  )
 }
 
 @Composable
@@ -1018,7 +1003,7 @@ private fun ChatTab(
     updateAppointment(index) { it.copy(status = AppointmentStatus.SAVING) }
     scope.launch {
       // P4.1: through the gate like every other action; the tap on add is the user's confirm. confirmAction writes the diary note.
-      val done = (graph.actionGate.submit(CalendarAddArgs.fromProposal(appointment)) as? ActionDecision.AwaitingUser)
+      val done = (graph.actionGate.submit(CalendarAddArgs.toRequest(appointment)) as? ActionDecision.AwaitingUser)
         ?.let { graph.confirmAction(it.proposal.id) }?.status == ActionStatus.DONE
       if (done) {
         updateAppointment(index) { it.copy(status = AppointmentStatus.ADDED) }
@@ -1194,7 +1179,7 @@ internal suspend fun compactChat(graph: AppGraph, session: ChatSessionState, max
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      Log.e("HakuShell", "chat summary failed, forgetting the older turns", e)
+      logFailure("HakuShell", "chat summary failed, forgetting the older turns", e)
       forgotten
     } finally {
       withContext(NonCancellable) { runCatching { model.unload() } }
@@ -1269,7 +1254,7 @@ private suspend fun askOnce(
   } catch (e: CancellationException) {
     throw e
   } catch (e: Exception) {
-    Log.e("HakuShell", "chat model failed, showing the retrieval answer", e)
+    logFailure("HakuShell", "chat model failed, showing the retrieval answer", e)
     retrieval.fallback
   } finally {
     withContext(NonCancellable) { runCatching { model.unload() } }
@@ -1347,7 +1332,7 @@ private suspend fun runSkill(
   } catch (e: CancellationException) {
     throw e
   } catch (e: Exception) {
-    Log.e("HakuShell", "skill turn failed", e)
+    logFailure("HakuShell", "skill turn failed", e)
     answer("ใช้ ${skills.joinToString { it.title }} ไม่สำเร็จ ลองใหม่อีกครั้ง")
   } finally {
     withContext(NonCancellable) { runCatching { session.close() } }
@@ -1393,7 +1378,7 @@ private suspend fun summarizeToolText(graph: AppGraph, question: String, title: 
   } catch (e: CancellationException) {
     throw e
   } catch (e: Exception) {
-    Log.e("HakuShell", "mcp summary failed, showing the fallback line", e)
+    logFailure("HakuShell", "mcp summary failed, showing the fallback line", e)
     McpResultSummary.FALLBACK
   } finally {
     withContext(NonCancellable) { runCatching { model.unload() } }
@@ -1406,6 +1391,6 @@ private suspend fun modelConfigOrNull(graph: AppGraph): ModelConfig? = try {
 } catch (e: CancellationException) {
   throw e
 } catch (e: Exception) {
-  Log.e("HakuShell", "model config unavailable", e)
+  logFailure("HakuShell", "model config unavailable", e)
   null
 }

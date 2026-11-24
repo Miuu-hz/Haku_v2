@@ -22,6 +22,7 @@
 
 package com.bbpillow.haku.platform.mcp
 
+import com.bbpillow.haku.skill.McpToolNames
 import android.util.Log
 import com.bbpillow.haku.BuildConfig
 import com.bbpillow.haku.network.ConnectionPurpose
@@ -103,21 +104,12 @@ class KtorMcpClient(
       withTimeout(TIMEOUT_MS.toLong()) {
         client.connect(transport(cleanUrl, apiKey))
         val toolsResponse = client.listTools()
-        val used = mutableSetOf<String>()
-        val mapped = toolsResponse.tools.map { tool ->
-          val baseSkill = mapMcpTool(tool, host)
-          var uniqueName = baseSkill.name
-          var idx = 2
-          while (!used.add(uniqueName)) {
-            val suffix = "-$idx"
-            uniqueName = baseSkill.name.take(40 - suffix.length).trimEnd('-') + suffix
-            idx++
-          }
-          val skill = if (uniqueName == baseSkill.name) baseSkill else baseSkill.copy(name = uniqueName)
-          rawToolNames[cleanUrl to skill.name] = tool.name
-          skill
+        val tools = toolsResponse.tools.take(MAX_TOOLS)
+        val mapped = tools.zip(McpToolNames.assign(tools.map { it.name })) { tool, name ->
+          rawToolNames[cleanUrl to name] = tool.name
+          mapMcpTool(tool, name, host)
         }
-        val serverName = client.serverVersion?.name?.takeIf { it.isNotBlank() } ?: host
+        val serverName = client.serverVersion?.name?.trim()?.take(MAX_TITLE_CHARS)?.takeIf { it.isNotEmpty() } ?: host
         val desc = if (mapped.isNotEmpty()) {
           mapped.joinToString(", ") { it.name }
         } else {
@@ -166,9 +158,9 @@ class KtorMcpClient(
         client.connect(transport(cleanUrl, apiKey))
         // the name map lives in RAM: after a restart, re-list once so "get_weather" is not called as "get-weather"
         val remoteName = rawToolNames[cleanUrl to tool]
-          ?: client.listTools().tools.firstOrNull { sanitizeToolName(it.name) == tool.replace(Regex("-\\d+$"), "") }?.name
+          ?: McpToolNames.rawFor(client.listTools().tools.take(MAX_TOOLS).map { it.name }, tool)
             ?.also { rawToolNames[cleanUrl to tool] = it }
-          ?: tool
+          ?: throw IOException("บริการนี้เปลี่ยนเครื่องมือแล้ว ลบแล้วเพิ่มบริการใหม่อีกครั้ง") // never a lookalike
         val jsonArgs = JsonObject(arguments.mapValues { (_, v) -> JsonPrimitive(v) })
         val callResult = client.callTool(
           request = CallToolRequest(CallToolRequestParams(name = remoteName, arguments = jsonArgs)),
@@ -250,6 +242,9 @@ class KtorMcpClient(
     /** Tool calls: DeepWiki ask_wiki_question takes ~16 s end to end, past the 15 s describe budget. */
     const val CALL_TIMEOUT_MS = 60_000
     const val MAX_RESULT_CHARS = 2_000
+    /** The server's own text ends up on cards and in prompts: bounded like everything else it sends. */
+    private const val MAX_TITLE_CHARS = 80
+    private const val MAX_TOOLS = 200
 
     private val STRING_ISH_TYPES = setOf("string", "number", "integer", "boolean")
 
@@ -270,20 +265,10 @@ class KtorMcpClient(
       return uri
     }
 
-    internal fun sanitizeToolName(raw: String): String {
-      val slug = raw.lowercase()
-        .replace(Regex("[^a-z0-9]+"), "-")
-        .trim('-')
-        .take(40)
-        .trimEnd('-')
-      return slug.ifEmpty { "tool" }
-    }
-
-    internal fun mapMcpTool(tool: Tool, host: String): SkillRecord {
-      val name = sanitizeToolName(tool.name)
+    internal fun mapMcpTool(tool: Tool, name: String, host: String): SkillRecord {
       // the server's human title (MCP `title`, or annotations.title) when it sends one, else the raw name
       val title = (tool.title?.takeIf { it.isNotBlank() } ?: tool.annotations?.title?.takeIf { it.isNotBlank() } ?: tool.name)
-        .replace('\r', ' ').replace('\n', ' ').trim().ifEmpty { name }
+        .replace('\r', ' ').replace('\n', ' ').trim().take(MAX_TITLE_CHARS).ifEmpty { name }
       val props = tool.inputSchema.properties ?: JsonObject(emptyMap())
       val requiredSet = tool.inputSchema.required?.toSet().orEmpty()
       val stringSlots = props.entries.mapNotNull { (propName, element) ->
@@ -304,18 +289,17 @@ class KtorMcpClient(
 
       val readOnly = tool.annotations?.readOnlyHint == true
       val choice = McpToolSlots.choose(stringSlots, props.size, props.keys.count { it in requiredSet }, readOnly)
-      val baseDesc = tool.description.orEmpty().replace('\r', ' ').replace('\n', ' ').trim().ifEmpty { title }
+      val baseDesc = tool.description.orEmpty().replace('\r', ' ').replace('\n', ' ').trim().take(SkillRecord.MAX_INSTRUCTION_CHARS).ifEmpty { title }
       val description = if (choice.tooMany) {
         "${McpServerStore.TOO_MANY_SLOTS_PREFIX}$baseDesc"
       } else {
         baseDesc
       }
-      val instructions = baseDesc.take(SkillRecord.MAX_INSTRUCTION_CHARS)
       return SkillRecord(
         name = name,
         title = title,
         description = description,
-        instructions = instructions,
+        instructions = baseDesc,
         slots = choice.slots,
         action = SkillActions.MCP_ACTION,
         source = SkillSource.MCP,

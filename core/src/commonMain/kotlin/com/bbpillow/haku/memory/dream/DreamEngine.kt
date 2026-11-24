@@ -7,25 +7,20 @@ import com.bbpillow.haku.memory.MemoryRef
 import com.bbpillow.haku.memory.MemoryRepository
 import com.bbpillow.haku.memory.PromotionTarget
 import com.bbpillow.haku.memory.ProvenanceNotAllowedException
-import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Nightly memory consolidation (P1.8, D4). The nightly job calls [dream] once per night.
  * Stage 1 tidy duplicates, stage 2 find recurring themes (rules only), stage 3 promote those that pass the hard gate
- * through [MemoryRepository.promote], the only way into long-term memory. The optional [phraser] only words a fact
- * that rules already chose; its output is checked and falls back to a template.
+ * through [MemoryRepository.promote], the only way into long-term memory. Rules choose
+ * every fact and a template words it; no model runs here.
  */
 class DreamEngine(
   private val memory: MemoryRepository,
   pipeline: TextPipeline,
   private val config: DreamConfig = DreamConfig(),
-  private val phraser: FactPhraser? = null,
 ) {
   private val themes = DreamThemes(pipeline, config.languageCode)
   private val ledger = DreamLedger(memory)
-
-  /** User rejected a theme (key from the dream report data): it is never promoted. */
-  fun rejectTheme(themeKey: String) = ledger.reject(themeKey)
 
   /** Idempotent per night: a second call for the same [DreamInput.day] changes nothing and returns the stored report. */
   suspend fun dream(input: DreamInput): DreamOutput {
@@ -80,13 +75,12 @@ class DreamEngine(
     val scored = found.map { it to themes.score(it, today, config, ::dayIndex) }.sortedWith(compareByDescending<Pair<Theme, Double>> { it.second }.thenBy { it.first.key })
     for ((t, score) in scored) {
       fun hold(reason: HoldReason) {
-        if (reason == HoldReason.FORGOTTEN || reason == HoldReason.REJECTED || t.days >= config.minReportDays) {
+        if (reason == HoldReason.FORGOTTEN || t.days >= config.minReportDays) {
           held += HeldBackTheme(t.subject, reason, t.days, t.records.map { it.record.id })
         }
       }
       val reason = when {
         ledger.isForgotten(t.key) -> HoldReason.FORGOTTEN
-        ledger.isRejected(t.key) -> HoldReason.REJECTED
         ledger.isPromoted(t.key) -> continue // already in core, nothing to say
         t.eligibleDays < config.minDays -> if (t.days >= config.minDays) HoldReason.PROVENANCE else HoldReason.TOO_FEW_DAYS
         themes.normalize(themes.template(t)) in known -> HoldReason.ALREADY_KNOWN
@@ -114,29 +108,14 @@ class DreamEngine(
       return PROVENANCE_REFUSED
     } ?: return null
     ledger.recordPromoted(t.key, category, record.id) // before the rewrite: a crash later still can never double-promote
-    val text = phrase(t)
+    val text = themes.template(t)
     val final = if (text == record.text) record else memory.updateCoreFact(category, record.id, text) ?: record
-    return PromotedFact(category, record.id, final.text, t.key, score, t.eligibleDays, t.eligible.map { it.record.id })
-  }
-
-  private suspend fun phrase(t: Theme): String {
-    val template = themes.template(t)
-    if (t.kind == ThemeKind.NOTE || phraser == null) return template
-    val sources = t.eligible.map { it.record.text }
-    val model = try {
-      phraser.phrase(PhraseInput(t.kind, t.subject, t.eligibleDays, sources))?.trim()
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      null
-    }
-    val ok = model != null && DreamFactChecker.check(model, t.subject, sources, t.eligibleDays, config.minDays).isEmpty()
-    return if (ok) model!! else template
+    return PromotedFact(category, record.id, final.text, score, t.eligibleDays, t.eligible.map { it.record.id })
   }
 
   private companion object {
     const val DAY_MS = 86_400_000L
     const val MIN_SCAN_FOR_LOSS_CHECK = 10
-    val PROVENANCE_REFUSED = PromotedFact("", "", "", "", 0.0, 0, emptyList())
+    val PROVENANCE_REFUSED = PromotedFact("", "", "", 0.0, 0, emptyList())
   }
 }

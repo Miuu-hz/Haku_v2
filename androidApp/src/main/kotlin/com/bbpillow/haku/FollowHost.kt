@@ -1,5 +1,6 @@
 package com.bbpillow.haku
 
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -45,6 +46,7 @@ internal fun FollowTab(
     onDispose { lifecycle.removeObserver(observer) }
   }
   val scope = rememberCoroutineScope()
+  val context = LocalContext.current
   var loaded by remember { mutableStateOf<FollowLoaded?>(null) }
 
   LaunchedEffect(offersVersion, tasksVersion, intentReload, resumes) {
@@ -67,16 +69,14 @@ internal fun FollowTab(
     overdueTasks = data.overdueTasks,
     onToggleTaskDone = { id ->
       scope.launch {
-        graph.safeIo { tasksPresenter.toggleDone(id) }
-        onTasksChanged()
+        if (graph.safeIo { tasksPresenter.toggleDone(id) } != null) onTasksChanged() else context.toastNotSaved()
       }
     },
     onOpenTask = onOpenTask,
     intentions = data.intentions,
     onCancelIntention = { item ->
       scope.launch {
-        graph.safeIo { intentList.cancel(item.id) }
-        intentReload++
+        if (graph.safeIo { intentList.cancel(item.id) } != null) intentReload++ else context.toastNotSaved()
       }
     },
     contentPadding = contentPadding,

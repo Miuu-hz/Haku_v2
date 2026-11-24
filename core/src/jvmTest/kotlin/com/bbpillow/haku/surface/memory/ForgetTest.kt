@@ -106,7 +106,7 @@ class ForgetTest {
   private val chats = com.bbpillow.haku.surface.chat.ChatHistoryStore(db)
   private val toolMemory = com.bbpillow.haku.skill.ToolMemoryStore(db)
   private val forgetAll = ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chats, toolMemory)
-  private val presenter = TransparencyPresenter(memory, forgetAll, connections, tz) { at }
+  private val presenter = TransparencyPresenter(memory, forgetAll, connections, tz, diary, places) { at }
 
   @AfterTest fun close() = db.close()
 
@@ -154,6 +154,16 @@ class ForgetTest {
     assertNull(memory.readDreamReport(DREAM_LEDGER_DAY), "dream ledger must go too")
     assertEquals(0, index.count())
     assertNull(summaries.find("2026-09-08"))
+  }
+
+  @Test fun theDatabaseIsCompactedAfterEveryStoreIsEmptied() {
+    fillEverything()
+    repeat(200) { i ->
+      audit.append(com.bbpillow.haku.action.AuditRecord("p$i", "calendar.add", com.bbpillow.haku.action.ActionOrigin.CHAT_RULE, com.bbpillow.haku.action.PermissionLevel.CONFIRM, com.bbpillow.haku.action.ActionStatus.DONE, "dentist ".repeat(40), at + i))
+    }
+    forgetAll.run()
+    val freePages = db.prepare("PRAGMA freelist_count").use { it.step(); it.getLong(0) }
+    assertEquals(0L, freePages, "rows deleted after the compaction stay readable in free pages")
   }
 
   @Test fun forgetEverythingLeavesNoDataAndNothingRegenerates() {

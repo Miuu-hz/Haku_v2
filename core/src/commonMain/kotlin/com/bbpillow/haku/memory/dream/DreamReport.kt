@@ -31,9 +31,9 @@ internal object DreamReport {
     for (h in o.heldBack) appendLine("- ${subject(h)} ${reason(h, minDays)}${h.sourceIds.takeIf { it.isNotEmpty() }?.let { " ที่มา: ${ids(it)}" }.orEmpty()}")
   }.trimEnd() + "\n"
 
-  /** Forgotten/rejected subjects are never printed: the user deleted them, so the text must not come back. */
+  /** Forgotten subjects are never printed: the user deleted them, so the text must not come back. */
   private fun subject(h: HeldBackTheme) =
-    if (h.reason == HoldReason.FORGOTTEN || h.reason == HoldReason.REJECTED) "เรื่องหนึ่ง" else "“${h.subject}”"
+    if (h.reason == HoldReason.FORGOTTEN) "เรื่องหนึ่ง" else "“${h.subject}”"
 
   private fun pct(score: Double) = "${(score * 100).toInt()}%"
 
@@ -45,7 +45,6 @@ internal object DreamReport {
     HoldReason.PROVENANCE -> "ที่มาไม่ใช่ข้อมูลของผู้ใช้ จึงเป็นความจำถาวรไม่ได้ (หลักฐานจากผู้ใช้ไม่ถึง $minDays วัน)"
     HoldReason.LOW_SCORE -> "คะแนนความถี่และความใหม่ยังต่ำกว่าเกณฑ์"
     HoldReason.FORGOTTEN -> "คุณเคยลบข้อเท็จจริงนี้แล้ว จะไม่เสนออีก"
-    HoldReason.REJECTED -> "คุณเคยปฏิเสธเรื่องนี้แล้ว"
     HoldReason.ALREADY_KNOWN -> "มีอยู่ในความจำถาวรแล้ว"
     HoldReason.BUDGET -> "เต็มงบต่อคืนหรือขนาดแกนที่คัดแล้ว รอคืนถัดไป"
     HoldReason.SOURCE_MISSING -> "ต้นทางถูกลบไปก่อนเลื่อนขั้น"

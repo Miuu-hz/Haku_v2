@@ -1,5 +1,7 @@
 package com.bbpillow.haku.surface.memory
 
+import com.bbpillow.haku.capture.PlaceRecord
+import com.bbpillow.haku.capture.diary.DiaryComposer
 import com.bbpillow.haku.capture.diary.FakeEvents
 import com.bbpillow.haku.capture.diary.FakeLedger
 import com.bbpillow.haku.capture.diary.FakePlaces
@@ -26,7 +28,10 @@ class TransparencyPresenterTest {
   private val sep23 = 1_790_121_600_000L // 2026-09-23 00:00 UTC
   private val connections = FakeConnections()
   private val forget = ForgetEverything(FakeEvents(emptyList()), FakePlaces(emptyList()), FakeLedger(), FakeSummaries(), memory, ProfileStore(FakeFileSystem(), "/p.txt".toPath()), connections)
-  private val presenter = TransparencyPresenter(memory, forget, connections, 420) { sep23 }
+  private val places = FakePlaces(listOf(PlaceRecord("p1", 1.0, 2.0, label = "ร้านกาแฟ", confirmed = true)))
+  private val ledger = FakeLedger()
+  private val diary = DiaryComposer(FakeEvents(emptyList()), places, memory, ledger)
+  private val presenter = TransparencyPresenter(memory, forget, connections, 420, diary, places) { sep23 }
 
   @Test fun categoriesAreThaiWithCountsAndProvenance() {
     memory.writeCoreFact(CoreFactInput(CoreCategories.YOU, "ชอบกาแฟไม่หวาน", Provenance.USER_TYPED, sep23))
@@ -44,7 +49,27 @@ class TransparencyPresenterTest {
     val fact = presenter.load().categories[1].facts.single()
     val after = presenter.forget(fact)
     assertEquals(0, after.categories[1].count)
-    assertTrue(TransparencyPresenter(memory, forget, connections, 420) { sep23 }.load().categories.all { it.facts.isEmpty() })
+    assertTrue(TransparencyPresenter(memory, forget, connections, 420, diary, places) { sep23 }.load().categories.all { it.facts.isEmpty() })
+  }
+
+  @Test fun standingInstructionsAreListedAddedAndDeleted() {
+    assertEquals(null, presenter.addStanding("  \n "))
+    val added = presenter.addStanding("ตอบสั้นๆ\nไม่ต้องทวนคำถาม")!!
+    assertEquals(listOf("ตอบสั้นๆ ไม่ต้องทวนคำถาม"), added.standing.map { it.text })
+    assertEquals(Provenance.USER_TYPED, memory.readStanding().single().provenance)
+    assertTrue(presenter.deleteStanding(added.standing.single().id).standing.isEmpty())
+  }
+
+  @Test fun lineTypesTheDiaryStoppedWritingCanBeResumed() {
+    listOf("ARRIVE:p1", "DEPART:gone", "CALENDAR:standup").forEach { type ->
+      repeat(3) { i ->
+        ledger.recordWritten("$type-$i", "2026-09-2$i", "r$type$i", type)
+        ledger.markDeleted("$type-$i", countsAsStrike = true)
+      }
+    }
+    assertEquals(setOf("ถึง ร้านกาแฟ", "ออกจาก สถานที่ที่ยังไม่มีชื่อ", "นัด “standup”"), presenter.load().stoppedLines.map { it.text }.toSet())
+    val left = presenter.resumeLine("ARRIVE:p1").stoppedLines.map { it.typeKey }
+    assertEquals(setOf("DEPART:gone", "CALENDAR:standup"), left.toSet())
   }
 
   @Test fun unknownCategoryFallsBackToItsSlugAndDescription() {

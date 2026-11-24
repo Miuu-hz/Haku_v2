@@ -42,11 +42,6 @@ object CalendarAddArgs {
     warning = proposal.conflict,
   )
 
-  fun fromProposal(
-    proposal: AppointmentProposal,
-    origin: ActionOrigin = ActionOrigin.CHAT_RULE,
-  ): ActionRequestInput = toRequest(proposal, origin)
-
   fun parse(arguments: Map<String, String>): CalendarAddInput? {
     val title = arguments[KEY_TITLE]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     val startUtcMs = arguments[KEY_START_UTC_MS]?.toLongOrNull() ?: return null

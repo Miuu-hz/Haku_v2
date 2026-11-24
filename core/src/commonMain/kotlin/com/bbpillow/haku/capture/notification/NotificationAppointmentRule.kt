@@ -49,7 +49,9 @@ class NotificationAppointmentRule(private val nowUtcMs: () -> Long) {
     offer(event, tzOffsetMinutes, ActionOrigin.SHARED_TEXT)
 
   private fun build(text: String, anchorUtcMs: Long, tzOffsetMinutes: Int, origin: ActionOrigin): ActionRequestInput? {
-    val draft = AppointmentParser.parse(text, anchorUtcMs, tzOffsetMinutes) ?: return null
+    // any app can hand over any length (PROCESS_TEXT is exported): an appointment fits well inside this
+    val parsed = AppointmentParser.parse(text.take(MAX_TEXT_CHARS), anchorUtcMs, tzOffsetMinutes) ?: return null
+    val draft = parsed.copy(title = parsed.title.take(MAX_TITLE_CHARS).trim())
     if (draft.startUtcMs <= nowUtcMs()) return null
     return ActionRequestInput(
       action = CALENDAR_ADD,
@@ -96,6 +98,8 @@ class NotificationAppointmentRule(private val nowUtcMs: () -> Long) {
   companion object {
     const val CALENDAR_ADD = "calendar.add"
     const val OWN_PACKAGE = "com.bbpillow.haku"
+    const val MAX_TEXT_CHARS = 2_000
+    const val MAX_TITLE_CHARS = 120
 
     /** Live-stream announcements (shop / page / creator broadcasts): never offered from notifications. */
     // ponytail: keyword list; widen it from real notifications that slip through

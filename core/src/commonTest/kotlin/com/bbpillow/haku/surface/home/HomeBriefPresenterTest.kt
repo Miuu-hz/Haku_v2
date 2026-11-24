@@ -205,16 +205,13 @@ class HomeBriefPresenterTest {
   @Test fun withoutAConfirmedHomeThereIsNoOutOfHomeNumber() {
     val stats = assertNotNull(presenter().load(at(1, 20)).stats)
     assertEquals(3, stats.placeCount) // home, office, cafe; the 7 min store stop is not a stay
-    assertNull(stats.outOfHomeFraction)
     assertNull(stats.outOfHomeMinutes)
-    assertNull(stats.steps) // no step source exists: never invented
   }
 
   @Test fun outOfHomeIsMeasuredAgainstTheConfirmedHome() {
     val stats = assertNotNull(presenter(withConfirmedHome()).load(at(1, 20)).stats)
     // covered 00:00-18:00, home until 08:15 -> 9 h 45 min away
     assertEquals(585, stats.outOfHomeMinutes)
-    assertEquals(585f / (18 * 60), assertNotNull(stats.outOfHomeFraction), 0.001f)
   }
 
   @Test fun staysWithoutADiaryAreNotDayOne() {

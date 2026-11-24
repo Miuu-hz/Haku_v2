@@ -35,7 +35,6 @@ class HakuNotificationListener : NotificationListenerService() {
     val postedUtcMs = last?.timestamp?.takeIf { it > 0 } ?: n.`when`.takeIf { it > 0 } ?: sbn.postTime
     val event = NotificationTextEvent(sbn.packageName, postedUtcMs, "$title\n$body") // first line = sender, see the rule
     val tzOffsetMinutes = TimeZone.getDefault().getOffset(postedUtcMs) / 60_000
-    // wiring: Claude (onOffer is set from the Application, see AppointmentOfferHooks)
     val appName = NotificationApps.ALL.firstOrNull { it.packageName == sbn.packageName }?.name
     rule.offer(event, tzOffsetMinutes)?.let { AppointmentOfferHooks.onOffer?.invoke(it, appName) }
   }

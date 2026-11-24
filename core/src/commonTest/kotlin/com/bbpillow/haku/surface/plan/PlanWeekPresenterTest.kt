@@ -3,6 +3,7 @@ package com.bbpillow.haku.surface.plan
 import com.bbpillow.haku.action.ActionOrigin
 import com.bbpillow.haku.action.PendingOfferRecord
 import com.bbpillow.haku.action.PendingOfferRepository
+import com.bbpillow.haku.capture.CalendarRowInput
 import com.bbpillow.haku.capture.CaptureEvent
 import com.bbpillow.haku.capture.CaptureSource
 import com.bbpillow.haku.capture.diary.FakeEvents
@@ -78,7 +79,47 @@ class PlanWeekPresenterTest {
     events: List<CaptureEvent> = emptyList(),
     tasks: List<TaskRecord> = emptyList(),
     offers: List<PendingOfferRecord> = emptyList(),
-  ) = PlanWeekPresenter(FakeEvents(events), FakePlanTasks(tasks), FakePlanOffers(offers), tz)
+    calendar: List<CalendarRowInput> = emptyList(),
+  ) = PlanWeekPresenter(FakeEvents(events), FakePlanTasks(tasks), FakePlanOffers(offers), tz) { from, to ->
+    calendar.filter { it.beginUtcMs < to && it.endUtcMs > from }
+  }
+
+  private fun row(id: Long, beginIso: String, endIso: String, title: String?, allDay: Boolean = false, canceled: Boolean = false) =
+    CalendarRowInput(id, utc(beginIso), utc(endIso), title, allDay = allDay, canceled = canceled)
+
+  @Test fun nextWeekShowsThePhoneCalendarThatCaptureHasNotStored() {
+    val p = presenter(calendar = listOf(row(1, "2026-11-25T02:00:00.000Z", "2026-11-25T03:00:00.000Z", "ประชุมลูกค้า")))
+    assertTrue(p.load(wednesdayNoon, 0).days.all { it.items.isEmpty() })
+    val item = p.load(wednesdayNoon, 1).days.single { it.day == "2026-11-25" }.items.single()
+    assertEquals("ประชุมลูกค้า" to "09:00", item.title to item.timeText)
+  }
+
+  @Test fun anAppointmentBothStoredAndInTheCalendarIsDrawnOnce() {
+    val p = presenter(
+      events = listOf(appt("s", "2026-11-18T07:00:00.000Z", "หมอฟัน")),
+      calendar = listOf(row(1, "2026-11-18T07:00:00.000Z", "2026-11-18T08:00:00.000Z", "หมอฟัน ")),
+    )
+    assertEquals(listOf("s"), p.load(wednesdayNoon).days.single { it.isToday }.items.map { it.id })
+  }
+
+  @Test fun allDayRowsCoverEachOfTheirDaysAndSayAllDay() {
+    val p = presenter(calendar = listOf(row(1, "2026-11-20T00:00:00.000Z", "2026-11-22T00:00:00.000Z", "ลาพักร้อน", allDay = true)))
+    val week = p.load(wednesdayNoon).days.filter { it.items.isNotEmpty() }
+    assertEquals(listOf("2026-11-20", "2026-11-21"), week.map { it.day })
+    assertTrue(week.all { it.items.single().timeText == "ทั้งวัน" })
+  }
+
+  @Test fun pastDaysCancelledAndUntitledRowsDoNotComeFromTheCalendar() {
+    val p = presenter(
+      calendar = listOf(
+        row(1, "2026-11-17T02:00:00.000Z", "2026-11-17T03:00:00.000Z", "ลบจากบันทึกแล้ว"),
+        row(2, "2026-11-19T02:00:00.000Z", "2026-11-19T03:00:00.000Z", "ยกเลิก", canceled = true),
+        row(3, "2026-11-19T02:00:00.000Z", "2026-11-19T03:00:00.000Z", " "),
+      ),
+    )
+    assertTrue(p.load(wednesdayNoon).days.all { it.items.isEmpty() })
+  }
+
 
   @Test fun weekBoundariesInTz420AndOffsets() {
     val events = listOf(

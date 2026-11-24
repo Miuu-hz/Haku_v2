@@ -1,6 +1,7 @@
 package com.bbpillow.haku.surface.plan
 
 import com.bbpillow.haku.action.PendingOfferRepository
+import com.bbpillow.haku.capture.CalendarRowInput
 import com.bbpillow.haku.capture.CaptureEventRepository
 import com.bbpillow.haku.capture.appointmentTitle
 import com.bbpillow.haku.capture.appointmentsOfDay
@@ -47,12 +48,17 @@ data class PlanWeekUiState(
   val counts: PlanWeekCounts,
 )
 
-/** Aggregates a Monday–Sunday local week of appointments, open due tasks, and active offers. */
+/**
+ * Aggregates a Monday–Sunday local week of appointments, open due tasks, and active offers. Capture stores appointments
+ * only up to tomorrow, so from today on the shown week also reads [calendar] live; those rows are drawn and never stored.
+ */
 class PlanWeekPresenter(
   private val events: CaptureEventRepository,
   private val tasks: TaskRepository,
   private val offers: PendingOfferRepository,
   private val tzOffsetMinutes: Int,
+  /** The phone calendar between two UTC times; empty when the user has not allowed it or turned capture off. */
+  private val calendar: (fromUtcMs: Long, toUtcMs: Long) -> List<CalendarRowInput> = { _, _ -> emptyList() },
 ) {
   fun load(nowUtcMs: Long, weekOffset: Int = 0): PlanWeekUiState {
     val today = MemoryFormat.dayOf(nowUtcMs + tzOffsetMinutes * MIN_MS)
@@ -72,17 +78,22 @@ class PlanWeekPresenter(
     val activeOffersByDay = offers.active(nowUtcMs)
       .groupBy { MemoryFormat.dayOf(it.startUtcMs + tzOffsetMinutes * MIN_MS) }
 
+    val weekStartUtc = dayStartUtc(weekDays.first())
+    val rowsByDay = calendar(weekStartUtc, weekStartUtc + DAYS_IN_WEEK * DAY_MS)
+      .filter { !it.canceled && !it.declined && !it.title.isNullOrBlank() }
+      .flatMap { row -> daysOf(row).map { it to row } }
+      .groupBy({ it.first }, { it.second })
+
     val days = weekDays.map { day ->
       val dayStartUtc = dayStartUtc(day)
-      val appointmentItems = events.appointmentsOfDay(dayStartUtc).map { event ->
-        PlanCalendarItem(
-          id = event.id,
-          kind = PlanItemKind.APPOINTMENT,
-          title = event.appointmentTitle(),
-          timeText = hhmm(event.timeUtcMs),
-          tone = PlanItemTone.NORMAL,
-        )
-      }
+      val stored = events.appointmentsOfDay(dayStartUtc).map { Triple(it.id, it.timeUtcMs, it.appointmentTitle()) }
+      // past days are what the diary kept: a line the user deleted there does not come back from the calendar
+      val live = if (day < today) emptyList() else rowsByDay[day].orEmpty()
+      val timed = (stored + live.filter { !it.allDay }.map { Triple("cal-${it.eventId}-${it.beginUtcMs}", it.beginUtcMs, it.title!!.trim()) })
+        .distinctBy { it.second to it.third }
+        .sortedBy { it.second }
+      val appointmentItems = live.filter { it.allDay }.map { appointment("cal-${it.eventId}-$day", it.title!!.trim(), ALL_DAY) } +
+        timed.map { (id, startUtcMs, title) -> appointment(id, title, hhmm(startUtcMs)) }
       val taskItems = openDueTasksByDay[day].orEmpty().map { task ->
         val tone = when (TaskRules.quadrantOf(task, nowUtcMs)) {
           TaskQuadrant.IMPORTANT_URGENT, TaskQuadrant.URGENT -> PlanItemTone.URGENT
@@ -104,7 +115,7 @@ class PlanWeekPresenter(
           id = offer.id,
           kind = PlanItemKind.OFFER,
           title = offer.title,
-          timeText = if (offer.allDay) "ทั้งวัน" else hhmm(offer.startUtcMs),
+          timeText = if (offer.allDay) ALL_DAY else hhmm(offer.startUtcMs),
           tone = PlanItemTone.OFFERED,
         )
       }
@@ -142,6 +153,16 @@ class PlanWeekPresenter(
     )
   }
 
+  private fun appointment(id: String, title: String, timeText: String) =
+    PlanCalendarItem(id, PlanItemKind.APPOINTMENT, title, timeText, PlanItemTone.NORMAL)
+
+  /** The local days a row is drawn on. All-day rows are stored as UTC midnights, end exclusive, and cover each of their days. */
+  private fun daysOf(row: CalendarRowInput): List<String> {
+    if (!row.allDay) return listOf(MemoryFormat.dayOf(row.beginUtcMs + tzOffsetMinutes * MIN_MS))
+    val count = ((row.endUtcMs - row.beginUtcMs) / DAY_MS).coerceIn(1, MAX_ALL_DAY_DAYS)
+    return (0 until count).map { MemoryFormat.dayOf(row.beginUtcMs + it * DAY_MS) }
+  }
+
   private fun dayStartUtc(day: String): Long =
     requireNotNull(MemoryFormat.parseUtc("${day}T00:00:00.000Z")) { "bad day: $day" } - tzOffsetMinutes * MIN_MS
 
@@ -150,6 +171,8 @@ class PlanWeekPresenter(
 
   private companion object {
     const val DAYS_IN_WEEK = 7
+    const val MAX_ALL_DAY_DAYS = 366L
+    const val ALL_DAY = "ทั้งวัน"
     const val MIN_MS = 60_000L
     const val DAY_MS = 86_400_000L
   }

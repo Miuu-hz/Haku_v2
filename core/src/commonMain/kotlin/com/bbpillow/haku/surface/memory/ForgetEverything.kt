@@ -18,8 +18,8 @@ import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
  * refill them), then what was generated from them (places, ledger, summaries), then the memory files and index.
  * The onboarding profile keeps its choices (particle, address, model, lock) so the app still works, but the nickname
  * is personal data and is erased. The dreams level (reports and Dream's ledger day) goes with memory.deleteAll().
- * The connection log (E3) goes too: its rows say when the user used the app.
- * Pending offers and tasks are cleared.
+ * The connection log (E3) goes too: its rows say when the user used the app. Pending offers and tasks are cleared.
+ * The memory is last because it compacts the database file.
  * Runs on the capture thread like every store call.
  */
 class ForgetEverything(
@@ -47,13 +47,13 @@ class ForgetEverything(
     places.deleteAll()
     ledger.clear()
     summaries.clear()
-    memory.deleteAll()
     connections.clear()
     audit?.clear()
     chats?.clear()
     toolMemory?.clear()
     offers?.clear()
     tasks?.clear()
+    memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
     if (p.style.nickname.isNotEmpty()) profile.save(p.copy(style = p.style.copy(nickname = "")))
     return erased

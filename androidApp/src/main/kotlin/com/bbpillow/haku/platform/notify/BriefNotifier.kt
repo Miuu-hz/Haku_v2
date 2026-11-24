@@ -1,12 +1,12 @@
 package com.bbpillow.haku.platform.notify
 
+import com.bbpillow.haku.TAB_TODAY
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -36,11 +36,11 @@ object BriefNotifier {
   fun post(context: Context, kind: BriefKind, notice: BriefNoticeOutput): Boolean {
     ensureChannel(context)
     if (!canPost(context)) return false
-    // a fresh activity opens on Home; the D11 lock applies as on any start
+    // the D11 lock applies as on any start
     val open = PendingIntent.getActivity(
       context,
-      kind.ordinal,
-      Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+      NOTIFICATION_BASE_ID + kind.ordinal, // not a bare ordinal: the widget's own tap uses 0
+      MainActivity.intent(context, TAB_TODAY),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
     val lockScreen = NotificationCompat.Builder(context, CHANNEL_ID)

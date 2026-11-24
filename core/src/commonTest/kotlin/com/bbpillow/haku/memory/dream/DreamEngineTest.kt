@@ -32,7 +32,7 @@ class DreamEngineTest {
   private fun add(d: Int, text: String, p: Provenance = Provenance.INFERRED_FROM_USER_DATA, hour: Int = 9) =
     store.appendDaily(DailyEventInput(text, p, at(d, hour)))
 
-  private fun engine(cfg: DreamConfig = DreamConfig(), phraser: FactPhraser? = null) = DreamEngine(store, pipeline, cfg, phraser)
+  private fun engine(cfg: DreamConfig = DreamConfig()) = DreamEngine(store, pipeline, cfg)
   private fun allCore() = store.listCategories().flatMap { c -> store.readCategory(c.slug).map { c.slug to it } }
 
   /** Thirty simulated days: a gym habit, a dentist series, a user-typed preference, an external-only place, noise. */
@@ -121,15 +121,6 @@ class DreamEngineTest {
     assertTrue(first.promoted.isNotEmpty())
   }
 
-  @Test fun `a rejected theme is never promoted`() = runTest {
-    for (d in 25..29) add(d, "ถึงโรงยิม")
-    val e = engine()
-    e.rejectTheme("PLACE:โรงยิม")
-    val out = engine().dream(DreamInput(night))
-    assertTrue(allCore().isEmpty())
-    assertEquals(HoldReason.REJECTED, out.heldBack.single().reason)
-  }
-
   @Test fun `same night twice changes nothing, later nights do not re-promote`() = runTest {
     seedMonth()
     val first = engine().dream(DreamInput(night))
@@ -207,36 +198,6 @@ class DreamEngineTest {
     assertEquals(HoldReason.TOO_FEW_DAYS, reasons["โรงยิม"])
     assertEquals(HoldReason.LOW_SCORE, reasons["วัด"])
     assertTrue(allCore().isEmpty())
-  }
-
-  @Test fun `model phrase is used when the checker passes`() = runTest {
-    for (d in 26..29) add(d, "ถึงโรงยิม")
-    val out = engine(phraser = FactPhraser { "ออกกำลังกายที่โรงยิมเป็นประจำ" }).dream(DreamInput(night))
-    assertEquals("ออกกำลังกายที่โรงยิมเป็นประจำ", out.promoted.single().text)
-    assertEquals("ออกกำลังกายที่โรงยิมเป็นประจำ", allCore().single().second.text)
-  }
-
-  @Test fun `invented names, numbers, throwing or null model fall back to the template`() = runTest {
-    for (phrase in listOf<suspend () -> String?>({ "ไปโรงยิม 5 ครั้งต่อสัปดาห์" }, { "ไปโรงยิม Fitness First" }, { "ไปยิมเป็นประจำ" }, { null }, { error("boom") })) {
-      val fs2 = FakeFileSystem()
-      val s = MemoryStore(fs2, "/m".toPath()) { "i${++n}" }
-      for (d in 26..29) s.appendDaily(DailyEventInput("ถึงโรงยิม", Provenance.INFERRED_FROM_USER_DATA, at(d)))
-      val out = DreamEngine(s, pipeline, phraser = FactPhraser { phrase() }).dream(DreamInput(night))
-      assertEquals("ไปโรงยิมเป็นประจำ", out.promoted.single().text, "phrase rejected")
-    }
-  }
-
-  @Test fun `checker enforces support and unsupported numbers`() {
-    val src = listOf("ถึงโรงยิม ใช้เวลา 10 นาที")
-    assertTrue(DreamFactChecker.check("ไปโรงยิมเป็นประจำ", "โรงยิม", src, 3, 3).isEmpty())
-    assertEquals(listOf("unsupported"), DreamFactChecker.check("ไปโรงยิมเป็นประจำ", "โรงยิม", src, 2, 3))
-    assertContains(DreamFactChecker.check("ไปโรงยิม 99 ครั้ง", "โรงยิม", src, 3, 3), "invented-number")
-    assertTrue(DreamFactChecker.check("ไปโรงยิม 10 นาที", "โรงยิม", src, 3, 3).isEmpty())
-    assertContains(DreamFactChecker.check("ไปโรงยิมเป็นประจำ", "ฟิตเนส", src, 3, 3), "missing-subject")
-    assertContains(DreamFactChecker.check("ไปโรงยิม“ลับ”", "โรงยิม", src, 3, 3), "invented-quote")
-    assertContains(DreamFactChecker.check("ไปโรงยิม​", "โรงยิม", src, 3, 3), "control-chars")
-    assertContains(DreamFactChecker.check("", "โรงยิม", src, 3, 3), "empty")
-    assertContains(DreamFactChecker.check("โรงยิม" + "ก".repeat(200), "โรงยิม", src, 3, 3), "too-long")
   }
 
   @Test fun `report is written to the dreams level in Thai with source ids and reasons`() = runTest {

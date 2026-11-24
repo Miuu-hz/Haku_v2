@@ -64,6 +64,11 @@ class PendingOfferStore(private val db: SQLiteConnection) : PendingOfferReposito
         record.expiresUtcMs,
       ),
     )
+    // bounded: a chat group that keeps posting dates must not grow the list without end
+    exec(
+      "DELETE FROM pending_offers WHERE id NOT IN (SELECT id FROM pending_offers ORDER BY created_ms DESC, id LIMIT ?)",
+      listOf(MAX_KEPT),
+    )
   }
 
   override fun delete(id: String) {
@@ -77,6 +82,10 @@ class PendingOfferStore(private val db: SQLiteConnection) : PendingOfferReposito
 
   override fun clear() = inTransaction {
     exec("DELETE FROM pending_offers", emptyList())
+  }
+
+  companion object {
+    const val MAX_KEPT = 20
   }
 
   private fun parseOrigin(name: String): ActionOrigin =

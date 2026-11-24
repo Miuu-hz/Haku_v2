@@ -57,11 +57,6 @@ class CaptureEventStore(private val db: SQLiteConnection) : CaptureEventReposito
     scalar("SELECT changes()") > 0
   }
 
-  override fun purgeBefore(cutoffUtcMs: Long): Int = inTransaction {
-    run("DELETE FROM events WHERE time_utc_ms < ?") { it.bindLong(1, cutoffUtcMs) }
-    scalar("SELECT changes()").toInt()
-  }
-
   override fun forgetAll(): Int = inTransaction {
     run("INSERT OR IGNORE INTO deleted_ids(id) SELECT id FROM events") {}
     run("DELETE FROM events") {}

@@ -1,0 +1,93 @@
+package com.bbpillow.haku
+
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.bbpillow.haku.platform.map.GoogleMapsPin
+import com.bbpillow.haku.platform.map.OfflineDayMap
+import com.bbpillow.haku.platform.map.OfflineMaps
+import com.bbpillow.haku.surface.timeline.PlainDayMap
+import com.bbpillow.haku.surface.timeline.TimelinePresenter
+import com.bbpillow.haku.surface.timeline.TimelineScreen
+import com.bbpillow.haku.surface.timeline.TimelineUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal const val NOT_SAVED = "บันทึกไม่สำเร็จ ลองอีกครั้ง"
+
+/** A change that did not reach the store: the screen still shows the old value, so say why. */
+internal fun Context.toastNotSaved() = Toast.makeText(this, NOT_SAVED, Toast.LENGTH_SHORT).show()
+
+@Composable
+internal fun TimelineTab(
+  graph: AppGraph,
+  selected: String?,
+  onSelectDay: (String) -> Unit,
+  onBack: () -> Unit,
+  contentPadding: PaddingValues,
+) {
+  var today by remember { mutableStateOf(graph.today(System.currentTimeMillis())) }
+  // stale after midnight if the app stayed open: recompute whenever it comes back to the foreground
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  DisposableEffect(lifecycle) {
+    val observer = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) today = graph.today(System.currentTimeMillis()) }
+    lifecycle.addObserver(observer)
+    onDispose { lifecycle.removeObserver(observer) }
+  }
+  val day = selected ?: today
+  val scope = rememberCoroutineScope()
+  var state by remember { mutableStateOf<TimelineUiState?>(null) }
+  // the presenter keeps the last deleted line; another day or another change ends the offer to bring it back
+  var canUndo by remember { mutableStateOf(false) }
+  var message by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(day, today) {
+    canUndo = false
+    message = null
+    state = graph.safeIo { compose(day); timeline.load(day, today) }
+  }
+  val s = state ?: return
+  fun change(undoAfter: Boolean, block: TimelinePresenter.() -> TimelineUiState) {
+    scope.launch {
+      val next = graph.safeIo { timeline.block() }
+      message = if (next == null) NOT_SAVED else null
+      if (next != null) {
+        state = next
+        canUndo = undoAfter
+      }
+    }
+  }
+  val context = LocalContext.current
+  var mapBroken by remember { mutableStateOf(false) }
+  val mapFile by produceState<java.io.File?>(null, s.map) {
+    value = s.map?.let { m -> withContext(Dispatchers.IO) { OfflineMaps.fileFor(context, m) } }
+  }
+  TimelineScreen(
+    s,
+    onSelectDay = onSelectDay,
+    onEdit = { line, text -> change(undoAfter = false) { edit(s, line, text) } },
+    onDelete = { line -> change(undoAfter = true) { delete(s, line) } },
+    onBack = onBack,
+    mapDrawing = { m, mod ->
+      val file = mapFile
+      if (file != null && !mapBroken) OfflineDayMap(m, file, mod) { mapBroken = true } else PlainDayMap(m, mod)
+    },
+    onOpenPin = { GoogleMapsPin.open(context, it.lat, it.lon) },
+    contentPadding = contentPadding,
+    onUndoDelete = if (canUndo) ({ change(undoAfter = false) { undoDelete(s) } }) else null,
+    message = message,
+  )
+}

@@ -16,7 +16,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** P1.4 sync + P1.7 guards through the index. Files are truth; the index follows. */
@@ -61,11 +60,11 @@ class MemoryIndexSyncTest {
     assertEquals(0, rig.index.count())
 
     val a = rig.daily("ไปวิ่ง", d1)
-    rig.daily("ไปกินข้าว", d1)
+    val b = rig.daily("ไปกินข้าว", d1)
     rig.memory.deleteDaily("2026-09-29", a.id)
     assertTrue(find("วิ่ง").isEmpty())
     assertEquals(1, find("กิน").size)
-    rig.memory.deleteDay("2026-09-29")
+    rig.memory.deleteDaily("2026-09-29", b.id)
     assertEquals(0, rig.index.count())
 
     val s = rig.standing("ตอบสั้นๆ")
@@ -75,14 +74,10 @@ class MemoryIndexSyncTest {
     assertEquals(0, rig.index.count())
   }
 
-  @Test fun `deleting a file then resyncing removes its rows, rebuild does too`() {
+  @Test fun `rebuild drops the rows of a deleted file`() {
     rig.daily("ไปกินข้าว", d1)
-    rig.daily("ไปวิ่ง", "2026-09-28T05:00:00.000Z")
     rig.fs.delete(rig.root / "daily" / "2026-09-29.md")
-    assertEquals(2, rig.index.count()) // stale until told
-    rig.indexer.resync(MemoryLevel.DAILY, "2026-09-29")
-    assertEquals(1, rig.index.count())
-    rig.fs.delete(rig.root / "daily" / "2026-09-28.md")
+    assertEquals(1, rig.index.count()) // stale until told
     assertEquals(0, rig.indexer.rebuild().indexed)
     assertEquals(0, rig.index.count())
   }
@@ -146,7 +141,7 @@ class MemoryIndexSyncTest {
     assertEquals(setOf(MemoryLevel.DAILY, MemoryLevel.CORE), levels)
   }
 
-  @Test fun `hand-edited files that smuggle external records into long-term are quarantined on rebuild and resync`() {
+  @Test fun `hand-edited files that smuggle external records into long-term are quarantined on rebuild`() {
     val poisoned = MemoryFile(
       mapOf("description" to "you"),
       listOf(
@@ -163,8 +158,6 @@ class MemoryIndexSyncTest {
     assertEquals(listOf("bad1", "bad2").toSet(), report.quarantined.map { it.id }.toSet())
     assertEquals(1, report.indexed)
     assertTrue(find("ลืม").isEmpty())
-    assertEquals(2, rig.indexer.resync(MemoryLevel.CORE, "you").let { it.indexed + it.quarantined.size })
-    assertNull(find("ลืม").firstOrNull())
     assertEquals(1, rig.index.count())
   }
 }
