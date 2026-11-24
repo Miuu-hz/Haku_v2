@@ -19,10 +19,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,7 +39,9 @@ import com.bbpillow.haku.surface.theme.HakuRadius
 @Composable
 fun NotesScreen(
   state: NotesUiState,
-  onSaveQuickNote: (String) -> Unit,
+  draft: String,
+  onDraftChange: (String) -> Unit,
+  onSaveQuickNote: () -> Unit,
   onOpenTodayTimeline: () -> Unit,
   onOpenMemory: () -> Unit,
   onOpenStats: () -> Unit,
@@ -54,12 +52,10 @@ fun NotesScreen(
   noteMessage: String? = null,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
-  var draft by remember { mutableStateOf("") }
   val canSave = !savingNote && QuickNote.clean(draft) != null
   val submit = {
     if (canSave) {
-      onSaveQuickNote(draft)
-      draft = ""
+      onSaveQuickNote()
     }
   }
 
@@ -79,7 +75,7 @@ fun NotesScreen(
         ) {
           OutlinedTextField(
             value = draft,
-            onValueChange = { draft = it.take(QuickNote.MAX_CHARS) },
+            onValueChange = { onDraftChange(it.take(QuickNote.MAX_CHARS)) },
             modifier = Modifier.weight(1f),
             placeholder = { Text("จดอะไรสั้น ๆ…", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted) },
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = HakuColors.Ink),

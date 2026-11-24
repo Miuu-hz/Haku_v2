@@ -53,7 +53,7 @@ internal fun FollowTab(
       FollowLoaded(
         decisions = home.loadDecisions(now),
         overdueTasks = tasksPresenter.load().flatRows.filter { !it.isDone && it.isOverdue },
-        intentions = intentList.load().items,
+        intentions = intentList.load().items.filter { it.active },
       )
     } ?: loaded
   }

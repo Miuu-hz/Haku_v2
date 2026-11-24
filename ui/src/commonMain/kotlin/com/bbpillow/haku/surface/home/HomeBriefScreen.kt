@@ -76,24 +76,21 @@ fun HomeBriefScreen(
       return@LazyColumn
     }
     item { HomeHeader(state.greeting, state.todayLabel.ifEmpty { state.headline }, onOpenPlus) }
-    item { HomeProperties(state, onOpenStats) }
+    val apptCount = state.appointments?.let { it.rows.size + it.moreCount } ?: 0
+    val stats = state.stats
+    val hasStats = stats != null && (stats.placeCount > 0 || stats.outOfHomeMinutes != null || stats.steps != null)
+    if (apptCount > 0 || state.decisions.isNotEmpty() || hasStats) {
+      item { HomeProperties(state, apptCount, hasStats, onOpenStats) }
+    }
     item { HomeTasksBar(state.taskCounts) }
     item { TopTasksSection(state.topTasks, onOpenTask = onOpenTask, onOpenTasks = onOpenTasks) }
-    if (state.decisions.isNotEmpty()) {
+    if (state.decisions.isNotEmpty() || decisionMessage != null) {
       item {
         DecisionsSection(
           decisions = state.decisions,
           decisionMessage = decisionMessage,
           onConfirm = onConfirmDecision,
           onDismiss = onDismissDecision,
-        )
-      }
-    } else if (decisionMessage != null) {
-      item {
-        Text(
-          text = decisionMessage,
-          style = MaterialTheme.typography.bodySmall,
-          color = HakuColors.OrangeInk,
         )
       }
     }
@@ -111,32 +108,51 @@ fun HomeBriefScreen(
 
 @Composable
 private fun HomeHeader(greeting: String, headline: String, onOpenPlus: () -> Unit) {
-  Row(
+  Column(
     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
-    Column(modifier = Modifier.weight(1f)) {
-      Text(greeting, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-      Text(headline, style = MaterialTheme.typography.headlineMedium, color = HakuColors.Ink)
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Text(
+        text = greeting,
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Muted,
+        modifier = Modifier.weight(1f),
+      )
+      CapsuleButton("Haku Plus", onOpenPlus, outline = true)
     }
-    CapsuleButton("Haku Plus", onOpenPlus, outline = true)
+    Text(
+      text = headline,
+      style = MaterialTheme.typography.headlineMedium,
+      color = HakuColors.Ink,
+      modifier = Modifier.fillMaxWidth(),
+    )
   }
 }
 
 @Composable
-private fun HomeProperties(state: HomeBriefUiState, onOpenStats: () -> Unit) {
-  val apptCount = state.appointments?.let { it.rows.size + it.moreCount } ?: 0
+private fun HomeProperties(
+  state: HomeBriefUiState,
+  apptCount: Int,
+  hasStats: Boolean,
+  onOpenStats: () -> Unit,
+) {
   Column(
     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    PropertyRow(
-      icon = HakuIcons.Calendar,
-      label = "นัด",
-      chipText = "$apptCount รายการ",
-      tone = SemanticTone.GREY,
-    )
+    if (apptCount > 0) {
+      PropertyRow(
+        icon = HakuIcons.Calendar,
+        label = "นัด",
+        chipText = "$apptCount รายการ",
+        tone = SemanticTone.GREY,
+      )
+    }
     if (state.decisions.isNotEmpty()) {
       PropertyRow(
         icon = HakuIcons.Spark,
@@ -145,42 +161,40 @@ private fun HomeProperties(state: HomeBriefUiState, onOpenStats: () -> Unit) {
         tone = SemanticTone.ORANGE,
       )
     }
-    state.stats?.let { stats ->
-      val hasStats = stats.placeCount > 0 || stats.outOfHomeMinutes != null || stats.steps != null
-      if (hasStats) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 44.dp)
-            .clip(HakuRadius.Small)
-            .clickable(role = Role.Button, onClickLabel = "ดูสถิติ", onClick = onOpenStats)
-            .padding(vertical = 2.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          if (stats.placeCount > 0) {
-            PropertyRow(
-              icon = HakuIcons.Route,
-              label = "ที่ไป",
-              chipText = "${stats.placeCount} แห่ง",
-              tone = SemanticTone.GREY,
-            )
-          }
-          stats.outOfHomeMinutes?.let { mins ->
-            PropertyRow(
-              icon = HakuIcons.Sun,
-              label = "นอกบ้าน",
-              chipText = durationText(mins),
-              tone = SemanticTone.GREY,
-            )
-          }
-          stats.steps?.let { steps ->
-            PropertyRow(
-              icon = HakuIcons.Walk,
-              label = "ก้าว",
-              chipText = formatThousands(steps),
-              tone = SemanticTone.GREY,
-            )
-          }
+    val stats = state.stats
+    if (stats != null && hasStats) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .defaultMinSize(minHeight = 44.dp)
+          .clip(HakuRadius.Small)
+          .clickable(role = Role.Button, onClickLabel = "ดูสถิติ", onClick = onOpenStats)
+          .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (stats.placeCount > 0) {
+          PropertyRow(
+            icon = HakuIcons.Route,
+            label = "ที่ไป",
+            chipText = "${stats.placeCount} แห่ง",
+            tone = SemanticTone.GREY,
+          )
+        }
+        stats.outOfHomeMinutes?.let { mins ->
+          PropertyRow(
+            icon = HakuIcons.Sun,
+            label = "นอกบ้าน",
+            chipText = durationText(mins),
+            tone = SemanticTone.GREY,
+          )
+        }
+        stats.steps?.let { steps ->
+          PropertyRow(
+            icon = HakuIcons.Walk,
+            label = "ก้าว",
+            chipText = formatThousands(steps),
+            tone = SemanticTone.GREY,
+          )
         }
       }
     }
@@ -266,7 +280,7 @@ private fun TopTasksSection(
             ) {
               Text("ชื่องาน", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.weight(1f))
               Text("กำหนด", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(84.dp))
-              Text("ความสำคัญ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(120.dp))
+              Text("ความสำคัญ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(156.dp))
             }
             HorizontalDivider(color = HakuColors.Line)
           }
@@ -317,7 +331,7 @@ private fun HomeTopTaskRow(
           modifier = Modifier.width(84.dp),
           emptyPlaceholder = "—",
         )
-        Box(Modifier.width(120.dp)) {
+        Box(Modifier.width(156.dp)) {
           TaskFlagsFlow(
             quadrant = row.quadrant,
             isDone = row.isDone,

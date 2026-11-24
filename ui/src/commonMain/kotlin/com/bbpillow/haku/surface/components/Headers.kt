@@ -27,7 +27,7 @@ import com.bbpillow.haku.surface.theme.HakuRadius
 fun ScreenTitle(title: String, modifier: Modifier = Modifier, eyebrow: String? = null) {
   Column(
     modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
-    verticalArrangement = Arrangement.spacedBy(2.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     if (eyebrow != null) Text(eyebrow, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
     Text(title, style = MaterialTheme.typography.headlineMedium, color = HakuColors.Ink)
@@ -52,7 +52,7 @@ fun BackTitle(
     BackIconButton(onClick = onBack, label = backLabel)
     Column(
       Modifier.weight(1f),
-      verticalArrangement = Arrangement.spacedBy(2.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       if (eyebrow != null) {
         Text(eyebrow, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)

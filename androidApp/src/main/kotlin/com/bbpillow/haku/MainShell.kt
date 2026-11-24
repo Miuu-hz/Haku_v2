@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -175,6 +176,8 @@ fun MainShell(
   activity: FragmentActivity,
   onProfileChanged: (ProfileRecord) -> Unit = {},
 ) {
+  val tabStateHolder = rememberSaveableStateHolder()
+  val noteDraft = rememberSaveable { mutableStateOf("") }
   var tab by rememberSaveable { mutableIntStateOf(TAB_TODAY) }
   var chatOpen by rememberSaveable { mutableStateOf(false) }
   var editingTaskId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -219,7 +222,15 @@ fun MainShell(
   BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && chatOpen) { chatOpen = false }
   BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && !chatOpen && tab == TAB_TODAY && homeStatsOpen) { homeStatsOpen = false }
 
+  val switchTab = { next: Int ->
+    if (next != tab) tabStateHolder.removeState(tab)
+    tab = next
+    notesSub = null
+    homeStatsOpen = false
+    editingTaskId = null
+  }
   val openDay = { d: String ->
+    if (tab != TAB_NOTES) tabStateHolder.removeState(tab)
     chatOpen = false
     timelineDay = d
     notesSub = NotesSub.TIMELINE
@@ -268,53 +279,57 @@ fun MainShell(
           onBack = { chatOpen = false },
         )
         else -> {
-          when (tab) {
-            TAB_NOTES -> NotesTab(
-              graph = graph,
-              sub = notesSub,
-              timelineDay = timelineDay,
-              onTimelineDay = { timelineDay = it },
-              onOpenSub = { notesSub = it },
-              onCloseSub = { notesSub = null; timelineDay = null },
-              onOpenPlus = { plusOpen = true },
-              onOpenSettings = { settingsOpen = true },
-              // forget-everything takes the chat on screen too, not only the saved copy
-              onForgotEverything = {
-                chatStop.discard()
-                chatTurns = emptyList()
-                chatSession = ChatSessionState(System.currentTimeMillis())
-              },
-              contentPadding = TabPadding,
-            )
-            TAB_TODAY -> if (homeStatsOpen) {
-              StatsTab(graph, { plusOpen = true }, onBack = { homeStatsOpen = false }, contentPadding = TabPadding)
-            } else {
-              HomeTab(
+          tabStateHolder.SaveableStateProvider(tab) {
+            when (tab) {
+              TAB_NOTES -> NotesTab(
                 graph = graph,
-                isCapturing = CaptureController.isEnabled(activity),
-                tasksVersion = tasksVersion,
-                onOpenDay = openDay,
+                sub = notesSub,
+                timelineDay = timelineDay,
+                onTimelineDay = { timelineDay = it },
+                onOpenSub = { notesSub = it },
+                onCloseSub = { notesSub = null; timelineDay = null },
                 onOpenPlus = { plusOpen = true },
-                onOpenStats = { homeStatsOpen = true },
-                onOpenTasks = { tab = TAB_PLAN },
+                onOpenSettings = { settingsOpen = true },
+                // forget-everything takes the chat on screen too, not only the saved copy
+                onForgotEverything = {
+                  chatStop.discard()
+                  noteDraft.value = ""
+                  chatTurns = emptyList()
+                  chatSession = ChatSessionState(System.currentTimeMillis())
+                },
+                contentPadding = TabPadding,
+                draft = noteDraft,
+              )
+              TAB_TODAY -> if (homeStatsOpen) {
+                StatsTab(graph, { plusOpen = true }, onBack = { homeStatsOpen = false }, contentPadding = TabPadding)
+              } else {
+                HomeTab(
+                  graph = graph,
+                  isCapturing = CaptureController.isEnabled(activity),
+                  tasksVersion = tasksVersion,
+                  onOpenDay = openDay,
+                  onOpenPlus = { plusOpen = true },
+                  onOpenStats = { homeStatsOpen = true },
+                  onOpenTasks = { switchTab(TAB_PLAN) },
+                  onOpenTask = { editingTaskId = it },
+                )
+              }
+              TAB_PLAN -> PlanTab(
+                graph = graph,
+                tasksVersion = tasksVersion,
                 onOpenTask = { editingTaskId = it },
+                onAddTask = { editingTaskId = NEW_TASK },
+                onTasksChanged = { tasksVersion++ },
+                contentPadding = TabPadding,
+              )
+              else -> FollowTab(
+                graph = graph,
+                tasksVersion = tasksVersion,
+                onOpenTask = { editingTaskId = it },
+                onTasksChanged = { tasksVersion++ },
+                contentPadding = TabPadding,
               )
             }
-            TAB_PLAN -> PlanTab(
-              graph = graph,
-              tasksVersion = tasksVersion,
-              onOpenTask = { editingTaskId = it },
-              onAddTask = { editingTaskId = NEW_TASK },
-              onTasksChanged = { tasksVersion++ },
-              contentPadding = TabPadding,
-            )
-            else -> FollowTab(
-              graph = graph,
-              tasksVersion = tasksVersion,
-              onOpenTask = { editingTaskId = it },
-              onTasksChanged = { tasksVersion++ },
-              contentPadding = TabPadding,
-            )
           }
           val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
           if (!imeVisible) {
@@ -327,12 +342,7 @@ fun MainShell(
             FloatingNav(
               NavItems,
               tab,
-              {
-                tab = it
-                notesSub = null
-                homeStatsOpen = false
-                editingTaskId = null
-              },
+              switchTab,
               Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = NavMargin),
             )
           }

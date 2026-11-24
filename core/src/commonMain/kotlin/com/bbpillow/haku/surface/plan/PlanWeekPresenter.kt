@@ -22,6 +22,7 @@ data class PlanCalendarItem(
   val timeText: String?,
   val tone: PlanItemTone,
   val isOverdue: Boolean = false,
+  val isImportant: Boolean = false,
 )
 
 data class PlanDayUi(
@@ -95,6 +96,7 @@ class PlanWeekPresenter(
           timeText = null,
           tone = tone,
           isOverdue = task.dueUtcMs!! < nowUtcMs,
+          isImportant = task.important,
         )
       }
       val offerItems = activeOffersByDay[day].orEmpty().map { offer ->
