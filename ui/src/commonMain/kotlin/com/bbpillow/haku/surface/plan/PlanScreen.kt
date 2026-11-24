@@ -51,7 +51,9 @@ import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
+import com.bbpillow.haku.surface.components.ImportanceFlag
 import com.bbpillow.haku.surface.components.ScreenTitle
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.tasks.FlatTaskRow
 import com.bbpillow.haku.surface.tasks.TaskBoardContent
@@ -248,7 +250,7 @@ private fun PlanTableContent(
           ) {
             Text("ชื่องาน", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.weight(1f))
             Text("กำหนด", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(84.dp))
-            Text("ความสำคัญ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(120.dp))
+            Text("ความสำคัญ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(156.dp))
           }
           HorizontalDivider(color = HakuColors.Line)
         }
@@ -289,6 +291,7 @@ private fun PlanTableRow(
       Row(
         modifier = Modifier
           .weight(1f)
+          .defaultMinSize(minHeight = 44.dp)
           .clip(HakuRadius.Small)
           .clickable(role = Role.Button, onClick = onOpen)
           .padding(horizontal = 4.dp, vertical = 4.dp),
@@ -311,7 +314,7 @@ private fun PlanTableRow(
           modifier = Modifier.width(84.dp),
           emptyPlaceholder = "—",
         )
-        Box(Modifier.width(120.dp)) {
+        Box(Modifier.width(156.dp)) {
           TaskFlagsFlow(
             quadrant = row.quadrant,
             isDone = row.isDone,
@@ -320,39 +323,42 @@ private fun PlanTableRow(
         }
       }
     } else {
-      Column(
+      Box(
         modifier = Modifier
           .weight(1f)
+          .defaultMinSize(minHeight = 44.dp)
           .clip(HakuRadius.Small)
           .clickable(role = Role.Button, onClick = onOpen)
           .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        contentAlignment = Alignment.CenterStart,
       ) {
-        Text(
-          text = row.title,
-          style = MaterialTheme.typography.bodyMedium.copy(
-            textDecoration = if (row.isDone) TextDecoration.LineThrough else TextDecoration.None,
-          ),
-          color = if (row.isDone) HakuColors.Muted else HakuColors.Ink,
-        )
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          if (row.dueText != null) {
-            TaskDueText(
-              dueText = row.dueText,
-              isOverdue = row.isOverdue,
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = row.title,
+            style = MaterialTheme.typography.bodyMedium.copy(
+              textDecoration = if (row.isDone) TextDecoration.LineThrough else TextDecoration.None,
+            ),
+            color = if (row.isDone) HakuColors.Muted else HakuColors.Ink,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            if (row.dueText != null) {
+              TaskDueText(
+                dueText = row.dueText,
+                isOverdue = row.isOverdue,
+                quadrant = row.quadrant,
+                isDone = row.isDone,
+                modifier = Modifier.align(Alignment.CenterVertically),
+              )
+            }
+            TaskFlagsFlow(
               quadrant = row.quadrant,
               isDone = row.isDone,
-              modifier = Modifier.align(Alignment.CenterVertically),
+              showNormalChip = true,
             )
           }
-          TaskFlagsFlow(
-            quadrant = row.quadrant,
-            isDone = row.isDone,
-            showNormalChip = true,
-          )
         }
       }
     }
@@ -429,7 +435,7 @@ private fun PlanCalendarContent(
   ) {
     LegendItem(color = HakuColors.Red, label = "ด่วน ${counts.urgent}")
     LegendItem(color = HakuColors.Blue, label = "สำคัญ ${counts.important}")
-    LegendItem(color = HakuColors.Grey, label = "ปกติ ${counts.normal}")
+    LegendItem(color = HakuColors.Grey, label = "นัดและงานอื่น ${counts.normal}")
     DashedOfferLegendItem(label = "Haku เสนอ ${counts.offered}")
   }
 
@@ -498,6 +504,7 @@ private fun PlanDayAgendaRow(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlanCalendarItemBlock(
   item: PlanCalendarItem,
@@ -521,12 +528,8 @@ private fun PlanCalendarItemBlock(
         PlanItemTone.IMPORTANT -> SemanticTone.BLUE
         PlanItemTone.NORMAL, PlanItemTone.OFFERED -> SemanticTone.GREY
       }
-      val word = when {
-        item.isOverdue -> "เลยกำหนด"
-        item.tone == PlanItemTone.URGENT -> "ด่วน"
-        item.tone == PlanItemTone.IMPORTANT -> "สำคัญ"
-        else -> null
-      }
+      val isUrgent = item.tone == PlanItemTone.URGENT
+      val isImportant = item.isImportant || item.tone == PlanItemTone.IMPORTANT
       LeftBarBlock(
         bg = tone.soft,
         bar = tone.strong,
@@ -535,9 +538,23 @@ private fun PlanCalendarItemBlock(
           .clickable(role = Role.Button) { onOpenTask(item.id) },
       ) {
         Text(item.title, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
-        val meta = listOfNotNull(item.timeText, word).joinToString(" · ")
-        if (meta.isNotEmpty()) {
-          Text(meta, style = HakuText.micro, color = tone.ink)
+        if (item.timeText != null || item.isOverdue || isUrgent || isImportant) {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            item.timeText?.let {
+              Text(
+                text = it,
+                style = HakuText.micro,
+                color = tone.ink,
+                modifier = Modifier.align(Alignment.CenterVertically),
+              )
+            }
+            if (isUrgent) ImportanceFlag("ด่วน", SemanticTone.RED)
+            if (isImportant) ImportanceFlag("สำคัญ", SemanticTone.BLUE)
+            if (item.isOverdue) StatusChip("เลยกำหนด", SemanticTone.RED)
+          }
         }
       }
     }

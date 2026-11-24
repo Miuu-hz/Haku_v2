@@ -1,7 +1,5 @@
 package com.bbpillow.haku.surface.follow
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,11 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,18 +23,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.AccentRow
 import com.bbpillow.haku.surface.components.ConfirmDialog
 import com.bbpillow.haku.surface.components.DecisionsSection
-import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.ImportanceFlag
 import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SectionHeader
 import com.bbpillow.haku.surface.components.StatusChip
@@ -47,12 +36,12 @@ import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.home.HomeDecisionRow
 import com.bbpillow.haku.surface.intent.IntentItem
 import com.bbpillow.haku.surface.tasks.FlatTaskRow
+import com.bbpillow.haku.surface.tasks.TaskCheckbox
+import com.bbpillow.haku.surface.tasks.TaskDueText
+import com.bbpillow.haku.surface.tasks.TaskFlagsFlow
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
-import com.bbpillow.haku.task.TaskQuadrant
-
-private val CheckboxShape = RoundedCornerShape(4.dp)
 
 /** Follow tab: pending decisions, overdue tasks, and standing intentions Haku is watching. State-hoisted. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -81,7 +70,7 @@ fun FollowScreen(
       ScreenTitle("ตามงาน", eyebrow = "เรื่องที่รอคุณตัดสิน และเรื่องที่ Haku ตามให้")
     }
 
-    if (decisions.isEmpty() && overdueTasks.isEmpty() && intentions.isEmpty()) {
+    if (decisions.isEmpty() && decisionMessage == null && overdueTasks.isEmpty() && intentions.isEmpty()) {
       item {
         SurfaceCard(Modifier.fillMaxWidth()) {
           Text(
@@ -93,7 +82,7 @@ fun FollowScreen(
       }
     }
 
-    if (decisions.isNotEmpty()) {
+    if (decisions.isNotEmpty() || decisionMessage != null) {
       item {
         DecisionsSection(
           decisions = decisions,
@@ -177,7 +166,6 @@ fun FollowScreen(
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OverdueTaskRow(
   task: FlatTaskRow,
@@ -187,31 +175,16 @@ private fun OverdueTaskRow(
 ) {
   val desc = if (task.isDone) "ยกเลิกเสร็จ ${task.title}" else "ทำเสร็จ ${task.title}"
   AccentRow(leftBar = HakuColors.Red, divider = divider) {
-    Box(
-      modifier = Modifier
-        .size(44.dp)
-        .clip(HakuRadius.Small)
-        .clickable(role = Role.Button, onClick = onToggleDone)
-        .semantics { contentDescription = desc },
-      contentAlignment = Alignment.Center,
-    ) {
-      Box(
-        modifier = Modifier
-          .size(18.dp)
-          .clip(CheckboxShape)
-          .background(if (task.isDone) HakuColors.Ink else Color.Transparent, CheckboxShape)
-          .then(if (!task.isDone) Modifier.border(1.6.dp, HakuColors.Grey, CheckboxShape) else Modifier),
-        contentAlignment = Alignment.Center,
-      ) {
-        if (task.isDone) {
-          Icon(HakuIcons.Check, contentDescription = null, tint = HakuColors.Surface, modifier = Modifier.size(12.dp))
-        }
-      }
-    }
+    TaskCheckbox(
+      checked = task.isDone,
+      description = desc,
+      onToggle = onToggleDone,
+    )
 
     Column(
       modifier = Modifier
         .weight(1f)
+        .defaultMinSize(minHeight = 44.dp)
         .clip(HakuRadius.Small)
         .clickable(role = Role.Button, onClick = onOpen)
         .padding(horizontal = 4.dp, vertical = 4.dp),
@@ -224,26 +197,18 @@ private fun OverdueTaskRow(
         ),
         color = if (task.isDone) HakuColors.Muted else HakuColors.Ink,
       )
-      task.dueText?.let { due ->
-        Text(
-          text = "เลย $due",
-          style = MaterialTheme.typography.bodySmall,
-          fontWeight = FontWeight.Bold,
-          color = HakuColors.RedInk,
-        )
-      }
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        if (task.quadrant == TaskQuadrant.IMPORTANT_URGENT) {
-          ImportanceFlag("ด่วน", SemanticTone.RED)
-          ImportanceFlag("สำคัญ", SemanticTone.BLUE)
-        } else if (task.quadrant == TaskQuadrant.IMPORTANT) {
-          ImportanceFlag("สำคัญ", SemanticTone.BLUE)
-        }
-        StatusChip("เลยกำหนด", SemanticTone.RED)
-      }
+      TaskDueText(
+        dueText = task.dueText,
+        isOverdue = true,
+        quadrant = task.quadrant,
+        isDone = task.isDone,
+      )
+      TaskFlagsFlow(
+        quadrant = task.quadrant,
+        isDone = task.isDone,
+        isOverdue = true,
+        showOverdueChip = true,
+      )
     }
   }
 }

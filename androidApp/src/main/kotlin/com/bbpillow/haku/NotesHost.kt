@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +27,7 @@ import com.bbpillow.haku.surface.memory.TransparencyUiState
 import com.bbpillow.haku.surface.node.HomeNodeScreen
 import com.bbpillow.haku.surface.note.NotesScreen
 import com.bbpillow.haku.surface.note.NotesUiState
+import com.bbpillow.haku.surface.note.QuickNote
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,8 +48,32 @@ internal fun NotesTab(
   onOpenSettings: () -> Unit,
   onForgotEverything: () -> Unit,
   contentPadding: PaddingValues,
+  draft: MutableState<String> = rememberSaveable { mutableStateOf("") },
 ) {
   BackHandler(enabled = sub != null) { onCloseSub() }
+  val context = LocalContext.current
+  var resumes by remember { mutableIntStateOf(0) }
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  DisposableEffect(lifecycle) {
+    val observer = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) resumes++ }
+    lifecycle.addObserver(observer)
+    onDispose { lifecycle.removeObserver(observer) }
+  }
+  var reload by remember { mutableIntStateOf(0) }
+  var state by remember { mutableStateOf<NotesUiState?>(null) }
+  var savingNote by remember { mutableStateOf(false) }
+  var noteMessage by remember { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(resumes, reload, sub) {
+    if (sub != null) return@LaunchedEffect
+    val now = System.currentTimeMillis()
+    state = graph.safeIo {
+      compose(graph.today(now - DAY_MS))
+      compose(graph.today(now))
+      notes.load(now)
+    } ?: state
+  }
+
   when (sub) {
     NotesSub.TIMELINE -> {
       TimelineTab(
@@ -82,44 +108,27 @@ internal fun NotesTab(
     null -> Unit
   }
 
-  val context = LocalContext.current
-  val scope = rememberCoroutineScope()
-  var resumes by remember { mutableIntStateOf(0) }
-  val lifecycle = LocalLifecycleOwner.current.lifecycle
-  DisposableEffect(lifecycle) {
-    val observer = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) resumes++ }
-    lifecycle.addObserver(observer)
-    onDispose { lifecycle.removeObserver(observer) }
-  }
-  var reload by remember { mutableIntStateOf(0) }
-  var state by remember { mutableStateOf<NotesUiState?>(null) }
-  var savingNote by remember { mutableStateOf(false) }
-  var noteMessage by remember { mutableStateOf<String?>(null) }
-
-  LaunchedEffect(resumes, reload) {
-    val now = System.currentTimeMillis()
-    state = graph.safeIo {
-      compose(graph.today(now - DAY_MS))
-      compose(graph.today(now))
-      notes.load(now)
-    }
-  }
-
   val s = state ?: return
   NotesScreen(
     state = s,
-    onSaveQuickNote = { text ->
-      if (savingNote) return@NotesScreen
-      savingNote = true
-      noteMessage = null
-      scope.launch {
-        val ok = try {
-          HakuWidget.saveNote(context, text)
-        } finally {
-          savingNote = false
+    draft = draft.value,
+    onDraftChange = { draft.value = it },
+    onSaveQuickNote = {
+      val submitted = draft.value
+      if (!savingNote && QuickNote.clean(submitted) != null) {
+        savingNote = true
+        noteMessage = null
+        graph.scope.launch {
+          val ok = HakuWidget.saveNote(context, submitted)
+          withContext(Dispatchers.Main) {
+            savingNote = false
+            noteMessage = if (ok) "จดแล้ว" else "จดไม่สำเร็จ ลองอีกครั้ง"
+            if (ok) {
+              if (draft.value == submitted) draft.value = ""
+              reload++
+            }
+          }
         }
-        noteMessage = if (ok) "จดแล้ว" else "จดไม่สำเร็จ ลองอีกครั้ง"
-        if (ok) reload++
       }
     },
     onOpenTodayTimeline = {

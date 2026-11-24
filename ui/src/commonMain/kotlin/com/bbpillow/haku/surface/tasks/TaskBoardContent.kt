@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -121,7 +122,7 @@ internal fun TaskFlagsFlow(
     } else {
       if (isUrgent) ImportanceFlag("ด่วน", SemanticTone.RED)
       if (isImportant) ImportanceFlag("สำคัญ", SemanticTone.BLUE)
-      if (!isUrgent && !isImportant && showNormalChip) StatusChip("ปกติ", SemanticTone.GREY)
+      if (!isUrgent && !isImportant && showNormalChip) StatusChip("สักวันหนึ่ง", SemanticTone.GREY)
       if (showOverdueChip && isOverdue) StatusChip("เลยกำหนด", SemanticTone.RED)
     }
     if (fromCalendar) {
@@ -274,35 +275,38 @@ private fun TaskRowItem(
       )
     }
 
-    Column(
+    Box(
       modifier = Modifier
         .weight(1f)
+        .defaultMinSize(minHeight = 44.dp)
         .clip(HakuRadius.Small)
         .then(if (row.fromCalendar) Modifier else Modifier.clickable(role = Role.Button, onClick = { onOpenTask(row.id) }))
         .padding(horizontal = 4.dp, vertical = 4.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
+      contentAlignment = Alignment.CenterStart,
     ) {
-      Text(
-        text = row.title,
-        style = MaterialTheme.typography.bodyMedium.copy(
-          textDecoration = if (row.isDone) TextDecoration.LineThrough else TextDecoration.None,
-        ),
-        color = if (row.isDone) HakuColors.Muted else HakuColors.Ink,
-      )
-      TaskDueText(
-        dueText = row.dueText,
-        isOverdue = row.isOverdue,
-        quadrant = quadrant,
-        isDone = row.isDone,
-      )
-      if (row.isDone || isUrgent || isImportant || row.isOverdue || row.fromCalendar) {
-        TaskFlagsFlow(
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text = row.title,
+          style = MaterialTheme.typography.bodyMedium.copy(
+            textDecoration = if (row.isDone) TextDecoration.LineThrough else TextDecoration.None,
+          ),
+          color = if (row.isDone) HakuColors.Muted else HakuColors.Ink,
+        )
+        TaskDueText(
+          dueText = row.dueText,
+          isOverdue = row.isOverdue,
           quadrant = quadrant,
           isDone = row.isDone,
-          isOverdue = row.isOverdue,
-          showOverdueChip = true,
-          fromCalendar = row.fromCalendar,
         )
+        if (row.isDone || isUrgent || isImportant || row.isOverdue || row.fromCalendar) {
+          TaskFlagsFlow(
+            quadrant = quadrant,
+            isDone = row.isDone,
+            isOverdue = row.isOverdue,
+            showOverdueChip = true,
+            fromCalendar = row.fromCalendar,
+          )
+        }
       }
     }
   }

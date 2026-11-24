@@ -205,4 +205,35 @@ class PlanWeekPresenterTest {
       state.counts,
     )
   }
+
+  @Test fun pastDayTasksOrderByCreatedUtcMsWithOverdueTrue() {
+    val mondayDue = TaskRules.dueOfDay("2026-11-16", tz) // before wednesdayNoon
+    val state = presenter(
+      tasks = listOf(
+        TaskRecord("t-second", "งานสร้างทีหลัง", mondayDue, important = false, createdUtcMs = 200L),
+        TaskRecord("t-first", "งานสร้างก่อน", mondayDue, important = true, createdUtcMs = 100L),
+      ),
+    ).load(wednesdayNoon)
+
+    val mondayItems = state.days.first().items
+    assertEquals(listOf("t-first", "t-second"), mondayItems.map { it.id })
+    assertTrue(mondayItems.all { it.isOverdue })
+  }
+
+  @Test fun isImportantTrueForImportantUrgentAndFalseForUrgent() {
+    val state = presenter(
+      tasks = listOf(
+        TaskRecord("t-iu", "สำคัญเร่งด่วน", TaskRules.dueOfDay("2026-11-18", tz), important = true, createdUtcMs = 1L),
+        TaskRecord("t-u", "เร่งด่วน", TaskRules.dueOfDay("2026-11-19", tz), important = false, createdUtcMs = 2L),
+      ),
+    ).load(wednesdayNoon)
+
+    val wedItem = state.days[2].items.single()
+    assertEquals(PlanItemTone.URGENT, wedItem.tone)
+    assertTrue(wedItem.isImportant)
+
+    val thuItem = state.days[3].items.single()
+    assertEquals(PlanItemTone.URGENT, thuItem.tone)
+    assertFalse(thuItem.isImportant)
+  }
 }

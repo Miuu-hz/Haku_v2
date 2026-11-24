@@ -32,47 +32,49 @@ fun DecisionsSection(
   showHeader: Boolean = true,
 ) {
   Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    if (showHeader) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Text(
-          text = "รอคุณตัดสิน",
-          style = MaterialTheme.typography.titleMedium,
-          color = HakuColors.Ink,
-          modifier = Modifier.weight(1f),
-        )
-        StatusChip("${decisions.size}", SemanticTone.ORANGE)
-      }
-    }
-    decisions.forEach { row ->
-      HakuCallout(modifier = Modifier.fillMaxWidth(), label = "Haku เสนอ", dashed = true) {
+    if (decisions.isNotEmpty()) {
+      if (showHeader) {
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-          verticalAlignment = Alignment.Top,
-        ) {
-          Icon(
-            HakuIcons.Calendar,
-            contentDescription = null,
-            tint = HakuColors.VioletInk,
-            modifier = Modifier.padding(top = 2.dp).size(20.dp),
-          )
-          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(row.heading, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = HakuColors.Ink)
-            Text(row.detail, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-            row.warning?.let { StatusChip(it, SemanticTone.ORANGE, Modifier.padding(top = 4.dp)) }
-          }
-        }
-        FlowRow(
-          modifier = Modifier.padding(start = 32.dp, top = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          CapsuleButton("เพิ่ม", { onConfirm(row.id) })
-          CapsuleButton("ไม่ใช่", { onDismiss(row.id) }, outline = true)
+          Text(
+            text = "รอคุณตัดสิน",
+            style = MaterialTheme.typography.titleMedium,
+            color = HakuColors.Ink,
+            modifier = Modifier.weight(1f),
+          )
+          StatusChip("${decisions.size}", SemanticTone.ORANGE)
+        }
+      }
+      decisions.forEach { row ->
+        HakuCallout(modifier = Modifier.fillMaxWidth(), label = "Haku เสนอ", dashed = true) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
+          ) {
+            Icon(
+              HakuIcons.Calendar,
+              contentDescription = null,
+              tint = HakuColors.VioletInk,
+              modifier = Modifier.padding(top = 2.dp).size(20.dp),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(row.heading, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = HakuColors.Ink)
+              Text(row.detail, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+              row.warning?.let { StatusChip(it, SemanticTone.ORANGE, Modifier.padding(top = 4.dp)) }
+            }
+          }
+          FlowRow(
+            modifier = Modifier.padding(start = 32.dp, top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            CapsuleButton("เพิ่ม", { onConfirm(row.id) })
+            CapsuleButton("ไม่ใช่", { onDismiss(row.id) }, outline = true)
+          }
         }
       }
     }
@@ -80,7 +82,7 @@ fun DecisionsSection(
       Text(
         text = decisionMessage,
         style = MaterialTheme.typography.bodySmall,
-        color = HakuColors.OrangeInk,
+        color = HakuColors.Body,
       )
     }
   }
