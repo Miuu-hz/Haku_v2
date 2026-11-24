@@ -1,20 +1,25 @@
 package com.bbpillow.haku.surface.onboarding
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -28,29 +33,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.shape.RoundedCornerShape
-import com.bbpillow.haku.surface.components.hakuShadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.capture.PlaceCategory
 import com.bbpillow.haku.capture.diary.AddressForm
 import com.bbpillow.haku.capture.diary.EndingParticle
 import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.components.FilterChip
+import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.HighlightCard
-import com.bbpillow.haku.surface.components.IconTile
-import com.bbpillow.haku.surface.components.StatChip
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
+import com.bbpillow.haku.surface.settings.PrivacyNoticeSections
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
-import com.bbpillow.haku.surface.theme.HakuTone
-import com.bbpillow.haku.surface.settings.PrivacyNoticeSections
+import com.bbpillow.haku.surface.theme.SemanticTone
 
 /**
  * Callbacks of the onboarding pager. Everything that touches the OS (permission dialogs, model download, biometric
@@ -83,7 +88,7 @@ fun OnboardingScreen(
   logo: Painter? = null,
 ) {
   Column(modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp)) {
-    Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp), verticalAlignment = Alignment.CenterVertically) {
       Box(Modifier.width(72.dp)) { if (state.canGoBack) TextLink("ย้อนกลับ", actions.onBack) }
       StepDots(state, Modifier.weight(1f))
       Box(Modifier.width(72.dp))
@@ -129,16 +134,22 @@ private fun BottomBar(state: OnboardingUiState, actions: OnboardingActions) {
 private fun StepDots(state: OnboardingUiState, modifier: Modifier = Modifier) {
   Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {
     state.steps.forEachIndexed { i, _ ->
-      val on = i == state.index
-      Box(Modifier.width(if (on) 30.dp else 18.dp).height(4.dp).background(if (on) HakuColors.Ink else HakuColors.Line, HakuRadius.Pill))
+      val current = i == state.index
+      val doneOrCurrent = i <= state.index
+      Box(
+        Modifier
+          .width(if (current) 30.dp else 18.dp)
+          .height(4.dp)
+          .background(if (doneOrCurrent) HakuColors.Ink else HakuColors.Line, HakuRadius.Bar),
+      )
     }
   }
 }
 
 @Composable
-private fun Hero(icon: ImageVector, tone: HakuTone, title: String, subtitle: String? = null) {
+private fun Hero(icon: ImageVector, title: String, subtitle: String? = null) {
   Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-    IconTile(icon, tone, size = 96.dp)
+    Icon(icon, contentDescription = null, tint = HakuColors.Ink, modifier = Modifier.size(36.dp))
     Text(title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 24.dp))
     if (subtitle != null) {
       Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
@@ -148,13 +159,18 @@ private fun Hero(icon: ImageVector, tone: HakuTone, title: String, subtitle: Str
 
 @Composable
 private fun Welcome(logo: Painter?) {
-  if (logo == null) return Hero(HakuIcons.Box, HakuTone.Violet, "Haku", "บันทึกชีวิตให้เอง จำได้ตลอดไป")
+  if (logo == null) return Hero(HakuIcons.Box, "Haku", "บันทึกชีวิตให้เอง จำได้ตลอดไป")
   Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     // the launcher foreground has the adaptive-icon safe margin built in, so it sits on a white squircle like the home screen
+    val frameShape = RoundedCornerShape(24.dp)
     Image(
       logo,
       contentDescription = "Haku",
-      modifier = Modifier.size(120.dp).hakuShadow(RoundedCornerShape(36.dp)).background(HakuColors.Surface, RoundedCornerShape(36.dp)),
+      modifier = Modifier
+        .size(120.dp)
+        .clip(frameShape)
+        .background(HakuColors.Surface, frameShape)
+        .border(1.dp, HakuColors.Line, frameShape),
     )
     Text("Haku", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 24.dp))
     Text(
@@ -169,19 +185,28 @@ private fun Welcome(logo: Painter?) {
 
 @Composable
 private fun Privacy() {
-  Hero(HakuIcons.Lock, HakuTone.Blue, "ข้อมูลของคุณอยู่ในเครื่องนี้เท่านั้น")
-  PromiseRow(HakuIcons.Box, HakuTone.Violet, "AI ทำงานในเครื่อง ไม่ส่งขึ้น cloud")
-  PromiseRow(HakuIcons.Grid, HakuTone.Mint, "เปิดดูได้ว่าระบบจำอะไร")
-  PromiseRow(HakuIcons.File, HakuTone.Coral, "ลบได้ทุกบรรทัด ลบแล้วไม่กลับมา")
+  Hero(HakuIcons.Lock, "ข้อมูลของคุณอยู่ในเครื่องนี้เท่านั้น")
+  PromiseRow(HakuIcons.Box, "AI ทำงานในเครื่อง ไม่ส่งขึ้น cloud")
+  PromiseRow(HakuIcons.Grid, "เปิดดูได้ว่าระบบจำอะไร")
+  PromiseRow(HakuIcons.File, "ลบได้ทุกบรรทัด ลบแล้วไม่กลับมา")
   // PDPA s.23: the full notice is one tap away before any data is collected (also in Settings)
   var full by remember { mutableStateOf(false) }
-  Text(
-    if (full) "ซ่อนประกาศฉบับเต็ม" else "อ่านประกาศความเป็นส่วนตัวฉบับเต็ม",
-    style = MaterialTheme.typography.labelLarge,
-    color = HakuColors.Ink,
-    textAlign = TextAlign.Center,
-    modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { full = !full }.padding(vertical = 8.dp),
-  )
+  Box(
+    modifier = Modifier
+      .fillMaxWidth()
+      .defaultMinSize(minHeight = 44.dp)
+      .clip(HakuRadius.Button)
+      .clickable(role = Role.Button) { full = !full }
+      .padding(vertical = 8.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      if (full) "ซ่อนประกาศฉบับเต็ม" else "อ่านประกาศความเป็นส่วนตัวฉบับเต็ม",
+      style = MaterialTheme.typography.labelLarge,
+      color = HakuColors.Ink,
+      textAlign = TextAlign.Center,
+    )
+  }
   if (full) PrivacyNoticeSections.forEach { (title, lines) ->
     SurfaceCard(Modifier.fillMaxWidth()) {
       Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -193,20 +218,20 @@ private fun Privacy() {
 }
 
 @Composable
-private fun PromiseRow(icon: ImageVector, tone: HakuTone, text: String) {
+private fun PromiseRow(icon: ImageVector, text: String) {
   SurfaceCard(Modifier.fillMaxWidth()) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-      IconTile(icon, tone, size = 40.dp)
+      Icon(icon, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
       Text(text, style = MaterialTheme.typography.bodyMedium)
     }
   }
 }
 
-private val PermissionTiles = mapOf(
-  PermissionKind.LOCATION to (HakuIcons.Route to HakuTone.Coral),
-  PermissionKind.ACTIVITY to (HakuIcons.Walk to HakuTone.Mint),
-  PermissionKind.CALENDAR to (HakuIcons.File to HakuTone.Amber),
-  PermissionKind.BACKGROUND_LOCATION to (HakuIcons.Home to HakuTone.Blue),
+private val PermissionIcons = mapOf(
+  PermissionKind.LOCATION to HakuIcons.Route,
+  PermissionKind.ACTIVITY to HakuIcons.Walk,
+  PermissionKind.CALENDAR to HakuIcons.File,
+  PermissionKind.BACKGROUND_LOCATION to HakuIcons.Home,
 )
 
 /** B3 + the Play "prominent disclosure": the reason and the consequence are on screen before any system dialog. */
@@ -216,13 +241,13 @@ private fun Permissions(state: OnboardingUiState, actions: OnboardingActions) {
   state.permissions.forEach { item ->
     val chosen = item.kind in state.chosenPermissions
     val granted = item.kind in state.grantedPermissions
-    val (icon, tone) = PermissionTiles.getValue(item.kind)
+    val icon = PermissionIcons.getValue(item.kind)
     SurfaceCard(Modifier.fillMaxWidth()) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        IconTile(icon, tone, size = 40.dp)
+        Icon(icon, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
         Text(item.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
         if (granted) {
-          StatChip("อนุญาตแล้ว", dark = true)
+          StatusChip("อนุญาตแล้ว", SemanticTone.GREEN, showCheck = true)
         } else {
           Switch(
             chosen,
@@ -243,17 +268,29 @@ private fun Permissions(state: OnboardingUiState, actions: OnboardingActions) {
 private fun Style(state: OnboardingUiState, actions: OnboardingActions) {
   Title("อยากให้ Haku พูดกับคุณแบบไหน")
   Question("คำลงท้าย")
-  Segmented(
-    listOf(EndingParticle.KRAP to "ครับ", EndingParticle.KA to "ค่ะ", EndingParticle.NONE to "ไม่ใช้"),
-    state.style.particle,
-    actions.onParticle,
-  )
+  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    listOf(EndingParticle.KRAP to "ครับ", EndingParticle.KA to "ค่ะ", EndingParticle.NONE to "ไม่ใช้").forEach { (value, label) ->
+      FilterChip(
+        text = label,
+        selected = value == state.style.particle,
+        onClick = { actions.onParticle(value) },
+        modifier = Modifier.weight(1f),
+        role = Role.RadioButton,
+      )
+    }
+  }
   Question("เรียกคุณว่า")
-  Segmented(
-    listOf(AddressForm.KHUN to "คุณ", AddressForm.NICKNAME to "ชื่อเล่น", AddressForm.NONE to "ไม่เรียก"),
-    state.style.address,
-    actions.onAddress,
-  )
+  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    listOf(AddressForm.KHUN to "คุณ", AddressForm.NICKNAME to "ชื่อเล่น", AddressForm.NONE to "ไม่เรียก").forEach { (value, label) ->
+      FilterChip(
+        text = label,
+        selected = value == state.style.address,
+        onClick = { actions.onAddress(value) },
+        modifier = Modifier.weight(1f),
+        role = Role.RadioButton,
+      )
+    }
+  }
   if (state.style.address == AddressForm.NICKNAME) {
     OutlinedTextField(
       state.style.nickname,
@@ -264,9 +301,9 @@ private fun Style(state: OnboardingUiState, actions: OnboardingActions) {
       textStyle = MaterialTheme.typography.bodyMedium,
     )
   }
-  HighlightCard(Modifier.fillMaxWidth()) {
+  HakuCallout(Modifier.fillMaxWidth(), label = "Haku") {
     Text("ตัวอย่าง", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-    Text(OnboardingPresenter.preview(state.style), style = MaterialTheme.typography.bodyMedium)
+    Text(OnboardingPresenter.preview(state.style), style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
   }
 }
 
@@ -274,26 +311,33 @@ private fun Style(state: OnboardingUiState, actions: OnboardingActions) {
 @Composable
 private fun Model(state: OnboardingUiState, actions: OnboardingActions) {
   Title("เลือกสมองให้ Haku")
-  StatChip("เครื่องของคุณ: RAM ${state.ramGb} GB")
+  StatusChip("เครื่องของคุณ: RAM ${state.ramGb} GB", SemanticTone.GREY)
   state.models.forEach { model ->
     val selected = model == state.model
     val card: @Composable ColumnScope.() -> Unit = {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        IconTile(HakuIcons.Box, HakuTone.Violet, size = 40.dp)
-        Column {
+        Icon(HakuIcons.Box, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
+        Column(Modifier.weight(1f)) {
           Text("${model.title} · ${model.sizeGb} GB", style = MaterialTheme.typography.titleSmall)
           Text(model.note, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
         }
+        if (selected) {
+          StatusChip("เลือกอยู่", SemanticTone.GREY, showCheck = true)
+        }
       }
     }
-    val pick = Modifier.fillMaxWidth().clip(HakuRadius.Card).clickable(role = Role.RadioButton) { actions.onChooseModel(model) }
+    val pick = Modifier
+      .fillMaxWidth()
+      .clip(HakuRadius.Card)
+      .semantics { this.selected = selected }
+      .clickable(role = Role.RadioButton) { actions.onChooseModel(model) }
     if (selected) HighlightCard(pick, card) else SurfaceCard(pick, content = card)
   }
   state.downloadProgress?.let { p ->
     LinearProgressIndicator(
       progress = { p },
       modifier = Modifier.fillMaxWidth().height(10.dp).clip(HakuRadius.Pill),
-      color = HakuColors.Violet,
+      color = HakuColors.Ink,
       trackColor = HakuColors.Track,
       strokeCap = StrokeCap.Round,
       drawStopIndicator = {},
@@ -314,8 +358,10 @@ private fun Model(state: OnboardingUiState, actions: OnboardingActions) {
 /** B6 (D11): the system prompt decides; the app only learns pass/fail. */
 @Composable
 private fun ColumnScope.Lock(state: OnboardingUiState) {
-  Hero(HakuIcons.Lock, HakuTone.Blue, "ล็อกความจำของคุณ", "ต้องสแกนนิ้วก่อนเปิดแอป")
-  if (state.lockEnabled) StatChip("เปิดล็อกแล้ว", Modifier.align(Alignment.CenterHorizontally), dark = true)
+  Hero(HakuIcons.Lock, "ล็อกความจำของคุณ", "ต้องสแกนนิ้วก่อนเปิดแอป")
+  if (state.lockEnabled) {
+    StatusChip("เปิดล็อกแล้ว", SemanticTone.GREEN, modifier = Modifier.align(Alignment.CenterHorizontally), showCheck = true)
+  }
 }
 
 /** B7: yes (the guessed label), no, or a different name. The map card waits for a map source. */
@@ -325,7 +371,7 @@ private fun ColumnScope.FirstPlace(state: OnboardingUiState, actions: Onboarding
   var renaming by remember { mutableStateOf(false) }
   var name by remember { mutableStateOf("") }
   val label = OnboardingPresenter.placeLabel(guess.category)
-  Hero(HakuIcons.Home, HakuTone.Coral, OnboardingPresenter.placeQuestion(guess.category))
+  Hero(HakuIcons.Home, OnboardingPresenter.placeQuestion(guess.category))
   val window = if (guess.category == PlaceCategory.WORK) "ช่วงเวลาทำงาน" else "ตอนกลางคืน"
   Note("คุณอยู่ที่นี่$window ${guess.evidenceDays} วันที่ผ่านมา")
   if (renaming) {
@@ -339,7 +385,7 @@ private fun ColumnScope.FirstPlace(state: OnboardingUiState, actions: Onboarding
 }
 
 @Composable
-private fun Done() = Hero(HakuIcons.Home, HakuTone.Mint, "พร้อมแล้ว", "ใช้ชีวิตตามปกติ แล้วเย็นนี้กลับมาดูเรื่องราวของวันนี้")
+private fun Done() = Hero(HakuIcons.Home, "พร้อมแล้ว", "ใช้ชีวิตตามปกติ แล้วเย็นนี้กลับมาดูเรื่องราวของวันนี้")
 
 @Composable
 private fun Title(text: String, subtitle: String? = null) {
@@ -359,30 +405,18 @@ private fun Note(text: String) =
 
 @Composable
 private fun TextLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-  Text(
-    text,
-    style = MaterialTheme.typography.labelLarge,
-    color = HakuColors.Muted,
-    modifier = modifier.clip(HakuRadius.Pill).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
-  )
-}
-
-/** .seg: white pill track, the chosen option is a black pill. */
-@Composable
-private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-  Row(Modifier.fillMaxWidth().background(HakuColors.Surface, HakuRadius.Pill).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-    options.forEach { (value, label) ->
-      val on = value == selected
-      Text(
-        label,
-        style = MaterialTheme.typography.labelLarge,
-        color = if (on) HakuColors.Surface else HakuColors.Muted,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.weight(1f).clip(HakuRadius.Pill)
-          .background(if (on) HakuColors.Ink else HakuColors.Surface)
-          .clickable(role = Role.RadioButton) { onSelect(value) }
-          .padding(vertical = 10.dp),
-      )
-    }
+  Box(
+    modifier = modifier
+      .defaultMinSize(minHeight = 44.dp)
+      .clip(HakuRadius.Button)
+      .clickable(role = Role.Button, onClick = onClick)
+      .padding(horizontal = 12.dp, vertical = 10.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text,
+      style = MaterialTheme.typography.labelLarge,
+      color = HakuColors.Muted,
+    )
   }
 }

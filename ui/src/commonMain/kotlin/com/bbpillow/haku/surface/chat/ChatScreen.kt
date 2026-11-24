@@ -5,7 +5,6 @@ import com.bbpillow.haku.action.CalendarAddArgs
 import com.bbpillow.haku.skill.MentionOption
 import com.bbpillow.haku.skill.MentionParser
 import com.bbpillow.haku.skill.SkillRecord
-import com.bbpillow.haku.surface.action.ActionCalendarIcon
 import com.bbpillow.haku.surface.action.ActionCard
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.skill.ToolSource
@@ -24,8 +23,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -35,7 +34,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -80,22 +78,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.components.FilterChip
+import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.IconTile
 import com.bbpillow.haku.surface.components.ScreenTitle
-import com.bbpillow.haku.surface.components.StatChip
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.components.hakuShadow
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
-import com.bbpillow.haku.surface.theme.HakuTone
+import com.bbpillow.haku.surface.theme.SemanticTone
 import com.bbpillow.haku.thinking.LlmDefaults
 
 /** One question and its answer; [answer] = null while Haku is still looking, [partial] is the text so far while [answer] == null. */
 data class ChatTurn(val question: String, val answer: ChatAnswerOutput?, val partial: String = "", val progress: String = "")
-
-private val UserBubble = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)
-private val AnswerBubble = RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp)
 
 /** Questions offered on an empty chat: each one is answerable from the diary alone. */
 val ChatSuggestions = listOf("ครั้งล่าสุดที่ไปร้านกาแฟคือเมื่อไร", "เมื่อวานไปไหนมา", "อาทิตย์ที่แล้วไปไหนบ้าง")
@@ -161,28 +158,29 @@ fun ChatScreen(
 
   // Keyboard open: lift the input above it; the nav padding counts as already-consumed space so there is no double gap.
   Column(modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(contentPadding).imePadding()) {
-    Row(
+    Column(
       modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      ScreenTitle("ถาม Haku", Modifier.weight(1f), eyebrow = "ถามได้ทุกเรื่อง เรื่องของคุณตอบจากบันทึก")
-      if (turns.isNotEmpty() && !busy) {
-        StatChip(
-          "เรื่องใหม่",
-          Modifier
-            .padding(top = 30.dp)
-            .clip(HakuRadius.Pill)
-            .clickable(role = Role.Button, onClickLabel = "เริ่มเรื่องใหม่", onClick = onNewTopic),
+      ScreenTitle("ถาม Haku", Modifier.fillMaxWidth(), eyebrow = "ถามได้ทุกเรื่อง เรื่องของคุณตอบจากบันทึก")
+      @OptIn(ExperimentalLayoutApi::class)
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (turns.isNotEmpty() && !busy) {
+          CapsuleButton(
+            text = "เรื่องใหม่",
+            onClick = onNewTopic,
+            outline = true,
+          )
+        }
+        CapsuleButton(
+          text = engineLabel,
+          onClick = onOpenLlmSettings,
+          outline = true,
         )
       }
-      StatChip(
-        engineLabel,
-        Modifier
-          .padding(top = 30.dp)
-          .clip(HakuRadius.Pill)
-          .clickable(role = Role.Button, onClickLabel = "AI ในเครื่อง", onClick = onOpenLlmSettings),
-      )
     }
     Box(Modifier.weight(1f).fillMaxWidth()) {
       LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -209,14 +207,20 @@ fun ChatScreen(
           item { Suggestions { if (!busy) onAsk(it) } }
           if (hasHistory) {
             item {
-              Text(
-                text = "ดูแชทก่อนหน้า",
-                style = MaterialTheme.typography.labelMedium,
-                color = HakuColors.Muted,
+              Box(
                 modifier = Modifier
+                  .defaultMinSize(minHeight = 44.dp)
+                  .clip(HakuRadius.Button)
                   .clickable(role = Role.Button, onClick = onOpenHistory)
-                  .padding(vertical = 8.dp),
-              )
+                  .padding(horizontal = 4.dp, vertical = 10.dp),
+                contentAlignment = Alignment.CenterStart,
+              ) {
+                Text(
+                  text = "ดูแชทก่อนหน้า",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = HakuColors.Muted,
+                )
+              }
             }
           }
         }
@@ -227,10 +231,12 @@ fun ChatScreen(
               Text(
                 turn.question,
                 style = MaterialTheme.typography.bodyMedium,
-                color = HakuColors.Surface,
+                color = HakuColors.Ink,
                 modifier = Modifier
                   .widthIn(max = 300.dp)
-                  .background(HakuColors.Ink, UserBubble)
+                  .clip(HakuRadius.Card)
+                  .background(HakuColors.SurfaceSubtle, HakuRadius.Card)
+                  .border(1.dp, HakuColors.Line, HakuRadius.Card)
                   .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -251,7 +257,7 @@ fun ChatScreen(
               ) {
                 Text(
                   text = turn.progress,
-                  style = MaterialTheme.typography.labelSmall,
+                  style = MaterialTheme.typography.bodySmall,
                   color = HakuColors.Muted,
                 )
               }
@@ -282,14 +288,20 @@ fun ChatScreen(
               )
             }
             if (i == turns.lastIndex && turn.answer != null && turn.answer.appointment == null && turn.answer.actionId == null) {
-              Text(
-                text = "ถามใหม่",
-                style = MaterialTheme.typography.labelMedium,
-                color = HakuColors.Muted,
+              Box(
                 modifier = Modifier
+                  .defaultMinSize(minHeight = 44.dp)
+                  .clip(HakuRadius.Button)
                   .clickable(role = Role.Button, onClickLabel = "ถามใหม่") { onAsk(turn.question) }
-                  .padding(vertical = 8.dp),
-              )
+                  .padding(horizontal = 4.dp, vertical = 10.dp),
+                contentAlignment = Alignment.CenterStart,
+              ) {
+                Text(
+                  text = "ถามใหม่",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = HakuColors.Muted,
+                )
+              }
             }
           }
         }
@@ -315,25 +327,35 @@ fun ChatScreen(
 private fun MentionPopup(options: List<MentionOption>, modifier: Modifier = Modifier, onPick: (MentionOption) -> Unit) {
   if (options.isEmpty()) return
   LazyColumn(
-    modifier.widthIn(max = 340.dp).fillMaxWidth().heightIn(max = MENTION_POPUP_MAX)
-      .hakuShadow(HakuRadius.Card).background(HakuColors.Surface, HakuRadius.Card).clip(HakuRadius.Card),
+    modifier
+      .widthIn(max = 340.dp)
+      .fillMaxWidth()
+      .heightIn(max = MENTION_POPUP_MAX)
+      .hakuShadow(HakuRadius.Card)
+      .background(HakuColors.Surface, HakuRadius.Card)
+      .border(1.dp, HakuColors.Line, HakuRadius.Card)
+      .clip(HakuRadius.Card),
     contentPadding = PaddingValues(vertical = 6.dp),
   ) {
     items(options) { o ->
       val local = o.kind == MentionOption.Kind.LOCAL
       Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "ใช้ ${o.label}") { onPick(o) }.padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier
+          .fillMaxWidth()
+          .defaultMinSize(minHeight = 44.dp)
+          .clickable(role = Role.Button, onClickLabel = "ใช้ ${o.label}") { onPick(o) }
+          .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         val icon = when {
-          !local -> HakuIcons.Spark
-          o.skills.any { it.action == CalendarAddArgs.ACTION } -> ActionCalendarIcon
+          !local -> HakuIcons.Lock
+          o.skills.any { it.action == CalendarAddArgs.ACTION } -> HakuIcons.Calendar
           else -> HakuIcons.Grid
         }
-        IconTile(icon, if (local) HakuTone.Blue else HakuTone.Violet, size = 40.dp)
+        Icon(icon, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
         Column {
-          Text(o.label, style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink)
+          Text(o.label, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
           if (!local) Text("บริการภายนอก · ส่งข้อมูลออกจากเครื่อง", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
         }
       }
@@ -380,8 +402,9 @@ private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (S
     }
   }
 
-  Column(
-    Modifier.widthIn(max = 340.dp).hakuShadow(AnswerBubble).background(HakuColors.Surface, AnswerBubble).padding(horizontal = 16.dp, vertical = 12.dp),
+  HakuCallout(
+    modifier = Modifier.widthIn(max = 340.dp).fillMaxWidth(),
+    label = "Haku",
   ) {
     if (answer == null) {
       if (partial.isBlank()) {
@@ -404,7 +427,7 @@ private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (S
       if (copied) {
         Text("คัดลอกแล้ว", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 8.dp))
       }
-      return@Column
+      return@HakuCallout
     }
     MarkdownText(
       text = answer.text,
@@ -423,7 +446,7 @@ private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (S
       Text(ChatPresenter.STOPPED_LABEL, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 8.dp))
     }
     if (answer.source == ChatAnswerSource.GENERAL) {
-      Text(ChatPresenter.GENERAL_LABEL, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 8.dp))
+      Text(ChatPresenter.GENERAL_LABEL, style = MaterialTheme.typography.bodySmall, color = HakuColors.OrangeInk, modifier = Modifier.padding(top = 8.dp))
     }
     if (copied) {
       Text("คัดลอกแล้ว", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 8.dp))
@@ -432,13 +455,14 @@ private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (S
       if (i == 0) HorizontalDivider(Modifier.padding(top = 10.dp), color = HakuColors.Line)
       Row(
         Modifier.fillMaxWidth()
+          .defaultMinSize(minHeight = 44.dp)
           .then(if (c.day != null) Modifier.clickable(role = Role.Button, onClickLabel = "เปิดวันนี้ในไทม์ไลน์") { onOpenDay(c.day!!) } else Modifier)
           .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(c.text, style = MaterialTheme.typography.bodySmall, color = HakuColors.Ink, modifier = Modifier.weight(1f))
-        StatChip(c.label)
+        StatusChip(c.label, SemanticTone.GREY)
       }
       if (i < answer.citations.lastIndex) HorizontalDivider(color = HakuColors.Line)
     }
@@ -519,7 +543,7 @@ private fun buildSpansAnnotatedString(spans: List<MdSpan>): AnnotatedString = bu
   }
 }
 
-/** .input: white pill, grey placeholder, black round send button. */
+/** Flat input box with grey placeholder and 44dp Ink send/stop button. */
 @Composable
 private fun InputPill(
   text: TextFieldValue,
@@ -530,7 +554,12 @@ private fun InputPill(
   modifier: Modifier = Modifier,
 ) {
   Row(
-    modifier.fillMaxWidth().hakuShadow(HakuRadius.Pill).background(HakuColors.Surface, HakuRadius.Pill).padding(start = 20.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+    modifier
+      .fillMaxWidth()
+      .clip(HakuRadius.Card)
+      .background(HakuColors.SurfaceSubtle, HakuRadius.Card)
+      .border(1.dp, HakuColors.Line, HakuRadius.Card)
+      .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Box(Modifier.weight(1f)) {
@@ -551,8 +580,8 @@ private fun InputPill(
       Modifier
         .padding(start = 8.dp)
         .size(44.dp)
-        .clip(CircleShape)
-        .background(HakuColors.Ink)
+        .clip(HakuRadius.Button)
+        .background(HakuColors.Ink, HakuRadius.Button)
         .clickable(
           role = Role.Button,
           onClickLabel = if (busy) "หยุด" else "ส่ง",
@@ -574,8 +603,7 @@ private fun InputPill(
   }
 }
 
-private val ModeA2aColor = Color(0xFF1F6F5C)
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ModeBar(
   mode: ChatMode,
@@ -585,49 +613,39 @@ private fun ModeBar(
 ) {
   var disabledReason by remember { mutableStateOf<String?>(null) }
   Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-    Row(
-      modifier = Modifier
-        .background(HakuColors.Surface.copy(alpha = 0.7f), HakuRadius.Pill)
-        .padding(4.dp),
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-      verticalAlignment = Alignment.CenterVertically,
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       options.forEach { option ->
         val isSelected = option.mode == mode
-        val bg = when {
-          isSelected && option.mode == ChatMode.A2A -> ModeA2aColor
-          isSelected -> HakuColors.Ink
-          else -> Color.Transparent
-        }
-        val textColor = when {
-          isSelected -> HakuColors.Surface
-          !option.enabled -> HakuColors.Muted
-          else -> HakuColors.Ink.copy(alpha = 0.75f)
-        }
-        Box(
-          modifier = Modifier
-            .height(34.dp)
-            .clip(HakuRadius.Pill)
-            .background(bg, HakuRadius.Pill)
-            .semantics { selected = isSelected }
-            .clickable(role = Role.Tab) {
-              if (option.enabled) {
-                disabledReason = null
-                onSelectMode(option.mode)
-              } else {
-                disabledReason = option.disabledReason
-              }
-            }
-            .padding(horizontal = 18.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
+        if (option.enabled) {
+          FilterChip(
             text = option.label,
-            style = MaterialTheme.typography.labelMedium.copy(
-              fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-            ),
-            color = textColor,
+            selected = isSelected,
+            onClick = {
+              disabledReason = null
+              onSelectMode(option.mode)
+            },
           )
+        } else {
+          Box(
+            modifier = Modifier
+              .defaultMinSize(minHeight = 44.dp)
+              .clip(HakuRadius.Button)
+              .background(HakuColors.Surface, HakuRadius.Button)
+              .border(1.dp, HakuColors.Line, HakuRadius.Button)
+              .semantics { selected = isSelected }
+              .clickable(role = Role.Tab) { disabledReason = option.disabledReason }
+              .padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = option.label,
+              style = MaterialTheme.typography.labelLarge,
+              color = HakuColors.Muted,
+            )
+          }
         }
       }
     }
@@ -665,49 +683,29 @@ private fun ToolSourceRow(
   FlowRow(
     modifier = modifier.fillMaxWidth(),
     horizontalArrangement = Arrangement.spacedBy(8.dp),
-    verticalArrangement = Arrangement.spacedBy(4.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     Box(
-      modifier = Modifier.heightIn(min = 48.dp),
+      modifier = Modifier.defaultMinSize(minHeight = 44.dp),
       contentAlignment = Alignment.CenterStart,
     ) {
-      Box(
-        modifier = Modifier
-          .clip(HakuRadius.Pill)
-          .background(HakuColors.Lilac, HakuRadius.Pill)
-          .padding(horizontal = 12.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = text,
-          style = MaterialTheme.typography.labelSmall,
-          color = HakuColors.Ink,
-        )
+      if (source.fromMemory) {
+        StatusChip(text, SemanticTone.GREY)
+      } else {
+        Row(
+          modifier = Modifier
+            .background(HakuColors.GreySoft, HakuRadius.Chip)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Icon(HakuIcons.Lock, contentDescription = null, tint = HakuColors.GreyInk, modifier = Modifier.size(12.dp))
+          Text(text, style = MaterialTheme.typography.labelMedium, color = HakuColors.GreyInk)
+        }
       }
     }
     if (showRefresh) {
-      Box(
-        modifier = Modifier
-          .widthIn(min = 48.dp)
-          .heightIn(min = 48.dp)
-          .clip(HakuRadius.Pill)
-          .clickable(role = Role.Button, onClickLabel = "ดึงใหม่", onClick = onRefresh),
-        contentAlignment = Alignment.Center,
-      ) {
-        Box(
-          modifier = Modifier
-            .clip(HakuRadius.Pill)
-            .border(1.dp, HakuColors.Line, HakuRadius.Pill)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = "ดึงใหม่",
-            style = MaterialTheme.typography.labelSmall,
-            color = HakuColors.Ink,
-          )
-        }
-      }
+      CapsuleButton(text = "ดึงใหม่", onClick = onRefresh, outline = true)
     }
   }
 }

@@ -3,25 +3,23 @@ package com.bbpillow.haku.surface.memory
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import com.bbpillow.haku.surface.components.SectionLabel
-import com.bbpillow.haku.surface.components.StatChip
-import com.bbpillow.haku.surface.theme.HakuRadius
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -32,19 +30,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.ConfirmDialog
 import com.bbpillow.haku.surface.components.EgressCounter
+import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.IconTile
 import com.bbpillow.haku.surface.components.MemoryRow
-import com.bbpillow.haku.surface.components.PastelBoard
 import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SectionHeader
+import com.bbpillow.haku.surface.components.SectionLabel
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.components.badge
 import com.bbpillow.haku.surface.theme.HakuColors
-import com.bbpillow.haku.surface.theme.HakuTone
+import com.bbpillow.haku.surface.theme.HakuRadius
+import com.bbpillow.haku.surface.theme.SemanticTone
 
 /**
  * Screen 4 of haku-mockup.html (assets E1/E2/E3): egress counter, every remembered fact by category with its provenance,
@@ -89,8 +91,8 @@ fun TransparencyScreen(
           headerAction?.invoke()
           Box(
             Modifier
-              .size(36.dp)
-              .clip(HakuRadius.Pill)
+              .size(44.dp)
+              .clip(HakuRadius.Button)
               .clickable(role = Role.Button, onClickLabel = "ตั้งค่า", onClick = onOpenSettings),
             contentAlignment = Alignment.Center,
           ) {
@@ -116,9 +118,9 @@ fun TransparencyScreen(
     if (state.dreamReports.isNotEmpty()) {
       item { SectionHeader("รายงานการย่อยความจำ", Modifier.padding(top = 8.dp), trailing = "${state.dreamReports.size} คืนล่าสุด") }
       items(state.dreamReports, key = { it.day }) { r ->
-        SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)) {
-          Text(r.title, style = MaterialTheme.typography.titleSmall)
-          Text(r.text, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 6.dp))
+        HakuCallout(Modifier.fillMaxWidth(), label = "Haku") {
+          Text(r.title, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+          Text(r.text, style = MaterialTheme.typography.bodySmall, color = HakuColors.Body, modifier = Modifier.padding(top = 4.dp))
         }
       }
     }
@@ -177,19 +179,18 @@ private fun CategoryHeader(c: MemoryCategoryItem, onForgetCategory: () -> Unit) 
   var menu by remember { mutableStateOf(false) }
   Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f)) {
-      SectionLabel(c.title)
-      Text(c.description, style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
+      SectionHeader(c.title, trailing = "${c.count} ข้อ")
+      Text(c.description, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
     }
-    Text("${c.count} ข้อ", style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted)
     if (c.count > 0) {
       Box {
         Box(
-          Modifier.size(36.dp).clip(HakuRadius.Pill).clickable(role = Role.Button, onClickLabel = "ตัวเลือกหมวด ${c.title}") { menu = true },
+          Modifier.size(44.dp).clip(HakuRadius.Button).clickable(role = Role.Button, onClickLabel = "ตัวเลือกหมวด ${c.title}") { menu = true },
           contentAlignment = Alignment.Center,
         ) { Icon(HakuIcons.More, "ตัวเลือกเพิ่มเติม", tint = HakuColors.Muted, modifier = Modifier.size(20.dp)) }
         DropdownMenu(menu, { menu = false }, containerColor = HakuColors.Surface, shape = HakuRadius.Small) {
           DropdownMenuItem(
-            text = { Text("ลืมทั้งหมวดนี้", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Coral) },
+            text = { Text("ลืมทั้งหมวดนี้", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink) },
             onClick = { menu = false; onForgetCategory() },
           )
         }
@@ -200,16 +201,16 @@ private fun CategoryHeader(c: MemoryCategoryItem, onForgetCategory: () -> Unit) 
   }
 }
 
-/** A settings row inside one card: label, optional chip, chevron; [danger] = coral label. */
+/** A settings row inside one card: label, optional chip, chevron. */
 @Composable
 private fun ActionRow(label: String, onClick: () -> Unit, chip: String? = null, danger: Boolean = false, divider: Boolean = true) {
   Column {
     Row(
-      Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 14.dp),
+      Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).clickable(role = Role.Button, onClick = onClick).padding(vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Text(label, style = MaterialTheme.typography.bodyMedium, color = if (danger) HakuColors.Coral else HakuColors.Ink, modifier = Modifier.weight(1f))
-      chip?.let { StatChip(it, Modifier.padding(end = 6.dp)) }
+      Text(label, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink, modifier = Modifier.weight(1f))
+      chip?.let { StatusChip(it, SemanticTone.GREY, Modifier.padding(end = 6.dp)) }
       Icon(HakuIcons.Chevron, null, tint = HakuColors.Muted, modifier = Modifier.size(18.dp))
     }
     if (divider) HorizontalDivider(color = HakuColors.Line)
@@ -246,12 +247,19 @@ private fun ConnectionsCard(state: TransparencyUiState) {
 /** The words the user must type before "forget everything" runs. */
 const val FORGET_PHRASE = "ลืมทุกอย่าง"
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WhereDataLivesCard(modifier: Modifier = Modifier) {
-  PastelBoard(HakuColors.Mint, modifier.fillMaxWidth()) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-      IconTile(HakuIcons.Lock, HakuTone.Mint)
-      Text("ข้อมูลของคุณอยู่ที่ไหน", style = MaterialTheme.typography.titleSmall)
+  SurfaceCard(modifier.fillMaxWidth()) {
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(HakuIcons.Lock, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
+        Text("ข้อมูลของคุณอยู่ที่ไหน", style = MaterialTheme.typography.titleSmall)
+      }
+      StatusChip("ในเครื่อง", SemanticTone.GREEN)
     }
     Text(
       "ทุกอย่างที่ Haku จำเก็บเป็นไฟล์ในเครื่องนี้เท่านั้น ไม่มีบัญชีออนไลน์ ไม่สำรองขึ้นคลาวด์ " +

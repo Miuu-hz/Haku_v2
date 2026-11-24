@@ -1,11 +1,9 @@
 package com.bbpillow.haku.surface.tasks
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -22,7 +19,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -37,16 +33,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.surface.components.BackIconButton
 import com.bbpillow.haku.surface.components.CapsuleButton
-import com.bbpillow.haku.surface.components.HakuIcons
+import com.bbpillow.haku.surface.components.FilterChip
+import com.bbpillow.haku.surface.components.ImportanceFlag
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
+import com.bbpillow.haku.surface.theme.SemanticTone
 import com.bbpillow.haku.task.TaskRules
 
 @Composable
@@ -121,15 +119,7 @@ private fun TaskEditHeader(isNew: Boolean, onBack: () -> Unit) {
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Box(
-      modifier = Modifier
-        .size(44.dp)
-        .clip(HakuRadius.Pill)
-        .clickable(role = Role.Button, onClickLabel = "กลับ", onClick = onBack),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(HakuIcons.Back, contentDescription = "กลับ", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
-    }
+    BackIconButton(onClick = onBack)
     Text(
       text = if (isNew) "เพิ่มงาน" else "แก้งาน",
       style = MaterialTheme.typography.headlineMedium,
@@ -158,6 +148,7 @@ private fun TitleCard(title: String, onTitleChange: (String) -> Unit) {
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DueDayCard(
   dueDay: String?,
@@ -167,46 +158,21 @@ private fun DueDayCard(
   onOpenDatePicker: () -> Unit,
 ) {
   SurfaceCard(Modifier.fillMaxWidth()) {
-    Text("กำหนดส่ง", style = MaterialTheme.typography.titleSmall)
+    Text("กำหนดส่ง", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
     Spacer(Modifier.height(10.dp))
-    Row(
+    FlowRow(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       val isCustomDay = dueDay != null && dueDay != todayDay && dueDay != tomorrowDay
       val customLabel = if (isCustomDay) dueDay?.let { ThaiDateFormat.shortDate(it) } ?: "เลือกวัน" else "เลือกวัน"
 
-      DueChip("ไม่มี", selected = dueDay == null, onClick = { onSelectDay(null) }, modifier = Modifier.weight(1f))
-      DueChip("วันนี้", selected = dueDay == todayDay, onClick = { onSelectDay(todayDay) }, modifier = Modifier.weight(1f))
-      DueChip("พรุ่งนี้", selected = dueDay == tomorrowDay, onClick = { onSelectDay(tomorrowDay) }, modifier = Modifier.weight(1f))
-      DueChip(customLabel, selected = isCustomDay, onClick = onOpenDatePicker, modifier = Modifier.weight(1f))
+      FilterChip("ไม่มี", selected = dueDay == null, onClick = { onSelectDay(null) }, role = Role.Button)
+      FilterChip("วันนี้", selected = dueDay == todayDay, onClick = { onSelectDay(todayDay) }, role = Role.Button)
+      FilterChip("พรุ่งนี้", selected = dueDay == tomorrowDay, onClick = { onSelectDay(tomorrowDay) }, role = Role.Button)
+      FilterChip(customLabel, selected = isCustomDay, onClick = onOpenDatePicker, role = Role.Button)
     }
-  }
-}
-
-@Composable
-private fun DueChip(
-  text: String,
-  selected: Boolean,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  Box(
-    modifier = modifier
-      .defaultMinSize(minHeight = 44.dp)
-      .clip(HakuRadius.Pill)
-      .background(if (selected) HakuColors.Ink else HakuColors.Bg)
-      .border(1.dp, if (selected) HakuColors.Ink else HakuColors.Line, HakuRadius.Pill)
-      .clickable(role = Role.Button, onClick = onClick)
-      .padding(horizontal = 6.dp, vertical = 10.dp),
-    contentAlignment = Alignment.Center,
-  ) {
-    Text(
-      text = text,
-      style = MaterialTheme.typography.labelSmall,
-      color = if (selected) HakuColors.Surface else HakuColors.Ink,
-      maxLines = 1,
-    )
   }
 }
 
@@ -224,12 +190,20 @@ private fun ImportantCard(important: Boolean, onToggle: (Boolean) -> Unit) {
         ),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Text(
-        text = "สำคัญ",
-        style = MaterialTheme.typography.titleSmall,
-        color = HakuColors.Ink,
+      Row(
         modifier = Modifier.weight(1f),
-      )
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = "สำคัญ",
+          style = MaterialTheme.typography.titleSmall,
+          color = HakuColors.Ink,
+        )
+        if (important) {
+          ImportanceFlag("สำคัญ", SemanticTone.BLUE)
+        }
+      }
       Switch(
         checked = important,
         onCheckedChange = null,
@@ -251,6 +225,7 @@ private fun ImportantCard(important: Boolean, onToggle: (Boolean) -> Unit) {
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActionButtons(
   title: String,
@@ -259,34 +234,22 @@ private fun ActionButtons(
   onSave: (TaskDraft) -> Unit,
   onDelete: (() -> Unit)?,
 ) {
-  Row(
+  FlowRow(
     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
     horizontalArrangement = Arrangement.spacedBy(10.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     val cleanTitle = TaskRules.cleanTitle(title)
     val canSave = cleanTitle != null
-    Box(
-      modifier = Modifier
-        .clip(HakuRadius.Pill)
-        .background(if (canSave) HakuColors.Ink else HakuColors.Line)
-        .then(
-          if (canSave) {
-            Modifier.clickable(role = Role.Button) {
-              cleanTitle?.let { clean ->
-                onSave(TaskDraft(title = clean, dueDay = dueDay, important = important))
-              }
-            }
-          } else Modifier,
-        )
-        .padding(horizontal = 24.dp, vertical = 13.dp),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text(
-        text = "บันทึก",
-        style = MaterialTheme.typography.labelLarge,
-        color = if (canSave) HakuColors.Surface else HakuColors.Muted,
-      )
-    }
+    CapsuleButton(
+      text = "บันทึก",
+      onClick = {
+        cleanTitle?.let { clean ->
+          onSave(TaskDraft(title = clean, dueDay = dueDay, important = important))
+        }
+      },
+      enabled = canSave,
+    )
 
     if (onDelete != null) {
       CapsuleButton(text = "ลบงาน", onClick = onDelete, outline = true)

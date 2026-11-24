@@ -4,15 +4,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,11 +26,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.bbpillow.haku.surface.components.HakuIcons
+import com.bbpillow.haku.surface.components.BackIconButton
 import com.bbpillow.haku.surface.components.ScreenTitle
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
+import com.bbpillow.haku.surface.theme.SemanticTone
 
 @Composable
 fun ChatHistoryScreen(
@@ -50,15 +52,7 @@ fun ChatHistoryScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Box(
-      Modifier
-        .size(44.dp)
-        .clip(HakuRadius.Pill)
-        .clickable(role = Role.Button, onClickLabel = "กลับ", onClick = onBack),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(HakuIcons.Back, contentDescription = "กลับ", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
-    }
+    BackIconButton(onBack)
 
     ScreenTitle("แชทก่อนหน้า", eyebrow = "เก็บในเครื่อง หายใน 7 วันถ้าไม่ปักหมุด")
 
@@ -90,6 +84,7 @@ fun ChatHistoryScreen(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatSessionCard(
   session: ChatSessionSummary,
@@ -114,72 +109,76 @@ private fun ChatSessionCard(
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
       )
-      val info = buildString {
-        append(dateLabel(session.lastAtMs))
-        append(" · ")
-        append("${session.turns} ข้อความ")
+      FlowRow(
+        modifier = Modifier.padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Text(
+          text = "${dateLabel(session.lastAtMs)} · ${session.turns} ข้อความ",
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.Muted,
+        )
         if (session.pinned) {
-          append(" · ปักหมุดแล้ว")
+          StatusChip("ปักหมุดแล้ว", SemanticTone.GREY)
         }
       }
-      Text(
-        text = info,
-        style = MaterialTheme.typography.bodySmall,
-        color = HakuColors.Muted,
-        modifier = Modifier.padding(top = 4.dp),
-      )
     }
 
-    Row(
+    FlowRow(
       modifier = Modifier
         .fillMaxWidth()
         .padding(top = 6.dp),
-      horizontalArrangement = Arrangement.spacedBy(16.dp),
-      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       if (!confirmingDelete) {
-        Text(
+        ActionTextButton(
           text = if (session.pinned) "เลิกปักหมุด" else "ปักหมุด",
-          style = MaterialTheme.typography.labelMedium,
-          color = HakuColors.Ink,
-          modifier = Modifier
-            .clickable(role = Role.Button, onClick = { onTogglePin(session.id) })
-            .padding(vertical = 8.dp),
+          onClick = { onTogglePin(session.id) },
         )
-        Text(
+        ActionTextButton(
           text = "ลบ",
-          style = MaterialTheme.typography.labelMedium,
-          color = HakuColors.Coral,
-          modifier = Modifier
-            .clickable(role = Role.Button, onClick = { confirmingDelete = true })
-            .padding(vertical = 8.dp),
+          onClick = { confirmingDelete = true },
         )
       } else {
-        Text(
-          text = "ลบเรื่องนี้?",
-          style = MaterialTheme.typography.labelMedium,
-          color = HakuColors.Muted,
-        )
-        Text(
+        Box(Modifier.defaultMinSize(minHeight = 44.dp), contentAlignment = Alignment.CenterStart) {
+          Text(
+            text = "ลบเรื่องนี้?",
+            style = MaterialTheme.typography.labelLarge,
+            color = HakuColors.Muted,
+          )
+        }
+        ActionTextButton(
           text = "ลบ",
-          style = MaterialTheme.typography.labelMedium,
-          color = HakuColors.Coral,
-          modifier = Modifier
-            .clickable(role = Role.Button, onClick = {
-              confirmingDelete = false
-              onDelete(session.id)
-            })
-            .padding(vertical = 8.dp),
+          onClick = {
+            confirmingDelete = false
+            onDelete(session.id)
+          },
         )
-        Text(
+        ActionTextButton(
           text = "ไม่ลบ",
-          style = MaterialTheme.typography.labelMedium,
-          color = HakuColors.Ink,
-          modifier = Modifier
-            .clickable(role = Role.Button, onClick = { confirmingDelete = false })
-            .padding(vertical = 8.dp),
+          onClick = { confirmingDelete = false },
         )
       }
     }
+  }
+}
+
+@Composable
+private fun ActionTextButton(text: String, onClick: () -> Unit) {
+  Box(
+    modifier = Modifier
+      .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+      .clip(HakuRadius.Button)
+      .clickable(role = Role.Button, onClick = onClick)
+      .padding(horizontal = 10.dp, vertical = 8.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = text,
+      style = MaterialTheme.typography.labelLarge,
+      color = HakuColors.Ink,
+    )
   }
 }

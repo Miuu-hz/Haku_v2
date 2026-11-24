@@ -1,17 +1,15 @@
 package com.bbpillow.haku.surface.action
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -19,8 +17,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.action.ActionOrigin
 import com.bbpillow.haku.action.ActionStatus
@@ -28,13 +24,13 @@ import com.bbpillow.haku.action.AuditRecord
 import com.bbpillow.haku.action.PermissionLevel
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
-import com.bbpillow.haku.surface.components.HakuIcons
+import com.bbpillow.haku.surface.components.BackIconButton
 import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SectionLabel
-import com.bbpillow.haku.surface.components.StatChip
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
-import com.bbpillow.haku.surface.theme.HakuRadius
+import com.bbpillow.haku.surface.theme.SemanticTone
 
 private const val DEFAULT_TZ_OFFSET_MINUTES = 7 * 60
 
@@ -42,6 +38,7 @@ private const val DEFAULT_TZ_OFFSET_MINUTES = 7 * 60
  * P4.1 audit log screen: shows every action call and status transition with Thai labels and Buddhist-era dates
  * ([ThaiDateFormat.dayHeader]), plus an emergency-stop toggle that halts and blocks all actions until resumed.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuditScreen(
   records: List<AuditRecord>,
@@ -58,32 +55,35 @@ fun AuditScreen(
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     item {
-      Box(
-        Modifier
-          .size(36.dp)
-          .clip(HakuRadius.Pill)
-          .clickable(role = Role.Button, onClickLabel = "กลับ", onClick = onBack),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(HakuIcons.Back, contentDescription = "กลับ", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
-      }
+      BackIconButton(onBack)
     }
     item {
       ScreenTitle("ประวัติการทำงาน", eyebrow = "ทุกคำสั่งที่ผ่านด่านสิทธิ์ของ Haku")
     }
     item {
-      SurfaceCard(Modifier.fillMaxWidth()) {
+      SurfaceCard(
+        modifier = Modifier.fillMaxWidth(),
+        leftBar = if (stopped) HakuColors.Orange else null,
+      ) {
         Row(
           Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          Column(Modifier.weight(1f)) {
-            Text(
-              text = "หยุดคำสั่งทั้งหมดฉุกเฉิน",
-              style = MaterialTheme.typography.titleSmall,
-              color = if (stopped) HakuColors.Coral else HakuColors.Ink,
-            )
+          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Text(
+                text = "หยุดคำสั่งทั้งหมดฉุกเฉิน",
+                style = MaterialTheme.typography.titleSmall,
+                color = if (stopped) HakuColors.OrangeInk else HakuColors.Ink,
+              )
+              if (stopped) {
+                StatusChip("ระงับอยู่", SemanticTone.ORANGE)
+              }
+            }
             Text(
               text = if (stopped) "ระงับทุกคำสั่งอยู่ เปิดเพื่อหยุดบล็อก" else "ยกเลิกคำสั่งที่รอยืนยันและบล็อกคำสั่งใหม่ทันที",
               style = MaterialTheme.typography.bodySmall,
@@ -94,7 +94,7 @@ fun AuditScreen(
             checked = stopped,
             onCheckedChange = onToggleStop,
             colors = SwitchDefaults.colors(
-              checkedTrackColor = HakuColors.Coral,
+              checkedTrackColor = HakuColors.Orange,
               checkedThumbColor = HakuColors.Surface,
             ),
           )
@@ -114,18 +114,22 @@ fun AuditScreen(
         }
         records.forEachIndexed { index, record ->
           Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-            Row(
+            FlowRow(
               Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
               Text(
                 text = record.title.ifBlank { record.action },
                 style = MaterialTheme.typography.bodyMedium,
                 color = HakuColors.Ink,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f, fill = false),
               )
-              StatChip(record.status.thaiLabel(), dark = record.status == ActionStatus.DONE)
+              StatusChip(
+                text = record.status.thaiLabel(),
+                tone = record.status.semanticTone(),
+                showCheck = record.status == ActionStatus.DONE,
+              )
             }
             Text(
               text = listOf(
@@ -133,9 +137,9 @@ fun AuditScreen(
                 record.origin.thaiLabel(),
                 "สิทธิ์: ${record.level.thaiLabel()}",
               ).joinToString(" · "),
-              style = MaterialTheme.typography.labelSmall,
+              style = MaterialTheme.typography.bodySmall,
               color = if (record.status == ActionStatus.FAILED || record.status == ActionStatus.BLOCKED) {
-                HakuColors.Coral
+                HakuColors.OrangeInk
               } else {
                 HakuColors.Muted
               },
@@ -147,6 +151,12 @@ fun AuditScreen(
       }
     }
   }
+}
+
+private fun ActionStatus.semanticTone(): SemanticTone = when (this) {
+  ActionStatus.PENDING, ActionStatus.NEEDS_PERMISSION, ActionStatus.FAILED, ActionStatus.BLOCKED -> SemanticTone.ORANGE
+  ActionStatus.RUNNING -> SemanticTone.GREEN
+  ActionStatus.DONE, ActionStatus.DISMISSED -> SemanticTone.GREY
 }
 
 internal fun formatAuditTimestamp(atUtcMs: Long, tzOffsetMinutes: Int): String {

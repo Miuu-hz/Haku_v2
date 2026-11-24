@@ -16,9 +16,12 @@ import com.bbpillow.haku.platform.capture.CaptureController
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -64,15 +67,20 @@ fun DemoSeedButton(graph: AppGraph, onSeeded: () -> Unit, modifier: Modifier = M
       }
     }
   }
-  Text(
-    if (busy) "กำลังโหลด…" else "DEBUG · โหลดข้อมูลสาธิต",
-    style = MaterialTheme.typography.labelSmall,
-    color = HakuColors.Muted,
+  Box(
     modifier = modifier
-      .clip(HakuRadius.Pill)
-      .background(HakuColors.Surface.copy(alpha = 0.7f))
-      .border(1.dp, HakuColors.Line, HakuRadius.Pill)
+      .defaultMinSize(minHeight = 44.dp)
+      .clip(HakuRadius.Button)
+      .background(HakuColors.Surface, HakuRadius.Button)
+      .border(1.dp, HakuColors.LineStrong, HakuRadius.Button)
       .clickable(role = Role.Button) { seed() }
-      .padding(horizontal = 10.dp, vertical = 5.dp),
-  )
+      .padding(horizontal = 12.dp, vertical = 8.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      if (busy) "กำลังโหลด…" else "DEBUG · โหลดข้อมูลสาธิต",
+      style = MaterialTheme.typography.bodySmall,
+      color = HakuColors.Muted,
+    )
+  }
 }

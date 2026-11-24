@@ -1,30 +1,22 @@
 package com.bbpillow.haku.surface.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.bbpillow.haku.surface.components.HakuIcons
+import com.bbpillow.haku.surface.components.BackIconButton
 import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
-import com.bbpillow.haku.surface.theme.HakuRadius
 
 /** Who answers privacy questions. ponytail: rough draft for the closed beta; replace with the legal name and a real address. */
 const val PRIVACY_CONTACT = "ทีมพัฒนา Haku (รุ่นทดสอบ) · ติดต่อผ่านช่องทางที่ได้รับตอนเข้าร่วมทดสอบ"
@@ -101,12 +93,7 @@ fun PrivacyNoticeScreen(
     modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Box(
-      Modifier.size(36.dp).clip(HakuRadius.Pill).clickable(role = Role.Button, onClickLabel = "กลับ", onClick = onBack),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(HakuIcons.Back, contentDescription = "กลับ", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
-    }
+    BackIconButton(onBack)
     ScreenTitle("ประกาศความเป็นส่วนตัว", eyebrow = "ฉบับ $PRIVACY_NOTICE_VERSION")
     PrivacyNoticeSections.forEach { (title, lines) ->
       SurfaceCard(Modifier.fillMaxWidth()) {

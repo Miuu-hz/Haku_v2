@@ -1,12 +1,14 @@
 package com.bbpillow.haku.surface.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -23,20 +25,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.capture.diary.AddressForm
 import com.bbpillow.haku.capture.diary.EndingParticle
+import com.bbpillow.haku.surface.components.BackIconButton
+import com.bbpillow.haku.surface.components.FilterChip
+import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.HighlightCard
-import com.bbpillow.haku.surface.components.IconTile
 import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SectionLabel
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
-import com.bbpillow.haku.surface.theme.HakuTone
 
 /**
  * Settings screen ("ตั้งค่า") opened from the gear icon on the Memory tab.
@@ -70,20 +72,12 @@ fun SettingsScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Box(
-      Modifier
-        .size(36.dp)
-        .clip(HakuRadius.Pill)
-        .clickable(role = Role.Button, onClickLabel = "กลับ", onClick = onBack),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(HakuIcons.Back, contentDescription = "กลับ", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
-    }
+    BackIconButton(onBack)
 
     ScreenTitle("ตั้งค่า")
 
     SectionLabel("AI ในเครื่อง")
-    NavRow(HakuIcons.Box, HakuTone.Violet, "AI ในเครื่อง", state.activeModelLabel, onOpenLlmSettings)
+    NavRow(HakuIcons.Box, "AI ในเครื่อง", state.activeModelLabel, onOpenLlmSettings)
 
     SectionLabel("คำลงท้าย", Modifier.padding(top = 4.dp))
     SurfaceCard(Modifier.fillMaxWidth()) {
@@ -112,7 +106,7 @@ fun SettingsScreen(
         }
       }
     }
-    HighlightCard(Modifier.fillMaxWidth()) {
+    HakuCallout(Modifier.fillMaxWidth(), label = "Haku") {
       Text("ตัวอย่าง", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
       Text(state.stylePreview, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
     }
@@ -139,7 +133,7 @@ fun SettingsScreen(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        IconTile(HakuIcons.Lock, HakuTone.Blue, size = 40.dp)
+        Icon(HakuIcons.Lock, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
           Text("ล็อกแอป", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
           Text("ต้องสแกนนิ้วก่อนเปิดแอป", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
@@ -153,25 +147,25 @@ fun SettingsScreen(
     }
 
     SectionLabel("ความสามารถเสริม", Modifier.padding(top = 4.dp))
-    NavRow(HakuIcons.Spark, HakuTone.Violet, "ความสามารถเสริม", "ทักษะในเครื่องและบริการภายนอก (MCP)", onOpenExtensions)
+    NavRow(HakuIcons.Spark, "ความสามารถเสริม", "ทักษะในเครื่องและบริการภายนอก (MCP)", onOpenExtensions)
 
     SectionLabel("ความเป็นส่วนตัว", Modifier.padding(top = 4.dp))
     // P5.8: the reason is on screen before the system page opens (Play prominent disclosure, PDPA s.23)
     NavRow(
-      HakuIcons.File, HakuTone.Amber, "อ่านนัดจากแจ้งเตือนแชท",
+      HakuIcons.File, "อ่านนัดจากแจ้งเตือนแชท",
       (if (notificationAccessOn) "สิทธิ์ระบบเปิดอยู่ · " else "สิทธิ์ระบบปิดอยู่ · ") +
         "เลือกได้ทีละแอป อ่านเฉพาะข้อความที่ดูเหมือนนัด กรองในเครื่อง ไม่เก็บข้อความแชท",
       onOpenNotificationAccess,
     )
-    NavRow(HakuIcons.Grid, HakuTone.Mint, "ประวัติการทำงาน", "ทุกคำสั่งที่ Haku ทำแทนคุณ และปุ่มหยุดทั้งหมด", onOpenAudit)
-    NavRow(HakuIcons.Lock, HakuTone.Blue, "ประกาศความเป็นส่วนตัว", "เก็บอะไร ไว้ที่ไหน นานเท่าไร และสิทธิ์ของคุณ", onOpenPrivacyNotice)
-    NavRow(HakuIcons.Grid, HakuTone.Blue, "สัญญาอนุญาตโอเพนซอร์ส", "ไลบรารีและข้อมูลแผนที่ที่ Haku ใช้", onOpenLicenses)
+    NavRow(HakuIcons.Grid, "ประวัติการทำงาน", "ทุกคำสั่งที่ Haku ทำแทนคุณ และปุ่มหยุดทั้งหมด", onOpenAudit)
+    NavRow(HakuIcons.Lock, "ประกาศความเป็นส่วนตัว", "เก็บอะไร ไว้ที่ไหน นานเท่าไร และสิทธิ์ของคุณ", onOpenPrivacyNotice)
+    NavRow(HakuIcons.Grid, "สัญญาอนุญาตโอเพนซอร์ส", "ไลบรารีและข้อมูลแผนที่ที่ Haku ใช้", onOpenLicenses)
 
     state.message?.let { msg ->
       Text(
         msg,
         style = MaterialTheme.typography.bodySmall,
-        color = HakuColors.Coral,
+        color = HakuColors.OrangeInk,
         modifier = Modifier.padding(horizontal = 4.dp),
       )
     }
@@ -179,10 +173,16 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun NavRow(icon: androidx.compose.ui.graphics.vector.ImageVector, tone: HakuTone, title: String, detail: String, onClick: () -> Unit) {
-  SurfaceCard(Modifier.fillMaxWidth().clip(HakuRadius.Card).clickable(role = Role.Button, onClickLabel = title, onClick = onClick)) {
+private fun NavRow(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
+  SurfaceCard(
+    Modifier
+      .fillMaxWidth()
+      .defaultMinSize(minHeight = 52.dp)
+      .clip(HakuRadius.Card)
+      .clickable(role = Role.Button, onClickLabel = title, onClick = onClick),
+  ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      IconTile(icon, tone, size = 40.dp)
+      Icon(icon, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
       Column(Modifier.weight(1f)) {
         Text(title, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
         Text(detail, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
@@ -210,16 +210,18 @@ private fun BriefRow(
       Text(title, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
       Text(detail, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
     }
-    Text(
-      time,
-      style = MaterialTheme.typography.labelLarge,
-      color = HakuColors.Ink,
+    Box(
       modifier = Modifier
-        .clip(HakuRadius.Pill)
-        .background(HakuColors.Bg)
+        .defaultMinSize(minHeight = 44.dp)
+        .clip(HakuRadius.Button)
+        .background(HakuColors.Surface, HakuRadius.Button)
+        .border(1.dp, HakuColors.LineStrong, HakuRadius.Button)
         .clickable(role = Role.Button, onClickLabel = "เปลี่ยนเวลา$title", onClick = onPickTime)
         .padding(horizontal = 12.dp, vertical = 8.dp),
-    )
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(time, style = MaterialTheme.typography.labelLarge, color = HakuColors.Ink)
+    }
     Switch(
       checked = on,
       onCheckedChange = onToggle,
@@ -231,25 +233,16 @@ private fun BriefRow(
 @Composable
 internal fun <T> StyleSegmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
   Row(
-    Modifier
-      .fillMaxWidth()
-      .background(HakuColors.Bg, HakuRadius.Pill)
-      .padding(4.dp),
-    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     options.forEach { (value, label) ->
-      val on = value == selected
-      Text(
-        label,
-        style = MaterialTheme.typography.labelLarge,
-        color = if (on) HakuColors.Surface else HakuColors.Muted,
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-          .weight(1f)
-          .clip(HakuRadius.Pill)
-          .background(if (on) HakuColors.Ink else HakuColors.Bg)
-          .clickable(role = Role.RadioButton) { onSelect(value) }
-          .padding(vertical = 10.dp),
+      FilterChip(
+        text = label,
+        selected = value == selected,
+        onClick = { onSelect(value) },
+        modifier = Modifier.weight(1f),
+        role = Role.RadioButton,
       )
     }
   }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -59,17 +60,17 @@ import com.bbpillow.haku.skill.McpServerRecord
 import com.bbpillow.haku.skill.McpServerStore
 import com.bbpillow.haku.skill.SkillRecord
 import com.bbpillow.haku.skill.SkillSource
+import com.bbpillow.haku.surface.components.BackIconButton
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.ConfirmDialog
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.IconTile
 import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SectionLabel
-import com.bbpillow.haku.surface.components.StatChip
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
-import com.bbpillow.haku.surface.theme.HakuTone
+import com.bbpillow.haku.surface.theme.SemanticTone
 
 private enum class AddStep { NONE, DISCLAIMER, URL_FORM }
 
@@ -107,15 +108,7 @@ fun ExtensionsScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Box(
-      Modifier
-        .size(36.dp)
-        .clip(HakuRadius.Pill)
-        .clickable(role = Role.Button, onClickLabel = "กลับ", onClick = onBack),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(HakuIcons.Back, contentDescription = "กลับ", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
-    }
+    BackIconButton(onBack)
 
     ScreenTitle("ความสามารถเสริม", eyebrow = "ทักษะในเครื่องและบริการภายนอก (MCP)")
 
@@ -136,11 +129,11 @@ fun ExtensionsScreen(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          Column(Modifier.weight(1f)) {
+          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${skill.title} · /${skill.name}", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
             Text(skill.description, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
             if (isBuiltIn) {
-              Text("เปิดอยู่เสมอ", style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 2.dp))
+              StatusChip("เปิดอยู่เสมอ", SemanticTone.GREEN)
             }
           }
           // ponytail: built-ins always on for now, show switch disabled with "เปิดอยู่เสมอ"
@@ -180,7 +173,7 @@ fun ExtensionsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            IconTile(HakuIcons.Spark, HakuTone.Blue, size = 40.dp)
+            Icon(HakuIcons.Spark, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
             Column(Modifier.weight(1f)) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -193,7 +186,7 @@ fun ExtensionsScreen(
                   modifier = Modifier.weight(1f, fill = false),
                 )
                 if (server.url in serversWithKey) {
-                  StatChip("มีกุญแจ")
+                  StatusChip("มีกุญแจ", SemanticTone.GREY)
                 }
               }
               Text(
@@ -202,15 +195,20 @@ fun ExtensionsScreen(
                 color = HakuColors.Muted,
               )
             }
-            Text(
-              "ลบ",
-              style = MaterialTheme.typography.labelLarge,
-              color = HakuColors.Coral,
+            Box(
               modifier = Modifier
-                .clip(HakuRadius.Pill)
+                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                .clip(HakuRadius.Button)
                 .clickable(role = Role.Button, onClickLabel = "ลบ ${server.host}") { deletingServer = server }
                 .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                "ลบ",
+                style = MaterialTheme.typography.labelLarge,
+                color = HakuColors.Muted,
+              )
+            }
             Icon(HakuIcons.Chevron, contentDescription = null, tint = HakuColors.Muted, modifier = Modifier.size(18.dp))
           }
 
@@ -235,7 +233,7 @@ fun ExtensionsScreen(
                   Text(
                     tool.description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (tooManySlots) HakuColors.Coral else HakuColors.Muted,
+                    color = if (tooManySlots) HakuColors.OrangeInk else HakuColors.Muted,
                   )
                 }
                 Switch(
@@ -385,7 +383,7 @@ private fun AddMcpServerDialog(
             }
           }
           error?.let { msg ->
-            Text(msg, style = MaterialTheme.typography.bodySmall, color = HakuColors.Coral)
+            Text(msg, style = MaterialTheme.typography.bodySmall, color = HakuColors.OrangeInk)
           }
         } else {
           Row(
@@ -393,7 +391,7 @@ private fun AddMcpServerDialog(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Text(addedServer.name.ifBlank { addedServer.host }, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
-            StatChip("@${addedServer.host}")
+            StatusChip("@${addedServer.host}", SemanticTone.GREY)
           }
           Text(
             "พบ ${addedServer.tools.size} เครื่องมือ (เริ่มต้นปิดไว้ทุกตัว เปิดใช้ได้ในรายการบริการ):",
@@ -404,7 +402,7 @@ private fun AddMcpServerDialog(
             Text(
               "• ${tool.title}: ${tool.description}",
               style = MaterialTheme.typography.bodySmall,
-              color = if (McpServerStore.isTooManySlots(tool.description)) HakuColors.Coral else HakuColors.Ink,
+              color = if (McpServerStore.isTooManySlots(tool.description)) HakuColors.OrangeInk else HakuColors.Ink,
             )
           }
         }

@@ -1,6 +1,5 @@
 package com.bbpillow.haku.surface.timeline
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,8 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -20,8 +17,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.ConfirmDialog
@@ -32,9 +27,8 @@ import com.bbpillow.haku.surface.components.TimelineRow
 import com.bbpillow.haku.surface.components.timelineBadge
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
-import com.bbpillow.haku.surface.theme.HakuTone
 
-internal val TimelineDots = listOf(HakuColors.Coral, HakuColors.Violet, HakuTone.Amber.deep, HakuColors.Green)
+internal val TimelineDots = listOf(HakuColors.Grey)
 
 /**
  * Screen 2 of haku-mockup.html (asset C1-C3): date strip, BE header, mini map of the day's stops, the day's diary lines. Tap a line to edit or
@@ -89,8 +83,8 @@ fun TimelineScreen(
         }
       }
     }
-    itemsIndexed(state.lines, key = { _, l -> "${l.memoryDay}/${l.recordId}" }) { i, line ->
-      val dot = line.mapNumber?.let(::mapDot) ?: TimelineDots[i % TimelineDots.size]
+    items(state.lines, key = { l -> "${l.memoryDay}/${l.recordId}" }) { line ->
+      val dot = line.mapNumber?.let(::mapDot) ?: HakuColors.Grey
       TimelineRow(line.time, line.text, dot, line.provenance.timelineBadge(), onClick = { editing = line }, marker = line.mapNumber)
     }
   }
@@ -117,7 +111,7 @@ fun TimelineScreen(
 @Composable
 private fun DateStrip(state: TimelineUiState, onSelectDay: (String) -> Unit, modifier: Modifier = Modifier) {
   val selected = state.dates.indexOfFirst { it.day == state.day }.takeIf { it >= 0 } ?: state.dates.lastIndex
-  val list = rememberLazyListState((selected - 4).coerceAtLeast(0))
+  val list = androidx.compose.foundation.lazy.rememberLazyListState((selected - 4).coerceAtLeast(0))
   LazyRow(modifier.fillMaxWidth(), state = list, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
     items(state.dates, key = { it.day }) { d ->
       DatePill(d.weekday, d.dayOfMonth, d.day == state.day, onClick = { onSelectDay(d.day) })
@@ -125,7 +119,7 @@ private fun DateStrip(state: TimelineUiState, onSelectDay: (String) -> Unit, mod
   }
 }
 
-/** Asset C2: text field, black "บันทึก", coral "ลบ" (which then asks for confirmation). */
+/** Asset C2: text field, primary dark "บันทึก", outlined "ลบ" (which then asks for confirmation). */
 @Composable
 private fun EditLineDialog(line: TimelineLine, onSave: (String) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
   var text by remember(line) { mutableStateOf(line.text) }
@@ -134,14 +128,7 @@ private fun EditLineDialog(line: TimelineLine, onSave: (String) -> Unit, onDelet
     title = { Text("แก้ไขรายการ ${line.time}", style = MaterialTheme.typography.titleMedium) },
     text = { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), textStyle = MaterialTheme.typography.bodyMedium) },
     confirmButton = { CapsuleButton("บันทึก", { onSave(text) }) },
-    dismissButton = {
-      Text(
-        "ลบ",
-        style = MaterialTheme.typography.labelLarge,
-        color = HakuColors.Coral,
-        modifier = Modifier.clip(HakuRadius.Pill).clickable(role = Role.Button, onClick = onDelete).padding(horizontal = 16.dp, vertical = 12.dp),
-      )
-    },
+    dismissButton = { CapsuleButton("ลบ", onDelete, outline = true) },
     containerColor = HakuColors.Surface,
     shape = HakuRadius.Card,
   )
