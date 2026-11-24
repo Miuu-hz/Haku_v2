@@ -31,6 +31,9 @@ object ThaiDateFormat {
     return "$d ${shortMonths[m - 1]}"
   }
 
+  /** `2026-11-25` -> `พุธ 25 พ.ย.` (ThC1 H1 date). */
+  fun weekdayShortDate(day: String): String = "${weekdays[weekdayIndex(day)]} ${shortDate(day)}"
+
   private fun weekdayIndex(day: String): Int {
     val ms = requireNotNull(MemoryFormat.parseUtc("${day}T00:00:00.000Z")) { "bad day: $day" }
     return (ms.floorDiv(DAY_MS) + 4).mod(7L).toInt() // 1970-01-01 was a Thursday

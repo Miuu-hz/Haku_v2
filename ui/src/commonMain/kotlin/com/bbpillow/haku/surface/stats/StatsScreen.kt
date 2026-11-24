@@ -42,6 +42,7 @@ fun StatsScreen(
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+  backLabel: String = "กลับ",
 ) {
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
     item {
@@ -49,7 +50,7 @@ fun StatsScreen(
         title = "สถิติ",
         onBack = onBack,
         eyebrow = "นับจากที่บันทึกไว้จริงเท่านั้น",
-        backLabel = "หน้าแรก",
+        backLabel = backLabel,
       )
     }
     item {

@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.ConfirmDialog
 import com.bbpillow.haku.surface.components.EgressCounter
 import com.bbpillow.haku.surface.components.HakuCallout
@@ -73,6 +74,7 @@ fun TransparencyScreen(
   headerAction: (@Composable () -> Unit)? = null,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+  onBack: (() -> Unit)? = null,
 ) {
   var forgetting by remember { mutableStateOf<MemoryFact?>(null) }
   var forgettingCategory by remember { mutableStateOf<MemoryCategoryItem?>(null) }
@@ -87,12 +89,7 @@ fun TransparencyScreen(
             headerAction()
           }
         }
-        Row(
-          Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.Top,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          ScreenTitle("สิ่งที่ Haku จำ", Modifier.weight(1f), eyebrow = "เปิดดูและลบได้ทุกบรรทัด")
+        val settingsButton: @Composable () -> Unit = {
           Box(
             Modifier
               .size(44.dp)
@@ -101,6 +98,23 @@ fun TransparencyScreen(
             contentAlignment = Alignment.Center,
           ) {
             Icon(HakuIcons.Settings, contentDescription = "ตั้งค่า", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
+          }
+        }
+        if (onBack != null) {
+          BackTitle(
+            title = "ความจำของ Haku",
+            onBack = onBack,
+            eyebrow = "เปิดดูและลบได้ทุกบรรทัด",
+            trailing = settingsButton,
+          )
+        } else {
+          Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            ScreenTitle("สิ่งที่ Haku จำ", Modifier.weight(1f), eyebrow = "เปิดดูและลบได้ทุกบรรทัด")
+            settingsButton()
           }
         }
       }

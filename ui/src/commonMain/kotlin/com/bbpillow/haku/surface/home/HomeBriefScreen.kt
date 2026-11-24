@@ -2,19 +2,22 @@ package com.bbpillow.haku.surface.home
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,17 +25,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.surface.components.AccentRow
 import com.bbpillow.haku.surface.components.BarSegment
 import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.components.DecisionsSection
 import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.StackedBar
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
+import com.bbpillow.haku.surface.tasks.FlatTaskRow
+import com.bbpillow.haku.surface.tasks.TaskDueText
+import com.bbpillow.haku.surface.tasks.TaskFlagsFlow
+import com.bbpillow.haku.surface.tasks.taskLeftBar
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
@@ -58,20 +68,40 @@ fun HomeBriefScreen(
   onDismissDecision: (String) -> Unit = {},
   /** Result of the last tap on a decision, e.g. a calendar permission problem; null = nothing to say. */
   decisionMessage: String? = null,
+  onOpenTask: (String) -> Unit = {},
 ) {
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
     if (state.isDayOne) {
       item { DayOne(state, isCapturing) }
       return@LazyColumn
     }
-    item { HomeHeader(state.greeting, state.headline, onOpenPlus) }
-    item { StoryCard(state, onOpenDay) }
+    item { HomeHeader(state.greeting, state.todayLabel.ifEmpty { state.headline }, onOpenPlus) }
+    item { HomeProperties(state, onOpenStats) }
+    item { HomeTasksBar(state.taskCounts) }
+    item { TopTasksSection(state.topTasks, onOpenTask = onOpenTask, onOpenTasks = onOpenTasks) }
     if (state.decisions.isNotEmpty()) {
-      item { DecisionsCard(state.decisions, decisionMessage, onConfirmDecision, onDismissDecision) }
+      item {
+        DecisionsSection(
+          decisions = state.decisions,
+          decisionMessage = decisionMessage,
+          onConfirm = onConfirmDecision,
+          onDismiss = onDismissDecision,
+        )
+      }
+    } else if (decisionMessage != null) {
+      item {
+        Text(
+          text = decisionMessage,
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.OrangeInk,
+        )
+      }
     }
-    item { HomeTasksCard(state.taskCounts, onOpenTasks) }
     item { AppointmentsCard(state.appointments) }
-    item { StatsRow(state.stats ?: HomeStats(placeCount = 0), onOpenStats) }
+    item { StorySection(state, onOpenDay) }
+    state.weekly?.let { weekly ->
+      item { WeeklySection(weekly, onOpenStats, onOpenPlus) }
+    }
     state.learning?.let { card -> item { LearningBoard(card, onReadLearning, onDismissLearning) } }
     modelLine?.let { line -> item { ModelLineStatus(line) } }
     // the design has no capture line; it stays only for the case the user must act on
@@ -94,139 +124,100 @@ private fun HomeHeader(greeting: String, headline: String, onOpenPlus: () -> Uni
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StoryCard(state: HomeBriefUiState, onOpenDay: (String) -> Unit) {
-  val clickModifier = Modifier
-    .fillMaxWidth()
-    .clip(HakuRadius.Card)
-    .clickable(role = Role.Button) { onOpenDay(state.storyDay) }
-
-  val body: @Composable () -> Unit = {
-    Text(state.storyTitle, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
-    Text(state.storyHeader, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-    Spacer(Modifier.height(6.dp))
-    val summary = state.storySummary
-    when {
-      summary != null -> Text(summary, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body)
-      // the title above already names the day; after midnight the period alone would name the wrong one
-      state.storyLines.isEmpty() -> Text("ยังไม่มีสรุป", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body)
-      else -> state.storyLines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body) }
-    }
-    if (state.storyLineCount > 0) {
-      FlowRow(
-        modifier = Modifier.padding(top = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        StatusChip("จากบันทึก ${state.storyLineCount} รายการ", SemanticTone.GREY)
-        StatusChip("ดูทั้งหมด", SemanticTone.GREY)
-      }
-    }
-  }
-
-  if (state.storySummary != null) {
-    HakuCallout(modifier = clickModifier, label = "Haku") { body() }
-  } else {
-    SurfaceCard(modifier = clickModifier) { body() }
-  }
-}
-
-@Composable
-private fun DecisionsCard(
-  decisions: List<HomeDecisionRow>,
-  decisionMessage: String?,
-  onConfirm: (String) -> Unit,
-  onDismiss: (String) -> Unit,
-) {
-  SurfaceCard(Modifier.fillMaxWidth()) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Text("รอคุณตัดสิน", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink, modifier = Modifier.weight(1f))
-      StatusChip("${decisions.size}", SemanticTone.ORANGE)
-    }
-    Spacer(Modifier.height(10.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-      decisions.forEach { row ->
-        DecisionRowItem(row, onConfirm = { onConfirm(row.id) }, onDismiss = { onDismiss(row.id) })
-      }
-    }
-    decisionMessage?.let { msg ->
-      Text(
-        text = msg,
-        style = MaterialTheme.typography.bodySmall,
-        color = HakuColors.Muted,
-        modifier = Modifier.padding(top = 8.dp),
-      )
-    }
-  }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DecisionRowItem(
-  row: HomeDecisionRow,
-  onConfirm: () -> Unit,
-  onDismiss: () -> Unit,
-) {
-  HakuCallout(modifier = Modifier.fillMaxWidth(), label = "Haku เสนอ", dashed = true) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-      verticalAlignment = Alignment.Top,
-    ) {
-      Icon(
-        HakuIcons.Calendar,
-        contentDescription = null,
-        tint = HakuColors.VioletInk,
-        modifier = Modifier.padding(top = 2.dp).size(20.dp),
-      )
-      DecisionText(row, Modifier.weight(1f))
-    }
-    FlowRow(
-      modifier = Modifier.padding(start = 32.dp, top = 6.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      CapsuleButton("เพิ่ม", onConfirm)
-      CapsuleButton("ไม่ใช่", onDismiss, outline = true)
-    }
-  }
-}
-
-@Composable
-private fun DecisionText(row: HomeDecisionRow, modifier: Modifier) {
-  Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-    Text(row.heading, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = HakuColors.Ink)
-    Text(row.detail, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-    row.warning?.let { StatusChip(it, SemanticTone.ORANGE, Modifier.padding(top = 4.dp)) }
-  }
-}
-
-@Composable
-private fun HomeTasksCard(taskCounts: TaskCounts, onOpenTasks: () -> Unit) {
-  val total = taskCounts.importantUrgent + taskCounts.important + taskCounts.urgent + taskCounts.someday
-  val urgentTotal = taskCounts.importantUrgent + taskCounts.urgent
-
-  SurfaceCard(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(HakuRadius.Card)
-      .clickable(role = Role.Button, onClick = onOpenTasks),
+private fun HomeProperties(state: HomeBriefUiState, onOpenStats: () -> Unit) {
+  val apptCount = state.appointments?.let { it.rows.size + it.moreCount } ?: 0
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text("งานวันนี้", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
-      Spacer(Modifier.weight(1f))
-      Icon(HakuIcons.Chevron, contentDescription = null, tint = HakuColors.Muted, modifier = Modifier.size(16.dp))
+    PropertyRow(
+      icon = HakuIcons.Calendar,
+      label = "นัด",
+      chipText = "$apptCount รายการ",
+      tone = SemanticTone.GREY,
+    )
+    if (state.decisions.isNotEmpty()) {
+      PropertyRow(
+        icon = HakuIcons.Spark,
+        label = "รอคุณตัดสิน",
+        chipText = "${state.decisions.size}",
+        tone = SemanticTone.ORANGE,
+      )
     }
-    Spacer(Modifier.height(8.dp))
-    if (total > 0) {
+    state.stats?.let { stats ->
+      val hasStats = stats.placeCount > 0 || stats.outOfHomeMinutes != null || stats.steps != null
+      if (hasStats) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 44.dp)
+            .clip(HakuRadius.Small)
+            .clickable(role = Role.Button, onClickLabel = "ดูสถิติ", onClick = onOpenStats)
+            .padding(vertical = 2.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          if (stats.placeCount > 0) {
+            PropertyRow(
+              icon = HakuIcons.Route,
+              label = "ที่ไป",
+              chipText = "${stats.placeCount} แห่ง",
+              tone = SemanticTone.GREY,
+            )
+          }
+          stats.outOfHomeMinutes?.let { mins ->
+            PropertyRow(
+              icon = HakuIcons.Sun,
+              label = "นอกบ้าน",
+              chipText = durationText(mins),
+              tone = SemanticTone.GREY,
+            )
+          }
+          stats.steps?.let { steps ->
+            PropertyRow(
+              icon = HakuIcons.Walk,
+              label = "ก้าว",
+              chipText = formatThousands(steps),
+              tone = SemanticTone.GREY,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PropertyRow(
+  icon: ImageVector,
+  label: String,
+  chipText: String,
+  tone: SemanticTone,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Icon(icon, contentDescription = null, tint = HakuColors.Muted, modifier = Modifier.size(16.dp))
+    Text(label, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted, modifier = Modifier.width(104.dp))
+    FlowRow(
+      modifier = Modifier.weight(1f),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      StatusChip(chipText, tone)
+    }
+  }
+}
+
+@Composable
+private fun HomeTasksBar(taskCounts: TaskCounts) {
+  val total = taskCounts.total
+  val urgentTotal = taskCounts.importantUrgent + taskCounts.urgent
+  if (total > 0) {
+    SurfaceCard(Modifier.fillMaxWidth()) {
       StackedBar(
         segments = listOf(
           BarSegment("ด่วน", urgentTotal.toFloat(), "$urgentTotal", HakuColors.Red),
@@ -235,9 +226,259 @@ private fun HomeTasksCard(taskCounts: TaskCounts, onOpenTasks: () -> Unit) {
         ),
         totalLabel = "งานค้าง $total",
       )
-    } else {
-      Text("ไม่มีงานค้าง", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
     }
+  } else {
+    Text(
+      text = "ไม่มีงานค้าง",
+      style = MaterialTheme.typography.bodySmall,
+      color = HakuColors.Muted,
+      modifier = Modifier.padding(horizontal = 4.dp),
+    )
+  }
+}
+
+@Composable
+private fun TopTasksSection(
+  topTasks: List<FlatTaskRow>,
+  onOpenTask: (String) -> Unit,
+  onOpenTasks: () -> Unit,
+) {
+  val rows = topTasks.take(HomeBriefPresenter.TOP_TASKS)
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SectionActionHeader(title = "งาน", actionText = "ดูทั้งหมด", onAction = onOpenTasks)
+    if (rows.isEmpty()) {
+      SurfaceCard(Modifier.fillMaxWidth()) {
+        Text("ไม่มีงานค้าง", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
+      }
+      return
+    }
+    SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+      BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val wide = maxWidth >= 400.dp
+        Column(Modifier.fillMaxWidth()) {
+          if (wide) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text("ชื่องาน", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.weight(1f))
+              Text("กำหนด", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(84.dp))
+              Text("ความสำคัญ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(120.dp))
+            }
+            HorizontalDivider(color = HakuColors.Line)
+          }
+          rows.forEachIndexed { index, row ->
+            HomeTopTaskRow(
+              row = row,
+              wide = wide,
+              divider = index < rows.lastIndex,
+              onClick = { onOpenTask(row.id) },
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HomeTopTaskRow(
+  row: FlatTaskRow,
+  wide: Boolean,
+  divider: Boolean,
+  onClick: () -> Unit,
+) {
+  AccentRow(
+    modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
+    leftBar = taskLeftBar(row.quadrant, row.isOverdue, row.isDone),
+    divider = divider,
+  ) {
+    if (wide) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = row.title,
+          style = MaterialTheme.typography.bodyMedium,
+          color = HakuColors.Ink,
+          modifier = Modifier.weight(1f),
+        )
+        TaskDueText(
+          dueText = row.dueText,
+          isOverdue = row.isOverdue,
+          quadrant = row.quadrant,
+          isDone = row.isDone,
+          modifier = Modifier.width(84.dp),
+          emptyPlaceholder = "—",
+        )
+        Box(Modifier.width(120.dp)) {
+          TaskFlagsFlow(
+            quadrant = row.quadrant,
+            isDone = row.isDone,
+            showNormalChip = true,
+          )
+        }
+      }
+    } else {
+      Column(
+        modifier = Modifier.weight(1f).padding(end = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Text(
+          text = row.title,
+          style = MaterialTheme.typography.bodyMedium,
+          color = HakuColors.Ink,
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          if (row.dueText != null) {
+            TaskDueText(
+              dueText = row.dueText,
+              isOverdue = row.isOverdue,
+              quadrant = row.quadrant,
+              isDone = row.isDone,
+              modifier = Modifier.align(Alignment.CenterVertically),
+            )
+          }
+          TaskFlagsFlow(
+            quadrant = row.quadrant,
+            isDone = row.isDone,
+            showNormalChip = true,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SectionActionHeader(
+  title: String,
+  actionText: String,
+  onAction: () -> Unit,
+  subtitle: String? = null,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(title, style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink)
+      if (subtitle != null) {
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+      }
+    }
+    Box(
+      modifier = Modifier
+        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+        .clip(HakuRadius.Button)
+        .clickable(role = Role.Button, onClick = onAction)
+        .padding(horizontal = 8.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(actionText, style = MaterialTheme.typography.labelLarge, color = HakuColors.Muted)
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StorySection(state: HomeBriefUiState, onOpenDay: (String) -> Unit) {
+  val title = if (state.period == BriefPeriod.MORNING || state.storyTitle.contains("เมื่อวาน")) {
+    "Haku จดให้เมื่อวาน"
+  } else {
+    "Haku จดให้วันนี้"
+  }
+  val clickModifier = Modifier
+    .fillMaxWidth()
+    .clip(HakuRadius.Card)
+    .clickable(role = Role.Button) { onOpenDay(state.storyDay) }
+
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SectionActionHeader(
+      title = title,
+      subtitle = state.storyHeader,
+      actionText = "ดูทั้งหมด",
+      onAction = { onOpenDay(state.storyDay) },
+    )
+    val summary = state.storySummary
+    when {
+      summary != null -> {
+        HakuCallout(modifier = clickModifier, label = "Haku") {
+          Text(summary, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body)
+          if (state.storyLineCount > 0) {
+            FlowRow(
+              modifier = Modifier.padding(top = 8.dp),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              StatusChip("จากบันทึก ${state.storyLineCount} รายการ", SemanticTone.GREY)
+            }
+          }
+        }
+      }
+      state.storyLines.isNotEmpty() -> {
+        SurfaceCard(modifier = clickModifier) {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            state.storyLines.forEach { line ->
+              BulletLine(line)
+            }
+          }
+          if (state.storyLineCount > 0) {
+            FlowRow(
+              modifier = Modifier.padding(top = 10.dp),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              StatusChip("จากบันทึก ${state.storyLineCount} รายการ", SemanticTone.GREY)
+            }
+          }
+        }
+      }
+      else -> {
+        SurfaceCard(modifier = clickModifier) {
+          Text("ยังไม่มีสรุป", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun WeeklySection(
+  weekly: WeeklyCard,
+  onOpenStats: () -> Unit,
+  onOpenPlus: () -> Unit,
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SectionActionHeader(title = "สรุปสัปดาห์นี้", actionText = "ดูสถิติ", onAction = onOpenStats)
+    SurfaceCard(Modifier.fillMaxWidth()) {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        weekly.lines.forEach { line ->
+          BulletLine(line)
+        }
+      }
+    }
+    if (weekly.comparisonLocked) {
+      CapsuleButton("เทียบกับสัปดาห์ก่อนใน Haku Plus", onOpenPlus, outline = true)
+    }
+  }
+}
+
+@Composable
+private fun BulletLine(text: String) {
+  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text("•", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body, modifier = Modifier.weight(1f))
   }
 }
 
@@ -270,54 +511,6 @@ private fun AppointmentsCard(today: TodayAppointments?) {
       }
     }
     if (today.moreCount > 0) StatusChip("อีก ${today.moreCount} นัด", SemanticTone.GREY, Modifier.padding(top = 8.dp))
-  }
-}
-
-/**
- * Number tiles, always all three (the user's call: only "รอคุณตัดสิน" may hide). A number not measured reads 0.
- * ponytail: steps stay 0 until a step source exists. Whole row is tappable to open stats.
- */
-@Composable
-private fun StatsRow(stats: HomeStats, onOpenStats: () -> Unit) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .height(IntrinsicSize.Min) // Thai and digits have different line heights: keep the tiles level
-      .clip(HakuRadius.Card)
-      .clickable(role = Role.Button, onClick = onOpenStats),
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    StatNumberTile(
-      value = durationText(stats.outOfHomeMinutes ?: 0),
-      label = "เวลานอกบ้าน",
-      modifier = Modifier.weight(1f).fillMaxHeight(),
-    )
-    StatNumberTile(
-      value = "${stats.placeCount}",
-      label = "สถานที่",
-      modifier = Modifier.weight(1f).fillMaxHeight(),
-    )
-    StatNumberTile(
-      value = formatThousands(stats.steps ?: 0),
-      label = "ก้าว",
-      modifier = Modifier.weight(1f).fillMaxHeight(),
-    )
-  }
-}
-
-@Composable
-private fun StatNumberTile(
-  value: String,
-  label: String,
-  modifier: Modifier = Modifier,
-) {
-  SurfaceCard(
-    modifier = modifier,
-    padding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-  ) {
-    Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = HakuColors.Ink)
-    Spacer(Modifier.height(4.dp))
-    Text(label, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
   }
 }
 

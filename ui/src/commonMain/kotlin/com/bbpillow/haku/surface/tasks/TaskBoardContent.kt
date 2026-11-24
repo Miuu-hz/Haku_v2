@@ -11,13 +11,11 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,9 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.AccentRow
-import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.BarSegment
-import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.ImportanceFlag
@@ -52,30 +48,118 @@ import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
 import com.bbpillow.haku.task.TaskQuadrant
 
-internal fun taskQuadrantColor(quadrant: TaskQuadrant): Color = when (quadrant) {
-  TaskQuadrant.IMPORTANT_URGENT -> HakuColors.Red
-  TaskQuadrant.URGENT -> HakuColors.Red
-  TaskQuadrant.IMPORTANT -> HakuColors.Blue
-  TaskQuadrant.SOMEDAY -> HakuColors.Grey
-}
+private val CheckboxShape = RoundedCornerShape(4.dp)
 
-private enum class TaskFilter(val label: String) {
+private enum class BoardTaskFilter(val label: String) {
   ALL("ทั้งหมด"),
   URGENT("ด่วน"),
   IMPORTANT("สำคัญ"),
   NORMAL("สักวันหนึ่ง"),
 }
 
+internal fun taskLeftBar(quadrant: TaskQuadrant, isOverdue: Boolean, isDone: Boolean = false): Color? {
+  if (isDone) return null
+  val isUrgent = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.URGENT
+  val isImportant = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.IMPORTANT
+  return when {
+    isUrgent || isOverdue -> HakuColors.Red
+    isImportant -> HakuColors.Blue
+    else -> null
+  }
+}
+
 @Composable
-fun TasksScreen(
+internal fun TaskCheckbox(
+  checked: Boolean,
+  description: String,
+  onToggle: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Box(
+    modifier = modifier
+      .size(44.dp)
+      .clip(HakuRadius.Small)
+      .clickable(role = Role.Button, onClick = onToggle)
+      .semantics { contentDescription = description },
+    contentAlignment = Alignment.Center,
+  ) {
+    Box(
+      modifier = Modifier
+        .size(18.dp)
+        .clip(CheckboxShape)
+        .background(if (checked) HakuColors.Ink else Color.Transparent, CheckboxShape)
+        .then(if (!checked) Modifier.border(1.6.dp, HakuColors.Grey, CheckboxShape) else Modifier),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (checked) {
+        Icon(HakuIcons.Check, contentDescription = null, tint = HakuColors.Surface, modifier = Modifier.size(12.dp))
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TaskFlagsFlow(
+  quadrant: TaskQuadrant,
+  modifier: Modifier = Modifier,
+  isDone: Boolean = false,
+  isOverdue: Boolean = false,
+  showNormalChip: Boolean = false,
+  showOverdueChip: Boolean = false,
+  fromCalendar: Boolean = false,
+) {
+  val isUrgent = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.URGENT
+  val isImportant = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.IMPORTANT
+  FlowRow(
+    modifier = modifier,
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    if (isDone) {
+      StatusChip("เสร็จ", SemanticTone.GREY, showCheck = true)
+    } else {
+      if (isUrgent) ImportanceFlag("ด่วน", SemanticTone.RED)
+      if (isImportant) ImportanceFlag("สำคัญ", SemanticTone.BLUE)
+      if (!isUrgent && !isImportant && showNormalChip) StatusChip("ปกติ", SemanticTone.GREY)
+      if (showOverdueChip && isOverdue) StatusChip("เลยกำหนด", SemanticTone.RED)
+    }
+    if (fromCalendar) {
+      StatusChip("ปฏิทิน", SemanticTone.GREY)
+    }
+  }
+}
+
+@Composable
+internal fun TaskDueText(
+  dueText: String?,
+  isOverdue: Boolean,
+  quadrant: TaskQuadrant,
+  isDone: Boolean,
+  modifier: Modifier = Modifier,
+  emptyPlaceholder: String? = null,
+) {
+  val text = dueText?.let { if (isOverdue) "เลย $it" else it } ?: emptyPlaceholder ?: return
+  val isUrgent = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.URGENT
+  val urgentDue = !isDone && dueText != null && (isOverdue || isUrgent)
+  Text(
+    text = text,
+    style = MaterialTheme.typography.bodySmall,
+    fontWeight = if (urgentDue) FontWeight.SemiBold else FontWeight.Normal,
+    color = if (urgentDue) HakuColors.RedInk else HakuColors.Muted,
+    modifier = modifier,
+  )
+}
+
+/** Reusable four-quadrant task board content without its own scroll container or screen title. */
+@Composable
+fun TaskBoardContent(
   state: TasksUiState,
   onToggleDone: (String) -> Unit,
   onOpenTask: (String) -> Unit,
-  onAdd: () -> Unit,
-  onBack: () -> Unit,
-  contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+  modifier: Modifier = Modifier,
 ) {
-  var filter by remember { mutableStateOf(TaskFilter.ALL) }
+  var filter by remember { mutableStateOf(BoardTaskFilter.ALL) }
 
   val openUrgent = state.quadrants
     .filter { it.quadrant == TaskQuadrant.IMPORTANT_URGENT || it.quadrant == TaskQuadrant.URGENT }
@@ -90,26 +174,17 @@ fun TasksScreen(
 
   val visibleQuadrants = state.quadrants.filter { q ->
     when (filter) {
-      TaskFilter.ALL -> true
-      TaskFilter.URGENT -> q.quadrant == TaskQuadrant.IMPORTANT_URGENT || q.quadrant == TaskQuadrant.URGENT
-      TaskFilter.IMPORTANT -> q.quadrant == TaskQuadrant.IMPORTANT
-      TaskFilter.NORMAL -> q.quadrant == TaskQuadrant.SOMEDAY
+      BoardTaskFilter.ALL -> true
+      BoardTaskFilter.URGENT -> q.quadrant == TaskQuadrant.IMPORTANT_URGENT || q.quadrant == TaskQuadrant.URGENT
+      BoardTaskFilter.IMPORTANT -> q.quadrant == TaskQuadrant.IMPORTANT
+      BoardTaskFilter.NORMAL -> q.quadrant == TaskQuadrant.SOMEDAY
     }
   }
 
   Column(
-    modifier = Modifier
-      .fillMaxSize()
-      .verticalScroll(rememberScrollState())
-      .padding(contentPadding),
+    modifier = modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackTitle(
-      title = "งาน",
-      onBack = onBack,
-      trailing = { CapsuleButton("+ เพิ่มงาน", onAdd) },
-    )
-
     if (openTotal > 0) {
       SurfaceCard(Modifier.fillMaxWidth()) {
         StackedBar(
@@ -129,7 +204,7 @@ fun TasksScreen(
         .horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      TaskFilter.entries.forEach { item ->
+      BoardTaskFilter.entries.forEach { item ->
         FilterChip(
           text = item.label,
           selected = filter == item,
@@ -174,9 +249,6 @@ fun TasksScreen(
   }
 }
 
-private val CheckboxShape = RoundedCornerShape(4.dp)
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TaskRowItem(
   row: TaskRowUi,
@@ -188,39 +260,18 @@ private fun TaskRowItem(
   val desc = if (row.isDone) "ยกเลิกเสร็จ ${row.title}" else "ทำเสร็จ ${row.title}"
   val isUrgent = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.URGENT
   val isImportant = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.IMPORTANT
-  val leftBar = when {
-    !row.isDone && (isUrgent || row.isOverdue) -> HakuColors.Red
-    !row.isDone && isImportant -> HakuColors.Blue
-    else -> null
-  }
 
-  AccentRow(leftBar = leftBar, divider = divider) {
+  AccentRow(leftBar = taskLeftBar(quadrant, row.isOverdue, row.isDone), divider = divider) {
     if (row.fromCalendar) {
       Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
         Icon(HakuIcons.Calendar, contentDescription = "นัดจากปฏิทิน", tint = HakuColors.Body, modifier = Modifier.size(20.dp))
       }
     } else {
-      Box(
-        modifier = Modifier
-          .size(44.dp)
-          .clip(HakuRadius.Small)
-          .clickable(role = Role.Button, onClick = { onToggleDone(row.id) })
-          .semantics { contentDescription = desc },
-        contentAlignment = Alignment.Center,
-      ) {
-        Box(
-          modifier = Modifier
-            .size(18.dp)
-            .clip(CheckboxShape)
-            .background(if (row.isDone) HakuColors.Ink else Color.Transparent, CheckboxShape)
-            .then(if (!row.isDone) Modifier.border(1.6.dp, HakuColors.Grey, CheckboxShape) else Modifier),
-          contentAlignment = Alignment.Center,
-        ) {
-          if (row.isDone) {
-            Icon(HakuIcons.Check, contentDescription = null, tint = HakuColors.Surface, modifier = Modifier.size(12.dp))
-          }
-        }
-      }
+      TaskCheckbox(
+        checked = row.isDone,
+        description = desc,
+        onToggle = { onToggleDone(row.id) },
+      )
     }
 
     Column(
@@ -238,31 +289,20 @@ private fun TaskRowItem(
         ),
         color = if (row.isDone) HakuColors.Muted else HakuColors.Ink,
       )
-      row.dueText?.let { due ->
-        val urgentDue = !row.isDone && (row.isOverdue || isUrgent)
-        Text(
-          text = if (row.isOverdue) "เลย $due" else due,
-          style = MaterialTheme.typography.bodySmall,
-          fontWeight = if (urgentDue) FontWeight.SemiBold else FontWeight.Normal,
-          color = if (urgentDue) HakuColors.RedInk else HakuColors.Muted,
-        )
-      }
+      TaskDueText(
+        dueText = row.dueText,
+        isOverdue = row.isOverdue,
+        quadrant = quadrant,
+        isDone = row.isDone,
+      )
       if (row.isDone || isUrgent || isImportant || row.isOverdue || row.fromCalendar) {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          if (row.isDone) {
-            StatusChip("เสร็จ", SemanticTone.GREY, showCheck = true)
-          } else {
-            if (isUrgent) ImportanceFlag("ด่วน", SemanticTone.RED)
-            if (isImportant) ImportanceFlag("สำคัญ", SemanticTone.BLUE)
-            if (row.isOverdue) StatusChip("เลยกำหนด", SemanticTone.RED)
-          }
-          if (row.fromCalendar) {
-            StatusChip("ปฏิทิน", SemanticTone.GREY)
-          }
-        }
+        TaskFlagsFlow(
+          quadrant = quadrant,
+          isDone = row.isDone,
+          isOverdue = row.isOverdue,
+          showOverdueChip = true,
+          fromCalendar = row.fromCalendar,
+        )
       }
     }
   }

@@ -167,12 +167,13 @@ fun ConfirmDialog(
   confirmText: String,
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
+  dismissText: String = "ยกเลิก",
   content: (@Composable () -> Unit)? = null,
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
     confirmButton = { CapsuleButton(confirmText, onConfirm) },
-    dismissButton = { CapsuleButton("ยกเลิก", onDismiss, outline = true) },
+    dismissButton = { CapsuleButton(dismissText, onDismiss, outline = true) },
     title = { Text(title, style = MaterialTheme.typography.titleMedium) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -23,8 +23,10 @@ import com.bbpillow.haku.capture.stats.Entitlements
 import com.bbpillow.haku.capture.stats.Plan
 import com.bbpillow.haku.capture.stats.StatsSummarizer
 import com.bbpillow.haku.memory.MemoryStore
+import com.bbpillow.haku.task.TaskQuadrant
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRepository
+import com.bbpillow.haku.task.TaskRules
 import com.bbpillow.haku.thinking.summary.EveningSummaryRecord
 import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 import com.bbpillow.haku.thinking.summary.SummarySource
@@ -422,5 +424,57 @@ class HomeBriefPresenterTest {
     assertEquals("วันนี้เหลืออีก 1 นัด", p.load(at(1, 12)).headline)
     assertEquals("บ่ายนี้มีอะไรบ้าง", p.load(at(1, 16)).headline)
     assertEquals("บ่ายนี้มีอะไรบ้าง", presenter(compose = false).load(at(1, 12)).headline)
+  }
+
+  @Test fun todayLabelUsesWeekdayShortDate() {
+    val s = presenter(compose = false).load(at(1, 20))
+    assertEquals("วันนี้ · อังคาร 8 ก.ย.", s.todayLabel)
+  }
+
+  @Test fun topTasksSortedByDueNullLastCappedAtFiveAndExcludesDone() {
+    val now = at(1, 12) // Tuesday 2026-09-08 12:00 +07:00
+    val overdueDue = now - 3_600_000L
+    val todayDue = TaskRules.dueOfDay("2026-09-08", tz)
+    val tomorrowDue = TaskRules.dueOfDay("2026-09-09", tz)
+    val laterDue = TaskRules.dueOfDay("2026-09-10", tz)
+    val tasks = FakeTasks(
+      listOf(
+        task("done", "Done task", dueUtcMs = overdueDue, important = true, doneUtcMs = now - 1000L),
+        task("nodue-late", "No due late", dueUtcMs = null, important = false).copy(createdUtcMs = 200L),
+        task("nodue-early", "No due early", dueUtcMs = null, important = true).copy(createdUtcMs = 100L),
+        task("later", "Later", dueUtcMs = laterDue, important = true).copy(createdUtcMs = 10L),
+        task("tomorrow", "Tomorrow", dueUtcMs = tomorrowDue, important = false).copy(createdUtcMs = 20L),
+        task("today", "Today", dueUtcMs = todayDue, important = true).copy(createdUtcMs = 30L),
+        task("overdue", "Overdue", dueUtcMs = overdueDue, important = false).copy(createdUtcMs = 40L),
+      ),
+    )
+
+    val top = presenter(compose = false, tasks = tasks).load(now).topTasks
+    assertEquals(HomeBriefPresenter.TOP_TASKS, top.size)
+    assertEquals(listOf("overdue", "today", "tomorrow", "later", "nodue-early"), top.map { it.id })
+    assertTrue(top[0].isOverdue)
+    assertEquals("วันนี้", top[0].dueText)
+    assertEquals(TaskQuadrant.URGENT, top[0].quadrant)
+    assertFalse(top[1].isOverdue)
+    assertEquals("วันนี้", top[1].dueText)
+    assertEquals(TaskQuadrant.IMPORTANT_URGENT, top[1].quadrant)
+    assertEquals("พรุ่งนี้", top[2].dueText)
+    assertEquals("10 ก.ย.", top[3].dueText)
+    assertNull(top[4].dueText)
+    assertEquals(TaskQuadrant.IMPORTANT, top[4].quadrant)
+  }
+
+  @Test fun loadDecisionsDeletesExpiredAndReturnsActive() {
+    val now = at(1, 12)
+    val store = FakePendingOffers(
+      listOf(
+        offer("exp", "Expired", expiresUtcMs = now - 1000L),
+        offer("act", "Active", "14:00", appName = "LINE", expiresUtcMs = now + 60_000L),
+      ),
+    )
+    val decisions = presenter(compose = false, offers = store).loadDecisions(now)
+    assertEquals(listOf("act"), decisions.map { it.id })
+    assertEquals("เจอนัดจาก LINE", decisions.single().heading)
+    assertEquals(listOf("act"), store.rows.map { it.id })
   }
 }

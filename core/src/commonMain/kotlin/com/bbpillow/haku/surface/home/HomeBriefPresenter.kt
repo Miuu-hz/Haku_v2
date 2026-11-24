@@ -23,6 +23,8 @@ import com.bbpillow.haku.capture.stats.StatsSummarizer
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.surface.stats.StatsPresenter
+import com.bbpillow.haku.surface.tasks.FlatTaskRow
+import com.bbpillow.haku.surface.tasks.buildFlatTaskRows
 import com.bbpillow.haku.task.TaskCounts
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.task.TaskRules
@@ -88,6 +90,8 @@ data class HomeBriefUiState(
   val decisions: List<HomeDecisionRow> = emptyList(),
   /** Open tasks per box, plus today's appointments still ahead under urgent. All zero still draws the card. */
   val taskCounts: TaskCounts = TaskCounts(),
+  val todayLabel: String = "",
+  val topTasks: List<FlatTaskRow> = emptyList(),
 )
 
 /**
@@ -125,13 +129,11 @@ class HomeBriefPresenter(
     val left = todayEvents.count { (it.endUtcMs ?: it.timeUtcMs) > nowUtcMs }
     val all = todayEvents.size
 
-    offers?.deleteExpired(nowUtcMs)
-    val decisions = offers?.active(nowUtcMs).orEmpty().map {
-      val heading = if (it.appName != null) "เจอนัดจาก ${it.appName}" else "เจอนัดจากข้อความที่เลือก"
-      HomeDecisionRow(it.id, heading, "${it.title} · ${it.detail}", it.warning)
-    }
+    val decisions = loadDecisions(nowUtcMs)
+    val allTasks = tasks?.all().orEmpty()
     // an appointment still ahead today is work due today: urgent by the task rule, and the user has not marked it important
-    val taskCounts = TaskRules.counts(tasks?.all().orEmpty(), nowUtcMs).let { it.copy(urgent = it.urgent + left) }
+    val taskCounts = TaskRules.counts(allTasks, nowUtcMs).let { it.copy(urgent = it.urgent + left) }
+    val topTasks = buildFlatTaskRows(allTasks, nowUtcMs, tzOffsetMinutes, includeDoneToday = false).take(TOP_TASKS)
     val isDayOne = lines.isEmpty() && stats == null && diary.readDay(today, tzOffsetMinutes).isEmpty() &&
       events.query(CaptureQueryInput(dayStartUtc(today) - DAY_MS, nowUtcMs)).isEmpty() &&
       decisions.isEmpty() && taskCounts.total == 0
@@ -173,7 +175,18 @@ class HomeBriefPresenter(
       appointments = appointments(todayEvents, nowUtcMs),
       decisions = decisions,
       taskCounts = taskCounts,
+      todayLabel = "วันนี้ · ${ThaiDateFormat.weekdayShortDate(today)}",
+      topTasks = topTasks,
     )
+  }
+
+  /** Expires outdated offers and returns active pending-offer cards for Home/Follow. */
+  fun loadDecisions(nowUtcMs: Long): List<HomeDecisionRow> {
+    offers?.deleteExpired(nowUtcMs)
+    return offers?.active(nowUtcMs).orEmpty().map {
+      val heading = if (it.appName != null) "เจอนัดจาก ${it.appName}" else "เจอนัดจากข้อความที่เลือก"
+      HomeDecisionRow(it.id, heading, "${it.title} · ${it.detail}", it.warning)
+    }
   }
 
   /**
@@ -271,6 +284,7 @@ class HomeBriefPresenter(
     const val EVENING_START_HOUR = 17
     const val STORY_LINES = 3
     const val APPOINTMENT_ROWS = 4
+    const val TOP_TASKS = 5
     private const val MIN_MS = 60_000L
     private const val HOUR_MS = 3_600_000L
     private const val DAY_MS = 86_400_000L

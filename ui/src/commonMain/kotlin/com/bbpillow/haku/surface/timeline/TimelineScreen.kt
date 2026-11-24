@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.ConfirmDialog
 import com.bbpillow.haku.surface.components.DatePill
@@ -44,12 +45,19 @@ fun TimelineScreen(
   onOpenPin: ((TimelineMapPoint) -> Unit)? = null,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+  onBack: (() -> Unit)? = null,
 ) {
   var editing by remember { mutableStateOf<TimelineLine?>(null) }
   var deleting by remember { mutableStateOf<TimelineLine?>(null) }
 
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    item { ScreenTitle("ไทม์ไลน์", eyebrow = state.header) }
+    item {
+      if (onBack != null) {
+        BackTitle("บันทึกประจำวัน", onBack = onBack, eyebrow = state.header)
+      } else {
+        ScreenTitle("ไทม์ไลน์", eyebrow = state.header)
+      }
+    }
     item { DateStrip(state, onSelectDay) }
     val map = state.map
     if (map != null) {
