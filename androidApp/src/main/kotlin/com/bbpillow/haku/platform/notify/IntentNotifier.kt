@@ -1,15 +1,12 @@
 package com.bbpillow.haku.platform.notify
 
 import com.bbpillow.haku.TAB_FOLLOW
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.bbpillow.haku.MainActivity
@@ -21,21 +18,20 @@ object IntentNotifier {
   private const val CHANNEL_ID = "intent-reminders"
   private const val CHANNEL_NAME = "เตือนตามเงื่อนไข"
   private const val PUBLIC_TEXT = "Haku มีเรื่องเตือนตามที่คุณตั้งไว้"
-  private const val NOTIFICATION_BASE_ID = 7400
+  private const val NOTIFICATION_ID = 7400
 
-  @SuppressLint("MissingPermission") // checked below
-  fun post(context: Context, fired: IntentFireOutput): Boolean {
+  /** Asked before an intention is checked: one that cannot be shown must not use up its turns. */
+  fun canPost(context: Context): Boolean = NotifyAccess.canPost(context, CHANNEL_ID)
+
+  @SuppressLint("MissingPermission") // callers ask canPost first
+  fun post(context: Context, fired: IntentFireOutput) {
     val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT).apply {
       lockscreenVisibility = Notification.VISIBILITY_PRIVATE
     }
     context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel) // no-op once it exists
-    val nm = NotificationManagerCompat.from(context)
-    val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-      context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    if (!granted || !nm.areNotificationsEnabled() || nm.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) return false
     val open = PendingIntent.getActivity(
       context,
-      NOTIFICATION_BASE_ID,
+      NOTIFICATION_ID,
       MainActivity.intent(context, TAB_FOLLOW),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
@@ -50,7 +46,6 @@ object IntentNotifier {
       .setContentIntent(open)
       .setAutoCancel(true)
       .build()
-    nm.notify(NOTIFICATION_BASE_ID + (fired.intentionId.hashCode() and 0xFF), notification)
-    return true
+    NotificationManagerCompat.from(context).notify(fired.intentionId, NOTIFICATION_ID, notification) // the tag keeps reminders and offers apart
   }
 }

@@ -51,11 +51,13 @@ object DailyBrief {
     return fire - tzOffsetMinutes * MIN_MS
   }
 
+  /** The most recent local [minuteOfDay]: the time a run at [nowUtcMs] belongs to, even when it starts past midnight. */
+  fun lastFireUtc(nowUtcMs: Long, tzOffsetMinutes: Int, minuteOfDay: Int): Long =
+    nextFireUtc(nowUtcMs, tzOffsetMinutes, minuteOfDay) - DAY_MS
+
   /** True when [nowUtcMs] is within [LATE_LIMIT_MS] after the most recent local [minuteOfDay]. */
-  fun isOnTime(nowUtcMs: Long, tzOffsetMinutes: Int, minuteOfDay: Int): Boolean {
-    val last = nextFireUtc(nowUtcMs, tzOffsetMinutes, minuteOfDay) - DAY_MS
-    return nowUtcMs - last in 0..LATE_LIMIT_MS
-  }
+  fun isOnTime(nowUtcMs: Long, tzOffsetMinutes: Int, minuteOfDay: Int): Boolean =
+    nowUtcMs - lastFireUtc(nowUtcMs, tzOffsetMinutes, minuteOfDay) in 0..LATE_LIMIT_MS
 
   /**
    * Text from the Home Brief state of the fire time (morning = yesterday's story, evening = today's). Null when there is

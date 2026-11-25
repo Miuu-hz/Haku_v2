@@ -51,6 +51,13 @@ class DailyBriefTest {
     assertFalse(DailyBrief.isOnTime(utc("2026-10-29T06:00:00.000Z"), bangkok, morning)) // 13:00, phone was off
   }
 
+  @Test fun aLateRunPastMidnightBelongsToTheDayItWasDue() {
+    val lateEvening = 23 * 60 + 30
+    // 00:10 on the 30th in Bangkok, due 23:30 on the 29th
+    assertEquals(utc("2026-10-29T16:30:00.000Z"), DailyBrief.lastFireUtc(utc("2026-10-29T17:10:00.000Z"), bangkok, lateEvening))
+    assertEquals(utc("2026-10-29T16:30:00.000Z"), DailyBrief.lastFireUtc(utc("2026-10-29T16:30:00.000Z"), bangkok, lateEvening))
+  }
+
   private fun home(lines: List<String>, summary: String? = null, appointments: TodayAppointments? = null) = HomeBriefUiState(
     period = BriefPeriod.MORNING, greeting = "อรุณสวัสดิ์", headline = "", storyTitle = "เมื่อวาน", storyDay = "2026-10-28",
     storyHeader = "", storyLines = lines, storyLineCount = lines.size, stats = null, storySummary = summary, appointments = appointments,

@@ -1,14 +1,11 @@
 package com.bbpillow.haku.platform.notify
 
 import com.bbpillow.haku.TAB_TODAY
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
@@ -23,19 +20,10 @@ object BriefNotifier {
   private const val CHANNEL_ID = "daily-brief"
   private const val CHANNEL_NAME = "สรุปประจำวัน"
 
-  /** POST_NOTIFICATIONS granted (Android 13+) and the user has not muted the app or the channel. */
-  fun canPost(context: Context): Boolean {
-    val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-      context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    val nm = NotificationManagerCompat.from(context)
-    val channelOn = nm.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
-    return granted && nm.areNotificationsEnabled() && channelOn
-  }
-
   @SuppressLint("MissingPermission") // checked by canPost
   fun post(context: Context, kind: BriefKind, notice: BriefNoticeOutput): Boolean {
     ensureChannel(context)
-    if (!canPost(context)) return false
+    if (!NotifyAccess.canPost(context, CHANNEL_ID)) return false
     // the D11 lock applies as on any start
     val open = PendingIntent.getActivity(
       context,

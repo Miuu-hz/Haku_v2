@@ -54,6 +54,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import com.bbpillow.haku.platform.notify.NotifyAccess
+import com.bbpillow.haku.surface.chat.IntentCommand
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.bbpillow.haku.capture.diary.EndingParticle
@@ -223,6 +225,15 @@ fun MainShell(
     notesSub = null
     homeStatsOpen = false
     editingTaskId = null
+  }
+  val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    if (!granted) Toast.makeText(activity, "Haku จะเตือนไม่ได้จนกว่าจะอนุญาตการแจ้งเตือน เปิดได้ในการตั้งค่าเครื่อง", Toast.LENGTH_LONG).show()
+  }
+  val needNotifications by graph.needNotifications.collectAsState()
+  LaunchedEffect(needNotifications) {
+    if (!needNotifications) return@LaunchedEffect
+    graph.needNotifications.value = false
+    if (!NotifyAccess.granted(activity)) notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
   }
   val requestedTab by graph.openTab.collectAsState()
   LaunchedEffect(requestedTab) {
@@ -454,7 +465,7 @@ private fun SettingsTab(
       },
       contentPadding = FullScreenPadding,
     )
-    SettingsPage.NOTIFICATION_APPS -> return NotificationAppsHost(activity, notifOn) { page = SettingsPage.MAIN }
+    SettingsPage.NOTIFICATION_APPS -> return NotificationAppsHost(graph, activity, notifOn) { page = SettingsPage.MAIN }
     SettingsPage.MAIN -> Unit
   }
 
@@ -493,9 +504,7 @@ private fun SettingsTab(
       }
     },
     onToggleBrief = { kind, on ->
-      val needsAsk = on && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
-        activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-      if (needsAsk) {
+      if (on && !NotifyAccess.granted(activity)) {
         askingBrief = kind
         notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
       } else {
@@ -526,7 +535,8 @@ private enum class SettingsPage { MAIN, EXTENSIONS, AUDIT, PRIVACY, LICENSES, LL
 
 /** P5.8: one switch per chat app, each saved at once. The listener reads the same store. */
 @Composable
-private fun NotificationAppsHost(activity: FragmentActivity, systemAccessOn: Boolean, onBack: () -> Unit) {
+private fun NotificationAppsHost(graph: AppGraph, activity: FragmentActivity, systemAccessOn: Boolean, onBack: () -> Unit) {
+  LaunchedEffect(systemAccessOn) { if (systemAccessOn) graph.needNotifications.value = true } // an offer is a notification too
   val apps = remember { NotificationAppsPrefs(activity) }
   var enabled by remember { mutableStateOf(apps.enabled()) }
   NotificationAppsScreen(
@@ -1219,6 +1229,7 @@ private suspend fun answerWithoutModel(graph: AppGraph, question: String, mentio
   }
   null -> proposeAppointment(graph, question)
     ?: graph.safeIo { intentCommand.tryHandle(question, System.currentTimeMillis()) } // P5.3 "ถ้า … ให้เตือน …"
+      ?.also { if (it.text != IntentCommand.UNCLEAR) graph.needNotifications.value = true }
 }
 
 /** Everything that needs a model, after [answerWithoutModel] found nothing. */

@@ -1,7 +1,6 @@
 package com.bbpillow.haku.platform.notify
 
 import com.bbpillow.haku.TAB_FOLLOW
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -9,9 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.bbpillow.haku.MainActivity
@@ -79,10 +76,7 @@ object AppointmentOfferNotifier {
       lockscreenVisibility = Notification.VISIBILITY_PRIVATE
     }
     context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel) // no-op once it exists
-    val nm = NotificationManagerCompat.from(context)
-    val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-      context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    return granted && nm.areNotificationsEnabled() && nm.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+    return NotifyAccess.canPost(context, CHANNEL_ID)
   }
 
   private fun base(context: Context): NotificationCompat.Builder {

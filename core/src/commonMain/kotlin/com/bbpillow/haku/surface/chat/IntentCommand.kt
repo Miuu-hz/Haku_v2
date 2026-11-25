@@ -16,7 +16,7 @@ class IntentCommand(private val intents: IntentService) {
     val text = if (saved == null) UNCLEAR else {
       val times = if (saved.maxFires == 1) "ครั้งเดียว" else "ได้ถึง ${saved.maxFires} ครั้ง"
       "จะเตือน “${saved.reminder}” ${IntentionText.whenText(saved)} ($times ภายใน ${input.expiresInMs / DAY_MS} วัน)\n" +
-        "ดูหรือยกเลิกได้ที่ สิ่งที่ Haku จำ › ความตั้งใจค้างไว้"
+        "ดูหรือยกเลิกได้ที่แท็บ ตามงาน"
     }
     return ChatAnswerOutput(question, text, emptyList(), ChatAnswerSource.RETRIEVAL)
   }
