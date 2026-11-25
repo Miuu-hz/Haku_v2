@@ -164,6 +164,19 @@ class ChatRouterTest {
     assertEquals(ChatRoute.DIARY, ChatRouter.route("แล้วอันนั้นล่ะ", isQuestion = true, hasTimeWord = false, hasWordHit = false, previous = ChatRoute.DIARY))
     assertEquals(ChatRoute.GENERAL, ChatRouter.route("แล้วสูตรต้มยำล่ะ", isQuestion = true, hasTimeWord = false, hasWordHit = false, previous = ChatRoute.DIARY))
     assertEquals(ChatRoute.DIARY, ChatRouter.route("แล้วเมื่อวานล่ะ", isQuestion = true, hasTimeWord = true, hasWordHit = false, previous = ChatRoute.GENERAL))
+    // a cue that only points back keeps the chat where it is
+    assertEquals(ChatRoute.DIARY, ChatRouter.route("แล้วทำไมถึงไป", isQuestion = true, hasTimeWord = false, hasWordHit = false, previous = ChatRoute.DIARY))
+    assertEquals(ChatRoute.GENERAL, ChatRouter.route("แล้วทำไมล่ะ", isQuestion = true, hasTimeWord = false, hasWordHit = false, previous = ChatRoute.GENERAL))
+    assertEquals(ChatRoute.GENERAL, ChatRouter.route("แล้ว 5*3 ล่ะ", isQuestion = true, hasTimeWord = false, hasWordHit = false, previous = ChatRoute.DIARY))
+    assertEquals(ChatRoute.GENERAL, ChatRouter.route("ทำไมฟ้าเป็นสีฟ้า", isQuestion = true, hasTimeWord = false, hasWordHit = false, previous = ChatRoute.DIARY))
+  }
+
+  @Test
+  fun howLongATripTakesIsGeneral() {
+    for (q in listOf("ไปเชียงใหม่ขับรถกี่ชั่วโมง", "ไปหัวหินไกลไหม", "ไปสนามบินกี่กิโล")) {
+      assertEquals(ChatRoute.GENERAL, ChatRouter.route(q, isQuestion = true, hasTimeWord = false, hasWordHit = false), q)
+    }
+    assertEquals(ChatRoute.DIARY, ChatRouter.route("ไปเชียงใหม่ครั้งก่อนกี่ชั่วโมง", isQuestion = true, hasTimeWord = false, hasWordHit = false))
   }
 
   @Test
