@@ -88,7 +88,7 @@ private fun PlaceRecord?.shown(): String = this?.label ?: this?.autoName ?: Diar
  * The day's steps are still being walked in the morning, so yesterday's count stands in for them. The load is left out
  * unless a home is confirmed: without one Haku cannot say the user was away.
  */
-private fun AppGraph.Data.readinessOf(graph: AppGraph, day: String): ReadinessScoreOutput? {
+internal fun AppGraph.Data.readinessOf(graph: AppGraph, day: String): ReadinessScoreOutput? {
   if (health.consent().isEmpty()) return null
   val start = requireNotNull(MemoryFormat.parseUtc("${day}T00:00:00.000Z"))
   fun dayBefore(n: Int) = MemoryFormat.dayOf(start - n * DAY_MS)
