@@ -21,6 +21,8 @@ object SkillActions {
   const val KEY_TOOL = "_tool"
 
   fun prepare(skill: SkillRecord, rawArguments: Map<String, String>, nowUtcMs: Long, tzOffsetMinutes: Int): SkillCall {
+    HakuBuiltInSkills.prepare(skill, rawArguments, nowUtcMs, tzOffsetMinutes)?.let { return it }
+    ScriptSkills.prepare(skill, rawArguments, nowUtcMs, tzOffsetMinutes)?.let { return it }
     val args = when (val r = skill.validate(rawArguments)) {
       is SlotResult.Missing -> return SkillCall.AskUser("ยังขาด: " + r.slots.joinToString { n -> skill.slots.first { it.name == n }.description })
       is SlotResult.Ok -> r.arguments
@@ -70,5 +72,11 @@ object BuiltInSkills {
     SkillSource.BUILT_IN,
   )
 
-  val ALL = listOf(ADD_APPOINTMENT)
+  val ALL = listOf(ADD_APPOINTMENT) + HakuBuiltInSkills.ALL + ScriptSkills.ALL
+
+  /**
+   * What the picker may choose by itself. The rest wait for `@`: the picker was measured with one skill only, and a wrong
+   * pick takes a diary question away from the diary.
+   */
+  val AUTO_PICKED = setOf(ADD_APPOINTMENT.name)
 }

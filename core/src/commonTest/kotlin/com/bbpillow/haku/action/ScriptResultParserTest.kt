@@ -6,17 +6,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import okio.ByteString.Companion.toByteString
 
 class ScriptResultParserTest {
   private fun hasThai(message: String): Boolean = message.any { it in '\u0E00'..'\u0E7F' }
-
-  private fun pngBytesWithHeader(extraLength: Int = 8): ByteArray {
-    val header = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
-    return ByteArray(header.size + extraLength) { i ->
-      if (i < header.size) header[i] else (i and 0xFF).toByte()
-    }
-  }
 
   @Test
   fun validTextEnvelopeParsesAndTrimsToCap() {
@@ -31,52 +23,63 @@ class ScriptResultParserTest {
   }
 
   @Test
-  fun validPngEnvelopeVerifiesMagicBytes() {
-    val rawPng = pngBytesWithHeader(16)
-    val b64 = rawPng.toByteString().base64()
-
-    val withCaption = ScriptResultParser.parseJsonEnvelope(
-      """{"type":"png","data":"$b64","caption":"  กราฟรายจ่าย  "}""",
+  fun validChartEnvelopeParsesAndClampsLengths() {
+    val raw = """
+      {
+        "type": "chart",
+        "title": "  สรุปยอดผ่อนต่อเดือน  ",
+        "bars": [
+          {"label": "  เงินต้น  ", "value": 100000},
+          {"label": "ดอกเบี้ยรวม", "value": 5499.04}
+        ],
+        "note": "  ผ่อนเดือนละ 8,791.59 บาท  "
+      }
+    """.trimIndent()
+    val chart = assertIs<ScriptRunOutput.Chart>(ScriptResultParser.parseJsonEnvelope(raw))
+    assertEquals("สรุปยอดผ่อนต่อเดือน", chart.title)
+    assertEquals(
+      listOf(ChartBar("เงินต้น", 100000.0), ChartBar("ดอกเบี้ยรวม", 5499.04)),
+      chart.bars,
     )
-    val png = assertIs<ScriptRunOutput.Png>(withCaption)
-    assertTrue(rawPng.contentEquals(png.bytes))
-    assertEquals("กราฟรายจ่าย", png.caption)
+    assertEquals("ผ่อนเดือนละ 8,791.59 บาท", chart.note)
 
-    val noCaption = ScriptResultParser.parseJsonEnvelope("""{"type":"png","data":"$b64"}""")
-    val pngNoCaption = assertIs<ScriptRunOutput.Png>(noCaption)
-    assertTrue(rawPng.contentEquals(pngNoCaption.bytes))
-    assertEquals("", pngNoCaption.caption)
+    val longTitle = "ห".repeat(ScriptLimits.MAX_CHART_TITLE_CHARS + 20)
+    val longLabel = "ป".repeat(ScriptLimits.MAX_CHART_LABEL_CHARS + 20)
+    val longNote = "น".repeat(ScriptLimits.MAX_CHART_NOTE_CHARS + 50)
+    val clamped = assertIs<ScriptRunOutput.Chart>(
+      ScriptResultParser.parseJsonEnvelope(
+        """{"type":"chart","title":"$longTitle","bars":[{"label":"$longLabel","value":0}],"note":"$longNote"}""",
+      ),
+    )
+    assertEquals(ScriptLimits.MAX_CHART_TITLE_CHARS, clamped.title.length)
+    assertEquals(ScriptLimits.MAX_CHART_LABEL_CHARS, clamped.bars.single().label.length)
+    assertEquals(ScriptLimits.MAX_CHART_NOTE_CHARS, clamped.note.length)
   }
 
   @Test
-  fun corruptOrFakePngHeaderRejected() {
-    val jpegB64 = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 0, 0, 0)
-      .toByteString().base64()
-    val fakeHeader = assertIs<ScriptRunOutput.Error>(
-      ScriptResultParser.parseJsonEnvelope("""{"type":"png","data":"$jpegB64"}"""),
+  fun tooManyBarsNanOrEmptyChartRejected() {
+    val tooManyBars = (1..(ScriptLimits.MAX_CHART_BARS + 1)).joinToString(",") { i ->
+      """{"label":"b$i","value":$i}"""
+    }
+    val cases = listOf(
+      """{"type":"chart","title":"กราฟ","bars":[$tooManyBars]}""",
+      """{"type":"chart","title":"กราฟ","bars":[]}""",
+      """{"type":"chart","title":"กราฟ","bars":[{"label":"x","value":NaN}]}""",
+      """{"type":"chart","title":"กราฟ","bars":[{"label":"x","value":Infinity}]}""",
+      """{"type":"chart","title":"กราฟ","bars":[{"label":"x","value":null}]}""",
+      """{"type":"chart","title":"กราฟ","bars":[{"label":"x","value":1e309}]}""",
+      """{"type":"chart","title":"","bars":[{"label":"x","value":1}]}""",
+      """{"type":"chart","title":"กราฟ","bars":[{"label":"","value":1}]}""",
     )
-    assertTrue(hasThai(fakeHeader.message))
-
-    val shortHeaderB64 = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47).toByteString().base64()
-    val tooShort = assertIs<ScriptRunOutput.Error>(
-      ScriptResultParser.parseJsonEnvelope("""{"type":"png","data":"$shortHeaderB64"}"""),
-    )
-    assertTrue(hasThai(tooShort.message))
-
-    val badBase64 = assertIs<ScriptRunOutput.Error>(
-      ScriptResultParser.parseJsonEnvelope("""{"type":"png","data":"not-valid-base64!!!"}"""),
-    )
-    assertTrue(hasThai(badBase64.message))
-
-    val emptyData = assertIs<ScriptRunOutput.Error>(
-      ScriptResultParser.parseJsonEnvelope("""{"type":"png","data":""}"""),
-    )
-    assertTrue(hasThai(emptyData.message))
+    for (raw in cases) {
+      val err = assertIs<ScriptRunOutput.Error>(ScriptResultParser.parseJsonEnvelope(raw), "Expected Error for: $raw")
+      assertTrue(hasThai(err.message), "Expected Thai error for: $raw, got: ${err.message}")
+    }
   }
 
   @Test
-  fun oversizedScriptArgsOrOutputRejected() {
-    assertNull(ScriptResultParser.validateInput(ScriptRunInput("return 1;", "{}")))
+  fun oversizedScriptOrArgsRejected() {
+    assertNull(ScriptResultParser.validateInput(ScriptRunInput("return '1';", "{}")))
 
     val emptyScriptErr = ScriptResultParser.validateInput(ScriptRunInput("   ", "{}"))
     assertNotNull(emptyScriptErr)
@@ -93,16 +96,9 @@ class ScriptResultParserTest {
     assertTrue(hasThai(bigThaiScriptErr))
 
     val bigArgs = "x".repeat(ScriptLimits.MAX_ARGS_BYTES + 1)
-    val bigArgsErr = ScriptResultParser.validateInput(ScriptRunInput("return 1;", bigArgs))
+    val bigArgsErr = ScriptResultParser.validateInput(ScriptRunInput("return '1';", bigArgs))
     assertNotNull(bigArgsErr)
     assertTrue(hasThai(bigArgsErr))
-
-    val oversizedPng = pngBytesWithHeader(ScriptLimits.MAX_PNG_BYTES + 1 - 8)
-    val oversizedPngB64 = oversizedPng.toByteString().base64()
-    val pngErr = assertIs<ScriptRunOutput.Error>(
-      ScriptResultParser.parseJsonEnvelope("""{"type":"png","data":"$oversizedPngB64"}"""),
-    )
-    assertTrue(hasThai(pngErr.message))
 
     val hugeEnvelope = "a".repeat(ScriptResultParser.MAX_RAW_ENVELOPE_CHARS + 1)
     val envelopeErr = assertIs<ScriptRunOutput.Error>(ScriptResultParser.parseJsonEnvelope(hugeEnvelope))
@@ -119,15 +115,48 @@ class ScriptResultParserTest {
       """{"type":"text","text":"ok",}""",
       """{"type":"text","text":"ok"} trailing""",
       """{"text":"missing type"}""",
+      """{"type":"png","data":"iVBORw0KGgo="}""",
       """{"type":"html","html":"<b>hi</b>"}""",
       """{"type":"text"}""",
       """{"type":"text","text":123}""",
-      """{"type":"png","data":"iVBORw0KGgoAAAANSUhEUg==","caption":123}""",
       """{"type":"error","message":"ReferenceError"}""",
     )
     for (raw in cases) {
       val err = assertIs<ScriptRunOutput.Error>(ScriptResultParser.parseJsonEnvelope(raw), "Expected Error for: $raw")
       assertTrue(hasThai(err.message), "Expected Thai error message for: $raw, got: ${err.message}")
+    }
+  }
+
+  @Test
+  fun encodeDecodeRoundTripForChartTextAndFallback() {
+    val chart = ScriptRunOutput.Chart(
+      title = "สรุปยอด \"เงินกู้\"\nทั้งหมด",
+      bars = listOf(ChartBar("เงินต้น", 100000.0), ChartBar("ดอกเบี้ย", 5499.5)),
+      note = "ผ่อนเดือนละ 8,791.63 บาท",
+    )
+    val encodedChart = chart.encode()
+    assertEquals(chart, ScriptRunOutput.decode(encodedChart))
+
+    val text = ScriptRunOutput.Text("ยอดรวม 1,100 บาท · หาร 2 คน ตกคนละ 550 บาท")
+    assertEquals(text, ScriptRunOutput.decode(text.encode()))
+
+    val fallback = chartAsText(chart)
+    assertTrue(fallback.contains("เงินต้น: 100,000"))
+    assertTrue(fallback.contains("ดอกเบี้ย: 5,499.5"))
+    assertTrue(fallback.contains("ผ่อนเดือนละ 8,791.63 บาท"))
+  }
+
+  @Test
+  fun plainTextStartingWithBraceStaysText() {
+    val samples = listOf(
+      """{"hello": "world"}""",
+      "{ไม่ใช่ JSON",
+      """{"type":"text","text":"hi"}""",
+      """{"type":"chart","title":"ไม่มีแท่ง","bars":[]}""",
+      """{"type":"chart","title":"เกิน","bars":[{"label":"a","value":null}]}""",
+    )
+    for (sample in samples) {
+      assertEquals(ScriptRunOutput.Text(sample), ScriptRunOutput.decode(sample))
     }
   }
 }

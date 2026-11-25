@@ -19,24 +19,14 @@ data class RoutingCountsOutput(
   val total: Long
     get() = rule + embedding + model
 
+  /** Rounded to the nearest whole percent, so the three may add up to 99 or 101. */
   fun percent(layer: RoutingLayer): Int {
-    val sum = total
-    if (sum <= 0L) return 0
-    val counts = listOf(rule, embedding, model)
-    val exact = counts.map { it.toDouble() * 100.0 / sum.toDouble() }
-    val floors = exact.map { it.toInt() }.toMutableList()
-    var remainder = 100 - floors.sum()
-    if (remainder > 0) {
-      val order = exact.indices
-        .filter { counts[it] > 0L }
-        .sortedByDescending { exact[it] - floors[it] }
-      for (idx in order) {
-        if (remainder == 0) break
-        floors[idx] += 1
-        remainder -= 1
-      }
+    val count = when (layer) {
+      RoutingLayer.RULE -> rule
+      RoutingLayer.EMBEDDING -> embedding
+      RoutingLayer.MODEL -> model
     }
-    return floors[layer.ordinal]
+    return if (total <= 0L) 0 else ((count * 100 + total / 2) / total).toInt()
   }
 }
 

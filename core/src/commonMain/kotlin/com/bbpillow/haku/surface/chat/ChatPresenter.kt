@@ -60,6 +60,8 @@ data class ChatAnswerOutput(
   val stopped: Boolean = false,
   /** Set when the answer came from a tool result; the UI shows when it was fetched and offers a refresh. */
   val toolSource: com.bbpillow.haku.skill.ToolSource? = null,
+  /** A confirmed script's chart (P4.3); [text] says the same in words. */
+  val chart: com.bbpillow.haku.action.ScriptRunOutput.Chart? = null,
 )
 
 /** What [ChatPresenter.retrieve] found: the model context, its citations and the no-model answer. */

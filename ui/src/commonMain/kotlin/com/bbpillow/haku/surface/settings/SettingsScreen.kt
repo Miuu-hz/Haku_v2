@@ -60,6 +60,8 @@ fun SettingsScreen(
   onOpenNotificationAccess: () -> Unit = {},
   onOpenAudit: () -> Unit = {},
   onOpenInspector: () -> Unit = {},
+  onOpenExternalAi: () -> Unit = {},
+  onOpenHealth: () -> Unit = {},
   onOpenPrivacyNotice: () -> Unit = {},
   onOpenLicenses: () -> Unit = {},
   captureOn: Boolean = false,
@@ -174,6 +176,8 @@ fun SettingsScreen(
       onOpenNotificationAccess,
     )
     NavRow(HakuIcons.Grid, "ประวัติการทำงาน", "ทุกคำสั่งที่ Haku ทำแทนคุณ และปุ่มหยุดทั้งหมด", onOpenAudit)
+    NavRow(HakuIcons.Spark, "AI ภายนอก (กุญแจของคุณเอง)", "ส่งเฉพาะข้อความที่คุณกดยืนยันทีละครั้ง", onOpenExternalAi)
+    NavRow(HakuIcons.Spark, "ความพร้อม (Health Connect)", "ปิดไว้ทั้งหมดจนกว่าคุณจะเปิดทีละชนิด", onOpenHealth)
     NavRow(HakuIcons.Spark, "ตรวจบริบทล่าสุด", "สิ่งที่ส่งให้โมเดลในคำถามล่าสุด", onOpenInspector)
     NavRow(HakuIcons.Lock, "ประกาศความเป็นส่วนตัว", "เก็บอะไร ไว้ที่ไหน นานเท่าไร และสิทธิ์ของคุณ", onOpenPrivacyNotice)
     NavRow(HakuIcons.Grid, "สัญญาอนุญาตโอเพนซอร์ส", "ไลบรารีและข้อมูลแผนที่ที่ Haku ใช้", onOpenLicenses)

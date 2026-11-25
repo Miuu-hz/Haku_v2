@@ -31,7 +31,7 @@ class HealthStore(private val db: SQLiteConnection) : HealthRepository {
     }
   }
 
-  override fun setConsent(type: HealthDataType, granted: Boolean) = inTransaction {
+  override fun setConsent(type: HealthDataType, granted: Boolean): Unit = inTransaction {
     if (granted) {
       exec("INSERT OR REPLACE INTO health_consent(type, granted) VALUES(?, 1)") { it.bindText(1, type.name) }
     } else {

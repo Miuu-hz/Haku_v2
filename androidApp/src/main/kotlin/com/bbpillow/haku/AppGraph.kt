@@ -1,5 +1,27 @@
 package com.bbpillow.haku
 
+import com.bbpillow.haku.skill.ScriptSkills
+import com.bbpillow.haku.platform.script.ScriptActionHandler
+import com.bbpillow.haku.platform.script.JsSandboxRunner
+import com.bbpillow.haku.expense.ExpenseStore
+import com.bbpillow.haku.thinking.routing.RoutingStatsStore
+import com.bbpillow.haku.health.HealthStore
+import com.bbpillow.haku.capture.ScreenTimeStore
+import com.bbpillow.haku.capture.DailyStepStore
+import com.bbpillow.haku.memory.index.SearchRepository
+import com.bbpillow.haku.network.ExternalAiKeyStore
+import com.bbpillow.haku.network.ExternalAiConfigStore
+import com.bbpillow.haku.platform.signals.StepCounterSnapshot
+import com.bbpillow.haku.platform.health.HealthConnectReader
+import com.bbpillow.haku.platform.network.KtorExternalAiClient
+import com.bbpillow.haku.platform.skill.KtorWikipediaClient
+import com.bbpillow.haku.action.ExternalAiArgs
+import com.bbpillow.haku.action.ExternalAiActionHandler
+import com.bbpillow.haku.action.WikipediaActionHandler
+import com.bbpillow.haku.action.SummarizeTextActionHandler
+import com.bbpillow.haku.action.FollowUpListActionHandler
+import com.bbpillow.haku.action.NotesSearchActionHandler
+import com.bbpillow.haku.action.ExpenseAddActionHandler
 import com.bbpillow.haku.thinking.device.DeviceActionIds
 import com.bbpillow.haku.surface.chat.LastContextHolder
 import com.bbpillow.haku.surface.chat.DeviceCommandHandler
@@ -175,7 +197,9 @@ class AppGraph(val app: Application) {
 
   /** A SKILL.md the user picked or pointed at. Throws with a Thai message. */
   suspend fun importSkill(markdown: String) {
-    val skill = SkillImportValidator.parseAndValidate(markdown, BuiltInSkills.ALL.map { it.name }.toSet(), IMPORTABLE_ACTIONS)
+    val skill = SkillImportValidator.parseAndValidate(markdown, BuiltInSkills.ALL.map { it.name }.toSet(), IMPORTABLE_ACTIONS.keys)
+    val needed = IMPORTABLE_ACTIONS.getValue(skill.action)
+    require(skill.slots.filter { it.required }.map { it.name }.containsAll(needed)) { "ทักษะนี้ต้องมีช่อง ${needed.joinToString()}" }
     io { skills.put(skill) }
   }
 
@@ -187,15 +211,59 @@ class AppGraph(val app: Application) {
   /** P4.4 "เปิดไฟฉาย", "ตั้งปลุก 6 โมง": rules only, through the gate. */
   val deviceCommand by lazy { DeviceCommandHandler(actionGate) }
 
-  /** [CheckInActionHandler] writes the diary, so it runs on the DB thread. */
-  private inner class CheckInOnDataThread : ActionHandler {
-    override val action = DeviceActionIds.CHECK_IN
+  /** A handler that touches the stores: built and run on the DB thread. */
+  private inner class OnDataThread(override val action: String, override val level: PermissionLevel, private val make: Data.() -> ActionHandler) : ActionHandler {
+    override suspend fun run(arguments: Map<String, String>): ActionResultOutput =
+      withContext(CaptureController.dispatcher) { onCaptureThread().make().run(arguments) }
+  }
+
+  private val wikipedia by lazy { KtorWikipediaClient { record -> io { connections.add(record) } } }
+  private val externalAi by lazy { KtorExternalAiClient { record -> io { connections.add(record) } } }
+  val healthReader by lazy { HealthConnectReader(app) }
+
+  /** P4.8 reads the sealed files, so off the main thread; the call itself must not hold the DB thread for a minute. */
+  private inner class ExternalAiOnIo : ActionHandler {
+    override val action = ExternalAiArgs.ACTION
     override val level = PermissionLevel.CONFIRM
-    override suspend fun run(arguments: Map<String, String>): ActionResultOutput {
+    override suspend fun run(arguments: Map<String, String>): ActionResultOutput =
+      withContext(Dispatchers.IO) { onAi().run(arguments) }
+  }
+
+  private fun onAi() = ExternalAiActionHandler(externalAiConfig, externalAiKey, externalAi, System::currentTimeMillis)
+
+  /** Settings, like the MCP keys: sealed, kept apart, untouched by forget-everything. */
+  val externalAiConfig by lazy { ExternalAiConfigStore(DataKeys.files, app.filesDir.resolve("external-ai/config").path.toPath()) }
+  val externalAiKey by lazy { ExternalAiKeyStore(DataKeys.files, app.filesDir.resolve("external-ai/key").path.toPath()) }
+
+  private fun skillHandlers(): List<ActionHandler> = listOf(
+    OnDataThread(DeviceActionIds.CHECK_IN, PermissionLevel.CONFIRM) {
       val now = System.currentTimeMillis()
-      val (memory, place) = io { memory to nowState.build(now).placeName }
-      return withContext(CaptureController.dispatcher) { CheckInActionHandler(memory, { place }, { now }).run(arguments) }
-    }
+      CheckInActionHandler(memory, { nowState.build(now).placeName }, { now })
+    },
+    OnDataThread(ExpenseAddActionHandler.ACTION, PermissionLevel.CONFIRM) {
+      ExpenseAddActionHandler(expenses, memory, System::currentTimeMillis, { UUID.randomUUID().toString() }, tz)
+    },
+    OnDataThread(NotesSearchActionHandler.ACTION, PermissionLevel.AUTO) { NotesSearchActionHandler(memory, searchIndex, System::currentTimeMillis, tz) },
+    OnDataThread(FollowUpListActionHandler.ACTION, PermissionLevel.AUTO) { FollowUpListActionHandler(tasks, pendingOffers, memory, System::currentTimeMillis, tz) },
+    SummarizeTextActionHandler(summarizer = { text -> summarizeShared(this, text) }),
+    WikipediaActionHandler(wikipedia),
+    ExternalAiOnIo(),
+    ScriptActionHandler(JsSandboxRunner(app)) { ScriptSkills.scriptFor(it) },
+  )
+
+  /** P2.4 one sensor reading, at the moments Haku is awake anyway. */
+  suspend fun recordSteps() {
+    val raw = StepCounterSnapshot.readOnce(app) ?: return
+    val now = System.currentTimeMillis()
+    safeIo { dailySteps.recordReading(today(now), raw, SystemClock.elapsedRealtime()) }
+  }
+
+  /** P2.9 only the types the user switched on, only while the app is open (no background health permission). */
+  suspend fun syncHealth() {
+    val types = safeIo { health.consent() }?.takeIf { it.isNotEmpty() } ?: return
+    val now = System.currentTimeMillis()
+    val days = withContext(Dispatchers.IO) { healthReader.readDays(types, today(now - HEALTH_DAYS * 86_400_000L), today(now), tz) }
+    safeIo { days.forEach(health::upsert) } // upsert drops any type switched off meanwhile
   }
 
   /** The stores and presenters. Touch only inside [io]: their constructors create tables. */
@@ -216,6 +284,7 @@ class AppGraph(val app: Application) {
     val places = PlaceStore(db)
     private val pipeline = TextPipeline(IcuWordSegmenter())
     private val index = SearchIndexStore(db, pipeline)
+    val searchIndex: SearchRepository get() = index
     /** ชิ้น ค embeddings: same no-backup DB as the FTS index, deleted with each line and by forget-everything. */
     val vectors = VectorStore(db)
     val memory = IndexedMemoryRepository(MemoryStore(DataKeys.files, app.filesDir.resolve("memory").path.toPath()), index, vectors)
@@ -232,6 +301,13 @@ class AppGraph(val app: Application) {
     val pendingOffers = PendingOfferStore(db)
     /** P3.7 the user's tasks: done ones go after 30 days, all of them with forget-everything. */
     val tasks = TaskStore(db)
+    val dailySteps = DailyStepStore(db)
+    /** Category totals only; stays empty until the user gives usage access, which the release manifest does not ask for yet. */
+    val screenTime = ScreenTimeStore(db)
+    /** PDPA s.26: per-type consent and what was read under it. */
+    val health = HealthStore(db)
+    val routingStats = RoutingStatsStore(db)
+    val expenses = ExpenseStore(db)
     val tasksPresenter = TasksPresenter(tasks, tz, System::currentTimeMillis, { UUID.randomUUID().toString() }, events)
 
     /** The enabled-or-not tool a call names, from the servers as stored now. */
@@ -262,7 +338,7 @@ class AppGraph(val app: Application) {
     /** P3.5 widget / lock-screen / notification-reply notes (write-only). */
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
-      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks), connections, tz,
+      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses), connections, tz,
       diary, places, System::currentTimeMillis,
     )
     val onboarding = OnboardingPresenter(profile, places)
@@ -345,8 +421,7 @@ class AppGraph(val app: Application) {
       handlers = listOf(
         CalendarActionHandler(app),
         McpActionHandler({ host -> io { mcpServers.all().firstOrNull { it.host.equals(host, ignoreCase = true) }?.url } }, mcpClient) { url -> io { mcpKeys.find(url) } },
-        CheckInOnDataThread(),
-      ) + DeviceActionHandlers.all(app),
+      ) + skillHandlers() + DeviceActionHandlers.all(app),
       onAudit = { record -> scope.launch { io { audit.append(record) } } },
       clock = System::currentTimeMillis,
       newId = { UUID.randomUUID().toString() },
@@ -701,8 +776,13 @@ class AppGraph(val app: Application) {
   }
 
   private companion object {
-    /** Imported skills may only use these: nothing here leaves the phone. */
-    val IMPORTABLE_ACTIONS = setOf(CalendarAddArgs.ACTION)
+    /** Imported skills may only use these, with the slots each one reads: nothing here leaves the phone. */
+    val IMPORTABLE_ACTIONS = mapOf(
+      CalendarAddArgs.ACTION to setOf("title", "when"),
+      ExpenseAddActionHandler.ACTION to setOf("amount", "label"),
+      NotesSearchActionHandler.ACTION to setOf("query"),
+    )
+    const val HEALTH_DAYS = 30
     const val SEMANTIC_CHAT = true
     const val RELOADING_NOTICE = "กำลังโหลดโมเดลใหม่"
     const val LOAD_FAILED_NOTICE = "โหลดโมเดลไม่สำเร็จ ลองเปลี่ยนตัวประมวลผลหรือโมเดล"

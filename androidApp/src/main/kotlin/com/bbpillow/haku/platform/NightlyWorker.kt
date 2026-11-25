@@ -1,5 +1,6 @@
 package com.bbpillow.haku.platform
 
+import com.bbpillow.haku.platform.signals.ScreenTimeReader
 import android.content.Context
 import android.util.Log
 import androidx.work.Constraints
@@ -53,6 +54,10 @@ class NightlyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     val tz = graph.tzOffsetMinutes
     val days = NightlyPlan.candidateDays(now, tz)
     namePlaces(graph, now, tz)
+    graph.recordSteps()
+    val dayStart = (now + tz * 60_000L).floorDiv(86_400_000L) * 86_400_000L - tz * 60_000L
+    val screen = ScreenTimeReader.readDayTotals(applicationContext, dayStart - 86_400_000L, dayStart) // empty without usage access
+    if (screen.isNotEmpty()) graph.io { screenTime.replaceDay(screen.first().day, screen) }
     val facts = graph.io {
       val profile = profile.load()
       if (!NightlyPlan.shouldCompose(profile.onboarded)) return@io null

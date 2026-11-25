@@ -46,6 +46,7 @@ fun AuditScreen(
   tzOffsetMinutes: Int = DEFAULT_TZ_OFFSET_MINUTES,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+  extra: @Composable (() -> Unit)? = null,
 ) {
   LazyColumn(
     modifier = modifier.fillMaxWidth(),
@@ -55,6 +56,7 @@ fun AuditScreen(
     item {
       BackTitle("ประวัติการทำงาน", onBack = onBack, eyebrow = "ทุกคำสั่งที่ผ่านด่านสิทธิ์ของ Haku")
     }
+    extra?.let { item { it() } }
     item {
       SurfaceCard(
         modifier = Modifier.fillMaxWidth(),
