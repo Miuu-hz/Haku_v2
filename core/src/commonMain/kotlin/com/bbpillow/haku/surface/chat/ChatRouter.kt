@@ -18,6 +18,12 @@ object ChatRouter {
     "ทำไม", "เล่า", "แต่ง", "เขียน", "แนะนำ"
   )
 
+  // knowledge cues with no topic of their own: in a follow-up they ask about the turn before
+  private val POINTS_BACK = setOf("ทำไม", "เล่า", "อธิบาย", "หมายถึง")
+
+  // how far or how long a trip takes: general knowledge even when the message starts with ไป
+  private val TRAVEL_INFO = listOf("กี่ชั่วโมง", "กี่นาที", "กี่กิโล", "กี่กม", "ไกลไหม", "ไกลแค่ไหน", "ไกลเท่าไหร่")
+
   private val ARITHMETIC_REGEX = Regex("""\d\s*[-+*/x×]\s*\d""")
 
   private val FOLLOW_UP = listOf(
@@ -49,20 +55,22 @@ object ChatRouter {
   fun route(question: String, isQuestion: Boolean, hasTimeWord: Boolean, hasWordHit: Boolean, previous: ChatRoute? = null): ChatRoute {
     val trimmed = question.trim()
 
-    // 1. hasTimeWord or any STRONG_LIFE cue -> DIARY
-    if (hasTimeWord || STRONG_LIFE.any { trimmed.contains(it) } || STARTS_WITH_GOING.containsMatchIn(trimmed)) {
+    // 1. hasTimeWord or any STRONG_LIFE cue -> DIARY. "ไปเชียงใหม่ขับรถกี่ชั่วโมง" asks about the trip, not about the user.
+    val goingAboutUser = STARTS_WITH_GOING.containsMatchIn(trimmed) && TRAVEL_INFO.none { it in trimmed }
+    if (hasTimeWord || STRONG_LIFE.any { trimmed.contains(it) } || goingAboutUser) {
       return ChatRoute.DIARY
     }
 
-    // 2. any KNOWLEDGE cue, or an arithmetic expression -> GENERAL
-    if (KNOWLEDGE.any { trimmed.contains(it) } || ARITHMETIC_REGEX.containsMatchIn(trimmed)) {
-      return ChatRoute.GENERAL
+    // a follow-up stays where the chat already is, also with a cue that only points back ("แล้วทำไมถึงไป"); "แล้วสูตรต้มยำล่ะ" names a new topic
+    val knowledge = KNOWLEDGE.filter { it in trimmed }
+    val arithmetic = ARITHMETIC_REGEX.containsMatchIn(trimmed)
+    if (previous != null && isFollowUp(trimmed) && !arithmetic && knowledge.all { it in POINTS_BACK }) {
+      return previous
     }
 
-    // ponytail: "แล้วทำไมถึงไป" after a diary answer has a knowledge cue and goes general; a follow-up classifier if testers hit it
-    // a follow-up stays where the chat already is
-    if (previous != null && isFollowUp(trimmed)) {
-      return previous
+    // 2. any KNOWLEDGE cue, or an arithmetic expression -> GENERAL
+    if (knowledge.isNotEmpty() || arithmetic) {
+      return ChatRoute.GENERAL
     }
 
     // 3. any WEAK_PRONOUN cue -> DIARY
