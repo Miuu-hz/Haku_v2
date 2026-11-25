@@ -44,7 +44,7 @@ class ExpenseParserTest {
 
   @Test
   fun incomeWordInsideAnotherWordIsStillAnExpense() {
-    for (t in listOf("จ่ายค่าอาหารสำหรับแมว 250", "ค่าปรับจราจร 500", "ซื้อน้ำยาปรับผ้านุ่ม 99", "รับประทานอาหาร 120", "ของขวัญสำหรับแม่ 300")) {
+    for (t in listOf("จ่ายค่าอาหารสำหรับแมว 250", "ค่าปรับจราจร 500", "ซื้อน้ำยาปรับผ้านุ่ม 99", "รับประทานอาหาร 120", "ของขวัญสำหรับแม่ 300", "15000 จ่ายเงินเดือน")) {
       assertEquals(ExpenseKind.EXPENSE, ExpenseParser.parse(t)?.first, t)
     }
     for (t in listOf("รับ 500", "รับเงินเดือน 30000", "ได้เงินคืน 200", "+500 คืนเงินเพื่อน", "รายรับ 500")) {

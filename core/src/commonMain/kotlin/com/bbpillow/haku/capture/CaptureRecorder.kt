@@ -47,9 +47,7 @@ class CaptureRecorder(
   }
 
   /** The screen came on without a lock screen: the user is back, though no unlock will follow. */
-  fun recordScreenInUse() {
-    lastScreenOffUtcMs = null
-  }
+  fun recordScreenInUse(timeUtcMs: Long, minIdleMs: Long = DEFAULT_MIN_IDLE_MS): Boolean = endIdle(timeUtcMs, minIdleMs)
 
   /**
    * Records an unlock and, when the last screen-off was at least [minIdleMs] earlier with no unlock in between, emits
@@ -57,9 +55,13 @@ class CaptureRecorder(
    * Returns true if an idle period was emitted.
    */
   fun recordUnlock(timeUtcMs: Long, minIdleMs: Long = DEFAULT_MIN_IDLE_MS): Boolean {
+    recordSignal(DeviceSignalKind.UNLOCK, timeUtcMs)
+    return endIdle(timeUtcMs, minIdleMs)
+  }
+
+  private fun endIdle(timeUtcMs: Long, minIdleMs: Long): Boolean {
     val off = lastScreenOffUtcMs
     lastScreenOffUtcMs = null
-    recordSignal(DeviceSignalKind.UNLOCK, timeUtcMs)
     if (off == null || timeUtcMs - off < minIdleMs) return false
     val startAdded = recordSignal(DeviceSignalKind.IDLE_START, off)
     val endAdded = recordSignal(DeviceSignalKind.IDLE_END, timeUtcMs)

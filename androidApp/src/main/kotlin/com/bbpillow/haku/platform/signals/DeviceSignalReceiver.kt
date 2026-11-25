@@ -45,7 +45,7 @@ object DeviceSignalReceiver : BroadcastReceiver() {
         Intent.ACTION_POWER_CONNECTED -> recorder.recordCharging(true, now)
         Intent.ACTION_POWER_DISCONNECTED -> recorder.recordCharging(false, now)
         Intent.ACTION_SCREEN_OFF -> recorder.recordScreenOff(now)
-        Intent.ACTION_SCREEN_ON -> recorder.recordScreenInUse()
+        Intent.ACTION_SCREEN_ON -> recorder.recordScreenInUse(now)
         Intent.ACTION_USER_PRESENT -> recorder.recordUnlock(now)
       }
     }

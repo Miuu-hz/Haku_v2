@@ -54,6 +54,7 @@ class NightlyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     val tz = graph.tzOffsetMinutes
     val days = NightlyPlan.candidateDays(now, tz)
     namePlaces(graph, now, tz)
+    graph.tidyHealth(now)
     graph.recordSteps()
     val dayStart = (now + tz * 60_000L).floorDiv(86_400_000L) * 86_400_000L - tz * 60_000L
     val screen = ScreenTimeReader.readDayTotals(applicationContext, dayStart - 86_400_000L, dayStart) // empty without usage access
