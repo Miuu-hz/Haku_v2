@@ -29,6 +29,16 @@ class HealthConnectReader(context: Context) {
 
   fun permissionsFor(types: Set<HealthDataType>): Set<String> = types.mapTo(linkedSetOf(), ::permissionFor)
 
+  /** Types the system still allows, or null when that cannot be read now. */
+  suspend fun grantedTypes(): Set<HealthDataType>? = try {
+    if (!isAvailable()) null
+    else HealthConnectClient.getOrCreate(appContext).permissionController.getGrantedPermissions().let { g -> HealthDataType.entries.filterTo(linkedSetOf()) { permissionFor(it) in g } }
+  } catch (e: CancellationException) {
+    throw e
+  } catch (_: Exception) {
+    null
+  }
+
   suspend fun readDays(
     types: Set<HealthDataType>,
     fromDay: String,

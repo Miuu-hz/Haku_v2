@@ -20,6 +20,7 @@ import java.util.concurrent.ExecutionException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -32,7 +33,10 @@ import org.json.JSONObject
  * and a hard 16 MB heap limit when supported, closing the isolate and sandbox in `finally`.
  */
 class JsSandboxRunner(private val context: Context) : ScriptRunner {
-  override suspend fun run(input: ScriptRunInput): ScriptRunOutput {
+  /** Off the caller's thread: connecting, creating and closing the isolate are blocking binder calls. */
+  override suspend fun run(input: ScriptRunInput): ScriptRunOutput = withContext(Dispatchers.Default) { evaluate(input) }
+
+  private suspend fun evaluate(input: ScriptRunInput): ScriptRunOutput {
     ScriptResultParser.validateInput(input)?.let { return ScriptRunOutput.Error(it) }
     if (!JavaScriptSandbox.isSupported()) {
       return ScriptRunOutput.Error(UNSUPPORTED_MESSAGE)

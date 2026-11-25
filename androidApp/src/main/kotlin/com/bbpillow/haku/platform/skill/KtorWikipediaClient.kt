@@ -14,6 +14,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import java.io.IOException
+import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.CancellationException
@@ -60,9 +61,15 @@ class KtorWikipediaClient(
 
     return try {
       withTimeout(TIMEOUT_MS.toLong()) {
-        val response = httpClient.get(url) {
+        suspend fun fetch(from: String) = httpClient.get(from) {
           header(HttpHeaders.UserAgent, USER_AGENT)
           header(HttpHeaders.Accept, "application/json")
+        }
+        var response = fetch(url)
+        // a redirected title ("กทม" → "กรุงเทพมหานคร"): one hop, only inside the host the card showed
+        if (response.status.value in 300..399) {
+          val next = runCatching { URI(url).resolve(response.headers[HttpHeaders.Location].orEmpty()) }.getOrNull()
+          if (next != null && next.scheme == "https" && next.authority == URI(url).authority) response = fetch(next.toASCIIString())
         }
         val status = response.status
         if (status != HttpStatusCode.OK) {

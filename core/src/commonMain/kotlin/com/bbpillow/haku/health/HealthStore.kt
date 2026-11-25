@@ -88,6 +88,8 @@ class HealthStore(private val db: SQLiteConnection) : HealthRepository {
       }
     }
 
+  override fun prune(day: String) = exec("DELETE FROM health_daily WHERE day < ?") { it.bindText(1, day) }.let { }
+
   override fun clear() = inTransaction {
     db.execSQL("DELETE FROM health_daily")
     db.execSQL("DELETE FROM health_consent")

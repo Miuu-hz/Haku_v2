@@ -198,7 +198,7 @@ class AppGraph(val app: Application) {
 
   /** A SKILL.md the user picked or pointed at. Throws with a Thai message. */
   suspend fun importSkill(markdown: String) {
-    val skill = SkillImportValidator.parseAndValidate(markdown, BuiltInSkills.ALL.map { it.name }.toSet(), IMPORTABLE_ACTIONS.keys)
+    val skill = SkillImportValidator.parseAndValidate(markdown, (BuiltInSkills.ALL + EXTERNAL_AI_SKILL).flatMap { listOf(it.name, it.title) + it.aliases }.toSet(), IMPORTABLE_ACTIONS.keys)
     val needed = IMPORTABLE_ACTIONS.getValue(skill.action)
     require(skill.slots.filter { it.required }.map { it.name }.containsAll(needed)) { "ทักษะนี้ต้องมีช่อง ${needed.joinToString()}" }
     io { skills.put(skill) }
@@ -262,9 +262,17 @@ class AppGraph(val app: Application) {
 
   /** P2.9 only the types the user switched on, only while the app is open (no background health permission). */
   suspend fun syncHealth() {
-    val types = safeIo { health.consent() }?.takeIf { it.isNotEmpty() } ?: return
+    val consented = safeIo { health.consent() }?.takeIf { it.isNotEmpty() } ?: return
     val now = System.currentTimeMillis()
-    val days = withContext(Dispatchers.IO) { healthReader.readDays(types, today(now - HEALTH_DAYS * 86_400_000L), today(now), tz) }
+    val from = today(now - HEALTH_DAYS * 86_400_000L)
+    val granted = withContext(Dispatchers.IO) { healthReader.grantedTypes() }
+    safeIo {
+      if (granted != null) (consented - granted).forEach { setHealthConsent(it, false) } // taken back in Health Connect = withdrawn here
+      health.prune(from)
+      dailySteps.prune(from)
+    }
+    val types = consented.filterTo(mutableSetOf()) { granted == null || it in granted }
+    val days = withContext(Dispatchers.IO) { healthReader.readDays(types, from, today(now), tz) }
     safeIo { days.forEach(health::upsert) } // upsert drops any type switched off meanwhile
   }
 
@@ -403,6 +411,12 @@ class AppGraph(val app: Application) {
     fun dreamEngine() = DreamEngine(memory, TextPipeline(IcuWordSegmenter()))
 
     fun vectorIndexer() = VectorIndexer(memory, vectors, EMBED_MODEL_ID)
+
+    /** PDPA s.26/s.19: switching a type off deletes what was kept of it, the phone's own step counts included. */
+    fun setHealthConsent(type: HealthDataType, on: Boolean) {
+      health.setConsent(type, on)
+      if (type == HealthDataType.STEPS && !on) dailySteps.clear()
+    }
 
     /** B7: recognize the last two weeks of stays, keep the places, and return one unconfirmed home/work guess. */
     fun firstPlaceGuess(nowUtcMs: Long): PlaceGuessOutput? {

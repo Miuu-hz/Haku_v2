@@ -40,16 +40,19 @@ object SkillFormat {
 
   fun write(s: SkillRecord): String = buildString {
     appendLine("---")
+    // every header field stays on its line: the text can come from an MCP server or an imported file
     appendLine("name: ${s.name}")
-    appendLine("description: ${s.description}")
-    appendLine("title: ${s.title}")
-    if (s.aliases.isNotEmpty()) appendLine("aliases: ${s.aliases.joinToString(", ")}")
-    appendLine("action: ${s.action}")
+    appendLine("description: ${oneLine(s.description)}")
+    appendLine("title: ${oneLine(s.title)}")
+    if (s.aliases.isNotEmpty()) appendLine("aliases: ${s.aliases.joinToString(", ") { oneLine(it) }}")
+    appendLine("action: ${oneLine(s.action)}")
     if (s.readOnly) appendLine("readonly: true")
-    appendLine("slots: " + s.slots.joinToString("; ") { "${it.name}${if (it.required) "" else "?"}=${it.description}" })
+    appendLine("slots: " + s.slots.joinToString("; ") { "${oneLine(it.name)}${if (it.required) "" else "?"}=${oneLine(it.description)}" })
     appendLine("---")
     append(s.instructions)
   }
+
+  private fun oneLine(s: String): String = s.replace('\r', ' ').replace('\n', ' ')
 
   private fun parseSlots(raw: String): List<SkillSlot> = raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }.map { part ->
     val name = part.substringBefore('=').trim()

@@ -119,4 +119,13 @@ class SkillStoreTest {
     assertTrue(SkillImportValidator.isRedirectStatus(308))
     assertFalse(SkillImportValidator.isRedirectStatus(200))
   }
+
+  @Test
+  fun importCannotTakeABuiltInNameAliasOrToolName() {
+    fun import(md: String) = SkillImportValidator.parseAndValidate(md, setOf("record-expense", "รายจ่าย", "ai"), setOf("calendar.add"))
+    assertFailsWith<IllegalArgumentException> { import(validMd.replace("name: quick-cal", "name: ai")) }
+    assertFailsWith<IllegalArgumentException> { import(validMd.replace("aliases: ด่วน", "aliases: ด่วน, รายจ่าย")) }
+    assertFailsWith<IllegalArgumentException> { import(validMd.replace("title: นัดด่วน", "title: Record_Expense")) }
+    assertFalse(import(validMd.replace("action:", "readonly: true\naction:")).readOnly)
+  }
 }

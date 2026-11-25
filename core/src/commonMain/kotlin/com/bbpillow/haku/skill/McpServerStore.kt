@@ -105,7 +105,7 @@ class McpServerStore(
       val allowed = tool.enabled && !isTooManySlots(tool.description)
       append("\n$SEPARATOR\n")
       append("enabled: $allowed\n")
-      append(SkillFormat.write(tool))
+      append(SkillFormat.write(tool).replace("\r", "").replace("\n$SEPARATOR", "\n $SEPARATOR")) // server text must not start a block
     }
   }
 
@@ -158,6 +158,7 @@ class McpServerStore(
     val skill = SkillFormat.parse(patched, SkillSource.MCP)
     val finalDesc = if (emptyDesc) "" else skill.description
     return skill.copy(
+      action = SkillActions.MCP_ACTION,
       description = finalDesc,
       slots = if (emptySlots) emptyList() else skill.slots,
       enabled = enabled && !isTooManySlots(finalDesc),
