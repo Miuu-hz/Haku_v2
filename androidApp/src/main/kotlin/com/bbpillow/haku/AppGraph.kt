@@ -181,6 +181,9 @@ class AppGraph(val app: Application) {
   /** The tab a notification tap asks for; the shell takes it once it is on screen (so after the app lock). */
   val openTab = MutableStateFlow<Int?>(null)
 
+  /** P4.7: what another app shared; the chat takes it once it is on screen (so after the app lock). */
+  val sharedIn = MutableStateFlow<SharedIn?>(null)
+
   /** Set when the user turned on something that only works through notifications; the shell then asks for them. */
   val needNotifications = MutableStateFlow(false)
 
