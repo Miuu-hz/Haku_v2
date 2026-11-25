@@ -102,6 +102,7 @@ class NotificationAppointmentRule(private val nowUtcMs: () -> Long) {
     const val MAX_TITLE_CHARS = 60
     private const val MIN_CUT_CHARS = 30
     private const val TITLE_KEY_CHARS = 24
+    private val QUOTED = Regex("""“([\s\S]+)”""")
     private val MENTION = Regex("""^\s*มีผู้กล่าวถึงคุณ|@\S+""")
     private val JOINERS = setOf('\uFE0F', '\u200D')
 
@@ -112,6 +113,9 @@ class NotificationAppointmentRule(private val nowUtcMs: () -> Long) {
       val head = clean.take(MAX_TITLE_CHARS - 1)
       return head.take(head.lastIndexOf(' ').takeIf { it >= MIN_CUT_CHARS } ?: head.length).trim() + "…"
     }
+
+    /** A stored line such as ชนกับ “…” 09:00–10:00 with the quoted name cut the same way; the times after it stay. */
+    fun shortQuoted(line: String): String = QUOTED.replace(line) { "“${shortTitle(it.groupValues[1])}”" }
 
     /** The opening letters: a post sent again with an edited list of names is still the same appointment. */
     private fun titleKey(title: String) = title.filter(Char::isLetterOrDigit).take(TITLE_KEY_CHARS)

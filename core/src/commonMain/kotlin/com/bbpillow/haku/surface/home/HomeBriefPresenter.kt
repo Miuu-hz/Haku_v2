@@ -180,7 +180,7 @@ class HomeBriefPresenter(
     offers?.deleteExpired(nowUtcMs)
     return offers?.active(nowUtcMs).orEmpty().map {
       val heading = if (it.appName != null) "เจอนัดจาก ${it.appName}" else "เจอนัดจากข้อความที่เลือก"
-      HomeDecisionRow(it.id, heading, "${NotificationAppointmentRule.shortTitle(it.title)} · ${it.detail}", it.warning)
+      HomeDecisionRow(it.id, heading, "${NotificationAppointmentRule.shortTitle(it.title)} · ${it.detail}", it.warning?.let(NotificationAppointmentRule::shortQuoted))
     }
   }
 
