@@ -4,6 +4,9 @@ import com.bbpillow.haku.skill.ScriptSkills
 import com.bbpillow.haku.platform.script.ScriptActionHandler
 import com.bbpillow.haku.platform.script.JsSandboxRunner
 import com.bbpillow.haku.expense.ExpenseStore
+import com.bbpillow.haku.thinking.context.EmbeddingCategoryPicker
+import com.bbpillow.haku.thinking.context.CategoryTier
+import com.bbpillow.haku.thinking.TextEmbedder
 import com.bbpillow.haku.thinking.routing.RoutingStatsStore
 import com.bbpillow.haku.health.HealthDataType
 import com.bbpillow.haku.health.HealthStore
@@ -672,6 +675,21 @@ class AppGraph(val app: Application) {
    * unless [waitForLoad] this question goes words-only ([warmth] is loading it). Null = no model, no
    * vectors yet, or a failure (never throws). The engine opens and closes with [warmth].
    */
+  private var categoryPicker: Pair<TextEmbedder, EmbeddingCategoryPicker>? = null
+
+  /** P1.9: which core category a question is about when no word matches. Null (words only) while the embedder is cold or absent. */
+  suspend fun questionCategories(question: String): CategoryTier? = try {
+    embedder()?.takeIf { it.isLoaded }?.let { e ->
+      val picker = categoryPicker?.takeIf { it.first === e }?.second ?: EmbeddingCategoryPicker(e).also { categoryPicker = e to it }
+      picker.forQuestion(question, io { memory.listCategories() })
+    }
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Log.e(EMBED_TAG, "category tier unavailable: ${e::class.simpleName}")
+    null
+  }
+
   suspend fun questionSemantic(question: String, waitForLoad: Boolean = false, force: Boolean = false): SemanticTier? {
     // eval 2026-10-29 (Fold5, 35 items): tier on 94.3% vs off 91.4%. The earlier "stall" was the cached-app freezer.
     if (!SEMANTIC_CHAT && !force) return null
