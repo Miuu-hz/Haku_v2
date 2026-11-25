@@ -18,6 +18,7 @@ import com.bbpillow.haku.thinking.GenerateOutput
 import com.bbpillow.haku.thinking.LocalModelClient
 import com.bbpillow.haku.thinking.context.AssembleInput
 import com.bbpillow.haku.thinking.context.AssembledContext
+import com.bbpillow.haku.thinking.context.CategoryTier
 import com.bbpillow.haku.thinking.context.ContextAssembler
 import com.bbpillow.haku.thinking.context.ContextItem
 import com.bbpillow.haku.thinking.context.ContextSection
@@ -95,7 +96,7 @@ class ChatPresenter(
   private val assembler = ContextAssembler(memory, search, pipeline, synonyms)
 
   /** [semantic] = this question's embedded-vector tier (VectorSemanticTier.forQuestion), null = words only. */
-  fun retrieve(input: ChatQuestionInput, semantic: SemanticTier? = null): ChatRetrievalOutput {
+  fun retrieve(input: ChatQuestionInput, semantic: SemanticTier? = null, categoryTier: CategoryTier? = null): ChatRetrievalOutput {
     val question = input.question.trim()
     val now = nowState?.invoke(input.nowEpochMs)
     val ownTime = TimeWords.find(Normalizer.normalize(TextInput(question, "th")).normalized, input.nowEpochMs, tzOffsetMinutes) != null
@@ -104,7 +105,7 @@ class ChatPresenter(
       session.lastDiaryQuestion
     } else null
     val assembleQuestion = if (topic != null) "$topic $question" else question
-    val context = assembler.assemble(AssembleInput(assembleQuestion, budgetTokens, input.nowEpochMs, tzOffsetMinutes, now = now), semantic)
+    val context = assembler.assemble(AssembleInput(assembleQuestion, budgetTokens, input.nowEpochMs, tzOffsetMinutes, now = now), semantic, categoryTier)
     val askedWords = assembler.contentWords(assembleQuestion).filter { it !in QUESTION_CUES && it !in FILLER_WORDS }
     val citations = citations(context.items)
     val found = context.items.count { it.section in RECORD_SECTIONS } // all retrieved lines, not just the cited few

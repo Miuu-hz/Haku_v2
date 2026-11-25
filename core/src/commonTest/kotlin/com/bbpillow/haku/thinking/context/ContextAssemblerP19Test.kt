@@ -183,10 +183,11 @@ class ContextAssemblerP19Test {
     picker.forQuestion("สุขภาพ", mem.listCategories())
     assertEquals(callsAfterFirst + 1, embedder.calls) // only question embedded, categories cached
 
-    // 3. Top-2 word match scores tie -> categoryTier is invoked to break tie
+    // 3. three categories tie for two places -> the tier picks, and it never drops a category that fits anyway
+    mem.addCategory("topics", "หนังสือ", "อ่านนิยาย")
     var tieCalled = 0
     val tieBreaker = CategoryTier { _, _, _ -> tieCalled++; listOf("projects" to 0.85f) }
-    val tieRes = a.assemble(AssembleInput("สุขภาพ งาน", 900, nowMs, tz), categoryTier = tieBreaker)
+    val tieRes = a.assemble(AssembleInput("สุขภาพ หนังสือ งาน", 900, nowMs, tz), categoryTier = tieBreaker)
     assertEquals(1, tieCalled)
     assertTrue(tieRes.items.any { it.source.group == "projects" })
   }
@@ -196,12 +197,13 @@ class ContextAssemblerP19Test {
     val mem = FakeMemory().apply {
       addCategory("areas", "สุขภาพ", "นอน 7 ชั่วโมง")
       addCategory("projects", "งาน", "ประชุมทีม")
+      addCategory("topics", "หนังสือ", "อ่านนิยาย")
     }
     val a = assembler(mem)
 
     // Throwing CategoryTier on tie falls back to word match without throwing
     val throwingTier = CategoryTier { _, _, _ -> throw IllegalStateException("embedder cold") }
-    val res = a.assemble(AssembleInput("สุขภาพ งาน", 900, nowMs, tz), categoryTier = throwingTier)
+    val res = a.assemble(AssembleInput("สุขภาพ งาน หนังสือ", 900, nowMs, tz), categoryTier = throwingTier)
     assertTrue(res.items.any { it.section == ContextSection.CORE })
     assertTrue(res.trace.any { "category tier failed" in it })
 

@@ -59,6 +59,7 @@ fun SettingsScreen(
   notificationAccessOn: Boolean = false,
   onOpenNotificationAccess: () -> Unit = {},
   onOpenAudit: () -> Unit = {},
+  onOpenInspector: () -> Unit = {},
   onOpenPrivacyNotice: () -> Unit = {},
   onOpenLicenses: () -> Unit = {},
   captureOn: Boolean = false,
@@ -173,6 +174,7 @@ fun SettingsScreen(
       onOpenNotificationAccess,
     )
     NavRow(HakuIcons.Grid, "ประวัติการทำงาน", "ทุกคำสั่งที่ Haku ทำแทนคุณ และปุ่มหยุดทั้งหมด", onOpenAudit)
+    NavRow(HakuIcons.Spark, "ตรวจบริบทล่าสุด", "สิ่งที่ส่งให้โมเดลในคำถามล่าสุด", onOpenInspector)
     NavRow(HakuIcons.Lock, "ประกาศความเป็นส่วนตัว", "เก็บอะไร ไว้ที่ไหน นานเท่าไร และสิทธิ์ของคุณ", onOpenPrivacyNotice)
     NavRow(HakuIcons.Grid, "สัญญาอนุญาตโอเพนซอร์ส", "ไลบรารีและข้อมูลแผนที่ที่ Haku ใช้", onOpenLicenses)
 

@@ -6,6 +6,7 @@ enum class ConnectionPurpose(val thai: String, val carriesPersonalData: Boolean)
   MCP_DESCRIBE("ตรวจดูเครื่องมือบริการภายนอก (MCP)", carriesPersonalData = false),
   MCP("เรียกบริการภายนอก (MCP)", carriesPersonalData = true),
   PLACE_NAME("ค้นชื่อสถานที่จากพิกัด", carriesPersonalData = true),
+  SKILL_IMPORT("ดาวน์โหลดทักษะ (SKILL.md)", carriesPersonalData = false),
 }
 
 /**
