@@ -56,6 +56,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.skill.McpServerRecord
 import com.bbpillow.haku.skill.McpServerStore
+import com.bbpillow.haku.skill.SkillImportValidator
 import com.bbpillow.haku.skill.SkillRecord
 import com.bbpillow.haku.skill.SkillSource
 import com.bbpillow.haku.surface.components.BackTitle
@@ -91,13 +92,25 @@ fun ExtensionsScreen(
   addedServer: McpServerRecord? = null,
   onDismissAdd: () -> Unit = {},
   onToggleSkill: (name: String, enabled: Boolean) -> Unit = { _, _ -> },
+  onDeleteSkill: (name: String) -> Unit = {},
+  onPickSkillFile: () -> Unit = {},
+  onImportSkillUrl: (url: String) -> Unit = {},
+  importingSkill: Boolean = false,
+  importSkillError: String? = null,
+  onDismissImportSkill: () -> Unit = {},
+  onToggleAlwaysAllow: (url: String, tool: String, allow: Boolean) -> Unit = { _, _, _ -> },
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
   var expandedUrls by remember { mutableStateOf(setOf<String>()) }
   var deletingServer by remember { mutableStateOf<McpServerRecord?>(null) }
+  var deletingSkill by remember { mutableStateOf<SkillRecord?>(null) }
   var addStep by remember { mutableStateOf(AddStep.NONE) }
   var urlInput by remember { mutableStateOf("") }
   var apiKeyInput by remember { mutableStateOf("") }
+  var showSkillUrlDialog by remember { mutableStateOf(false) }
+  var skillUrlInput by remember { mutableStateOf("") }
+  var skillUrlLocalError by remember { mutableStateOf<String?>(null) }
+  var pendingSkillUrl by remember { mutableStateOf<Pair<String, String>?>(null) }
 
   Column(
     modifier
@@ -130,6 +143,24 @@ fun ExtensionsScreen(
             Text(skill.description, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
             if (isBuiltIn) {
               StatusChip("เปิดอยู่เสมอ", SemanticTone.GREEN)
+            } else {
+              StatusChip("นำเข้า", SemanticTone.GREY)
+            }
+          }
+          if (!isBuiltIn) {
+            Box(
+              modifier = Modifier
+                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                .clip(HakuRadius.Button)
+                .clickable(role = Role.Button, onClickLabel = "ลบ ${skill.title}") { deletingSkill = skill }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                "ลบ",
+                style = MaterialTheme.typography.labelLarge,
+                color = HakuColors.Muted,
+              )
             }
           }
           // ponytail: built-ins always on for now, show switch disabled with "เปิดอยู่เสมอ"
@@ -141,6 +172,26 @@ fun ExtensionsScreen(
         }
         if (index < skills.lastIndex) HorizontalDivider(color = HakuColors.Line)
       }
+    }
+
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      CapsuleButton(
+        text = "+ นำเข้าจากไฟล์ (.md)",
+        onClick = onPickSkillFile,
+        modifier = Modifier.weight(1f),
+        outline = true,
+      )
+      CapsuleButton(
+        text = "+ นำเข้าจากลิงก์",
+        onClick = {
+          onDismissImportSkill()
+          skillUrlInput = ""
+          skillUrlLocalError = null
+          showSkillUrlDialog = true
+        },
+        modifier = Modifier.weight(1f),
+        outline = true,
+      )
     }
 
     SectionLabel("บริการภายนอก (MCP)", Modifier.padding(top = 4.dp))
@@ -239,6 +290,26 @@ fun ExtensionsScreen(
                   enabled = !tooManySlots,
                 )
               }
+              if (tool.readOnly && !tooManySlots) {
+                val alwaysAllowed = tool.name in server.alwaysAllowedTools
+                Row(
+                  Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  Text(
+                    "อนุญาตตลอดไป (อ่านอย่างเดียว)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (tool.enabled) HakuColors.Ink else HakuColors.Muted,
+                    modifier = Modifier.weight(1f),
+                  )
+                  HakuSwitch(
+                    checked = alwaysAllowed && tool.enabled,
+                    onCheckedChange = { allow -> onToggleAlwaysAllow(server.url, tool.name, allow) },
+                    enabled = tool.enabled,
+                  )
+                }
+              }
               if (idx < server.tools.lastIndex) HorizontalDivider(color = HakuColors.Line)
             }
           }
@@ -256,6 +327,96 @@ fun ExtensionsScreen(
       },
       modifier = Modifier.fillMaxWidth(),
       outline = true,
+    )
+  }
+
+  deletingSkill?.let { skill ->
+    ConfirmDialog(
+      title = "ลบทักษะ \"${skill.title}\"?",
+      message = "ทักษะ /${skill.name} จะถูกลบออกจากเครื่องทันที",
+      confirmText = "ลบ",
+      onConfirm = {
+        onDeleteSkill(skill.name)
+        deletingSkill = null
+      },
+      onDismiss = { deletingSkill = null },
+    )
+  }
+
+  if (showSkillUrlDialog) {
+    AlertDialog(
+      onDismissRequest = {
+        if (!importingSkill) {
+          showSkillUrlDialog = false
+          onDismissImportSkill()
+        }
+      },
+      title = { Text("นำเข้าทักษะจากลิงก์ (SKILL.md)", style = MaterialTheme.typography.titleMedium) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          OutlinedTextField(
+            value = skillUrlInput,
+            onValueChange = {
+              skillUrlInput = it
+              skillUrlLocalError = null
+            },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("ลิงก์ไฟล์ SKILL.md (https://)") },
+            singleLine = true,
+            enabled = !importingSkill,
+            textStyle = MaterialTheme.typography.bodyMedium,
+          )
+          if (importingSkill) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = HakuColors.Ink)
+              Text("กำลังดาวน์โหลดทักษะ…", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+            }
+          }
+          (importSkillError ?: skillUrlLocalError)?.let { msg ->
+            Text(msg, style = MaterialTheme.typography.bodySmall, color = HakuColors.OrangeInk)
+          }
+        }
+      },
+      confirmButton = {
+        if (!importingSkill) {
+          CapsuleButton("ต่อไป") {
+            try {
+              val cleanUrl = SkillImportValidator.validateUrl(skillUrlInput)
+              val host = SkillImportValidator.extractHost(cleanUrl) ?: cleanUrl
+              pendingSkillUrl = cleanUrl to host
+            } catch (e: IllegalArgumentException) {
+              skillUrlLocalError = e.message ?: "ลิงก์ไม่ถูกต้อง"
+            }
+          }
+        }
+      },
+      dismissButton = {
+        if (!importingSkill) {
+          CapsuleButton("ยกเลิก", outline = true) {
+            showSkillUrlDialog = false
+            onDismissImportSkill()
+          }
+        }
+      },
+      containerColor = HakuColors.Surface,
+      shape = HakuRadius.Card,
+    )
+  }
+
+  pendingSkillUrl?.let { (cleanUrl, host) ->
+    ConfirmDialog(
+      title = "ดาวน์โหลดทักษะจาก $host?",
+      message = "Haku จะเชื่อมต่ออินเทอร์เน็ตไปยัง $host เพื่อดาวน์โหลดไฟล์ SKILL.md\nโปรดนำเข้าเฉพาะทักษะจากแหล่งที่คุณไว้ใจ",
+      confirmText = "ดาวน์โหลด",
+      onConfirm = {
+        pendingSkillUrl = null
+        showSkillUrlDialog = false
+        onImportSkillUrl(cleanUrl)
+      },
+      onDismiss = { pendingSkillUrl = null },
     )
   }
 
