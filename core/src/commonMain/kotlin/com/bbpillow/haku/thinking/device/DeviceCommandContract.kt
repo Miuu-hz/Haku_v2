@@ -39,58 +39,190 @@ sealed interface DeviceCommand {
  * so ordinary Thai chat never triggers device actions.
  */
 object DeviceCommandParser {
-  private val POLITE_PREFIX = Regex("""^(?:(?:ฮาคุ|haku)\s+)?(?:ช่วย|กรุณา|รบกวน)\s*""", RegexOption.IGNORE_CASE)
-  private val POLITE_SUFFIX = Regex("""(?:\s*(?:แล้วกัน|ให้หน่อย|ให้ที|หน่อย|ด้วย|(?<!นา)ที|นะ|ครับ|ค่ะ|ค่า))+\s*$""") // Thai has no spaces; "นาที" keeps its ที
-
-  private val QUESTION_END = Regex("""(?:\?|？|ไหม|มั้ย|หรือเปล่า|หรือยัง|รึยัง|รึเปล่า|กี่โมง|เมื่อไร|เมื่อไหร่|ทำไม|ยังไง|อย่างไร|ตรงไหน|ที่ไหน|อันไหน|อะไร|เท่าไหร่|เท่าไร|ได้ไหม|ได้มั้ย|เป็นไง|หรือไง)\s*$""")
-  private val QUESTION_ANYWHERE = Regex("""(?:ไหม|มั้ย|กี่โมง|เมื่อไหร่|เมื่อไร|หรือยัง|รึยัง|หรือเปล่า|รึเปล่า|\?|？)""")
-  private val PAST_OR_NARRATIVE = Regex("""(?:เมื่อวาน|เมื่อเช้า|เมื่อกี้|เมื่อคืน|ที่แล้ว|ที่ผ่านมา|ไปแล้ว|มาแล้ว|ไว้แล้ว|อยู่แล้ว|เรียบร้อยแล้ว|ลืมเปิด|ลืมปิด|ลืมตั้ง|ลืมส่ง|ลืมโทร|ไม่ได้เปิด|ไม่ได้ปิด|ไม่ได้ตั้ง|ไม่ได้โทร|ไม่ได้ส่ง|เคยเปิด|เคยปิด|เคยโทร|เคยตั้ง|เคยส่ง|ชอบเปิด|ถ้า|หาก|ตอนที่)""")
-  private val NARRATIVE_SUBJECT_PREFIX = Regex("""^(?:ฉัน|ผม|หนู|เรา|เขา|เค้า|เธอ|คุณ|แม่|พ่อ|พี่|น้อง|เพื่อน|แฟน|หมอ|ครู|คนอื่น)\s*""")
-
-  private val THAI_NUMS = mapOf(
-    "หนึ่ง" to 1, "นึง" to 1, "สอง" to 2, "สาม" to 3, "สี่" to 4, "ห้า" to 5,
-    "หก" to 6, "เจ็ด" to 7, "แปด" to 8, "เก้า" to 9, "สิบ" to 10,
-    "สิบเอ็ด" to 11, "สิบสอง" to 12, "สิบห้า" to 15, "ยี่สิบ" to 20, "สามสิบ" to 30,
+  private val WHITESPACE_REGEX = Regex("""\s+""")
+  private val POLITE_PREFIX = Regex(
+    """^(?:(?:ฮาคุ|haku)[,\s]+(?:(?:ช่วย|กรุณา|รบกวน)\s*)?|(?:ฮาคุ|haku)\s*(?:ช่วย|กรุณา|รบกวน)\s*|(?:ช่วย|กรุณา|รบกวน)\s*)""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val POLITE_SUFFIX = Regex(
+    """(?:\s*(?:ให้หน่อย|ให้ที|หน่อย|ด้วย|นะครับ|นะคะ|นะค่ะ|นะค่า|ครับ|ค่ะ|คะ)|\s+(?:ที|นะ|ค่า))+\s*$""",
   )
 
-  private val TORCH_REGEX = Regex("""^(เปิด|ปิด)\s*(?:ไฟฉาย|แฟลช|torch|flashlight)\s*$""", RegexOption.IGNORE_CASE)
-  private val SILENT_ENABLE_REGEX = Regex("""^(?:(?:เปิด|เข้า|ตั้ง)\s*(?:โหมด)?\s*(?:เงียบ|ปิดเสียง|สั่น|ห้ามรบกวน|silent|vibrate)|ปิดเสียง|เปิดสั่น)\s*$""", RegexOption.IGNORE_CASE)
-  private val SILENT_DISABLE_REGEX = Regex("""^(?:(?:ปิด)\s*(?:โหมด)?\s*(?:เงียบ|สั่น|ห้ามรบกวน|silent|vibrate)|เปิดเสียง)\s*$""", RegexOption.IGNORE_CASE)
+  private val QUESTION_END = Regex(
+    """(?:\?|？|ไหม|มั้ย|หรือเปล่า|หรือยัง|รึยัง|รึเปล่า|กี่โมง|เมื่อไร|เมื่อไหร่|ทำไม|ยังไง|อย่างไร|ตรงไหน|ที่ไหน|อันไหน|อะไร|เท่าไหร่|เท่าไร|ได้ไหม|ได้มั้ย|เป็นไง|หรือไง)\s*$""",
+  )
+  private val QUESTION_ANYWHERE = Regex(
+    """(?:ไหม|มั้ย|กี่โมง|เมื่อไหร่|เมื่อไร|หรือยัง|รึยัง|หรือเปล่า|รึเปล่า|ทำไม|ยังไง|อย่างไร|ตรงไหน|ที่ไหน|อันไหน|อะไร|เท่าไหร่|เท่าไร|\?|？)""",
+  )
+  private val PAST_OR_NARRATIVE = Regex(
+    """(?:เมื่อวาน|เมื่อเช้า|เมื่อกี้|เมื่อคืน|ที่แล้ว|ที่ผ่านมา|ไปแล้ว|มาแล้ว|ไว้แล้ว|อยู่แล้ว|เรียบร้อยแล้ว|เสร็จแล้ว|ลืมเปิด|ลืมปิด|ลืมตั้ง|ลืมส่ง|ลืมโทร|ไม่ได้|เคยเปิด|เคยปิด|เคยโทร|เคยตั้ง|เคยส่ง|ชอบเปิด|ถ้า|หาก|ตอนที่)""",
+  )
+  private val NARRATIVE_SUBJECT_PREFIX = Regex(
+    """^(?:ฉัน|ผม|หนู|เรา|เขา|เค้า|เธอ|คุณ|แม่|พ่อ|พี่|น้อง|เพื่อน|แฟน|หมอ|ครู|คนอื่น)\s*""",
+  )
 
-  private val VOLUME_UP_REGEX = Regex("""^(?:(?:เพิ่ม|เร่ง|ขึ้น)\s*(?:เสียง|ระดับเสียง|volume)(?:\s*(?:ขึ้น|อีก))?|(?:เสียงดังขึ้น|เปิดเสียงดังขึ้น))\s*$""", RegexOption.IGNORE_CASE)
-  private val VOLUME_DOWN_REGEX = Regex("""^(?:(?:ลด|เบา|หรี่)\s*(?:เสียง|ระดับเสียง|volume)(?:\s*(?:ลง|อีก))?)\s*$""", RegexOption.IGNORE_CASE)
-  private val VOLUME_MAX_REGEX = Regex("""^(?:เปิด|ปรับ|ตั้ง)\s*(?:เสียง|ระดับเสียง|volume)\s*(?:สุด|เต็ม|สูงสุด)\s*$""", RegexOption.IGNORE_CASE)
-  private val VOLUME_MUTE_REGEX = Regex("""^(?:ปิดเสียง|mute)\s*(?:สื่อ|มีเดีย|volume)?\s*$""", RegexOption.IGNORE_CASE)
-  private val VOLUME_PCT_REGEX = Regex("""^(?:ปรับ|ตั้ง|เปลี่ยน|เปิด)?\s*(?:เสียง|ระดับเสียง|volume)\s*(?:เป็น|ที่|ไว้ที่)?\s*(\d{1,3})\s*%?\s*$""", RegexOption.IGNORE_CASE)
+  private val THAI_ONES = mapOf(
+    "หนึ่ง" to 1, "นึง" to 1, "เอ็ด" to 1, "สอง" to 2, "สาม" to 3, "สี่" to 4,
+    "ห้า" to 5, "หก" to 6, "เจ็ด" to 7, "แปด" to 8, "เก้า" to 9,
+  )
 
-  private val ALARM_PREFIX = Regex("""^(?:ตั้งปลุก|ปลุก|ตั้งนาฬิกาปลุก)\s*(.+)$""")
+  private const val THAI_NUM_PATTERN =
+    """(?:ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)?สิบ(?:เอ็ด|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)?|หนึ่ง|นึง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า"""
+
+  private const val MINUTE_SUFFIX =
+    """(?:\s*(ครึ่ง|ตรง|(\d{1,2}|$THAI_NUM_PATTERN)\s*นาที|(\d{1,2}|$THAI_NUM_PATTERN)(?![0-9ก-๎])))?"""
+
+  private val TORCH_REGEX = Regex("""^(เปิด|ปิด)\s*(?:ไฟฉาย|ไฟแฟลช|แฟลช|torch|flashlight)\s*$""", RegexOption.IGNORE_CASE)
+  private val SILENT_ENABLE_REGEX = Regex(
+    """^(?:(?:เปิด|เข้า|ตั้ง)\s*(?:โหมด)?\s*(?:เงียบ|ปิดเสียง|สั่น|ห้ามรบกวน|silent|vibrate)|ปิดเสียง|เปิดสั่น)\s*$""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val SILENT_DISABLE_REGEX = Regex(
+    """^(?:(?:ปิด)\s*(?:โหมด)?\s*(?:เงียบ|สั่น|ห้ามรบกวน|silent|vibrate)|เปิดเสียง)\s*$""",
+    RegexOption.IGNORE_CASE,
+  )
+
+  private val VOLUME_UP_REGEX = Regex(
+    """^(?:(?:เพิ่ม|เร่ง|ขึ้น)\s*(?:เสียง|ระดับเสียง|volume)(?:\s*(?:ขึ้น|อีก))?|(?:ปรับ|ตั้ง)\s*(?:เสียง|ระดับเสียง|volume)\s*(?:ให้)?(?:ดัง)?ขึ้น(?:\s*อีก)?)\s*$""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val VOLUME_DOWN_REGEX = Regex(
+    """^(?:(?:ลด|เบา|หรี่)\s*(?:เสียง|ระดับเสียง|volume)(?:\s*(?:ลง|อีก))?|(?:ปรับ|ตั้ง)\s*(?:เสียง|ระดับเสียง|volume)\s*(?:ให้)?(?:เบา)?ลง(?:\s*อีก)?)\s*$""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val VOLUME_MAX_REGEX = Regex(
+    """^(?:เปิด|ปรับ|ตั้ง)\s*(?:เสียง|ระดับเสียง|volume)\s*(?:สุด|เต็ม|สูงสุด)\s*$""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val VOLUME_MUTE_REGEX = Regex(
+    """^(?:ปิดเสียง|mute)\s*(?:สื่อ|มีเดีย|volume)?\s*$""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val VOLUME_PCT_REGEX = Regex(
+    """^(?:เพิ่ม|ลด|ปรับ|ตั้ง|เร่ง|หรี่|เปลี่ยน)\s*(?:เสียง|ระดับเสียง|volume)\s*(?:เป็น|ที่|ไว้ที่)?\s*(\d{1,3})\s*%?\s*$""",
+    RegexOption.IGNORE_CASE,
+  )
+
+  private val ALARM_PREFIX = Regex("""^(?:ตั้งเวลาปลุก|ตั้งนาฬิกาปลุก|ตั้งปลุก\s*|ปลุก\s+)(.+)$""")
+  private val ALARM_FILLER = Regex("""\b(?:ตอน|เวลา|เรื่อง|ว่า|ชื่อ|ด้วย|หน่อย|ที)\b""")
+  private val ALARM_PREFIX_FILLER = Regex("""^(?:เรื่อง|ว่า|ชื่อ|ตอน|เวลา)\s*""")
+  private val ALARM_PERSON_BEFORE_TIME = Regex("""(?:ลูก|แฟน|เพื่อน|แม่|พ่อ|พี่|น้อง)""")
+  private val ALARM_REJECT_LEFTOVER = Regex(
+    """(?:\d|แล้ว|แล้วยัง|ทุกเช้า|ทุกวัน|ทุกคืน|ทุกเย็น|ทุกอาทิตย์|ทุกเดือน|ประจำ|ไม่ได้|ตื่นสาย|ไม่ตื่น|เลย|แต่|ยัง|เคย|ชอบ|ลืม|โมง|ทุ่ม|ตี|เที่ยง|บ่าย|นาที|ชั่วโมง|ครึ่ง|ตรง|สิบ|ยี่|ร้อย|หนึ่ง|นึง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)""",
+  )
+
   private val TIMER_PREFIX = Regex("""^(?:จับเวลา|ตั้งเวลา|นับถอยหลัง)\s*(.+)$""")
-  private val SETTINGS_PREFIX = Regex("""^(?:เปิด|เข้า|ไปที่)\s*(?:หน้า)?\s*(?:การตั้งค่า|ตั้งค่า|settings?)(?:\s+(.+))?$""", RegexOption.IGNORE_CASE)
-  private val LINK_PREFIX = Regex("""^(?:เปิดลิงก์|เปิดลิ้งค์|เปิดลิ้ง|เปิดเว็บ|เปิดเว็บไซต์|เข้าเว็บ|เข้าลิงก์|เปิด\s*url|เปิด)\s+((?:https?|javascript|file|content|intent|data|tel|smsto):\S+)$""", RegexOption.IGNORE_CASE)
-  private val DIAL_PREFIX = Regex("""^(?:โทรหา|โทรไปที่|โทรไปหา|โทรออก|โทร|ต่อสาย|กดโทร)\s*(.+)$""")
-  private val SMS_PREFIX = Regex("""^(?:ส่งข้อความหา|ส่งข้อความไปที่|ส่งข้อความถึง|ส่งข้อความ|ส่ง\s*sms\s*(?:หา|ไปที่|ถึง)?|ส่งเอสเอ็มเอส(?:หา|ไปที่|ถึง)?)\s*(.+)$""", RegexOption.IGNORE_CASE)
-  private val CHECK_IN_PREFIX = Regex("""^(?:เช็คอิน|เช็กอิน|check\s*in)(?:\s*(?:ที่|ณ)?\s*(.+))?$""", RegexOption.IGNORE_CASE)
-  private val OPEN_APP_EXPLICIT = Regex("""^(?:เปิดแอป|เปิดแอพ|เข้าแอป|เข้าแอพ|เปิดโปรแกรม)\s*(.+)$""")
+  private val TIMER_HOURS_NUM = Regex("""(\d+|$THAI_NUM_PATTERN)\s*(?:ชั่วโมง|ชม\.?)(?:\s*(ครึ่ง))?""")
+  private val TIMER_HOURS_HALF = Regex("""ครึ่ง\s*(?:ชั่วโมง|ชม\.?)""")
+  private val TIMER_HOURS_ONE = Regex("""(?:ชั่วโมง|ชม\.?)\s*(?:นึง|หนึ่ง)""")
+  private val TIMER_HOURS_ONE_HALF = Regex("""(?:ชั่วโมง|ชม\.?)\s*ครึ่ง""")
+  private val TIMER_MINS_NUM = Regex("""(\d+|$THAI_NUM_PATTERN)\s*นาที(?:\s*(ครึ่ง))?""")
+  private val TIMER_MINS_HALF = Regex("""ครึ่ง\s*นาที""")
+  private val TIMER_MINS_ONE = Regex("""นาที\s*(?:นึง|หนึ่ง)""")
+  private val TIMER_MINS_ONE_HALF = Regex("""นาที\s*ครึ่ง""")
+  private val TIMER_SECS_NUM = Regex("""(\d+|$THAI_NUM_PATTERN)\s*(?:วินาที|วิ)(?![0-9ก-๎])""")
+  private val TIMER_LABEL_PREFIX = Regex("""^(?:สำหรับ|เรื่อง|เพื่อ|ไว้)\s*""")
+  private val TIMER_PREFIX_RESULT = Regex("""(?:ได้|แล้ว|เสร็จ|เกิน)$""")
+  private val TIMER_REJECT_LEFTOVER = Regex(
+    """(?:\d|ได้|แล้ว|แล้วยัง|เสร็จ|เกิน|เลย|ทุก|เคย|แต่|ยัง|จน|กว่า|ประมาณ|เกือบ|สิบ|ยี่|ร้อย|ครึ่ง|ชั่วโมง|ชม\.|นาที|วินาที)""",
+  )
+
+  private val SETTINGS_PREFIX = Regex(
+    """^(?:เปิด|เข้า|ไปที่)\s*(?:หน้า)?\s*(?:การตั้งค่า|ตั้งค่า|settings?)(?:\s*(.+))?$""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val SETTINGS_PAGES = mapOf(
+    "ทั่วไป" to "general", "หลัก" to "general", "ระบบ" to "general", "เครื่อง" to "general",
+    "โทรศัพท์" to "general", "general" to "general",
+    "wifi" to "wifi", "wi-fi" to "wifi", "ไวไฟ" to "wifi",
+    "bluetooth" to "bluetooth", "บลูทูธ" to "bluetooth",
+    "เสียง" to "sound", "sound" to "sound", "volume" to "sound",
+    "จอ" to "display", "หน้าจอ" to "display", "แสง" to "display", "ความสว่าง" to "display",
+    "display" to "display", "brightness" to "display",
+    "แบต" to "battery", "แบตเตอรี่" to "battery", "battery" to "battery",
+    "ตำแหน่ง" to "location", "gps" to "location", "location" to "location",
+    "แจ้งเตือน" to "notifications", "การแจ้งเตือน" to "notifications",
+    "notification" to "notifications", "notifications" to "notifications",
+  )
+
+  private val LINK_PREFIX = Regex(
+    """^(?:เปิดลิงก์|เปิดลิ้งค์|เปิดลิ้ง|เปิดเว็บ|เปิดเว็บไซต์|เข้าเว็บ|เข้าลิงก์|เปิด\s*url|เปิด)\s+((?:https?|javascript|file|content|intent|data|tel|smsto):\S+)$""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val DIAL_PREFIX = Regex("""^(?:โทรหา|โทรไปที่|โทรไปหา|โทรออก|โทรไปเบอร์|โทรเบอร์|โทร|ต่อสาย|กดโทร)\s*(.+)$""")
+  private val DIAL_ALLOWED_CHARS = Regex("""^[+\d\s\-()]+$""")
+
+  private val SMS_WAA_FULL = Regex(
+    """^((?:(?:ฮาคุ|haku)[,\s]+(?:(?:ช่วย|กรุณา|รบกวน)\s*)?|(?:ฮาคุ|haku)\s*(?:ช่วย|กรุณา|รบกวน)\s*|(?:ช่วย|กรุณา|รบกวน)\s*)?(?:ส่งข้อความหา|ส่งข้อความไปที่|ส่งข้อความถึง|ส่งข้อความ|ส่ง\s*sms\s*(?:หา|ไปที่|ถึง)?|ส่งเอสเอ็มเอส(?:หา|ไปที่|ถึง)?)\s+([+\d][\d\s\-()]{1,24}\d|\d{3,})(?:\s+(?:หน่อย|ด้วย|ที|ให้หน่อย|ให้ที))?\s*)ว่า\s*(.+)$""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val SMS_PREFIX = Regex(
+    """^(?:ส่งข้อความหา|ส่งข้อความไปที่|ส่งข้อความถึง|ส่งข้อความ|ส่ง\s*sms\s*(?:หา|ไปที่|ถึง)?|ส่งเอสเอ็มเอส(?:หา|ไปที่|ถึง)?)\s+(.+)$""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val SMS_SPLIT_NO_WAA = Regex("""^([+\d][\d\s\-()]{1,24}\d|\d{3,})\s*(?::|-|,)?\s+(.+)$""")
+  private val SMS_RAW_SPLIT_NO_WAA = Regex("""^[^\s]+\s*(?::|-|,)?\s+(.+)$""")
+
+  private val CHECK_IN_PREFIX = Regex("""^(?:เช็คอิน|เช็กอิน|check\s*in)(?:\s*(.*))?$""", RegexOption.IGNORE_CASE)
+
+  private val OPEN_APP_EXPLICIT = Regex("""^(?:เปิดแอป|เปิดแอพ|เข้าแอป|เข้าแอพ|เปิดโปรแกรม)\s+(.+)$""")
   private val OPEN_APP_BARE = Regex("""^เปิด\s+(.+)$""")
+  private val OPEN_APP_NO_SPACE = Regex("""^เปิด(\S+)$""")
+
+  private val THAI_APP_ALIASES = setOf(
+    "ไลน์", "ยูทูบ", "กล้อง", "กล้องถ่ายรูป", "แผนที่", "กูเกิลแมพ", "กูเกิลแมพส์", "แมพ",
+    "เฟซบุ๊ก", "เฟสบุ๊ค", "เฟซ", "เฟส", "ไอจี", "อินสตาแกรม", "ติ๊กต็อก", "ติกตอก",
+    "ทวิตเตอร์", "เอ็กซ์", "เมสเซนเจอร์", "วอทส์แอป", "เทเลแกรม", "ดิสคอร์ด",
+    "กูเกิล", "โครม", "จีเมล", "อีเมล", "แกลเลอรี", "อัลบั้ม",
+    "ปฏิทิน", "โน้ต", "สมุดโน้ต", "เครื่องคิดเลข", "นาฬิกา", "นาฬิกาปลุก", "พยากรณ์อากาศ",
+    "สปอติฟาย", "เน็ตฟลิกซ์", "ช้อปปี้", "ลาซาด้า", "แกร็บ", "ไลน์แมน", "เป๋าตัง", "ทรูมันนี่",
+    "เพลย์สโตร์", "เบราว์เซอร์",
+  )
 
   private val NON_APP_OBJECTS = setOf(
     "ประตู", "หน้าต่าง", "แอร์", "พัดลม", "ทีวี", "ไฟ", "น้ำ", "ตู้", "ตู้เย็น",
     "กระเป๋า", "กล่อง", "หนังสือ", "สมุด", "ร้าน", "บริษัท", "บัญชี", "เผย", "ตัว", "ใจ",
     "เพลง", "คลิป", "หนัง", "ข่าว", "ห้อง", "บ้าน", "รถ", "ม่าน", "เครื่อง",
+    "ประชุม", "จอง", "บัตร", "ซื้อ", "ขาย", "สั่ง", "จ่าย", "โอน", "ถอน", "ฝาก",
+    "สมัคร", "ลงทะเบียน", "อบรม", "สัมมนา", "เรียน", "สอน", "สอบ", "ทำงาน", "งาน",
+    "โปรเจกต์", "เอกสาร", "ไฟล์", "โฟลเดอร์", "เว็บ", "เว็บไซต์", "ลิงก์", "ลิ้ง", "หน้า",
+    "ไม่ได้", "แล้ว", "เสร็จ", "เด้ง", "พัง", "เสีย", "ค้าง", "ช้า", "ผิด", "ถูก",
+    "ใหม่", "เก่า", "เพิ่ม", "ลด", "ปิด", "ซ่อม", "ล้าง", "ออเดอร์", "บิล", "คอร์ส",
+    "โมง", "นาที", "วินาที", "ชั่วโมง", "ทุ่ม", "ตี", "เที่ยง", "บ่าย", "เช้า", "เย็น",
+    "ค่ำ", "ดึก", "กลางวัน", "กลางคืน", "วันนี้", "พรุ่งนี้", "มะรืน", "เมื่อวาน",
+    "สัปดาห์", "อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัส", "ศุกร์", "เสาร์", "เดือน", "ปี",
   )
 
+  private val TIME_NOON_REGEX = Regex("""(?:เวลา|ตอน)?\s*(เที่ยงคืน|เที่ยง(?:วัน)?)$MINUTE_SUFFIX""")
+  private val TIME_BAI_REGEX = Regex("""(?:เวลา|ตอน)?\s*บ่าย\s*(?:([1-4]|หนึ่ง|นึง|สอง|สาม|สี่)\s*)?(?:โมง)?$MINUTE_SUFFIX""")
+  private val TIME_EVENING_REGEX = Regex("""(?:เวลา|ตอน)?\s*([3-6]|สาม|สี่|ห้า|หก)\s*โมงเย็น$MINUTE_SUFFIX""")
+  private val TIME_THUM_REGEX = Regex("""(?:เวลา|ตอน)?\s*(?:(?<![0-9ก-๎])([1-6]|หนึ่ง|นึง|สอง|สาม|สี่|ห้า|หก))?\s*ทุ่ม(?:\s*(?:นึง|หนึ่ง))?$MINUTE_SUFFIX""")
+  private val TIME_DTEE_REGEX = Regex("""(?:เวลา|ตอน)?\s*ตี\s*([1-5]|หนึ่ง|นึง|สอง|สาม|สี่|ห้า)$MINUTE_SUFFIX""")
+  private val TIME_MONG_REGEX = Regex("""(?:เวลา|ตอน)?\s*(\d{1,2}|สิบเอ็ด|สิบสอง|สิบ|เก้า|แปด|เจ็ด|หก|ห้า)\s*โมง(?:\s*เช้า)?$MINUTE_SUFFIX""")
+  private val TIME_DIGITAL_REGEX = Regex("""(?:เวลา|ตอน)?\s*(?:([01]?\d|2[0-3])[:.]([0-5]\d)(?:\s*น\.?)?|([01]?\d|2[0-3])\s*น\.)""")
+
   fun parse(text: String): DeviceCommand? {
-    val rawTrimmed = text.trim().replace(Regex("""\s+"""), " ")
+    val rawTrimmed = text.trim().replace(WHITESPACE_REGEX, " ")
     if (rawTrimmed.isEmpty()) return null
 
     val norm = thaiDigits(rawTrimmed)
     if (NARRATIVE_SUBJECT_PREFIX.containsMatchIn(norm)) return null
 
-    // SMS body after "ว่า" may contain natural phrasing; check prefix before "ว่า" for SMS first.
-    parseSms(rawTrimmed, norm)?.let { return it }
+    // SMS body after "ว่า" is kept verbatim; question/past checks apply only to the part before "ว่า".
+    SMS_WAA_FULL.matchEntire(norm)?.let { m ->
+      if (hasQuestionOrPast(m.groupValues[1])) return null
+      val sanitized = sanitizePhone(m.groupValues[2]) ?: return null
+      val bodyRange = m.groups[3]?.range ?: return null
+      val body = rawTrimmed.substring(bodyRange.first, bodyRange.last + 1)
+        .trim()
+        .removeSurrounding("\"")
+        .removeSurrounding("“", "”")
+        .trim()
+      if (body.isEmpty()) return null
+      return DeviceCommand.Sms(number = sanitized, body = body)
+    }
 
-    if (QUESTION_END.containsMatchIn(norm) || QUESTION_ANYWHERE.containsMatchIn(norm)) return null
-    if (PAST_OR_NARRATIVE.containsMatchIn(norm)) return null
+    if (hasQuestionOrPast(norm)) return null
 
     val body = stripPolite(norm)
     if (body.isEmpty()) return null
@@ -112,11 +244,15 @@ object DeviceCommandParser {
     parseAlarm(body)?.let { return it }
     parseTimer(body)?.let { return it }
     parseDial(body)?.let { return it }
+    parseSmsNoWaa(stripPolite(rawTrimmed), body)?.let { return it }
     parseCheckIn(body)?.let { return it }
     parseOpenApp(body)?.let { return it }
 
     return null
   }
+
+  private fun hasQuestionOrPast(s: String): Boolean =
+    QUESTION_END.containsMatchIn(s) || QUESTION_ANYWHERE.containsMatchIn(s) || PAST_OR_NARRATIVE.containsMatchIn(s)
 
   private fun stripPolite(s: String): String {
     val noPrefix = s.replace(POLITE_PREFIX, "").trim()
@@ -126,28 +262,37 @@ object DeviceCommandParser {
   private fun thaiDigits(s: String): String =
     s.map { if (it in '๐'..'๙') '0' + (it - '๐') else it }.joinToString("")
 
-  private fun parseSms(raw: String, norm: String): DeviceCommand.Sms? {
-    val cleanNorm = stripPolite(norm)
-    val cleanRaw = stripPolite(raw)
+  private fun parseThaiNumber(raw: String): Int? {
+    raw.toIntOrNull()?.let { return it }
+    THAI_ONES[raw]?.let { return it }
+    val idx = raw.indexOf("สิบ")
+    if (idx < 0) return null
+    val tensPart = raw.substring(0, idx)
+    val onesPart = raw.substring(idx + "สิบ".length)
+    val tens = when (tensPart) {
+      "" -> 1
+      "ยี่" -> 2
+      else -> THAI_ONES[tensPart] ?: return null
+    }
+    val ones = if (onesPart.isEmpty()) 0 else (THAI_ONES[onesPart] ?: return null)
+    return tens * 10 + ones
+  }
+
+  private fun parseSmsNoWaa(cleanRaw: String, cleanNorm: String): DeviceCommand.Sms? {
     val mNorm = SMS_PREFIX.matchEntire(cleanNorm) ?: return null
     val mRaw = SMS_PREFIX.matchEntire(cleanRaw) ?: return null
     val restNorm = mNorm.groupValues[1].trim()
     val restRaw = mRaw.groupValues[1].trim()
 
-    val splitMatch = Regex("""^([+\d][\d\s\-()]{1,24}\d|\d{3,})\s*(?:ว่า|:|-|,)?\s+(.+)$""").matchEntire(restNorm)
-      ?: return null
-    val prefixPart = splitMatch.groupValues[1]
-    if (QUESTION_ANYWHERE.containsMatchIn(prefixPart) || PAST_OR_NARRATIVE.containsMatchIn(prefixPart)) return null
-
-    val sanitized = sanitizePhone(prefixPart) ?: return null
-    // Extract body from raw text at the same boundary when possible to preserve original Thai digits/casing
-    val rawBodyMatch = Regex("""^[^\s]+\s*(?:ว่า|:|-|,)?\s+(.+)$""").find(restRaw)
-    val body = (splitMatch.groupValues[2].ifBlank { rawBodyMatch?.groupValues?.getOrNull(1).orEmpty() })
+    val splitMatch = SMS_SPLIT_NO_WAA.matchEntire(restNorm) ?: return null
+    val sanitized = sanitizePhone(splitMatch.groupValues[1]) ?: return null
+    val rawBodyMatch = SMS_RAW_SPLIT_NO_WAA.find(restRaw)
+    val body = (rawBodyMatch?.groupValues?.getOrNull(1).orEmpty().ifBlank { splitMatch.groupValues[2] })
       .trim()
       .removeSurrounding("\"")
       .removeSurrounding("“", "”")
       .trim()
-    if (body.isEmpty()) return null
+    if (body.isEmpty() || body == "ว่า") return null
     return DeviceCommand.Sms(number = sanitized, body = body)
   }
 
@@ -177,17 +322,7 @@ object DeviceCommandParser {
   private fun parseSettings(body: String): DeviceCommand.OpenSettings? {
     val m = SETTINGS_PREFIX.matchEntire(body) ?: return null
     val rawPage = m.groupValues[1].trim().lowercase()
-    val page = when {
-      rawPage.isEmpty() || rawPage in setOf("ทั่วไป", "หลัก", "ระบบ", "เครื่อง", "โทรศัพท์") -> "general"
-      "wifi" in rawPage || "wi-fi" in rawPage || "ไวไฟ" in rawPage -> "wifi"
-      "bluetooth" in rawPage || "บลูทูธ" in rawPage -> "bluetooth"
-      "เสียง" in rawPage || "sound" in rawPage || "volume" in rawPage -> "sound"
-      "จอ" in rawPage || "แสง" in rawPage || "display" in rawPage || "brightness" in rawPage -> "display"
-      "แบต" in rawPage || "battery" in rawPage -> "battery"
-      "ตำแหน่ง" in rawPage || "gps" in rawPage || "location" in rawPage -> "location"
-      "แจ้งเตือน" in rawPage || "notification" in rawPage -> "notifications"
-      else -> rawPage
-    }
+    val page = if (rawPage.isEmpty()) "general" else (SETTINGS_PAGES[rawPage] ?: return null)
     return DeviceCommand.OpenSettings(page)
   }
 
@@ -197,78 +332,113 @@ object DeviceCommandParser {
     val timeHit = findTime(rest) ?: return null
     val (hour, minute) = timeHit.first
     if (hour !in 0..23 || minute !in 0..59) return null
-    val label = rest.removeRange(timeHit.second)
-      .replace(Regex("""\b(?:ตอน|เวลา|เรื่อง|ว่า|ชื่อ|ด้วย|หน่อย|ที)\b"""), " ")
-      .replace(Regex("""^(?:เรื่อง|ว่า|ชื่อ|ตอน|เวลา)\s*"""), "")
-      .replace(Regex("""\s+"""), " ")
+    val beforeTime = rest.substring(0, timeHit.second.first).trim()
+    if (beforeTime.isNotEmpty() && ALARM_PERSON_BEFORE_TIME.containsMatchIn(beforeTime)) return null
+    val leftover = rest.removeRange(timeHit.second)
+      .replace(ALARM_FILLER, " ")
+      .replace(ALARM_PREFIX_FILLER, "")
+      .replace(WHITESPACE_REGEX, " ")
       .trim()
-      .takeIf { it.isNotEmpty() }
+    if (leftover.isNotEmpty() && ALARM_REJECT_LEFTOVER.containsMatchIn(leftover)) return null
+    val label = leftover.takeIf { it.isNotEmpty() }
     return DeviceCommand.Alarm(hour = hour, minute = minute, label = label)
   }
 
   private fun parseTimer(body: String): DeviceCommand.Timer? {
     val m = TIMER_PREFIX.matchEntire(body) ?: return null
     val rest = m.groupValues[1].trim()
+    var remaining = rest
     var totalSeconds = 0
-    val matchedRanges = mutableListOf<IntRange>()
+    var matchedCount = 0
+    var earliestStart = Int.MAX_VALUE
 
-    fun collect(regex: Regex, multiplier: Int) {
-      for (hit in regex.findAll(rest)) {
-        val rawNum = hit.groupValues[1]
-        val n = THAI_NUMS[rawNum] ?: rawNum.toIntOrNull() ?: continue
-        totalSeconds += n * multiplier
-        if (hit.groupValues.size > 2 && hit.groupValues[2] == "ครึ่ง") {
-          totalSeconds += multiplier / 2
-        }
-        matchedRanges += hit.range
+    fun consume(regex: Regex, toSeconds: (MatchResult) -> Int?) {
+      val hits = regex.findAll(remaining).toList()
+      if (hits.isEmpty()) return
+      val sb = StringBuilder(remaining)
+      for (hit in hits.asReversed()) {
+        val sec = toSeconds(hit) ?: continue
+        if (sec <= 0) continue
+        totalSeconds += sec
+        matchedCount++
+        if (hit.range.first < earliestStart) earliestStart = hit.range.first
+        sb.deleteRange(hit.range.first, hit.range.last + 1)
       }
+      remaining = sb.toString()
     }
 
-    collect(Regex("""(\d+|หนึ่ง|นึง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|สิบห้า|ยี่สิบ|สามสิบ)\s*(?:ชั่วโมง|ชม\.?)(?:\s*(ครึ่ง))?"""), 3600)
-    collect(Regex("""(\d+|หนึ่ง|นึง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|สิบห้า|ยี่สิบ|สามสิบ)\s*(?:นาที)(?:\s*(ครึ่ง))?"""), 60)
-    collect(Regex("""(\d+|หนึ่ง|นึง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|สิบห้า|ยี่สิบ|สามสิบ)\s*(?:วินาที|วิ)"""), 1)
-
-    if (totalSeconds <= 0 || matchedRanges.isEmpty()) return null
-    var cleaned = rest
-    matchedRanges.sortedByDescending { it.first }.forEach { r ->
-      if (r.first >= 0 && r.last < cleaned.length) {
-        cleaned = cleaned.removeRange(r)
-      }
+    consume(TIMER_HOURS_NUM) { hit ->
+      val n = parseThaiNumber(hit.groupValues[1]) ?: return@consume null
+      n * 3600 + if (hit.groupValues[2] == "ครึ่ง") 1800 else 0
     }
-    val label = cleaned
-      .replace(Regex("""^(?:สำหรับ|เรื่อง|เพื่อ|ไว้)\s*"""), "")
-      .replace(Regex("""\s+"""), " ")
+    consume(TIMER_HOURS_HALF) { 1800 }
+    consume(TIMER_HOURS_ONE_HALF) { 5400 }
+    consume(TIMER_HOURS_ONE) { 3600 }
+
+    consume(TIMER_MINS_NUM) { hit ->
+      val n = parseThaiNumber(hit.groupValues[1]) ?: return@consume null
+      n * 60 + if (hit.groupValues[2] == "ครึ่ง") 30 else 0
+    }
+    consume(TIMER_MINS_HALF) { 30 }
+    consume(TIMER_MINS_ONE_HALF) { 90 }
+    consume(TIMER_MINS_ONE) { 60 }
+
+    consume(TIMER_SECS_NUM) { hit -> parseThaiNumber(hit.groupValues[1]) }
+
+    if (totalSeconds <= 0 || matchedCount == 0) return null
+    if (earliestStart > 0 && TIMER_PREFIX_RESULT.containsMatchIn(rest.substring(0, earliestStart).trim())) {
+      return null
+    }
+
+    val cleaned = remaining
+      .replace(TIMER_LABEL_PREFIX, "")
+      .replace(WHITESPACE_REGEX, " ")
       .trim()
-      .takeIf { it.isNotEmpty() }
-    return DeviceCommand.Timer(seconds = totalSeconds, label = label)
+    if (cleaned.isNotEmpty() && TIMER_REJECT_LEFTOVER.containsMatchIn(cleaned)) return null
+    return DeviceCommand.Timer(seconds = totalSeconds, label = cleaned.takeIf { it.isNotEmpty() })
   }
 
   private fun parseDial(body: String): DeviceCommand.Dial? {
     val m = DIAL_PREFIX.matchEntire(body) ?: return null
     val target = m.groupValues[1].trim()
-    if (!Regex("""^[+\d\s\-()]+$""").matches(target)) return null
+    if (!DIAL_ALLOWED_CHARS.matches(target)) return null
     val sanitized = sanitizePhone(target) ?: return null
     return DeviceCommand.Dial(sanitized)
   }
 
   private fun parseCheckIn(body: String): DeviceCommand.CheckIn? {
     val m = CHECK_IN_PREFIX.matchEntire(body) ?: return null
-    val place = m.groupValues[1].trim().takeIf { it.isNotEmpty() }
+    val rest = m.groupValues[1].trim()
+    if (rest.isEmpty() || rest == "ตรงนี้" || rest == "ที่นี่") return DeviceCommand.CheckIn(placeName = null)
+    if (!rest.startsWith("ที่")) return null
+    val place = rest.removePrefix("ที่").trim()
+    if (place.isEmpty() || place == "นี่") {
+      return if (place == "นี่") DeviceCommand.CheckIn(placeName = null) else null
+    }
+    if (place.length > 30 || place.split(" ").size > 3) return null
+    if (place.endsWith("แล้ว") || "ไม่ได้" in place) return null
     return DeviceCommand.CheckIn(placeName = place)
   }
 
   private fun parseOpenApp(body: String): DeviceCommand.OpenApp? {
     OPEN_APP_EXPLICIT.matchEntire(body)?.let { m ->
       val query = m.groupValues[1].trim()
-      if (query.isNotEmpty() && query.length <= 40) return DeviceCommand.OpenApp(query)
-      return null
+      if (query.isEmpty() || query.length > 40) return null
+      if ("ไม่ได้" in query || "เด้ง" in query || query.startsWith("แล้ว")) return null
+      return DeviceCommand.OpenApp(query)
     }
     OPEN_APP_BARE.matchEntire(body)?.let { m ->
       val query = m.groupValues[1].trim()
-      if (query.isEmpty() || query.length > 30) return null
-      if (query.split(" ").size > 3) return null
-      if (NON_APP_OBJECTS.any { query == it || query.startsWith(it) }) return null
+      if (query in THAI_APP_ALIASES) return DeviceCommand.OpenApp(query)
+      if (' ' in query || query.length !in 2..30) return null
+      if (query.any { it.isDigit() } || '.' in query || '/' in query || ':' in query) return null
+      if (NON_APP_OBJECTS.any { it in query }) return null
       return DeviceCommand.OpenApp(query)
+    }
+    OPEN_APP_NO_SPACE.matchEntire(body)?.let { m ->
+      val query = m.groupValues[1]
+      if (query in THAI_APP_ALIASES) return DeviceCommand.OpenApp(query)
+      return null
     }
     return null
   }
@@ -281,10 +451,13 @@ object DeviceCommandParser {
     return if (hasPlus) "+$digits" else digits
   }
 
-  private fun parseMinute(raw: String?, min1: String?, min2: String?): Int {
+  private fun parseMinute(raw: String?, min1: String?, min2: String?): Int? {
+    if (raw.isNullOrEmpty() || raw == "ตรง") return 0
     if (raw == "ครึ่ง") return 30
-    val digits = min1?.takeIf { it.isNotEmpty() } ?: min2?.takeIf { it.isNotEmpty() }
-    return digits?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+    val token = min1?.takeIf { it.isNotEmpty() } ?: min2?.takeIf { it.isNotEmpty() } ?: return 0
+    if (min1.isNullOrEmpty() && (token == "หนึ่ง" || token == "นึง")) return null
+    val parsed = parseThaiNumber(token) ?: return null
+    return parsed.takeIf { it in 0..59 }
   }
 
   private fun findTime(text: String): Pair<Pair<Int, Int>, IntRange>? =
@@ -292,48 +465,54 @@ object DeviceCommandParser {
     parseDtee(text) ?: parseMong(text) ?: parseDigital(text)
 
   private fun parseNoon(text: String): Pair<Pair<Int, Int>, IntRange>? {
-    val m = Regex("""(?:เวลา|ตอน)?\s*(เที่ยงคืน|เที่ยง(?:วัน)?)(?:\s*(ครึ่ง|ตรง|(\d{1,2})\s*นาที|(\d{1,2})(?!\d)))?""").find(text) ?: return null
+    val m = TIME_NOON_REGEX.find(text) ?: return null
     val hour = if (m.groupValues[1] == "เที่ยงคืน") 0 else 12
-    return (hour to parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4])) to m.range
+    val minute = parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: return null
+    return (hour to minute) to m.range
   }
 
   private fun parseBai(text: String): Pair<Pair<Int, Int>, IntRange>? {
-    val m = Regex("""(?:เวลา|ตอน)?\s*บ่าย\s*(?:([1-4]|หนึ่ง|สอง|สาม|สี่)\s*)?(?:โมง)?(?:\s*(ครึ่ง|ตรง|(\d{1,2})\s*นาที|(\d{1,2})(?!\d)))?""").find(text) ?: return null
+    val m = TIME_BAI_REGEX.find(text) ?: return null
     val numStr = m.groupValues[1].takeIf { it.isNotEmpty() }
     val hasMong = "โมง" in m.value
     val minStr = m.groupValues[2].takeIf { it.isNotEmpty() }
     if (numStr == null && !hasMong && minStr == null) return null
-    val n = numStr?.let { THAI_NUMS[it] ?: it.toIntOrNull() } ?: 1
-    return (12 + n to parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4])) to m.range
+    val n = numStr?.let { parseThaiNumber(it) } ?: 1
+    val minute = parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: return null
+    return (12 + n to minute) to m.range
   }
 
   private fun parseEvening(text: String): Pair<Pair<Int, Int>, IntRange>? {
-    val m = Regex("""(?:เวลา|ตอน)?\s*([3-6]|สาม|สี่|ห้า|หก)\s*โมงเย็น(?:\s*(ครึ่ง|ตรง|(\d{1,2})\s*นาที|(\d{1,2})(?!\d)))?""").find(text) ?: return null
-    val n = THAI_NUMS[m.groupValues[1]] ?: m.groupValues[1].toInt()
-    return (12 + n to parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4])) to m.range
+    val m = TIME_EVENING_REGEX.find(text) ?: return null
+    val n = parseThaiNumber(m.groupValues[1]) ?: return null
+    val minute = parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: return null
+    return (12 + n to minute) to m.range
   }
 
   private fun parseThum(text: String): Pair<Pair<Int, Int>, IntRange>? {
-    val m = Regex("""(?:เวลา|ตอน)?\s*([1-5]|หนึ่ง|นึง|สอง|สาม|สี่|ห้า)?\s*ทุ่ม(?:\s*(ครึ่ง|ตรง|(\d{1,2})\s*นาที|(\d{1,2})(?!\d)))?""").find(text) ?: return null
-    val n = m.groupValues[1].takeIf { it.isNotEmpty() }?.let { THAI_NUMS[it] ?: it.toIntOrNull() } ?: 1
-    return (18 + n to parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4])) to m.range
+    val m = TIME_THUM_REGEX.find(text) ?: return null
+    val n = m.groupValues[1].takeIf { it.isNotEmpty() }?.let { parseThaiNumber(it) } ?: 1
+    val minute = parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: return null
+    return ((18 + n) % 24 to minute) to m.range
   }
 
   private fun parseDtee(text: String): Pair<Pair<Int, Int>, IntRange>? {
-    val m = Regex("""(?:เวลา|ตอน)?\s*ตี\s*([1-5]|หนึ่ง|สอง|สาม|สี่|ห้า)(?:\s*(ครึ่ง|ตรง|(\d{1,2})\s*นาที|(\d{1,2})(?!\d)))?""").find(text) ?: return null
-    val n = THAI_NUMS[m.groupValues[1]] ?: m.groupValues[1].toInt()
-    return (n to parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4])) to m.range
+    val m = TIME_DTEE_REGEX.find(text) ?: return null
+    val n = parseThaiNumber(m.groupValues[1]) ?: return null
+    val minute = parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: return null
+    return (n to minute) to m.range
   }
 
   private fun parseMong(text: String): Pair<Pair<Int, Int>, IntRange>? {
-    val m = Regex("""(?:เวลา|ตอน)?\s*(\d{1,2}|สิบเอ็ด|สิบสอง|สิบ|เก้า|แปด|เจ็ด|หก)\s*โมง(?:\s*เช้า)?(?:\s*(ครึ่ง|ตรง|(\d{1,2})\s*นาที|(\d{1,2})(?!\d)))?""").find(text) ?: return null
-    val n = THAI_NUMS[m.groupValues[1]] ?: m.groupValues[1].toInt()
-    if (n !in 6..12) return null
-    return (n to parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4])) to m.range
+    val m = TIME_MONG_REGEX.find(text) ?: return null
+    val n = parseThaiNumber(m.groupValues[1]) ?: return null
+    if (n !in 5..12) return null
+    val minute = parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: return null
+    return (n to minute) to m.range
   }
 
   private fun parseDigital(text: String): Pair<Pair<Int, Int>, IntRange>? {
-    val m = Regex("""(?:เวลา|ตอน)?\s*(?:([01]?\d|2[0-3])[:.]([0-5]\d)(?:\s*น\.?)?|([01]?\d|2[0-3])\s*น\.)""").find(text) ?: return null
+    val m = TIME_DIGITAL_REGEX.find(text) ?: return null
     val hour = (m.groupValues[1].takeIf { it.isNotEmpty() } ?: m.groupValues[3]).toInt()
     val minute = m.groupValues[2].takeIf { it.isNotEmpty() }?.toInt() ?: 0
     return (hour to minute) to m.range

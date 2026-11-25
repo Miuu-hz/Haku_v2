@@ -36,7 +36,7 @@ class DeviceCommandParserTest {
     assertEquals(DeviceCommand.Timer(300), DeviceCommandParser.parse("จับเวลา5นาที"))
     assertEquals(DeviceCommand.Timer(300), DeviceCommandParser.parse("จับเวลา 5 นาทีหน่อยครับ"))
     assertEquals(DeviceCommand.Dial("0812345678"), DeviceCommandParser.parse("โทรหา0812345678"))
-    assertEquals(DeviceCommand.OpenApp("ไลน์"), DeviceCommandParser.parse("เปิดแอปไลน์"))
+    assertEquals(DeviceCommand.OpenApp("ไลน์"), DeviceCommandParser.parse("เปิดแอป ไลน์"))
     assertEquals(null, DeviceCommandParser.parse("โทรหาแม่เมื่อวาน"))
     assertEquals(null, DeviceCommandParser.parse("ปลุกใจทีมงาน"))
   }
@@ -203,5 +203,85 @@ class DeviceCommandParserTest {
       rate < 2.0,
       "Expected < 2% false positives, got ${falsePositives.size}/${negativeCorpus.size} ($rate%): $falsePositives",
     )
+  }
+
+  @Test
+  fun ordinaryThaiSentencesAndRejectedVariantsReturnNull() {
+    val ordinarySentences = listOf(
+      "ส่งข้อความ 0812345678 ได้ไหม",
+      "ส่งข้อความ 0812345678 ไปแล้วเมื่อวาน",
+      "ส่งข้อความหา 0812345678 ทำไมไม่ตอบ",
+      "เปิด 10 โมง",
+      "เปิด ประชุมบ่ายสอง",
+      "เปิด จองบัตรพรุ่งนี้",
+      "เปิดแอปไม่ได้",
+      "เข้าแอปแล้วเด้งออก",
+      "เช็คอินโรงแรมบ่ายสอง",
+      "เช็คอินเสร็จแล้ว",
+      "จับเวลาวิ่งได้ 25 นาที",
+      "ตั้งปลุก 7 โมงแล้วยังตื่นสาย",
+      "ปลุกลูก 7 โมงทุกเช้า",
+      "เสียงดังขึ้น",
+      "ระดับเสียง 80",
+      "เปิดตั้งค่า ไม่ได้",
+      "เปิดเว็บ google.com",
+      "เปิด google.com",
+      "ปิดโหมดปิดเสียง",
+      "เปิดไลน์แล้ว",
+      "เปิดไลน์ไม่ได้",
+      "เปิดแอป ไม่ได้",
+      "ตั้งปลุก 7 โมง 75",
+      "จับเวลา 10 วิ่ง",
+      "ส่งข้อความ 0812345678 ไปแล้วเมื่อวาน ว่า ถึงแล้ว",
+    )
+    ordinarySentences.forEach { sentence ->
+      assertNull(DeviceCommandParser.parse(sentence), "Expected null for: $sentence")
+    }
+  }
+
+  @Test
+  fun commonThaiCommandsWithoutSpacesPoliteParticlesAndSpokenTimes() {
+    assertEquals(DeviceCommand.OpenApp("ไลน์"), DeviceCommandParser.parse("เปิดไลน์"))
+    assertEquals(DeviceCommand.OpenApp("ยูทูบ"), DeviceCommandParser.parse("เปิดยูทูบ"))
+    assertEquals(DeviceCommand.OpenApp("กล้อง"), DeviceCommandParser.parse("เปิดกล้อง"))
+    assertEquals(DeviceCommand.OpenApp("แผนที่"), DeviceCommandParser.parse("เปิดแผนที่"))
+    assertEquals(DeviceCommand.OpenApp("YouTube"), DeviceCommandParser.parse("เปิด YouTube"))
+
+    assertEquals(DeviceCommand.Torch(true), DeviceCommandParser.parse("ฮาคุ เปิดไฟฉาย"))
+    assertEquals(DeviceCommand.Alarm(6, 0), DeviceCommandParser.parse("ฮาคุ ตั้งปลุก 6 โมง"))
+    assertEquals(DeviceCommand.Torch(true), DeviceCommandParser.parse("เปิดไฟฉายนะคะ"))
+    assertEquals(DeviceCommand.Silent(true), DeviceCommandParser.parse("ปิดเสียงนะคะ"))
+    assertEquals(DeviceCommand.Volume("down"), DeviceCommandParser.parse("ลดเสียงนะคะ"))
+    assertEquals(DeviceCommand.Torch(true), DeviceCommandParser.parse("เปิดไฟแฟลช"))
+
+    assertEquals(DeviceCommand.OpenSettings("wifi"), DeviceCommandParser.parse("เปิดตั้งค่าไวไฟ"))
+    assertEquals(DeviceCommand.OpenSettings("bluetooth"), DeviceCommandParser.parse("เปิดตั้งค่าบลูทูธ"))
+    assertEquals(DeviceCommand.OpenSettings("sound"), DeviceCommandParser.parse("เปิดการตั้งค่าเสียง"))
+
+    assertEquals(DeviceCommand.Volume("up"), DeviceCommandParser.parse("ปรับเสียงขึ้น"))
+    assertEquals(DeviceCommand.Volume("down"), DeviceCommandParser.parse("ปรับเสียงลง"))
+    assertEquals(DeviceCommand.Dial("0812345678"), DeviceCommandParser.parse("โทรเบอร์ 0812345678"))
+
+    assertEquals(DeviceCommand.Sms("0812345678", "ถึงแล้ว"), DeviceCommandParser.parse("ส่งข้อความ 0812345678 ว่าถึงแล้ว"))
+    assertEquals(DeviceCommand.Sms("0812345678", "ถึงแล้วนะครับ"), DeviceCommandParser.parse("ส่งข้อความ 0812345678 ว่า ถึงแล้วนะครับ"))
+    assertEquals(DeviceCommand.Sms("0812345678", "วันนี้ไปไม่ได้นะครับ"), DeviceCommandParser.parse("ส่งข้อความ 0812345678 ว่า วันนี้ไปไม่ได้นะครับ"))
+
+    assertEquals(DeviceCommand.Timer(1500), DeviceCommandParser.parse("จับเวลายี่สิบห้านาที"))
+    assertEquals(DeviceCommand.Timer(1800), DeviceCommandParser.parse("จับเวลาครึ่งชั่วโมง"))
+    assertEquals(DeviceCommand.Timer(3600), DeviceCommandParser.parse("จับเวลาชั่วโมงนึง"))
+
+    assertEquals(DeviceCommand.Alarm(7, 0), DeviceCommandParser.parse("ตั้งปลุก 7 โมง"))
+    assertEquals(DeviceCommand.Alarm(5, 0), DeviceCommandParser.parse("ตั้งปลุก 5 โมง"))
+    assertEquals(DeviceCommand.Alarm(0, 0), DeviceCommandParser.parse("ตั้งปลุก 6 ทุ่ม"))
+    assertEquals(DeviceCommand.Alarm(1, 0), DeviceCommandParser.parse("ตั้งปลุกตีนึง"))
+    assertEquals(DeviceCommand.Alarm(13, 0), DeviceCommandParser.parse("ตั้งปลุกบ่ายนึง"))
+    assertEquals(DeviceCommand.Alarm(6, 0), DeviceCommandParser.parse("ตั้งเวลาปลุก 6 โมง"))
+    assertEquals(DeviceCommand.Alarm(7, 15), DeviceCommandParser.parse("ตั้งปลุก 7 โมงสิบห้า"))
+    assertEquals(DeviceCommand.Alarm(7, 20), DeviceCommandParser.parse("ตั้งปลุกเจ็ดโมงยี่สิบ"))
+
+    assertEquals(DeviceCommand.CheckIn("ร้านกาแฟ"), DeviceCommandParser.parse("เช็คอินที่ร้านกาแฟ"))
+    assertEquals(DeviceCommand.CheckIn(null), DeviceCommandParser.parse("เช็คอินตรงนี้"))
+    assertEquals(DeviceCommand.CheckIn(null), DeviceCommandParser.parse("เช็คอินที่นี่"))
+    assertEquals(DeviceCommand.CheckIn(null), DeviceCommandParser.parse("เช็คอิน"))
   }
 }
