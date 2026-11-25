@@ -11,6 +11,9 @@ interface DailyStepRepository {
 
   fun forDay(day: String): Long
 
+  /** Retention: drops every day before [day]. */
+  fun prune(day: String)
+
   fun clear()
 }
 
@@ -57,6 +60,8 @@ class DailyStepStore(private val db: SQLiteConnection) : DailyStepRepository {
       st.bindText(1, day)
       if (st.step()) st.getLong(0) else 0L
     }
+
+  override fun prune(day: String) = run("DELETE FROM daily_steps WHERE day < ?") { it.bindText(1, day) }.let { }
 
   override fun clear() = inTransaction {
     db.execSQL("DELETE FROM daily_steps")

@@ -1,5 +1,8 @@
 package com.bbpillow.haku.action
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.awaitCancellation
 import com.bbpillow.haku.surface.chat.AppointmentProposal
 import com.bbpillow.haku.surface.chat.AppointmentStatus
 import kotlin.coroutines.cancellation.CancellationException
@@ -406,5 +409,30 @@ class DefaultActionGateTest {
       ),
     )
     assertEquals(BlockReason.RATE_LIMITED, rateLimited.reason)
+  }
+
+  @Test
+  fun cancelledRunClosesTheCardSoItCanBeRetried() = runTest {
+    val started = CompletableDeferred<Unit>()
+    val handler = FakeActionHandler(CalendarAddArgs.ACTION, PermissionLevel.CONFIRM) { started.complete(Unit); awaitCancellation() }
+    val g = gate(handler)
+    val id = assertIs<ActionDecision.AwaitingUser>(g.submit(req())).proposal.id
+    val job = launch { g.confirm(id) }
+    started.await()
+    job.cancelAndJoin()
+    assertEquals(ActionStatus.FAILED, g.proposals.value.single().status)
+    assertEquals(ActionStatus.FAILED, audit.records.last().status)
+  }
+
+  @Test
+  fun alwaysAllowedRunIsLoggedBeforeItStartsAndWhenCancelled() = runTest {
+    val started = CompletableDeferred<Unit>()
+    val handler = FakeActionHandler(CalendarAddArgs.ACTION, PermissionLevel.CONFIRM) { started.complete(Unit); awaitCancellation() }
+    val g = DefaultActionGate(listOf(handler), audit::append, { now }, { "p-${nextId++}" }, isAutoAllowed = { true })
+    val job = launch { g.submit(req()) }
+    started.await()
+    assertEquals(listOf(ActionStatus.RUNNING), audit.records.map { it.status })
+    job.cancelAndJoin()
+    assertEquals(listOf(ActionStatus.RUNNING, ActionStatus.FAILED), audit.records.map { it.status })
   }
 }

@@ -63,9 +63,11 @@ class ExternalAiActionHandler(
     if (!config.enabled) {
       return ActionResultOutput(ok = false, message = DISABLED_MESSAGE)
     }
-    val requestedHost = arguments[ExternalAiArgs.KEY_HOST]?.trim()?.takeIf { it.isNotEmpty() }
+    // both come from the card: one built without them never showed where the text goes
     val configuredHost = ExternalAiUrls.hostOf(config.baseUrl)
-    if (requestedHost != null && !requestedHost.equals(configuredHost, ignoreCase = true)) {
+    if (!arguments[ExternalAiArgs.KEY_HOST].orEmpty().trim().equals(configuredHost, ignoreCase = true) ||
+      arguments[ExternalAiArgs.KEY_MODEL].orEmpty().trim() != config.model.trim()
+    ) {
       return ActionResultOutput(ok = false, message = HOST_MISMATCH_MESSAGE)
     }
     val apiKey = keyRepo.load()?.takeIf { it.isNotBlank() }
@@ -95,7 +97,7 @@ class ExternalAiActionHandler(
     const val CONFIG_MISSING_MESSAGE = "ยังไม่ได้ตั้งค่า AI ภายนอก"
     const val DISABLED_MESSAGE = "AI ภายนอกถูกปิดอยู่ เปิดใช้ได้ในการตั้งค่า"
     const val KEY_MISSING_MESSAGE = "ยังไม่มีกุญแจ API ของ AI ภายนอก"
-    const val HOST_MISMATCH_MESSAGE = "โฮสต์ปลายทางไม่ตรงกับที่ตั้งค่าไว้"
+    const val HOST_MISMATCH_MESSAGE = "ปลายทางหรือโมเดลไม่ตรงกับที่ตั้งค่าไว้ ลองสั่งใหม่"
     const val FAILED_MESSAGE = "เรียกใช้ AI ภายนอกไม่สำเร็จ"
   }
 }

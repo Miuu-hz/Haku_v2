@@ -142,8 +142,7 @@ internal fun HealthHost(graph: AppGraph, contentPadding: PaddingValues, onBack: 
   var asking by remember { mutableStateOf<HealthDataType?>(null) }
   suspend fun set(type: HealthDataType, on: Boolean) {
     graph.safeIo {
-      health.setConsent(type, on)
-      if (type == HealthDataType.STEPS && !on) dailySteps.clear()
+      setHealthConsent(type, on)
       health.consent()
     }?.let { consented = it }
   }

@@ -739,8 +739,13 @@ private fun ExternalAiHost(graph: AppGraph, onBack: () -> Unit) {
       scope.launch {
         try {
           withContext(Dispatchers.IO) {
-            if (apiKey != null) graph.externalAiKey.save(apiKey)
+            // the key belongs to one host: a new host starts without it, and the new key is written last
+            val old = graph.externalAiConfig.load()
+            val sameHost = old != null && ExternalAiUrls.hostOf(old.baseUrl) == ExternalAiUrls.hostOf(ExternalAiUrls.validateBaseUrl(baseUrl))
+            require(apiKey != null || sameHost) { "เปลี่ยนบริการแล้ว ต้องใส่กุญแจของบริการใหม่" }
+            if (!sameHost) graph.externalAiKey.clear()
             graph.externalAiConfig.save(com.bbpillow.haku.network.ExternalAiConfig(baseUrl, model, enabled = true))
+            if (apiKey != null) graph.externalAiKey.save(apiKey)
           }
           reload()
           Toast.makeText(context, "บันทึกแล้ว พิมพ์ @ai ในแชทเพื่อถาม", Toast.LENGTH_LONG).show()
@@ -1288,10 +1293,15 @@ private fun ChatTab(
       val key = turn.answer?.toolSource?.key ?: return@ChatScreen
       scope.launch {
         val card = proposeToolRefresh(graph, key)
+        // an always-allowed tool already ran: there is no card, so its result is shown like a confirmed one
+        val fresh = card?.takeIf { it.status == ActionStatus.DONE }?.let { ran ->
+          graph.rememberToolResult(ran)
+          summarizeMcpResult(graph, turn.answer?.question.orEmpty(), ran) to graph.toolSourceAfterRun(ran)
+        }
         val i = latestTurns.indexOfFirst { it === turn }.takeIf { it >= 0 } ?: return@launch
         val answer = turn.answer ?: return@launch
         // the old answer and its chip stay until the card is confirmed: dismissing it loses nothing
-        val updated = if (card != null) answer.copy(actionId = card.id) else answer.copy(text = answer.text + "\n\nดึงใหม่ไม่ได้ตอนนี้ เครื่องมือนี้อาจถูกปิดอยู่")
+        val updated = if (fresh != null) answer.copy(text = fresh.first, toolSource = fresh.second) else if (card != null) answer.copy(actionId = card.id) else answer.copy(text = answer.text + "\n\nดึงใหม่ไม่ได้ตอนนี้ เครื่องมือนี้อาจถูกปิดอยู่")
         onTurns(latestTurns.toMutableList().also { it[i] = turn.copy(answer = updated) })
       }
     },
@@ -1404,13 +1414,14 @@ private fun directArguments(skill: SkillRecord, rest: String): Map<String, Strin
   ExternalAiArgs.ACTION -> mapOf(ExternalAiArgs.KEY_PROMPT to rest)
   ExpenseAddActionHandler.ACTION -> mapOf("amount" to rest, "label" to rest.replace(MONEY_WORDS, " ").trim().ifEmpty { "ไม่ระบุ" })
   else -> null
-}?.takeIf { rest.isNotBlank() || skill.action == FollowUpListActionHandler.ACTION }
+}?.takeIf { rest.isNotBlank() || skill.action == FollowUpListActionHandler.ACTION || skill.action == ExternalAiArgs.ACTION }
 
 private val MONEY_WORDS = Regex("""[+]?[\d๐-๙][\d๐-๙,.]*\s*(?:บาท|฿)?""")
 
 private suspend fun runDirect(graph: AppGraph, question: String, skill: SkillRecord, arguments: Map<String, String>): ChatAnswerOutput {
   fun answer(t: String, actionId: String? = null) = ChatAnswerOutput(question, t, emptyList(), ChatAnswerSource.MODEL, actionId = actionId)
   val call = if (skill.action == ExternalAiArgs.ACTION) {
+    if (arguments.getValue(ExternalAiArgs.KEY_PROMPT).isBlank()) return answer("พิมพ์ข้อความที่จะส่งต่อท้าย @ai")
     val config = withContext(Dispatchers.IO) { graph.externalAiConfig.load() } ?: return answer("ยังไม่ได้ตั้งค่า AI ภายนอก (ตั้งค่า → AI ภายนอก)")
     SkillCall.Propose(ExternalAiArgs.toRequest(ExternalAiUrls.hostOf(config.baseUrl), config.model, arguments.getValue(ExternalAiArgs.KEY_PROMPT), ActionOrigin.CHAT_RULE))
   } else {
@@ -1506,7 +1517,7 @@ private const val MAX_SERVICE_TOOLS = 3
 private val SHOWN_IN_BUBBLE = setOf(WikipediaActionHandler.ACTION, ExternalAiArgs.ACTION)
 
 /** `@ai`: the user's own service, listed only once it is set up. */
-private val EXTERNAL_AI_SKILL = SkillRecord(
+internal val EXTERNAL_AI_SKILL = SkillRecord(
   name = "ai",
   title = "ถาม AI ภายนอก",
   description = "Ask the user's own external AI service",
@@ -1588,7 +1599,11 @@ private suspend fun proposeToolRefresh(graph: AppGraph, key: String): ActionProp
   val (record, tool) = graph.safeIo { toolMemory.find(key)?.let { it to mcpTool(it.service, it.tool) } } ?: return null
   if (tool == null || !tool.enabled) return null
   val call = SkillActions.prepare(tool, record.arguments, System.currentTimeMillis(), graph.tzOffsetMinutes) as? SkillCall.Propose ?: return null
-  return (graph.actionGate.submit(call.request) as? ActionDecision.AwaitingUser)?.proposal
+  return when (val d = graph.actionGate.submit(call.request)) {
+    is ActionDecision.AwaitingUser -> d.proposal
+    is ActionDecision.Ran -> d.proposal.takeIf { it.status == ActionStatus.DONE }
+    is ActionDecision.Blocked -> null
+  }
 }
 
 /**

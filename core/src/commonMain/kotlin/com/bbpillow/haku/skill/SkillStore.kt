@@ -22,10 +22,16 @@ object SkillImportValidator {
     allowedActions: Set<String>,
   ): SkillRecord {
     val skill = SkillFormat.parse(md, SkillSource.IMPORTED)
-    require(skill.name !in reservedNames) { "ชื่อทักษะ '${skill.name}' ซ้ำกับทักษะที่มีอยู่แล้ว" }
+    // a mention matches name, title and aliases, and the model sees '-' as '_': none of them may pass for a built-in
+    val reserved = reservedNames.map(::mentionKey).toSet()
+    (listOf(skill.name, skill.title) + skill.aliases).firstOrNull { mentionKey(it) in reserved }?.let {
+      throw IllegalArgumentException("ชื่อทักษะ '$it' ซ้ำกับทักษะที่มีอยู่แล้ว")
+    }
     require(skill.action in allowedActions) { "ไม่รองรับคำสั่ง '${skill.action}'" }
-    return skill.copy(source = SkillSource.IMPORTED, server = null)
+    return skill.copy(source = SkillSource.IMPORTED, server = null, readOnly = false)
   }
+
+  private fun mentionKey(s: String): String = s.trim().lowercase().replace('-', '_')
 
   /** Accepts only `https://` URLs with a non-blank host and no userinfo (`user@host`). */
   fun validateUrl(raw: String): String {

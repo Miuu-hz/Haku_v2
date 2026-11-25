@@ -62,4 +62,12 @@ class HealthStoreTest {
     assertTrue(store.consent().isEmpty())
     assertTrue(store.range("0000-01-01", "9999-12-31").isEmpty())
   }
+
+  @Test fun pruneDropsDaysBeforeTheLimitOnly() {
+    val store = HealthStore(openDb())
+    store.setConsent(HealthDataType.SLEEP, true)
+    listOf("2026-10-25", "2026-10-26", "2026-11-24").forEach { store.upsert(DailyHealthRecord(it, sleepMinutes = 400)) }
+    store.prune("2026-10-26")
+    assertEquals(listOf("2026-10-26", "2026-11-24"), store.range("2026-01-01", "2026-12-31").map { it.day })
+  }
 }

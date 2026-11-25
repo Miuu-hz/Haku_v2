@@ -1,12 +1,14 @@
 package com.bbpillow.haku.action
 
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * P4.1 single action gate. Every caller submits an [ActionRequestInput]; only this gate invokes [ActionHandler.run].
@@ -95,17 +97,33 @@ class DefaultActionGate(
             status = ActionStatus.RUNNING,
             createdUtcMs = now,
           )
+          if (autoAllowed) recordAudit(autoProposal, now) // data may leave the phone: logged before it does
         }
       }
     }
 
-    val outcome = runHandler(handler, request.arguments)
+    val outcome = runOrClose(autoProposal, handler)
     return mutex.withLock {
       val finished = autoProposal.copy(status = statusFromResult(outcome), message = outcome.message)
       recordAudit(finished, clock())
       ActionDecision.Ran(finished)
     }
   }
+
+  /** Runs [running]; when cancelled (chat left, stop tapped) closes it as FAILED, so the card can be retried and the audit has its last line. */
+  private suspend fun runOrClose(running: ActionProposalRecord, handler: ActionHandler): ActionResultOutput =
+    try {
+      runHandler(handler, running.request.arguments)
+    } catch (e: CancellationException) {
+      withContext(NonCancellable) {
+        mutex.withLock {
+          val closed = running.copy(status = ActionStatus.FAILED, message = INTERRUPTED_MESSAGE)
+          _proposals.update { list -> list.map { if (it.id == closed.id) closed else it } }
+          recordAudit(closed, clock())
+        }
+      }
+      throw e
+    }
 
   override suspend fun confirm(proposalId: String, biometricPassed: Boolean): ActionProposalRecord? {
     val running: ActionProposalRecord
@@ -122,7 +140,7 @@ class DefaultActionGate(
       recordAudit(running, clock())
     }
 
-    val outcome = runHandler(handler, running.request.arguments)
+    val outcome = runOrClose(running, handler)
     return mutex.withLock {
       val finished = running.copy(status = statusFromResult(outcome), message = outcome.message)
       _proposals.update { list -> list.map { if (it.id == proposalId) finished else it } }
@@ -221,6 +239,7 @@ class DefaultActionGate(
     const val MAX_SUBMITS_PER_WINDOW = 5
     const val RATE_LIMIT_WINDOW_MS = 60_000L
     const val HANDLER_ERROR_MESSAGE = "ทำรายการไม่สำเร็จ"
+    const val INTERRUPTED_MESSAGE = "ถูกหยุดกลางทาง อาจทำไปแล้วบางส่วน"
     private val RUNNABLE_STATUSES = setOf(ActionStatus.PENDING, ActionStatus.NEEDS_PERMISSION, ActionStatus.FAILED)
   }
 }

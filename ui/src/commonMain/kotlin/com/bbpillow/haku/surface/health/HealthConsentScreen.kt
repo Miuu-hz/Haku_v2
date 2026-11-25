@@ -69,7 +69,8 @@ fun HealthConsentScreen(
           "• อ่านเฉพาะค่าสรุปรายวันของประเภทที่คุณเปิดสวิตช์ (เริ่มต้นปิดทุกประเภท)\n" +
             "• ใช้คำนวณคะแนนความพร้อมเทียบกับค่าเฉลี่ย 14 วันของตัวคุณเอง ไม่ใช่การวินิจฉัยทางการแพทย์\n" +
             "• เก็บแบบเข้ารหัสในเครื่องนี้เท่านั้น ไม่สำรองขึ้นคลาวด์ และไม่ส่งออกนอกเครื่อง\n" +
-            "• ปิดสวิตช์เมื่อไร ข้อมูลประเภทนั้นที่เก็บไว้จะถูกลบออกจากเครื่องทันที",
+            "• ปิดสวิตช์เมื่อไร ข้อมูลประเภทนั้นที่เก็บไว้จะถูกลบออกจากเครื่องทันที (ถอนใน Health Connect ก็นับเป็นการปิด)\n" +
+            "• เก็บย้อนหลัง 30 วันแล้วลบเอง",
           style = MaterialTheme.typography.bodySmall,
           color = HakuColors.Muted,
         )
@@ -105,7 +106,7 @@ fun HealthConsentScreen(
             HakuSwitch(
               checked = granted,
               onCheckedChange = { onToggle(type, it) },
-              enabled = available,
+              enabled = available || granted, // withdrawing must work even without Health Connect
             )
           }
           if (index < HealthDataType.entries.lastIndex) {

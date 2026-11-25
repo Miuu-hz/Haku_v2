@@ -35,5 +35,7 @@ interface HealthRepository {
   fun setConsent(type: HealthDataType, granted: Boolean)
   fun upsert(record: DailyHealthRecord)
   fun range(fromDay: String, toDay: String): List<DailyHealthRecord>
+  /** Retention: drops every day before [day]. */
+  fun prune(day: String)
   fun clear()
 }
