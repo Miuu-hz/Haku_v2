@@ -1490,8 +1490,8 @@ private suspend fun askOnce(
   val (presenter, retrieval) = graph.safeIo { composeRecent(System.currentTimeMillis()); chat to chat.retrieve(ChatQuestionInput(question, System.currentTimeMillis(), profile.load().style, session), semantic, categories) } ?: return null
   val config = modelConfigOrNull(graph) ?: return retrieval.fallback
   graph.safeIo { routingStats.increment(RoutingLayer.MODEL) }
-  // general chat sends no records, so there is nothing to inspect
-  if (retrieval.route == ChatRoute.DIARY) graph.lastContext.record(retrieval.context) else graph.lastContext.clear()
+  // general chat, a statement and a question with no matching record send none, so there is nothing to inspect
+  if (presenter.sendsRecords(retrieval)) graph.lastContext.record(retrieval.context) else graph.lastContext.clear()
   val model = LiteRtLocalModel()
   return try {
     val client = LocalModelClient(model, onFinished = graph::recordAnswerMetrics)
