@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.AccentRow
 import com.bbpillow.haku.surface.components.CapsuleButton
@@ -519,7 +520,7 @@ private fun PlanCalendarItemBlock(
         item.timeText?.let {
           Text(it, style = HakuText.micro, color = HakuColors.GreyInk)
         }
-        Text(item.title, style = MaterialTheme.typography.bodyMedium, color = HakuColors.GreyInk)
+        Text(item.title, style = MaterialTheme.typography.bodyMedium, color = HakuColors.GreyInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
       }
     }
     PlanItemKind.TASK -> {

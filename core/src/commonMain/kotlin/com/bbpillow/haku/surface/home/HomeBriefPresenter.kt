@@ -1,5 +1,6 @@
 package com.bbpillow.haku.surface.home
 
+import com.bbpillow.haku.capture.notification.NotificationAppointmentRule
 import com.bbpillow.haku.action.PendingOfferRepository
 import com.bbpillow.haku.capture.CaptureEvent
 import com.bbpillow.haku.capture.CaptureEventRepository
@@ -179,7 +180,7 @@ class HomeBriefPresenter(
     offers?.deleteExpired(nowUtcMs)
     return offers?.active(nowUtcMs).orEmpty().map {
       val heading = if (it.appName != null) "เจอนัดจาก ${it.appName}" else "เจอนัดจากข้อความที่เลือก"
-      HomeDecisionRow(it.id, heading, "${it.title} · ${it.detail}", it.warning)
+      HomeDecisionRow(it.id, heading, "${NotificationAppointmentRule.shortTitle(it.title)} · ${it.detail}", it.warning)
     }
   }
 
