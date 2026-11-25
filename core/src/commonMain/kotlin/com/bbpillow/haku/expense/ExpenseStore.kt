@@ -29,7 +29,8 @@ object ExpenseParser {
   private val CURRENCY_AFTER = Regex("""^\s*(?:บาท|฿)""")
   private val INCOME_STRONG = listOf("รายรับ", "income")
   private val EXPENSE_STRONG = listOf("รายจ่าย", "expense")
-  private val INCOME_CUES = listOf("รับเงิน", "เงินเข้า", "เงินเดือน", "โบนัส", "ได้เงิน", "รายได้", "รับ")
+  private val INCOME_CUES = listOf("รับเงิน", "เงินเข้า", "เงินเดือน", "โบนัส", "ได้เงิน", "รายได้")
+  private val INCOME_START = Regex("""^\s*รับ(?!ประทาน|จ้าง|ผิด|บริจาค)""")
   private val EXPENSE_CUES = listOf("จ่าย", "ซื้อ", "ค่า", "โอนออก")
 
   fun parse(text: String): Pair<ExpenseKind, Long>? {
@@ -55,7 +56,9 @@ object ExpenseParser {
       INCOME_STRONG.any { it in lower } -> ExpenseKind.INCOME
       EXPENSE_STRONG.any { it in lower } -> ExpenseKind.EXPENSE
       hasLeadingPlus -> ExpenseKind.INCOME
-      INCOME_CUES.any { it in lower } -> ExpenseKind.INCOME
+      // a paying verb wins: "รับ" also sits inside สำหรับ, ปรับ, รับประทาน, so it only counts at the start
+      EXPENSE_CUES.any { lower.startsWith(it) } -> ExpenseKind.EXPENSE
+      INCOME_CUES.any { it in lower } || INCOME_START.containsMatchIn(lower) -> ExpenseKind.INCOME
       EXPENSE_CUES.any { it in lower } -> ExpenseKind.EXPENSE
       else -> ExpenseKind.EXPENSE
     }

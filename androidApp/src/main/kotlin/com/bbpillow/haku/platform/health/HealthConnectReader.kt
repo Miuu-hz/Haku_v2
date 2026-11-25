@@ -11,7 +11,8 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import com.bbpillow.haku.health.DailyHealthRecord
 import com.bbpillow.haku.health.HealthDataType
-import java.time.Duration
+import com.bbpillow.haku.health.SleepSpan
+import com.bbpillow.haku.health.SleepSpans
 import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlinx.coroutines.CancellationException
@@ -109,7 +110,7 @@ class HealthConnectReader(context: Context) {
     // Include sessions that began the evening before `fromDate` and woke up on `fromDate`.
     val start = fromDate.minusDays(1).atStartOfDay(offset).toInstant()
     val end = toDate.plusDays(1).atStartOfDay(offset).toInstant()
-    val totals = linkedMapOf<LocalDate, Long>()
+    val spans = linkedMapOf<LocalDate, MutableList<SleepSpan>>()
     var pageToken: String? = null
     do {
       val response = try {
@@ -128,30 +129,21 @@ class HealthConnectReader(context: Context) {
       for (session in response.records) {
         val wakeDay = session.endTime.atOffset(offset).toLocalDate()
         if (wakeDay.isBefore(fromDate) || wakeDay.isAfter(toDate)) continue
-        val minutes = sleepMinutes(session)
-        if (minutes > 0L) totals[wakeDay] = (totals[wakeDay] ?: 0L) + minutes
+        spans.getOrPut(wakeDay) { mutableListOf() } += sleepSpans(session)
       }
       pageToken = response.pageToken
     } while (pageToken != null)
 
-    return totals.mapValues { it.value.toInt() }
+    // two sources may hold the same night: their overlap counts once
+    return spans.mapValues { SleepSpans.minutes(it.value) }.filterValues { it > 0 }
   }
 
-  private fun sleepMinutes(session: SleepSessionRecord): Long {
+  private fun sleepSpans(session: SleepSessionRecord): List<SleepSpan> =
     if (session.stages.isEmpty()) {
-      return Duration.between(session.startTime, session.endTime).toMinutes().coerceAtLeast(0L)
+      listOf(SleepSpan(session.startTime.toEpochMilli(), session.endTime.toEpochMilli()))
+    } else {
+      session.stages.filterNot { it.stage in NOT_ASLEEP }.map { SleepSpan(it.startTime.toEpochMilli(), it.endTime.toEpochMilli()) }
     }
-    var totalSeconds = 0L
-    for (stage in session.stages) {
-      if (stage.stage == SleepSessionRecord.STAGE_TYPE_AWAKE ||
-        stage.stage == SleepSessionRecord.STAGE_TYPE_OUT_OF_BED
-      ) {
-        continue
-      }
-      totalSeconds += Duration.between(stage.startTime, stage.endTime).seconds.coerceAtLeast(0L)
-    }
-    return totalSeconds / 60L
-  }
 
   private suspend fun readStepsByDay(
     client: HealthConnectClient,
@@ -222,5 +214,9 @@ class HealthConnectReader(context: Context) {
     HealthDataType.SLEEP -> HealthPermission.getReadPermission(SleepSessionRecord::class)
     HealthDataType.STEPS -> HealthPermission.getReadPermission(StepsRecord::class)
     HealthDataType.RESTING_HR -> HealthPermission.getReadPermission(RestingHeartRateRecord::class)
+  }
+
+  private companion object {
+    val NOT_ASLEEP = setOf(SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED)
   }
 }

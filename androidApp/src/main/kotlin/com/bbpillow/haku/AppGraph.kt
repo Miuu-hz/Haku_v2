@@ -148,6 +148,7 @@ import java.io.File
 import java.util.TimeZone
 import kotlin.math.ceil
 import android.os.Debug
+import android.provider.Settings
 import android.os.SystemClock
 import android.util.Log
 import kotlin.coroutines.cancellation.CancellationException
@@ -257,7 +258,7 @@ class AppGraph(val app: Application) {
     if (safeIo { HealthDataType.STEPS in health.consent() } != true) return
     val raw = StepCounterSnapshot.readOnce(app) ?: return
     val now = System.currentTimeMillis()
-    safeIo { if (HealthDataType.STEPS in health.consent()) dailySteps.recordReading(today(now), raw, SystemClock.elapsedRealtime()) }
+    safeIo { if (HealthDataType.STEPS in health.consent()) dailySteps.recordReading(today(now), dayStartUtcMs(now), now, raw, Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, 0).toLong()) }
   }
 
   /** P2.9 only the types the user switched on, only while the app is open (no background health permission). */
@@ -569,6 +570,8 @@ class AppGraph(val app: Application) {
   fun onCaptureThread(): Data = data
 
   val tzOffsetMinutes: Int get() = tz
+
+  fun dayStartUtcMs(nowUtcMs: Long): Long = nowUtcMs - Math.floorMod(nowUtcMs + tz * 60_000L, 86_400_000L)
 
   fun today(nowUtcMs: Long): String = MemoryFormat.dayOf(nowUtcMs + tz * 60_000L)
 

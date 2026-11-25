@@ -14,42 +14,43 @@ class DailyStepStoreTest {
   private fun store(): DailyStepStore =
     DailyStepStore(BundledSQLiteDriver().open(":memory:").also(opened::add))
 
-  @Test fun stepCounterHandlesRebootAndMidnightRollover() {
+  private val d8 = 1_788_800_400_000L // 2026-09-08 00:00 +07
+  private val h = 3_600_000L
+  private fun DailyStepStore.on8(hour: Int, raw: Long, boot: Long = 1L) = recordReading("2026-09-08", d8, d8 + hour * h, raw, boot)
+
+  @Test fun rebootStartsTheCounterAgainEvenWhenItAlreadyPassedTheLastReading() {
     val store = store()
-
-    // First reading anchors the baseline without attributing pre-install boot steps.
-    assertEquals(0L, store.recordReading("2026-09-08", cumulativeSensorSteps = 1_000L, bootCountOrUptimeMs = 1L))
-    assertEquals(500L, store.recordReading("2026-09-08", cumulativeSensorSteps = 1_500L, bootCountOrUptimeMs = 1L))
-
-    // Device rebooted: sensor reset to 0 and climbed to 300 (< lastRaw = 1500), so 300 is added as new delta.
-    assertEquals(800L, store.recordReading("2026-09-08", cumulativeSensorSteps = 300L, bootCountOrUptimeMs = 2L))
-    assertEquals(800L, store.forDay("2026-09-08"))
-
-    // Midnight rollover: sensor kept counting without reboot (300 -> 550), so +250 lands on the new day.
-    assertEquals(250L, store.recordReading("2026-09-09", cumulativeSensorSteps = 550L, bootCountOrUptimeMs = 2L))
-    assertEquals(800L, store.forDay("2026-09-08"))
-    assertEquals(250L, store.forDay("2026-09-09"))
+    assertEquals(0L, store.on8(8, 1_000)) // steps before Haku are not credited
+    assertEquals(500L, store.on8(9, 1_500))
+    assertEquals(800L, store.on8(10, 300, boot = 2))
+    assertEquals(2_800L, store.on8(13, 2_000, boot = 3))
   }
 
-  @Test fun absentDayReturnsZeroAndClearResetsState() {
+  @Test fun stepsAcrossMidnightAreSharedByTime() {
     val store = store()
-    assertEquals(0L, store.forDay("2026-09-08"))
+    store.on8(9, 1_000)
+    // 15 h on the 8th, 15 min on the 9th: nearly all of a day's walk stays on the day it was walked
+    val on9 = store.recordReading("2026-09-09", d8 + 24 * h, d8 + 24 * h + h / 4, 7_100, 1)
+    assertEquals(100L, on9)
+    assertEquals(6_000L, store.forDay("2026-09-08"))
+  }
 
-    store.recordReading("2026-09-08", 1_000L, 10_000L)
-    store.recordReading("2026-09-08", 1_400L, 20_000L)
+  @Test fun longGapCreditsOnlyTodaysShare() {
+    val store = store()
+    store.on8(0, 0)
+    assertEquals(1_000L, store.recordReading("2026-09-11", d8 + 72 * h, d8 + 80 * h, 10_000, 1))
+    assertEquals(0L, store.forDay("2026-09-08"))
+  }
+
+  @Test fun clearAndPrune() {
+    val store = store()
+    store.on8(8, 1_000)
+    store.on8(9, 1_400)
+    store.prune("2026-09-08")
     assertEquals(400L, store.forDay("2026-09-08"))
-
-    store.clear()
+    store.prune("2026-09-09")
     assertEquals(0L, store.forDay("2026-09-08"))
-    // After clear, the next reading re-anchors instead of replaying pre-clear deltas.
-    assertEquals(0L, store.recordReading("2026-09-08", 1_600L, 30_000L))
-  }
-
-  @Test fun uptimeDropDetectsRebootEvenWhenStepsExceedLastRaw() {
-    val store = store()
-    store.recordReading("2026-09-08", 100L, 50_000L)
-    store.recordReading("2026-09-08", 400L, 90_000L)
-    // Rebooted (uptime dropped from 90_000 to 15_000) and already walked 600 steps (> lastRaw 400).
-    assertEquals(900L, store.recordReading("2026-09-08", 600L, 15_000L))
+    store.clear()
+    assertEquals(0L, store.on8(10, 1_600)) // anchors again instead of replaying
   }
 }

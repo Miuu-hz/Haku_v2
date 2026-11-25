@@ -35,7 +35,6 @@ object StepCounterSnapshot {
 
           override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
-        cont.invokeOnCancellation { manager.unregisterListener(listener) }
         val registered = manager.registerListener(
           listener,
           sensor,
@@ -43,6 +42,8 @@ object StepCounterSnapshot {
           0,
           Handler(Looper.getMainLooper()),
         )
+        // after registering, so a cancel in between still unregisters (it runs at once when already cancelled)
+        cont.invokeOnCancellation { manager.unregisterListener(listener) }
         if (!registered) {
           manager.unregisterListener(listener)
           if (cont.isActive) cont.resume(null)

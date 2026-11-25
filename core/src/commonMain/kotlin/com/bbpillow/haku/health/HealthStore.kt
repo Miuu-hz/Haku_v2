@@ -52,12 +52,12 @@ class HealthStore(private val db: SQLiteConnection) : HealthRepository {
     val hr = record.restingHrBpm?.takeIf { HealthDataType.RESTING_HR in active }
 
     inTransaction {
-      if (sleep == null && steps == null && hr == null) {
-        exec("DELETE FROM health_daily WHERE day = ?") { it.bindText(1, record.day) }
-        return@inTransaction
-      }
+      if (sleep == null && steps == null && hr == null) return@inTransaction
+      // a missing value is "not read", never "erase": a failed read or an older sync must not wipe another type
       exec(
-        "INSERT OR REPLACE INTO health_daily(day, sleep_minutes, steps, resting_hr_bpm) VALUES(?, ?, ?, ?)",
+        "INSERT INTO health_daily(day, sleep_minutes, steps, resting_hr_bpm) VALUES(?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET " +
+          "sleep_minutes = COALESCE(excluded.sleep_minutes, sleep_minutes), steps = COALESCE(excluded.steps, steps), " +
+          "resting_hr_bpm = COALESCE(excluded.resting_hr_bpm, resting_hr_bpm)",
       ) { st ->
         st.bindText(1, record.day)
         if (sleep == null) st.bindNull(2) else st.bindLong(2, sleep.toLong())

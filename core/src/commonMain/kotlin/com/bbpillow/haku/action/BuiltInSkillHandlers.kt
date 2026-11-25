@@ -66,7 +66,7 @@ class ExpenseAddActionHandler(
     if (amountRaw.isEmpty()) return ActionResultOutput(ok = false, message = "กรุณาระบุจำนวนเงิน")
     if (label.isEmpty()) return ActionResultOutput(ok = false, message = "กรุณาระบุชื่อรายการ")
 
-    val (_, satang) = ExpenseParser.parse(amountRaw)
+    val (amountKind, satang) = ExpenseParser.parse(amountRaw)
       ?: return ActionResultOutput(ok = false, message = "จำนวนเงินไม่ถูกต้อง ต้องมากกว่า 0")
 
     val kindRaw = arguments["kind"]?.trim().orEmpty()
@@ -74,6 +74,7 @@ class ExpenseAddActionHandler(
       kindRaw.equals(ExpenseKind.INCOME.name, ignoreCase = true) || kindRaw == "รายรับ" -> ExpenseKind.INCOME
       kindRaw.equals(ExpenseKind.EXPENSE.name, ignoreCase = true) || kindRaw == "รายจ่าย" -> ExpenseKind.EXPENSE
       kindRaw.isNotEmpty() -> ExpenseParser.parseKind(kindRaw)
+      amountKind == ExpenseKind.INCOME -> amountKind // "+500", "รายรับ 500"
       else -> ExpenseParser.parseKind(label)
     }
 

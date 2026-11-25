@@ -37,6 +37,7 @@ object TripAnalyzer {
         ?.let { e.timeUtcMs to it.activity }
     }
     return visits.sortedBy { it.startUtcMs }.zipWithNext().mapNotNull { (a, b) ->
+      if (a.placeId == b.placeId) return@mapNotNull null // out and back with no stop: no route to show
       val duration = b.startUtcMs - a.endUtcMs
       if (duration !in DiaryThresholds.MIN_TRAVEL_MS..DiaryThresholds.MAX_TRAVEL_MS) return@mapNotNull null
       val from = byId[a.placeId] ?: return@mapNotNull null
