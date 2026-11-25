@@ -1,5 +1,6 @@
 package com.bbpillow.haku.thinking.context
 
+import com.bbpillow.haku.memory.CategorySummary
 import com.bbpillow.haku.memory.MemoryRef
 import com.bbpillow.haku.memory.Provenance
 import com.bbpillow.haku.memory.index.SearchHitOutput
@@ -24,6 +25,9 @@ data class AssembleInput(
 /** A calendar row of today that has not ended yet. */
 data class NowAppointmentRecord(val title: String, val startUtcMs: Long, val endUtcMs: Long?)
 
+/** Device battery state read from the sticky broadcast when available. */
+data class BatterySnapshot(val percent: Int, val isCharging: Boolean)
+
 /**
  * P1.9 current state, built from the capture stores by surface/chat/NowStateBuilder. Place names are already the
  * confirmed name or DiaryTemplates.UNKNOWN_PLACE (never a guess, never coordinates); null = not known.
@@ -38,6 +42,8 @@ data class NowStateInput(
   val lastLeftUtcMs: Long? = null,
   /** Capture event ids the line was built from (E5 inspector: where it came from). */
   val sourceEventIds: List<String> = emptyList(),
+  val batteryPercent: Int? = null,
+  val isCharging: Boolean? = null,
 )
 
 /** One line sent to the model. [text] is exactly that line; [reason] and [tiers] say why it is there (E5 inspector). */
@@ -82,3 +88,6 @@ fun interface SemanticTier { fun search(question: String, limit: Int): List<Sear
 
 /** Link-following tier hook (D18 step 4): records related to the given ones. Null = disabled. */
 fun interface LinkTier { fun follow(seeds: List<MemoryRef>): List<SearchHitOutput> }
+
+/** Embedding fallback for curated-core categories when word matching is empty or tied. Null = word-only. */
+fun interface CategoryTier { fun pick(question: String, categories: List<CategorySummary>, limit: Int): List<Pair<String, Float>> }

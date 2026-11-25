@@ -11,6 +11,7 @@ import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.capture.PlaceRepository
 import com.bbpillow.haku.capture.diary.DiaryTemplates
 import com.bbpillow.haku.capture.diary.PlaceRef
+import com.bbpillow.haku.thinking.context.BatterySnapshot
 import com.bbpillow.haku.thinking.context.NowAppointmentRecord
 import com.bbpillow.haku.thinking.context.NowStateInput
 
@@ -24,6 +25,7 @@ class NowStateBuilder(
   private val events: CaptureEventRepository,
   private val places: PlaceRepository,
   private val tzOffsetMinutes: Int,
+  private val battery: (() -> BatterySnapshot?)? = null,
 ) {
   fun build(nowUtcMs: Long): NowStateInput {
     val offMs = tzOffsetMinutes * MIN_MS
@@ -49,6 +51,7 @@ class NowStateBuilder(
     val remaining = today.filter { (it.endUtcMs ?: it.timeUtcMs) > nowUtcMs }.take(MAX_REMAINING)
     ids += remaining.map { it.id }
 
+    val bat = battery?.invoke()
     return NowStateInput(
       placeName = here,
       sinceUtcMs = open?.timeUtcMs,
@@ -59,6 +62,8 @@ class NowStateBuilder(
       lastLeftPlace = left?.let { nameOf(it.placeId, known) },
       lastLeftUtcMs = left?.endUtcMs,
       sourceEventIds = ids,
+      batteryPercent = bat?.percent,
+      isCharging = bat?.isCharging,
     )
   }
 

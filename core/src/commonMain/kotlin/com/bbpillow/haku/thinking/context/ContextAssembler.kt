@@ -53,7 +53,7 @@ class ContextAssembler(
   }
 
   /** [semantic] = this question's tier (its vector is embedded per question); defaults to the constructor's. */
-  fun assemble(input: AssembleInput, semantic: SemanticTier? = this.semantic): AssembledContext {
+  fun assemble(input: AssembleInput, semantic: SemanticTier? = this.semantic, categoryTier: CategoryTier? = null): AssembledContext {
     val trace = mutableListOf<String>()
     val lang = input.languageCode
     val normalized = Normalizer.normalize(TextInput(input.question, lang)).normalized
@@ -69,7 +69,7 @@ class ContextAssembler(
     val standing = standingItems(trace) + listOfNotNull(now?.let { nowItem(it, input, trace) })
     val pool = Pool()
     val fallback = range == null && words.isEmpty()
-    coreCandidates(words, lang, pool, trace)
+    coreCandidates(input.question, words, lang, categoryTier, pool, trace)
     dailyCandidates(input, range, words, latest, fallback, pool, trace)
     semantic?.let { semanticCandidates(it, input.question, range, pool, trace) }
     val others = pool.items.values.map { toItem(it, input.utcOffsetMinutes) }
@@ -98,6 +98,9 @@ class ContextAssembler(
       parts += "นัดวันนี้หมดแล้ว"
     }
     if (s.lastLeftPlace != null && s.lastLeftUtcMs != null) parts += "ล่าสุดออกจาก${s.lastLeftPlace} เวลา ${hhmm(s.lastLeftUtcMs)}"
+    s.batteryPercent?.takeIf { it in 0..100 }?.let { pct ->
+      parts += "แบต $pct%" + (if (s.isCharging == true) " (กำลังชาร์จ)" else "")
+    }
     val line = "- [$NOW_LABEL] " + parts.joinToString(" · ")
     trace += "now: ${parts.size} parts from ${s.sourceEventIds.size} capture events"
     return ContextItem(
@@ -108,31 +111,77 @@ class ContextAssembler(
   }
 
   // --- curated core: choose categories by description + question words, not whole files ---
-  private fun coreCandidates(words: List<String>, lang: String, pool: Pool, trace: MutableList<String>) {
-    if (words.isEmpty()) return
-    val factHits = wordSearch(words, SearchQueryInput("", lang, limit = 20, levels = setOf(MemoryLevel.CORE)), trace)
-      .filter { it.memory?.provenance?.canBePermanent == true }
-    val scored = memory.listCategories().mapNotNull { cat ->
-      val catText = cat.description + " " + cat.slug.replace('-', ' ')
-      val catWords = pipeline.process(TextInput(catText, lang)).tokens.map { it.text.lowercase() }.toSet()
-      val byDescription = words.count { w -> (synonyms?.expand(w) ?: setOf(w)).any { it.lowercase() in catWords } }
-      val byFacts = factHits.count { it.memory!!.ref.group == cat.slug }
-      (byDescription * 2 + byFacts).takeIf { it > 0 }?.let { Triple(cat.slug, it, byDescription) }
-    }.sortedByDescending { it.second }.take(limits.maxCategories)
-    trace += "core categories=${scored.map { it.first }}"
-    for ((slug, score, byDesc) in scored) {
-      val hitIds = factHits.filter { it.memory!!.ref.group == slug }.map { it.memory!!.ref.id }.toSet()
-      val facts = memory.readCategory(slug).filter { it.provenance.canBePermanent }
-      for (f in facts.filter { it.id in hitIds }) {
-        pool.get(MemoryRef(MemoryLevel.CORE, slug, f.id), f, ContextSection.CORE)
-          .add(RetrievalTier.WORDS, 45.0 + score, "core fact in '$slug' matched the question words")
+  private fun coreCandidates(
+    question: String,
+    words: List<String>,
+    lang: String,
+    categoryTier: CategoryTier?,
+    pool: Pool,
+    trace: MutableList<String>,
+  ) {
+    val categories = memory.listCategories()
+    if (categories.isEmpty()) return
+    val factHits = if (words.isEmpty()) {
+      emptyList()
+    } else {
+      wordSearch(words, SearchQueryInput("", lang, limit = 20, levels = setOf(MemoryLevel.CORE)), trace)
+        .filter { it.memory?.provenance?.canBePermanent == true }
+    }
+    val allScored = if (words.isEmpty()) {
+      emptyList()
+    } else {
+      categories.mapNotNull { cat ->
+        val catText = cat.description + " " + cat.slug.replace('-', ' ')
+        val catWords = pipeline.process(TextInput(catText, lang)).tokens.map { it.text.lowercase() }.toSet()
+        val byDescription = words.count { w -> (synonyms?.expand(w) ?: setOf(w)).any { it.lowercase() in catWords } }
+        val byFacts = factHits.count { it.memory!!.ref.group == cat.slug }
+        (byDescription * 2 + byFacts).takeIf { it > 0 }?.let { Triple(cat.slug, it, byDescription) }
+      }.sortedByDescending { it.second }
+    }
+    val unsure = allScored.isEmpty() || (allScored.size >= 2 && allScored[0].second == allScored[1].second)
+    val embedded = if (unsure && categoryTier != null) {
+      try {
+        categoryTier.pick(question, categories, limits.maxCategories)
+      } catch (e: Exception) {
+        trace += "category tier failed (${e::class.simpleName}: ${e.message}); using word results only"
+        emptyList()
       }
+    } else {
+      emptyList()
+    }
+    if (embedded.isNotEmpty()) {
+      trace += "core categories=${embedded.map { it.first }} (embedding fallback)"
+      for ((slug, sim) in embedded.take(limits.maxCategories)) {
+        addCoreCategory(slug, factHits, sim.toDouble(), "category '$slug' matched by embedding (cos ${round2(sim.toDouble())})", includeOthers = true, pool)
+      }
+      return
+    }
+    val scored = allScored.take(limits.maxCategories)
+    if (scored.isNotEmpty() || words.isNotEmpty()) trace += "core categories=${scored.map { it.first }}"
+    for ((slug, score, byDesc) in scored) {
       // a description match with no fact hit shows the newest few facts, never the whole file
-      if (byDesc > 0 || hitIds.isEmpty()) {
-        for (f in facts.filter { it.id !in hitIds }.sortedByDescending { it.atEpochMs }.take(limits.maxOtherFactsPerCategory)) {
-          pool.get(MemoryRef(MemoryLevel.CORE, slug, f.id), f, ContextSection.CORE)
-            .add(RetrievalTier.CATEGORY, 30.0 + score, "category '$slug' matched by description")
-        }
+      addCoreCategory(slug, factHits, score.toDouble(), "category '$slug' matched by description", includeOthers = byDesc > 0, pool)
+    }
+  }
+
+  private fun addCoreCategory(
+    slug: String,
+    factHits: List<SearchHitOutput>,
+    bonus: Double,
+    otherReason: String,
+    includeOthers: Boolean,
+    pool: Pool,
+  ) {
+    val hitIds = factHits.filter { it.memory!!.ref.group == slug }.map { it.memory!!.ref.id }.toSet()
+    val facts = memory.readCategory(slug).filter { it.provenance.canBePermanent }
+    for (f in facts.filter { it.id in hitIds }) {
+      pool.get(MemoryRef(MemoryLevel.CORE, slug, f.id), f, ContextSection.CORE)
+        .add(RetrievalTier.WORDS, 45.0 + bonus, "core fact in '$slug' matched the question words")
+    }
+    if (includeOthers || hitIds.isEmpty()) {
+      for (f in facts.filter { it.id !in hitIds }.sortedByDescending { it.atEpochMs }.take(limits.maxOtherFactsPerCategory)) {
+        pool.get(MemoryRef(MemoryLevel.CORE, slug, f.id), f, ContextSection.CORE)
+          .add(RetrievalTier.CATEGORY, 30.0 + bonus, otherReason)
       }
     }
   }
@@ -270,7 +319,7 @@ class ContextAssembler(
     const val RECENT_FALLBACK_DAYS = 3
     private const val DAY_MS = 86_400_000L
     const val NOW_LABEL = "ตอนนี้"
-    val NOW_CUES = listOf("ตอนนี้", "ขณะนี้", "เดี๋ยวนี้", "เมื่อกี้", "เมื่อครู่", "เหลือ", "ถัดไป", "นัดต่อไป", "อยู่ไหน", "อยู่ที่ไหน", "กี่โมงแล้ว", "วันอะไร", "วันที่เท่าไหร่", "วันที่เท่าไร")
+    val NOW_CUES = listOf("ตอนนี้", "ขณะนี้", "เดี๋ยวนี้", "เมื่อกี้", "เมื่อครู่", "เหลือ", "ถัดไป", "นัดต่อไป", "อยู่ไหน", "อยู่ที่ไหน", "กี่โมงแล้ว", "วันอะไร", "วันที่เท่าไหร่", "วันที่เท่าไร", "แบต", "แบตเตอรี่")
     val PAST_CUES = listOf("ไปไหนมาบ้าง", "ไปไหนมา")
     private val LOCATION_NOW_CUES = listOf("อยู่ไหน", "อยู่ที่ไหน")
     /** Id of the "ตอนนี้" item's [MemoryRef]; no memory file holds it (it is rebuilt from capture events every question). */
