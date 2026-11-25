@@ -9,6 +9,7 @@ import com.bbpillow.haku.action.ActionStatus
 import com.bbpillow.haku.action.PermissionLevel
 import com.bbpillow.haku.memory.MemoryFormat
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -216,5 +217,18 @@ class NotificationAppointmentRuleTest {
 
   private companion object {
     const val LINE = "jp.naver.line.android"
+  }
+
+  @Test fun aLongGroupPostGivesAShortTitleAndEditedCopiesAreOneOffer() {
+    val names = "มีผู้กล่าวถึงคุณ ✅เรียนสมาชิกชมรมทุกท่าน 👉ขอเชิญร่วมประชุมประจำปีของชมรมนักวิ่งตำบลตัวอย่าง ห้องประชุมใหญ่ 👕เสื้อสีขาว"
+    val rule = NotificationAppointmentRule { 0L }
+    fun post(list: String) = NotificationTextEvent("jp.naver.line.android", 1_795_000_000_000L, "กลุ่ม\n$names พรุ่งนี้ 10:00 $list @All")
+    val first = assertNotNull(rule.offer(post("1 ก 2 ข"), 420))
+    assertTrue(first.title.length <= NotificationAppointmentRule.MAX_TITLE_CHARS, first.title)
+    assertTrue(first.title.startsWith("เรียนสมาชิก"), first.title)
+    assertFalse("👉" in first.title || "@All" in first.title, first.title)
+    assertNull(rule.offer(post("1 ก 2 ข 3 ค"), 420))
+    assertTrue(NotificationAppointmentRule.isSameTitle(first.title, "$names 1 ก"))
+    assertFalse(NotificationAppointmentRule.isSameTitle("นัดหมอฟัน", "นัดหมอตา"))
   }
 }

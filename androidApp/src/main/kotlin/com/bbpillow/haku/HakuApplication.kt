@@ -1,7 +1,9 @@
 package com.bbpillow.haku
 
 import com.bbpillow.haku.action.ActionDecision
+import com.bbpillow.haku.action.ActionOrigin
 import com.bbpillow.haku.action.CalendarAddArgs
+import com.bbpillow.haku.capture.notification.NotificationAppointmentRule
 import com.bbpillow.haku.platform.signals.CalendarWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,6 +26,12 @@ class HakuApplication : Application() {
       graph.scope.launch {
         // as the chat card: an overlap goes on the heads-up as "ชนกับ …" (warning is the card's conflict line)
         val args = CalendarAddArgs.parse(request.arguments)?.takeIf { request.action == CalendarAddArgs.ACTION && request.warning == null }
+        // the same post again after the user already added it: nothing to ask
+        val alreadyThere = args != null && request.origin == ActionOrigin.NOTIFICATION_RULE && withContext(Dispatchers.IO) {
+          runCatching { CalendarWriter.conflicts(this@HakuApplication, args.startUtcMs, args.endUtcMs, args.allDay) }.getOrDefault(emptyList())
+            .any { it.beginUtcMs == args.startUtcMs && NotificationAppointmentRule.isSameTitle(it.title.orEmpty(), args.title) }
+        }
+        if (alreadyThere) return@launch
         val conflict = args?.let {
           withContext(Dispatchers.IO) { runCatching { CalendarWriter.conflictLine(this@HakuApplication, it.startUtcMs, it.endUtcMs, graph.tzOffsetMinutes, it.allDay) }.getOrNull() }
         }
