@@ -45,7 +45,7 @@ object DeviceCommandParser {
     RegexOption.IGNORE_CASE,
   )
   private val POLITE_SUFFIX = Regex(
-    """(?:\s*(?:ให้หน่อย|ให้ที|หน่อย|ด้วย|นะครับ|นะคะ|นะค่ะ|นะค่า|ครับ|ค่ะ|คะ)|\s+(?:ที|นะ|ค่า))+\s*$""",
+    """(?:\s*(?:แล้วกัน|ให้หน่อย|ให้ที|หน่อย|ด้วย|นะครับ|นะคะ|นะค่ะ|นะค่า|ครับ|ค่ะ|คะ)|\s+(?:ที|นะ|ค่า))+\s*$""",
   )
 
   private val QUESTION_END = Regex(
@@ -436,7 +436,7 @@ object DeviceCommandParser {
       return DeviceCommand.OpenApp(query)
     }
     OPEN_APP_NO_SPACE.matchEntire(body)?.let { m ->
-      val query = m.groupValues[1]
+      val query = m.groupValues[1].removePrefix("แอป").removePrefix("แอพ")
       if (query in THAI_APP_ALIASES) return DeviceCommand.OpenApp(query)
       return null
     }

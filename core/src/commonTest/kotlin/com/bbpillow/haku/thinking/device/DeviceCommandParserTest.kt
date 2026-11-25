@@ -37,6 +37,8 @@ class DeviceCommandParserTest {
     assertEquals(DeviceCommand.Timer(300), DeviceCommandParser.parse("จับเวลา 5 นาทีหน่อยครับ"))
     assertEquals(DeviceCommand.Dial("0812345678"), DeviceCommandParser.parse("โทรหา0812345678"))
     assertEquals(DeviceCommand.OpenApp("ไลน์"), DeviceCommandParser.parse("เปิดแอป ไลน์"))
+    assertEquals(DeviceCommand.OpenApp("ไลน์"), DeviceCommandParser.parse("เปิดแอปไลน์"))
+    assertEquals(DeviceCommand.Alarm(6, 0), DeviceCommandParser.parse("ตั้งปลุก 6 โมงแล้วกัน"))
     assertEquals(null, DeviceCommandParser.parse("โทรหาแม่เมื่อวาน"))
     assertEquals(null, DeviceCommandParser.parse("ปลุกใจทีมงาน"))
   }
