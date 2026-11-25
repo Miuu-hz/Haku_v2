@@ -23,6 +23,8 @@ class CaptureRecorder(
   private val events: CaptureEventRepository,
   private val onNewEvents: (List<CaptureEvent>) -> Unit = {},
 ) {
+  private var lastScreenOffUtcMs: Long? = null
+
   /** The stay still open: the latest dwell event within [LOOKBACK_MS], if it is a start. The store is the only state. */
   fun openDwell(nowUtcMs: Long): CaptureEvent? =
     events.query(CaptureQueryInput(nowUtcMs - LOOKBACK_MS, nowUtcMs + 1, setOf(CaptureTypes.DWELL_START, CaptureTypes.DWELL_END)))
@@ -38,6 +40,26 @@ class CaptureRecorder(
 
   fun recordSignal(kind: DeviceSignalKind, timeUtcMs: Long, confidence: Double = 1.0): Boolean =
     events.append(CaptureEvent(CaptureIds.device(kind, timeUtcMs), timeUtcMs, CaptureSource.DeviceSignal(kind), confidence = confidence))
+
+  /** Remembers when the screen turned off so the next unlock can spot an untouched idle span. */
+  fun recordScreenOff(timeUtcMs: Long) {
+    lastScreenOffUtcMs = timeUtcMs
+  }
+
+  /**
+   * Records an unlock and, when the last screen-off was at least [minIdleMs] earlier with no unlock in between, emits
+   * [DeviceSignalKind.IDLE_START] at the screen-off time and [DeviceSignalKind.IDLE_END] at [timeUtcMs].
+   * Returns true if an idle period was emitted.
+   */
+  fun recordUnlock(timeUtcMs: Long, minIdleMs: Long = DEFAULT_MIN_IDLE_MS): Boolean {
+    val off = lastScreenOffUtcMs
+    lastScreenOffUtcMs = null
+    recordSignal(DeviceSignalKind.UNLOCK, timeUtcMs)
+    if (off == null || timeUtcMs - off < minIdleMs) return false
+    val startAdded = recordSignal(DeviceSignalKind.IDLE_START, off)
+    val endAdded = recordSignal(DeviceSignalKind.IDLE_END, timeUtcMs)
+    return startAdded || endAdded
+  }
 
   /**
    * Records a charging edge only when the state differs from the last one stored, so the live broadcast and the
@@ -76,5 +98,6 @@ class CaptureRecorder(
   companion object {
     // ponytail: a stay or charge older than a week is treated as closed/unknown; widen if phones sit untouched longer.
     const val LOOKBACK_MS = 7 * 86_400_000L
+    const val DEFAULT_MIN_IDLE_MS = 30 * 60_000L
   }
 }
