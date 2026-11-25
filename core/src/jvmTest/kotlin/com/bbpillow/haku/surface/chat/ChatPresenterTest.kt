@@ -77,6 +77,21 @@ class ChatPresenterTest {
     assertFalse("ร้านกาแฟ" in model.prompts.single(), "general path must not see the diary")
   }
 
+  @Test fun `the inspector shows what the prompt held - every item or none`() = runTest {
+    seed()
+    val seen = mutableSetOf<Boolean>()
+    for (q in listOf(coffee, "ฉันไปร้านกาแฟกี่ครั้ง", "เมื่อวานไปไหน", "วันนี้ไปร้านกาแฟมา", "สูตรต้มยำกุ้งทำยังไง", "ฉันเคยไปภูเก็ตไหม")) {
+      val retrieval = ask(q)
+      val model = ReplyModel("ค่ะ")
+      chat.answer(retrieval, LocalModelClient(model))
+      val prompt = model.prompts.single()
+      val sent = chat.sendsRecords(retrieval).also(seen::add)
+      val texts = retrieval.context.items.map { it.text.substringAfter("] ").removePrefix("- ") }
+      if (sent) assertTrue(texts.all { it in prompt }, q) else assertTrue("ข้อเท็จจริง:" !in prompt, q)
+    }
+    assertEquals(setOf(true, false), seen)
+  }
+
   @Test fun `a question about right now stays on the diary path`() {
     val withNow = ChatPresenter(rig.memory, rig.index, rig.pipeline, RecallRig.OFFSET_MIN, nowState = { NowStateInput(placeName = "ร้านกาแฟ") })
     assertEquals(ChatRoute.DIARY, withNow.retrieve(ChatQuestionInput("ตอนนี้อยู่ไหน", RecallRig.NOW)).route)

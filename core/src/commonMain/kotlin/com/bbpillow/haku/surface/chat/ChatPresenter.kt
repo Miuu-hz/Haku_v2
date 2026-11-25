@@ -144,6 +144,10 @@ class ChatPresenter(
     return words.count { line.contains(it, ignoreCase = true) } * 2 > words.size
   }
 
+  /** True when [answer]'s prompt holds every item of [ChatRetrievalOutput.context]; otherwise it holds none (E5 inspector). */
+  fun sendsRecords(retrieval: ChatRetrievalOutput): Boolean =
+    retrieval.route == ChatRoute.DIARY && (isQuestion(retrieval.input.question) || retrieval.followsUp != null) && retrieval.citations.isNotEmpty()
+
   /**
    * [client] = an already loaded model, or null (no model file): then the retrieval answer is returned as is.
    * [onPartial] gets the general path's text so far as it arrives, and [LocalModelClient.cancel] ends it with what came.
@@ -161,9 +165,9 @@ class ChatPresenter(
         GenerateInput(generalPrompt(retrieval.input))
       }
     } else {
-      val prompt = if (!isQ) statementPrompt(retrieval.input)
-      else if (retrieval.citations.isEmpty()) noCitationPrompt(retrieval.input, retrieval.followsUp)
-      else prompt(retrieval)
+      val prompt = if (sendsRecords(retrieval)) prompt(retrieval)
+      else if (!isQ) statementPrompt(retrieval.input)
+      else noCitationPrompt(retrieval.input, retrieval.followsUp)
       GenerateInput(prompt)
     }
     val streamed = StringBuilder()
