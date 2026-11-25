@@ -157,19 +157,10 @@ class DemoSeed(
 
   /** Core facts, standing instruction and intentions, all typed by the user. Returns (core facts, intentions). */
   private fun writeLongTerm(start: Long): Pair<Int, Int> {
-    val core = listOf(
-      CoreCategories.YOU to "ชอบกาแฟไม่หวาน",
-      CoreCategories.YOU to "แพ้กุ้ง",
-      CoreCategories.TOPICS to "สุขภาพ · ออกกำลังกาย",
-      CoreCategories.TOPICS to "อยากวิ่งมินิมาราธอนให้ได้ภายในปีนี้",
-      CoreCategories.AREAS to "งานฝ่ายขาย ดูแลลูกค้าองค์กร",
-      CoreCategories.PROJECTS to "ทริปเชียงใหม่กับเพื่อนเดือนธันวาคม",
-    )
-    core.forEachIndexed { i, (cat, text) -> memory.writeCoreFact(CoreFactInput(cat, text, Provenance.USER_TYPED, start + (i + 1) * HOUR_MS * 20)) }
-    memory.addStanding(NoteInput("เรียกฉันว่ามิ้นท์ และสรุปตอนเย็นให้สั้น อ่านจบในหนึ่งนาที", Provenance.USER_TYPED, start + HOUR_MS))
-    val intentions = listOf("ส่งใบเสนอราคาใหม่ให้ลูกค้าภายในวันศุกร์", "จองตั๋วเครื่องบินไปเชียงใหม่ก่อนสิ้นเดือน")
-    intentions.forEachIndexed { i, t -> memory.addIntention(NoteInput(t, Provenance.USER_TYPED, start + (DAYS - 2 + i) * DAY_MS)) }
-    return core.size to intentions.size
+    CORE_FACTS.forEachIndexed { i, (cat, text) -> memory.writeCoreFact(CoreFactInput(cat, text, Provenance.USER_TYPED, start + (i + 1) * HOUR_MS * 20)) }
+    memory.addStanding(NoteInput(STANDING, Provenance.USER_TYPED, start + HOUR_MS))
+    INTENTIONS.forEachIndexed { i, t -> memory.addIntention(NoteInput(t, Provenance.USER_TYPED, start + (DAYS - 2 + i) * DAY_MS)) }
+    return CORE_FACTS.size to INTENTIONS.size
   }
 
   private fun dayStart(day: String, tz: Long): Long = requireNotNull(MemoryFormat.parseUtc("${day}T00:00:00.000Z")) { "bad day: $day" } - tz
@@ -183,6 +174,16 @@ class DemoSeed(
     const val PREFIX = "demo-"
     const val NICKNAME = "มิ้นท์"
     const val DAYS = 14
+    internal const val STANDING = "เรียกฉันว่ามิ้นท์ และสรุปตอนเย็นให้สั้น อ่านจบในหนึ่งนาที"
+    internal val CORE_FACTS = listOf(
+      CoreCategories.YOU to "ชอบกาแฟไม่หวาน",
+      CoreCategories.YOU to "แพ้กุ้ง",
+      CoreCategories.TOPICS to "สุขภาพ · ออกกำลังกาย",
+      CoreCategories.TOPICS to "อยากวิ่งมินิมาราธอนให้ได้ภายในปีนี้",
+      CoreCategories.AREAS to "งานฝ่ายขาย ดูแลลูกค้าองค์กร",
+      CoreCategories.PROJECTS to "ทริปเชียงใหม่กับเพื่อนเดือนธันวาคม",
+    )
+    internal val INTENTIONS = listOf("ส่งใบเสนอราคาใหม่ให้ลูกค้าภายในวันศุกร์", "จองตั๋วเครื่องบินไปเชียงใหม่ก่อนสิ้นเดือน")
     private const val FIRST_EVENING_MIN = 210
     private const val VEHICLE_GAP_MS = 10 * 60_000L
     private const val MIN_MS = 60_000L

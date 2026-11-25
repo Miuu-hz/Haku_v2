@@ -54,10 +54,10 @@ class DiaryComposer(
 
   private data class Day(val captured: List<CaptureEvent>, val recognized: PlaceRecognitionOutput, val rendered: DiaryDayOutput)
 
-  private fun renderDay(day: String, tzOffsetMinutes: Int, style: DiaryStyle, known: List<PlaceRecord> = places.list()): Day {
+  private fun renderDay(day: String, tzOffsetMinutes: Int, style: DiaryStyle, known: List<PlaceRecord> = places.list(), without: Set<String> = emptySet()): Day {
     val (start, end) = window(day, tzOffsetMinutes)
     // one extra day each side: the overnight stay before and the next stay after
-    val captured = events.query(CaptureQueryInput(start - DAY_MS, end + DAY_MS))
+    val captured = events.query(CaptureQueryInput(start - DAY_MS, end + DAY_MS)).filter { it.id !in without }
     val recognized = PlaceRecognizer.recognize(
       PlaceRecognitionInput(PlaceRecognizer.pairDwells(captured), known, tzOffsetMinutes),
     )
@@ -162,6 +162,10 @@ class DiaryComposer(
     ledger.markDeleted(line.id, countsAsStrike)
     return true
   }
+
+  /** Ids of the lines the local day's events give now, leaving out the events in [without]. Read-only. */
+  fun lineIdsOfDay(day: String, tzOffsetMinutes: Int, without: Set<String> = emptySet()): Set<String> =
+    renderDay(day, tzOffsetMinutes, DiaryStyle(), without = without).rendered.lines.mapTo(mutableSetOf()) { it.id }
 
   /** The ledger line id behind a daily-log record; null when the record is not a live diary line. */
   fun lineIdOf(memoryDay: String, recordId: String): String? =
