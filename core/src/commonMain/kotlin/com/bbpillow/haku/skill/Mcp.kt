@@ -16,6 +16,7 @@ data class McpServerRecord(
   val description: String,
   val tools: List<SkillRecord>,
   val addedUtcMs: Long,
+  val alwaysAllowedTools: Set<String> = emptySet(),
 )
 
 /** Persisted through the sealed file system (D11). Removing a server removes its tools from every list at once. */
@@ -24,6 +25,8 @@ interface McpServerRepository {
   fun upsert(server: McpServerRecord)
   fun remove(url: String)
   fun setToolEnabled(url: String, tool: String, enabled: Boolean)
+  fun setToolAlwaysAllow(url: String, tool: String, allow: Boolean)
+  fun isToolAlwaysAllowed(host: String, tool: String): Boolean
 }
 
 /**

@@ -335,4 +335,76 @@ class DefaultActionGateTest {
     assertNull(g.confirm(id))
     assertEquals(0, handler.runs)
   }
+
+  @Test
+  fun alwaysAllowRunsReadOnlyMcpWithoutCardButRespectsStopAndRateLimit() = runTest {
+    val mcpHandler = FakeActionHandler("mcp.call", PermissionLevel.CONFIRM)
+    val bioHandler = FakeActionHandler("memory.wipe", PermissionLevel.BIOMETRIC)
+    val g = DefaultActionGate(
+      handlers = listOf(mcpHandler, bioHandler),
+      onAudit = audit::append,
+      clock = { now },
+      newId = { "p-${nextId++}" },
+      isAutoAllowed = { r ->
+        (r.action == "mcp.call" && r.arguments["_tool"] == "forecast") || r.action == "memory.wipe"
+      },
+    )
+
+    // Auto-allowed CONFIRM request runs immediately as NOTIFY without creating a pending card, and writes audit.
+    val forecastReq = req(
+      action = "mcp.call",
+      args = mapOf("_server" to "weather.example", "_tool" to "forecast", "city" to "เชียงใหม่"),
+      origin = ActionOrigin.MCP,
+    )
+    val ran = assertIs<ActionDecision.Ran>(g.submit(forecastReq))
+    assertEquals(PermissionLevel.NOTIFY, ran.proposal.level)
+    assertEquals(ActionStatus.DONE, ran.proposal.status)
+    assertEquals(1, mcpHandler.runs)
+    assertTrue(g.proposals.value.isEmpty())
+    assertEquals(ActionStatus.DONE, audit.recent(1).single().status)
+    assertEquals(PermissionLevel.NOTIFY, audit.recent(1).single().level)
+
+    // Non-auto-allowed MCP tool still waits for user confirmation.
+    val writeReq = req(
+      action = "mcp.call",
+      args = mapOf("_server" to "weather.example", "_tool" to "book", "city" to "เชียงใหม่"),
+      origin = ActionOrigin.MCP,
+    )
+    val awaiting = assertIs<ActionDecision.AwaitingUser>(g.submit(writeReq))
+    assertEquals(PermissionLevel.CONFIRM, awaiting.proposal.level)
+    assertEquals(1, mcpHandler.runs)
+
+    // BIOMETRIC is never downgraded even if isAutoAllowed returns true.
+    val bioAwaiting = assertIs<ActionDecision.AwaitingUser>(g.submit(req(action = "memory.wipe")))
+    assertEquals(PermissionLevel.BIOMETRIC, bioAwaiting.proposal.level)
+    assertEquals(0, bioHandler.runs)
+
+    // Emergency stop blocks auto-allowed requests.
+    g.stopAll()
+    val stoppedDec = assertIs<ActionDecision.Blocked>(g.submit(forecastReq))
+    assertEquals(BlockReason.STOPPED, stoppedDec.reason)
+    assertEquals(1, mcpHandler.runs)
+
+    // Rate limit blocks auto-allowed requests once window quota is exhausted.
+    g.resume()
+    repeat(DefaultActionGate.MAX_SUBMITS_PER_WINDOW) { i ->
+      g.submit(
+        req(
+          action = "mcp.call",
+          args = mapOf("_server" to "weather.example", "_tool" to "forecast", "city" to "เมือง $i"),
+          origin = ActionOrigin.MCP,
+        ),
+      )
+    }
+    val rateLimited = assertIs<ActionDecision.Blocked>(
+      g.submit(
+        req(
+          action = "mcp.call",
+          args = mapOf("_server" to "weather.example", "_tool" to "forecast", "city" to "เกินลิมิต"),
+          origin = ActionOrigin.MCP,
+        ),
+      ),
+    )
+    assertEquals(BlockReason.RATE_LIMITED, rateLimited.reason)
+  }
 }

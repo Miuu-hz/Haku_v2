@@ -36,11 +36,12 @@ class McpServerStore(
   }
 
   override fun upsert(server: McpServerRecord) {
-    // Every MCP tool starts disabled when a server is added; the user turns each one on via setToolEnabled.
+    // Every MCP tool starts disabled and never always-allowed when a server is added or refreshed.
     val normalized = server.copy(
       tools = server.tools.map {
         it.copy(source = SkillSource.MCP, enabled = false, server = server.host)
       },
+      alwaysAllowedTools = emptySet(),
     )
     write(pathOf(server.url), normalized)
   }
@@ -52,12 +53,28 @@ class McpServerStore(
   override fun setToolEnabled(url: String, tool: String, enabled: Boolean) {
     val path = pathOf(url)
     val existing = read(path) ?: return
-    val updated = existing.copy(
-      tools = existing.tools.map { t ->
-        if (t.name == tool) t.copy(enabled = enabled && !isTooManySlots(t.description)) else t
-      },
-    )
-    write(path, updated)
+    val updatedTools = existing.tools.map { t ->
+      if (t.name == tool) t.copy(enabled = enabled && !isTooManySlots(t.description)) else t
+    }
+    val updatedAlways = if (enabled) existing.alwaysAllowedTools else existing.alwaysAllowedTools - tool
+    write(path, existing.copy(tools = updatedTools, alwaysAllowedTools = updatedAlways))
+  }
+
+  override fun setToolAlwaysAllow(url: String, tool: String, allow: Boolean) {
+    val path = pathOf(url)
+    val existing = read(path) ?: return
+    val target = existing.tools.firstOrNull { it.name == tool } ?: return
+    if (allow && (!target.readOnly || !target.enabled || isTooManySlots(target.description))) return
+    val updated = if (allow) existing.alwaysAllowedTools + tool else existing.alwaysAllowedTools - tool
+    if (updated == existing.alwaysAllowedTools) return
+    write(path, existing.copy(alwaysAllowedTools = updated))
+  }
+
+  override fun isToolAlwaysAllowed(host: String, tool: String): Boolean {
+    val server = all().firstOrNull { it.host.equals(host, ignoreCase = true) } ?: return false
+    if (tool !in server.alwaysAllowedTools) return false
+    val record = server.tools.firstOrNull { it.name == tool } ?: return false
+    return record.readOnly && record.enabled && !isTooManySlots(record.description)
   }
 
   private fun pathOf(url: String): Path = root / "${url.encodeUtf8().sha256().hex()}$EXT"
@@ -80,6 +97,9 @@ class McpServerStore(
     appendLine("host: ${cleanLine(server.host)}")
     appendLine("name: ${cleanLine(server.name)}")
     appendLine("description: ${cleanLine(server.description)}")
+    if (server.alwaysAllowedTools.isNotEmpty()) {
+      appendLine("alwaysAllowed: ${server.alwaysAllowedTools.joinToString(",") { cleanLine(it) }}")
+    }
     append("addedUtcMs: ${server.addedUtcMs}")
     for (tool in server.tools) {
       val allowed = tool.enabled && !isTooManySlots(tool.description)
@@ -100,6 +120,15 @@ class McpServerStore(
     val description = meta["description"].orEmpty()
     val addedUtcMs = meta["addedUtcMs"]?.toLongOrNull() ?: 0L
     val tools = blocks.drop(1).map { parseToolBlock(it, host) }
+    val alwaysAllowed = meta["alwaysAllowed"].orEmpty()
+      .split(',')
+      .map { it.trim() }
+      .filter { it.isNotEmpty() }
+      .filter { toolName ->
+        val t = tools.firstOrNull { it.name == toolName }
+        t != null && t.readOnly && t.enabled && !isTooManySlots(t.description)
+      }
+      .toSet()
     return McpServerRecord(
       url = url,
       host = host,
@@ -107,6 +136,7 @@ class McpServerStore(
       description = description,
       tools = tools,
       addedUtcMs = addedUtcMs,
+      alwaysAllowedTools = alwaysAllowed,
     )
   }
 

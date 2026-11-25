@@ -23,6 +23,8 @@ class DefaultActionGate(
   /** The emergency stop as it was kept, so it holds after the process dies; every change goes to [onStoppedChange]. */
   initiallyStopped: Boolean = false,
   private val onStoppedChange: (Boolean) -> Unit = {},
+  /** Returns true when a [PermissionLevel.CONFIRM] request may downgrade to [PermissionLevel.NOTIFY] and run immediately. */
+  private val isAutoAllowed: (ActionRequestInput) -> Boolean = { false },
 ) : ActionGate {
   private val handlersByAction = handlers.associateBy { it.action }
   private val _proposals = MutableStateFlow<List<ActionProposalRecord>>(emptyList())
@@ -68,12 +70,18 @@ class DefaultActionGate(
         return ActionDecision.AwaitingUser(existing)
       }
 
-      when (handler.level) {
+      val effectiveLevel = if (handler.level == PermissionLevel.CONFIRM && isAutoAllowed(request)) {
+        PermissionLevel.NOTIFY
+      } else {
+        handler.level
+      }
+
+      when (effectiveLevel) {
         PermissionLevel.CONFIRM, PermissionLevel.BIOMETRIC -> {
           val pending = ActionProposalRecord(
             id = newId(),
             request = request,
-            level = handler.level,
+            level = effectiveLevel,
             status = ActionStatus.PENDING,
             createdUtcMs = now,
           )
@@ -85,7 +93,7 @@ class DefaultActionGate(
           autoProposal = ActionProposalRecord(
             id = newId(),
             request = request,
-            level = handler.level,
+            level = effectiveLevel,
             status = ActionStatus.RUNNING,
             createdUtcMs = now,
           )
