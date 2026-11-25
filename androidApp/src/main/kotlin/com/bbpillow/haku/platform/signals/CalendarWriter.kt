@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.provider.CalendarContract
 import android.util.Log
 import com.bbpillow.haku.capture.CalendarRowInput
+import com.bbpillow.haku.capture.notification.NotificationAppointmentRule
 import com.bbpillow.haku.memory.MemoryFormat
 import java.time.ZoneId
 import java.util.TimeZone
@@ -187,7 +188,7 @@ object CalendarWriter {
     if (allDay) return null
     val first = conflicts(context, startUtcMs, endUtcMs, allDay).firstOrNull() ?: return null
     fun hhmm(utcMs: Long) = MemoryFormat.formatUtc(utcMs + tzOffsetMinutes * 60_000L).substring(11, 16)
-    return "ชนกับ “${first.title.orEmpty()}” ${hhmm(first.beginUtcMs)}–${hhmm(first.endUtcMs)}"
+    return "ชนกับ “${NotificationAppointmentRule.shortTitle(first.title.orEmpty())}” ${hhmm(first.beginUtcMs)}–${hhmm(first.endUtcMs)}"
   }
 
   private data class CalendarCandidate(

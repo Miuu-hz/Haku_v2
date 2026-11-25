@@ -51,7 +51,7 @@ class NotificationAppointmentRule(private val nowUtcMs: () -> Long) {
   private fun build(text: String, anchorUtcMs: Long, tzOffsetMinutes: Int, origin: ActionOrigin): ActionRequestInput? {
     // any app can hand over any length (PROCESS_TEXT is exported): an appointment fits well inside this
     val parsed = AppointmentParser.parse(text.take(MAX_TEXT_CHARS), anchorUtcMs, tzOffsetMinutes) ?: return null
-    val draft = parsed.copy(title = parsed.title.take(MAX_TITLE_CHARS).trim())
+    val draft = parsed.copy(title = shortTitle(parsed.title))
     if (draft.startUtcMs <= nowUtcMs()) return null
     return ActionRequestInput(
       action = CALENDAR_ADD,
@@ -64,7 +64,7 @@ class NotificationAppointmentRule(private val nowUtcMs: () -> Long) {
       title = draft.title,
       detail = detailOf(draft.startUtcMs, draft.endUtcMs, tzOffsetMinutes, draft.allDay),
       origin = origin,
-      dedupeKey = "$CALENDAR_ADD:${draft.title}|${draft.startUtcMs}",
+      dedupeKey = "$CALENDAR_ADD:${titleKey(draft.title)}|${draft.startUtcMs}",
     )
   }
 
@@ -99,7 +99,24 @@ class NotificationAppointmentRule(private val nowUtcMs: () -> Long) {
     const val CALENDAR_ADD = "calendar.add"
     const val OWN_PACKAGE = "com.bbpillow.haku"
     const val MAX_TEXT_CHARS = 2_000
-    const val MAX_TITLE_CHARS = 120
+    const val MAX_TITLE_CHARS = 60
+    private const val MIN_CUT_CHARS = 30
+    private const val TITLE_KEY_CHARS = 24
+    private val MENTION = Regex("""^\s*มีผู้กล่าวถึงคุณ|@\S+""")
+    private val JOINERS = setOf('\uFE0F', '\u200D')
+
+    /** A name that fits a calendar row: a long group post keeps its opening words, not the whole message. */
+    fun shortTitle(raw: String): String {
+      val clean = raw.replace(MENTION, " ").map { if (it.isSurrogate() || it in JOINERS || it in '\u2600'..'\u27BF') ' ' else it }.joinToString("").replace(Regex("\\s+"), " ").trim().ifEmpty { raw.trim() }
+      if (clean.length <= MAX_TITLE_CHARS) return clean
+      val head = clean.take(MAX_TITLE_CHARS - 1)
+      return head.take(head.lastIndexOf(' ').takeIf { it >= MIN_CUT_CHARS } ?: head.length).trim() + "…"
+    }
+
+    /** The opening letters: a post sent again with an edited list of names is still the same appointment. */
+    private fun titleKey(title: String) = title.filter(Char::isLetterOrDigit).take(TITLE_KEY_CHARS)
+
+    fun isSameTitle(a: String, b: String): Boolean = titleKey(shortTitle(a)) == titleKey(shortTitle(b))
 
     /** Live-stream announcements (shop / page / creator broadcasts): never offered from notifications. */
     // ponytail: keyword list; widen it from real notifications that slip through
