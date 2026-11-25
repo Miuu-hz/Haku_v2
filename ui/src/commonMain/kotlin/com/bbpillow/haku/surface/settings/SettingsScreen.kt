@@ -157,7 +157,7 @@ fun SettingsScreen(
         Column(Modifier.weight(1f)) {
           Text("บันทึกการเดินทางและนัดอัตโนมัติ", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
           Text(
-            if (captureOn) "เปิดอยู่ · ปิดแล้วจะหยุดอ่านตำแหน่งและปฏิทินทันที บันทึกเดิมยังอยู่" else "ปิดอยู่ · Haku ไม่อ่านตำแหน่งและปฏิทิน",
+            if (captureOn) "เปิดอยู่ · ปิดแล้วจะหยุดจดตำแหน่งและนัดทันที บันทึกเดิมยังอยู่" else "ปิดอยู่ · Haku ไม่จดตำแหน่งและนัดเอง",
             style = MaterialTheme.typography.bodySmall,
             color = HakuColors.Muted,
           )
