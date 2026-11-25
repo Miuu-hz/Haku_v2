@@ -1,5 +1,9 @@
 package com.bbpillow.haku
 
+import com.bbpillow.haku.platform.SlipReader
+import com.bbpillow.haku.action.SummarizeTextActionHandler
+import androidx.lifecycle.lifecycleScope
+import android.net.Uri
 import android.content.Intent
 import android.content.Context
 import android.app.ActivityManager
@@ -54,7 +58,10 @@ class MainActivity : FragmentActivity() {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     val graph = (application as HakuApplication).graph
-    if (savedInstanceState == null) openRequestedTab(intent)
+    if (savedInstanceState == null) {
+      openRequestedTab(intent)
+      takeShared(intent)
+    }
     setContent {
       HakuTheme {
         // safeDrawingPadding consumes the insets, so the screens below do not pad twice
@@ -68,12 +75,29 @@ class MainActivity : FragmentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     openRequestedTab(intent)
+    takeShared(intent)
   }
 
   /** Another app can send this too: it only ever picks one of the four tabs, behind the app lock. */
   private fun openRequestedTab(intent: Intent) {
     val tab = intent.getIntExtra(EXTRA_TAB, NO_TAB)
     if (tab in TAB_NOTES..TAB_FOLLOW) (application as HakuApplication).graph.openTab.value = tab
+  }
+
+  /** P4.7 share sheet. Untrusted: text is capped, a picture is decoded here while its read grant lasts; the chat shows it after the app lock. */
+  private fun takeShared(intent: Intent) {
+    if (intent.action != Intent.ACTION_SEND) return
+    val graph = (application as HakuApplication).graph
+    val type = intent.type.orEmpty()
+    if (type.startsWith("image/")) {
+      @Suppress("DEPRECATION") val uri = intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+      // content only: a file path could name Haku's own private files
+      if (uri?.scheme != "content") return
+      lifecycleScope.launch { graph.sharedIn.value = SlipReader.load(this@MainActivity, uri)?.let { SharedIn.Picture(it) } ?: SharedIn.Unreadable }
+    } else if (type == "text/plain") {
+      val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()?.take(SummarizeTextActionHandler.MAX_INPUT_CHARS)
+      if (!text.isNullOrEmpty()) graph.sharedIn.value = SharedIn.Text(text)
+    }
   }
 
   /** P3.5: edits, deletes, lock or capture switched in the app show on the widget once the user leaves. */

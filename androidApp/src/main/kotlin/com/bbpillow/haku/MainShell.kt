@@ -265,6 +265,15 @@ fun MainShell(
     chatOpen = false // the conversation itself stays, and so does an answer being written
     switchTab(next)
   }
+  val shared by graph.sharedIn.collectAsState()
+  LaunchedEffect(shared) {
+    if (shared == null) return@LaunchedEffect
+    plusOpen = false
+    modelsOpen = false
+    closeSettings()
+    a2aOpen = false
+    chatOpen = true // the chat takes it from there
+  }
   val openDay = { d: String ->
     if (tab != TAB_NOTES) tabStateHolder.removeState(tab)
     chatOpen = false
@@ -1207,11 +1216,9 @@ private fun ChatTab(
     )
     return
   }
-  ChatScreen(
-    turns,
-    engineLabel = modelLabel,
-    onAsk = { q ->
-      val asked = turns + ChatTurn(q, null)
+  /** One question and its answer; [answerOf] gets the fitted session and where to show progress and partial text. */
+  fun submit(q: String, answerOf: suspend (ChatSessionState, (String) -> Unit, (String) -> Unit) -> ChatAnswerOutput?) {
+      val asked = latestTurns + ChatTurn(q, null)
       onTurns(asked)
       chatStop.reset()
       // re-read each time: an appointment card tapped during a long answer must not be overwritten by the next piece of
@@ -1219,18 +1226,29 @@ private fun ChatTab(
       fun show(turn: ChatTurn) = onTurns((if (latestTurns.size == asked.size) latestTurns else asked).dropLast(1) + turn)
       scope.launch {
         val fitted = compactChat(graph, session, contextTokens)
-        val answer = askHaku(
-          graph, q, activeMode, fitted, chatStop,
-          onProgress = { if (!chatStop.discarded) show(ChatTurn(q, null, progress = it)) },
-        ) { if (!chatStop.discarded) show(ChatTurn(q, null, it)) }
-          ?: ChatAnswerOutput(q, "ค้นบันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
+        val answer = answerOf(
+          fitted,
+          { if (!chatStop.discarded) show(ChatTurn(q, null, progress = it)) },
+          { if (!chatStop.discarded) show(ChatTurn(q, null, it)) },
+        ) ?: ChatAnswerOutput(q, "ค้นบันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
         if (chatStop.discarded) return@launch // forget-everything ran meanwhile: this answer must not bring the chat back
         val at = System.currentTimeMillis()
         graph.safeIo { chatHistory.append(fitted.id, at, answer) }
         onSession(fitted.after(answer).copy(lastAtMs = at))
         show(ChatTurn(q, answer))
       }
-    },
+  }
+  val sharedIn by graph.sharedIn.collectAsState()
+  LaunchedEffect(sharedIn, turns.lastOrNull()?.answer) {
+    val s = sharedIn ?: return@LaunchedEffect
+    if (turns.lastOrNull()?.let { it.answer == null } == true) return@LaunchedEffect // a question is being answered: after it
+    graph.sharedIn.value = null
+    submit(s.label) { _, progress, _ -> progress("กำลังอ่านสิ่งที่แชร์มา"); answerShared(graph, s) }
+  }
+  ChatScreen(
+    turns,
+    engineLabel = modelLabel,
+    onAsk = { q -> submit(q) { fitted, progress, partial -> askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial) } },
     onStop = chatStop::stop,
     onNewTopic = startNewChat,
     resumeTitle = savedChats.firstOrNull()?.title,
@@ -1418,7 +1436,7 @@ private fun directArguments(skill: SkillRecord, rest: String): Map<String, Strin
 
 private val MONEY_WORDS = Regex("""[+]?[\d๐-๙][\d๐-๙,.]*\s*(?:บาท|฿)?""")
 
-private suspend fun runDirect(graph: AppGraph, question: String, skill: SkillRecord, arguments: Map<String, String>): ChatAnswerOutput {
+internal suspend fun runDirect(graph: AppGraph, question: String, skill: SkillRecord, arguments: Map<String, String>): ChatAnswerOutput {
   fun answer(t: String, actionId: String? = null) = ChatAnswerOutput(question, t, emptyList(), ChatAnswerSource.MODEL, actionId = actionId)
   val call = if (skill.action == ExternalAiArgs.ACTION) {
     if (arguments.getValue(ExternalAiArgs.KEY_PROMPT).isBlank()) return answer("พิมพ์ข้อความที่จะส่งต่อท้าย @ai")

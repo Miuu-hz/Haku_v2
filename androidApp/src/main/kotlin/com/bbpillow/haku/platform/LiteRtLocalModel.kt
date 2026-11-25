@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
@@ -63,7 +64,7 @@ class LiteRtLocalModel : LocalModel {
     chat?.begin()
     val finished = AtomicBoolean(false)
     conv.sendMessageAsync(
-      Contents.of(listOf(Content.Text(input.prompt))),
+      Contents.of(listOfNotNull(input.image?.let { Content.ImageBytes(it) }, Content.Text(input.prompt))),
       object : MessageCallback {
         override fun onMessage(message: Message) {
           val text = message.toString()
@@ -138,7 +139,7 @@ internal class ChatSlot(val conversation: Conversation, thread: ChatThread, conf
  * Opening happens under the lock, so concurrent first loads wait for one engine instead of each opening their own.
  */
 internal object SharedEngines {
-  private data class Key(val path: String, val backend: ModelBackend, val maxTokens: Int, val speculative: Boolean)
+  private data class Key(val path: String, val backend: ModelBackend, val maxTokens: Int, val speculative: Boolean, val vision: Boolean)
   private class Entry(val key: Key, val engine: Engine, var refs: Int, var chat: ChatSlot? = null)
 
   private val lock = Mutex()
@@ -151,13 +152,24 @@ internal object SharedEngines {
    */
   internal suspend fun <T : Any> whenNoneOpen(block: suspend () -> T): T? = lock.withLock { if (open.isEmpty()) block() else null }
 
-  suspend fun acquire(config: ModelConfig): Engine = lock.withLock {
-    val key = Key(config.modelPath, config.backend, config.maxTokens, config.speculativeDecoding)
-    open.firstOrNull { it.key == key }?.let { it.refs++; return@withLock it.engine }
-    // NonCancellable: a cancelled caller must not drop an engine that finished initializing
-    val e = withContext(NonCancellable) { openEngine(config) }
-    open += Entry(key, e, 1)
-    e
+  /** Two multi-GB engines do not fit: the picture reader waits until the chat's one is closed. */
+  suspend fun noneOpen(): Boolean = lock.withLock { open.isEmpty() }
+
+  suspend fun acquire(config: ModelConfig): Engine {
+    val key = Key(config.modelPath, config.backend, config.maxTokens, config.speculativeDecoding, config.vision)
+    while (true) {
+      lock.withLock {
+        open.firstOrNull { it.key == key }?.let { it.refs++; return it.engine }
+        // a picture reader and a chat engine would not fit together: the later one waits for the other to close
+        if (open.none { it.key.vision != key.vision }) {
+          // NonCancellable: a cancelled caller must not drop an engine that finished initializing
+          val e = withContext(NonCancellable) { openEngine(config) }
+          open += Entry(key, e, 1)
+          return e
+        }
+      }
+      delay(200)
+    }
   }
 
   /**
@@ -226,7 +238,9 @@ private suspend fun openEngineOn(config: ModelConfig, speculative: Boolean): Eng
     EngineConfig(
       modelPath = config.modelPath,
       backend = if (config.backend == ModelBackend.Gpu) Backend.GPU() else Backend.CPU(),
+      visionBackend = if (!config.vision) null else if (config.backend == ModelBackend.Gpu) Backend.GPU() else Backend.CPU(),
       maxNumTokens = config.maxTokens,
+      maxNumImages = if (config.vision) 1 else null,
       cacheDir = config.cacheDir,
     )
   )

@@ -43,6 +43,22 @@ class EmbedDebugReceiver : BroadcastReceiver() {
       }
       return
     }
+    if (intent.action == ACTION_SLIP) {
+      val file = File(requireNotNull(intent.getStringExtra("path")))
+      DebugJob.start(context) {
+        try {
+          mutex.withLock {
+            val mark = TimeSource.Monotonic.markNow()
+            val jpeg = requireNotNull(com.bbpillow.haku.platform.SlipReader.load(context, android.net.Uri.fromFile(file))) { "not a picture" }
+            val reading = com.bbpillow.haku.platform.SlipReader.read(app.graph, jpeg) { Log.i(TAG, "SLIP raw ${it.replace('\n', '|')}") }
+            Log.i(TAG, "SLIP done $reading ms=${mark.elapsedNow().inWholeMilliseconds}")
+          }
+        } catch (t: Throwable) {
+          Log.e(TAG, "SLIP failed", t)
+        }
+      }
+      return
+    }
     if (intent.action == ACTION_CATEGORY) {
       DebugJob.start(context) {
         try {
@@ -149,6 +165,7 @@ class EmbedDebugReceiver : BroadcastReceiver() {
     const val TAG = "HakuEmbed"
     const val ACTION_EMBED = "com.bbpillow.haku.debug.EMBED"
     const val ACTION_INDEX = "com.bbpillow.haku.debug.EMBED_INDEX"
+    const val ACTION_SLIP = "com.bbpillow.haku.debug.SLIP"
     const val ACTION_CATEGORY = "com.bbpillow.haku.debug.EMBED_CATEGORY"
     /** wanted category ("-" = none) to a made-up question. */
     val CATEGORY_QUESTIONS = listOf(
