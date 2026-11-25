@@ -40,7 +40,7 @@ sealed interface DeviceCommand {
  */
 object DeviceCommandParser {
   private val POLITE_PREFIX = Regex("""^(?:(?:ฮาคุ|haku)\s+)?(?:ช่วย|กรุณา|รบกวน)\s*""", RegexOption.IGNORE_CASE)
-  private val POLITE_SUFFIX = Regex("""(?:\s*(?:ให้หน่อย|ให้ที|หน่อย|ด้วย|(?<!นา)ที|นะ|ครับ|ค่ะ|ค่า))+\s*$""") // Thai has no spaces; "นาที" keeps its ที
+  private val POLITE_SUFFIX = Regex("""(?:\s*(?:แล้วกัน|ให้หน่อย|ให้ที|หน่อย|ด้วย|(?<!นา)ที|นะ|ครับ|ค่ะ|ค่า))+\s*$""") // Thai has no spaces; "นาที" keeps its ที
 
   private val QUESTION_END = Regex("""(?:\?|？|ไหม|มั้ย|หรือเปล่า|หรือยัง|รึยัง|รึเปล่า|กี่โมง|เมื่อไร|เมื่อไหร่|ทำไม|ยังไง|อย่างไร|ตรงไหน|ที่ไหน|อันไหน|อะไร|เท่าไหร่|เท่าไร|ได้ไหม|ได้มั้ย|เป็นไง|หรือไง)\s*$""")
   private val QUESTION_ANYWHERE = Regex("""(?:ไหม|มั้ย|กี่โมง|เมื่อไหร่|เมื่อไร|หรือยัง|รึยัง|หรือเปล่า|รึเปล่า|\?|？)""")
