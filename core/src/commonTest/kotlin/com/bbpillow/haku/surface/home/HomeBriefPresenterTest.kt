@@ -461,6 +461,13 @@ class HomeBriefPresenterTest {
     assertEquals(TaskQuadrant.IMPORTANT, top[4].quadrant)
   }
 
+  @Test fun aLongStoredConflictIsCutButKeepsItsTimes() {
+    val store = FakePendingOffers(listOf(offer("o1", "ประชุม", warning = "ชนกับ “${"ขอเชิญร่วมประชุมประจำปี ".repeat(20)}” 09:00–10:00")))
+    val warning = presenter(compose = false, offers = store).loadDecisions(0L).single().warning.orEmpty()
+    assertTrue(warning.length < 90, warning)
+    assertTrue(warning.startsWith("ชนกับ “ขอเชิญ") && warning.endsWith("” 09:00–10:00"), warning)
+  }
+
   @Test fun loadDecisionsDeletesExpiredAndReturnsActive() {
     val now = at(1, 12)
     val store = FakePendingOffers(
