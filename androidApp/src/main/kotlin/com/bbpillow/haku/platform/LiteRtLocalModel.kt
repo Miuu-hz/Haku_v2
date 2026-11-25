@@ -144,6 +144,8 @@ internal object SharedEngines {
 
   private val lock = Mutex()
   private val open = mutableListOf<Entry>()
+  private const val POLL_MS = 200L
+  private const val OTHER_ENGINE_WAIT_MS = 15_000L
 
   /**
    * Runs [block] (creating a non-LLM LiteRT engine) only when no LLM engine is open, else returns null. Under the same
@@ -157,18 +159,21 @@ internal object SharedEngines {
 
   suspend fun acquire(config: ModelConfig): Engine {
     val key = Key(config.modelPath, config.backend, config.maxTokens, config.speculativeDecoding, config.vision)
+    var waitedMs = 0L
     while (true) {
       lock.withLock {
         open.firstOrNull { it.key == key }?.let { it.refs++; return it.engine }
-        // a picture reader and a chat engine would not fit together: the later one waits for the other to close
-        if (open.none { it.key.vision != key.vision }) {
+        // two engines would not fit together: the later one waits for the other to close. A picture reader always closes soon;
+        // another text engine (settings changed during the nightly run) may be held by the caller itself, so that wait is bounded.
+        if (open.isEmpty() || (waitedMs >= OTHER_ENGINE_WAIT_MS && open.none { it.key.vision != key.vision })) {
           // NonCancellable: a cancelled caller must not drop an engine that finished initializing
           val e = withContext(NonCancellable) { openEngine(config) }
           open += Entry(key, e, 1)
           return e
         }
       }
-      delay(200)
+      delay(POLL_MS)
+      waitedMs += POLL_MS
     }
   }
 
