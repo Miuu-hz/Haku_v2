@@ -83,8 +83,11 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
       val graph = (context.applicationContext as HakuApplication).graph
       val now = System.currentTimeMillis()
       val today = graph.today(now)
+      // a 23:30 brief that Doze delays past midnight still counts for the day it was due, or the next one is skipped
+      val minute = graph.io { DailyBrief.minuteOf(profile.load(), kind) }
+      val dueDay = graph.today(DailyBrief.lastFireUtc(now, graph.tzOffsetMinutes, minute))
       val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-      if (!force && prefs.getString(kind.name, null) == today) return "already posted today".also(::log)
+      if (!force && prefs.getString(kind.name, null) == dueDay) return "already posted today".also(::log)
       val notice = graph.io {
         val style = profile.load().style
         compose(graph.today(now - 86_400_000L)) // the diary exists even if nobody opened the app (as Home does)
@@ -92,7 +95,7 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         DailyBrief.compose(kind, home.load(now, style), style)
       } ?: return "nothing to say".also(::log)
       if (!BriefNotifier.post(context, kind, notice)) return "notifications off".also(::log)
-      prefs.edit().putString(kind.name, today).apply()
+      prefs.edit().putString(kind.name, dueDay).apply()
       return "posted".also { log("$kind $it") }
     }
 

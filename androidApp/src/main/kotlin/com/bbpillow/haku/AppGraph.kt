@@ -140,6 +140,9 @@ class AppGraph(val app: Application) {
   /** The tab a notification tap asks for; the shell takes it once it is on screen (so after the app lock). */
   val openTab = MutableStateFlow<Int?>(null)
 
+  /** Set when the user turned on something that only works through notifications; the shell then asks for them. */
+  val needNotifications = MutableStateFlow(false)
+
   /** P9.4 Haku Plus. Built on first use (not in worker processes that never ask); the file goes through the capture thread. */
   val billing by lazy {
     PlayBilling(app, EntitlementStore(DataKeys.files, app.filesDir.resolve("entitlement.txt").path.toPath()), CaptureController.dispatcher, scope)
@@ -232,6 +235,7 @@ class AppGraph(val app: Application) {
 
     /** Posts what [check] fired. A failure here never breaks capture or the note write that triggered it. */
     fun fireIntents(check: () -> List<IntentFireOutput>) {
+      if (!IntentNotifier.canPost(app)) return // the intention stays waiting instead of being spent unseen
       try {
         check().forEach { IntentNotifier.post(app, it) }
       } catch (e: Exception) {
