@@ -138,7 +138,9 @@ class ContextAssembler(
         (byDescription * 2 + byFacts).takeIf { it > 0 }?.let { Triple(cat.slug, it, byDescription) }
       }.sortedByDescending { it.second }
     }
-    val unsure = allScored.isEmpty() || (allScored.size >= 2 && allScored[0].second == allScored[1].second)
+    // a tie matters only at the cut: above it every tied category is taken anyway
+    val cut = limits.maxCategories
+    val unsure = allScored.isEmpty() || (allScored.size > cut && allScored[cut - 1].second == allScored[cut].second)
     val embedded = if (unsure && categoryTier != null) {
       try {
         categoryTier.pick(question, categories, limits.maxCategories)
@@ -149,14 +151,15 @@ class ContextAssembler(
     } else {
       emptyList()
     }
-    if (embedded.isNotEmpty()) {
+    if (allScored.isEmpty() && embedded.isNotEmpty()) {
       trace += "core categories=${embedded.map { it.first }} (embedding fallback)"
       for ((slug, sim) in embedded.take(limits.maxCategories)) {
         addCoreCategory(slug, factHits, sim.toDouble(), "category '$slug' matched by embedding (cos ${round2(sim.toDouble())})", includeOthers = true, pool)
       }
       return
     }
-    val scored = allScored.take(limits.maxCategories)
+    val rank = embedded.mapIndexed { i, (slug, _) -> slug to i }.toMap()
+    val scored = allScored.sortedWith(compareByDescending<Triple<String, Int, Int>> { it.second }.thenBy { rank[it.first] ?: Int.MAX_VALUE }).take(cut)
     if (scored.isNotEmpty() || words.isNotEmpty()) trace += "core categories=${scored.map { it.first }}"
     for ((slug, score, byDesc) in scored) {
       // a description match with no fact hit shows the newest few facts, never the whole file

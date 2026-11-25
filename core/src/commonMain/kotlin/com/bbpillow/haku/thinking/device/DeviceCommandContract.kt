@@ -40,7 +40,7 @@ sealed interface DeviceCommand {
  */
 object DeviceCommandParser {
   private val POLITE_PREFIX = Regex("""^(?:(?:ฮาคุ|haku)\s+)?(?:ช่วย|กรุณา|รบกวน)\s*""", RegexOption.IGNORE_CASE)
-  private val POLITE_SUFFIX = Regex("""(?:\s+(?:หน่อย|ด้วย|ที|ให้หน่อย|ให้ที|นะ|ครับ|ค่ะ|ค่า))+\s*$""")
+  private val POLITE_SUFFIX = Regex("""(?:\s*(?:ให้หน่อย|ให้ที|หน่อย|ด้วย|(?<!นา)ที|นะ|ครับ|ค่ะ|ค่า))+\s*$""") // Thai has no spaces; "นาที" keeps its ที
 
   private val QUESTION_END = Regex("""(?:\?|？|ไหม|มั้ย|หรือเปล่า|หรือยัง|รึยัง|รึเปล่า|กี่โมง|เมื่อไร|เมื่อไหร่|ทำไม|ยังไง|อย่างไร|ตรงไหน|ที่ไหน|อันไหน|อะไร|เท่าไหร่|เท่าไร|ได้ไหม|ได้มั้ย|เป็นไง|หรือไง)\s*$""")
   private val QUESTION_ANYWHERE = Regex("""(?:ไหม|มั้ย|กี่โมง|เมื่อไหร่|เมื่อไร|หรือยัง|รึยัง|หรือเปล่า|รึเปล่า|\?|？)""")
@@ -63,14 +63,14 @@ object DeviceCommandParser {
   private val VOLUME_MUTE_REGEX = Regex("""^(?:ปิดเสียง|mute)\s*(?:สื่อ|มีเดีย|volume)?\s*$""", RegexOption.IGNORE_CASE)
   private val VOLUME_PCT_REGEX = Regex("""^(?:ปรับ|ตั้ง|เปลี่ยน|เปิด)?\s*(?:เสียง|ระดับเสียง|volume)\s*(?:เป็น|ที่|ไว้ที่)?\s*(\d{1,3})\s*%?\s*$""", RegexOption.IGNORE_CASE)
 
-  private val ALARM_PREFIX = Regex("""^(?:ตั้งปลุก|ปลุก|ตั้งนาฬิกาปลุก)\s+(.+)$""")
-  private val TIMER_PREFIX = Regex("""^(?:จับเวลา|ตั้งเวลา|นับถอยหลัง)\s+(.+)$""")
+  private val ALARM_PREFIX = Regex("""^(?:ตั้งปลุก|ปลุก|ตั้งนาฬิกาปลุก)\s*(.+)$""")
+  private val TIMER_PREFIX = Regex("""^(?:จับเวลา|ตั้งเวลา|นับถอยหลัง)\s*(.+)$""")
   private val SETTINGS_PREFIX = Regex("""^(?:เปิด|เข้า|ไปที่)\s*(?:หน้า)?\s*(?:การตั้งค่า|ตั้งค่า|settings?)(?:\s+(.+))?$""", RegexOption.IGNORE_CASE)
   private val LINK_PREFIX = Regex("""^(?:เปิดลิงก์|เปิดลิ้งค์|เปิดลิ้ง|เปิดเว็บ|เปิดเว็บไซต์|เข้าเว็บ|เข้าลิงก์|เปิด\s*url|เปิด)\s+((?:https?|javascript|file|content|intent|data|tel|smsto):\S+)$""", RegexOption.IGNORE_CASE)
-  private val DIAL_PREFIX = Regex("""^(?:โทรหา|โทรไปที่|โทรไปหา|โทรออก|โทร|ต่อสาย|กดโทร)\s+(.+)$""")
-  private val SMS_PREFIX = Regex("""^(?:ส่งข้อความหา|ส่งข้อความไปที่|ส่งข้อความถึง|ส่งข้อความ|ส่ง\s*sms\s*(?:หา|ไปที่|ถึง)?|ส่งเอสเอ็มเอส(?:หา|ไปที่|ถึง)?)\s+(.+)$""", RegexOption.IGNORE_CASE)
-  private val CHECK_IN_PREFIX = Regex("""^(?:เช็คอิน|เช็กอิน|check\s*in)(?:\s+(?:ที่|ณ)?\s*(.+))?$""", RegexOption.IGNORE_CASE)
-  private val OPEN_APP_EXPLICIT = Regex("""^(?:เปิดแอป|เปิดแอพ|เข้าแอป|เข้าแอพ|เปิดโปรแกรม)\s+(.+)$""")
+  private val DIAL_PREFIX = Regex("""^(?:โทรหา|โทรไปที่|โทรไปหา|โทรออก|โทร|ต่อสาย|กดโทร)\s*(.+)$""")
+  private val SMS_PREFIX = Regex("""^(?:ส่งข้อความหา|ส่งข้อความไปที่|ส่งข้อความถึง|ส่งข้อความ|ส่ง\s*sms\s*(?:หา|ไปที่|ถึง)?|ส่งเอสเอ็มเอส(?:หา|ไปที่|ถึง)?)\s*(.+)$""", RegexOption.IGNORE_CASE)
+  private val CHECK_IN_PREFIX = Regex("""^(?:เช็คอิน|เช็กอิน|check\s*in)(?:\s*(?:ที่|ณ)?\s*(.+))?$""", RegexOption.IGNORE_CASE)
+  private val OPEN_APP_EXPLICIT = Regex("""^(?:เปิดแอป|เปิดแอพ|เข้าแอป|เข้าแอพ|เปิดโปรแกรม)\s*(.+)$""")
   private val OPEN_APP_BARE = Regex("""^เปิด\s+(.+)$""")
 
   private val NON_APP_OBJECTS = setOf(

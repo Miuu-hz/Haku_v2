@@ -23,8 +23,8 @@ class DefaultActionGate(
   /** The emergency stop as it was kept, so it holds after the process dies; every change goes to [onStoppedChange]. */
   initiallyStopped: Boolean = false,
   private val onStoppedChange: (Boolean) -> Unit = {},
-  /** Returns true when a [PermissionLevel.CONFIRM] request may downgrade to [PermissionLevel.NOTIFY] and run immediately. */
-  private val isAutoAllowed: (ActionRequestInput) -> Boolean = { false },
+  /** True when the user allowed this CONFIRM request for good (a read-only tool): it runs at once, as NOTIFY. Never asked for BIOMETRIC. */
+  private val isAutoAllowed: suspend (ActionRequestInput) -> Boolean = { false },
 ) : ActionGate {
   private val handlersByAction = handlers.associateBy { it.action }
   private val _proposals = MutableStateFlow<List<ActionProposalRecord>>(emptyList())
@@ -41,6 +41,8 @@ class DefaultActionGate(
   override suspend fun submit(request: ActionRequestInput): ActionDecision {
     val autoProposal: ActionProposalRecord
     val handler: ActionHandler
+    // read before the lock: it opens files, and dismiss/stopAll spin while the lock is held
+    val autoAllowed = handlersByAction[request.action]?.level == PermissionLevel.CONFIRM && isAutoAllowed(request)
     mutex.withLock {
       val now = clock()
       val found = handlersByAction[request.action]
@@ -70,11 +72,7 @@ class DefaultActionGate(
         return ActionDecision.AwaitingUser(existing)
       }
 
-      val effectiveLevel = if (handler.level == PermissionLevel.CONFIRM && isAutoAllowed(request)) {
-        PermissionLevel.NOTIFY
-      } else {
-        handler.level
-      }
+      val effectiveLevel = if (autoAllowed) PermissionLevel.NOTIFY else handler.level
 
       when (effectiveLevel) {
         PermissionLevel.CONFIRM, PermissionLevel.BIOMETRIC -> {

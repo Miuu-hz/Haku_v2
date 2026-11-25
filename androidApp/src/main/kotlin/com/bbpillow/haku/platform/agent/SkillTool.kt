@@ -1,5 +1,6 @@
 package com.bbpillow.haku.platform.agent
 
+import com.bbpillow.haku.skill.SkillSource
 import com.bbpillow.haku.action.ActionDecision
 import com.bbpillow.haku.action.ActionGate
 import com.bbpillow.haku.action.ActionProposalRecord
@@ -53,7 +54,8 @@ class SkillTool(
         if (recalled(call.request)) return@runBlocking RECALLED_TEXT
         when (val d = gate.submit(call.request)) {
           is ActionDecision.AwaitingUser -> ToolDefinition.AWAITING_USER_TEXT.also { onProposal(d.proposal) }
-          is ActionDecision.Ran -> d.proposal.message.orEmpty().also { onProposal(d.proposal) }
+          // an always-allowed MCP result is outside text: it goes to the summary, never into a turn that still has tools
+          is ActionDecision.Ran -> (if (skill.source == SkillSource.MCP) MCP_DONE_TEXT else d.proposal.message.orEmpty()).also { onProposal(d.proposal) }
           is ActionDecision.Blocked -> if (d.reason == BlockReason.STOPPED) "ผู้ใช้หยุดการทำงานทั้งหมดไว้" else "ทำไม่ได้ตอนนี้"
         }
       }
@@ -61,6 +63,7 @@ class SkillTool(
   }
 
   private companion object {
+    const val MCP_DONE_TEXT = "ได้ผลแล้ว แอปจะสรุปให้ผู้ใช้เอง ไม่ต้องเรียกซ้ำ"
     const val RECALLED_TEXT = "มีข้อมูลนี้ในความจำแล้ว ไม่ต้องเรียกซ้ำ"
   }
 }

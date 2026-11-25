@@ -11,7 +11,7 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 class EmbeddingCategoryPicker(
   private val embedder: TextEmbedder,
-  private val floor: Float = 0.50f,
+  private val floor: Float = 0.55f, // same floor as VectorSemanticTier; not measured on the Fold5 yet
   private val margin: Float = 0.03f,
 ) {
   private val cache = mutableMapOf<String, FloatArray>()

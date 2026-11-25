@@ -1,5 +1,19 @@
 package com.bbpillow.haku
 
+import com.bbpillow.haku.thinking.device.DeviceActionIds
+import com.bbpillow.haku.surface.chat.LastContextHolder
+import com.bbpillow.haku.surface.chat.DeviceCommandHandler
+import com.bbpillow.haku.skill.SkillStore
+import com.bbpillow.haku.skill.SkillImportValidator
+import com.bbpillow.haku.skill.BuiltInSkills
+import com.bbpillow.haku.platform.skill.SkillUrlFetcher
+import com.bbpillow.haku.platform.signals.BatteryReader
+import com.bbpillow.haku.platform.device.DeviceActionHandlers
+import com.bbpillow.haku.platform.action.ActionStopPrefs
+import com.bbpillow.haku.action.CheckInActionHandler
+import com.bbpillow.haku.action.PermissionLevel
+import com.bbpillow.haku.action.ActionResultOutput
+import com.bbpillow.haku.action.ActionHandler
 import kotlinx.coroutines.CoroutineExceptionHandler
 import com.bbpillow.haku.surface.places.PlacesPresenter
 import com.bbpillow.haku.surface.memory.TransparencyUiState
@@ -157,6 +171,33 @@ class AppGraph(val app: Application) {
   val importer by lazy { ModelImporter(app, modelsDir, scope) }
   val mcpClient by lazy { KtorMcpClient { record -> io { connections.add(record) } } }
 
+  private val skillFetcher by lazy { SkillUrlFetcher { record -> io { connections.add(record) } } }
+
+  /** A SKILL.md the user picked or pointed at. Throws with a Thai message. */
+  suspend fun importSkill(markdown: String) {
+    val skill = SkillImportValidator.parseAndValidate(markdown, BuiltInSkills.ALL.map { it.name }.toSet(), IMPORTABLE_ACTIONS)
+    io { skills.put(skill) }
+  }
+
+  suspend fun importSkillFrom(url: String) = importSkill(withContext(Dispatchers.IO) { skillFetcher.fetch(url, System.currentTimeMillis()) })
+
+  /** What the last chat question sent to the model (E5). RAM only, gone with forget-everything. */
+  val lastContext = LastContextHolder()
+
+  /** P4.4 "เปิดไฟฉาย", "ตั้งปลุก 6 โมง": rules only, through the gate. */
+  val deviceCommand by lazy { DeviceCommandHandler(actionGate) }
+
+  /** [CheckInActionHandler] writes the diary, so it runs on the DB thread. */
+  private inner class CheckInOnDataThread : ActionHandler {
+    override val action = DeviceActionIds.CHECK_IN
+    override val level = PermissionLevel.CONFIRM
+    override suspend fun run(arguments: Map<String, String>): ActionResultOutput {
+      val now = System.currentTimeMillis()
+      val (memory, place) = io { memory to nowState.build(now).placeName }
+      return withContext(CaptureController.dispatcher) { CheckInActionHandler(memory, { place }, { now }).run(arguments) }
+    }
+  }
+
   /** The stores and presenters. Touch only inside [io]: their constructors create tables. */
   inner class Data {
     private val db = CaptureController.connection(app)
@@ -169,6 +210,8 @@ class AppGraph(val app: Application) {
     val mcpServers = McpServerStore(DataKeys.files, app.filesDir.resolve("mcp").path.toPath())
     /** Keys servers ask for: sealed like the server list, and like it not personal memory, so forget-everything leaves them. */
     val mcpKeys = McpKeyStore(DataKeys.files, app.filesDir.resolve("mcp-keys").path.toPath())
+    /** Skills the user imported: settings, like the MCP servers. */
+    val skills = SkillStore(DataKeys.files, app.filesDir.resolve("skills").path.toPath())
     val events = CaptureEventStore(db)
     val places = PlaceStore(db)
     private val pipeline = TextPipeline(IcuWordSegmenter())
@@ -225,7 +268,8 @@ class AppGraph(val app: Application) {
     val onboarding = OnboardingPresenter(profile, places)
     val modelManager = ModelManagerPresenter(profile)
     /** P3.3: retrieval runs here (DB thread); the model part of [ChatPresenter.answer] runs outside [io]. */
-    val chat = ChatPresenter(memory, index, pipeline, tz, thaiSynonyms, nowState = NowStateBuilder(events, places, tz)::build)
+    val nowState = NowStateBuilder(events, places, tz, battery = { BatteryReader.read(app) })
+    val chat = ChatPresenter(memory, index, pipeline, tz, thaiSynonyms, nowState = nowState::build)
 
     /** Today's and tomorrow's appointments as the phone calendar has them now; a failure leaves the last read in place. */
     fun syncCalendar(nowUtcMs: Long) {
@@ -293,7 +337,7 @@ class AppGraph(val app: Application) {
 
   private val data by lazy { Data() }
 
-  private val actionPrefs by lazy { app.getSharedPreferences("actions", Context.MODE_PRIVATE) }
+  private val actionStop by lazy { ActionStopPrefs(app) }
 
   /** P4.1 the one road for actions (chat card, chat notifications, model tools). Audit lines go to the DB thread. */
   val actionGate by lazy {
@@ -301,12 +345,17 @@ class AppGraph(val app: Application) {
       handlers = listOf(
         CalendarActionHandler(app),
         McpActionHandler({ host -> io { mcpServers.all().firstOrNull { it.host.equals(host, ignoreCase = true) }?.url } }, mcpClient) { url -> io { mcpKeys.find(url) } },
-      ),
+        CheckInOnDataThread(),
+      ) + DeviceActionHandlers.all(app),
       onAudit = { record -> scope.launch { io { audit.append(record) } } },
       clock = System::currentTimeMillis,
       newId = { UUID.randomUUID().toString() },
-      initiallyStopped = actionPrefs.getBoolean(KEY_STOPPED, false),
-      onStoppedChange = { actionPrefs.edit().putBoolean(KEY_STOPPED, it).apply() },
+      initiallyStopped = actionStop.isStopped(),
+      onStoppedChange = actionStop::setStopped,
+      isAutoAllowed = { r ->
+        r.action == SkillActions.MCP_ACTION &&
+          io { mcpServers.isToolAlwaysAllowed(r.arguments[SkillActions.KEY_SERVER].orEmpty(), r.arguments[SkillActions.KEY_TOOL].orEmpty()) }
+      },
     )
   }
 
@@ -358,6 +407,7 @@ class AppGraph(val app: Application) {
   suspend fun forgetEverything(): TransparencyUiState? {
     val state = safeIo { transparency.forgetEverything() } ?: return null
     actionGate.clear()
+    lastContext.clear()
     NotificationManagerCompat.from(app).cancelAll()
     offersVersion.update { it + 1 }
     HakuWidget.refresh(app)
@@ -404,7 +454,7 @@ class AppGraph(val app: Application) {
     mcpServers.remove(url)
   }
 
-  private suspend fun rememberToolResult(record: ActionProposalRecord) {
+  suspend fun rememberToolResult(record: ActionProposalRecord) {
     val request = record.request
     if (request.action != SkillActions.MCP_ACTION) return
     val text = record.message ?: return
@@ -651,7 +701,8 @@ class AppGraph(val app: Application) {
   }
 
   private companion object {
-    const val KEY_STOPPED = "stopped"
+    /** Imported skills may only use these: nothing here leaves the phone. */
+    val IMPORTABLE_ACTIONS = setOf(CalendarAddArgs.ACTION)
     const val SEMANTIC_CHAT = true
     const val RELOADING_NOTICE = "กำลังโหลดโมเดลใหม่"
     const val LOAD_FAILED_NOTICE = "โหลดโมเดลไม่สำเร็จ ลองเปลี่ยนตัวประมวลผลหรือโมเดล"

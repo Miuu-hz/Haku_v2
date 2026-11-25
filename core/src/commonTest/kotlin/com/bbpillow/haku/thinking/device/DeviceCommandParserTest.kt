@@ -31,6 +31,17 @@ class DeviceCommandParserTest {
   }
 
   @Test
+  fun commandsWrittenWithoutSpacesAreRead() {
+    assertEquals(DeviceCommand.Alarm(6, 0), DeviceCommandParser.parse("ตั้งปลุก6โมงเช้า"))
+    assertEquals(DeviceCommand.Timer(300), DeviceCommandParser.parse("จับเวลา5นาที"))
+    assertEquals(DeviceCommand.Timer(300), DeviceCommandParser.parse("จับเวลา 5 นาทีหน่อยครับ"))
+    assertEquals(DeviceCommand.Dial("0812345678"), DeviceCommandParser.parse("โทรหา0812345678"))
+    assertEquals(DeviceCommand.OpenApp("ไลน์"), DeviceCommandParser.parse("เปิดแอปไลน์"))
+    assertEquals(null, DeviceCommandParser.parse("โทรหาแม่เมื่อวาน"))
+    assertEquals(null, DeviceCommandParser.parse("ปลุกใจทีมงาน"))
+  }
+
+  @Test
   fun thaiDigitsAndSpokenTimesForAlarmAndTimer() {
     val dtee = assertIs<DeviceCommand.Alarm>(DeviceCommandParser.parse("ตั้งปลุก ตี ๕"))
     assertEquals(5, dtee.hour)

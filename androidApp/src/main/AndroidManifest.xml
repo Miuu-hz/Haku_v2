@@ -13,6 +13,16 @@
   <uses-permission android:name="android.permission.INTERNET" />
   <!-- P5.2 morning/evening brief, asked only when the user turns one on in Settings; see docs/permissions.md -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <!-- P4.4 set an alarm or timer in the clock app; no runtime dialog -->
+  <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+
+  <queries>
+    <!-- P4.4 "เปิดแอป …": launcher entries only, never QUERY_ALL_PACKAGES -->
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.LAUNCHER" />
+    </intent>
+  </queries>
 
   <application
     android:name=".HakuApplication"

@@ -298,7 +298,7 @@ fun ExtensionsScreen(
                   horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                   Text(
-                    "อนุญาตตลอดไป (อ่านอย่างเดียว)",
+                    "อนุญาตตลอดไป (อ่านอย่างเดียว) · ส่งคำค้นไป ${server.host} โดยไม่ถามอีก",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (tool.enabled) HakuColors.Ink else HakuColors.Muted,
                     modifier = Modifier.weight(1f),
@@ -382,7 +382,7 @@ fun ExtensionsScreen(
       },
       confirmButton = {
         if (!importingSkill) {
-          CapsuleButton("ต่อไป") {
+          CapsuleButton("ต่อไป", onClick = {
             try {
               val cleanUrl = SkillImportValidator.validateUrl(skillUrlInput)
               val host = SkillImportValidator.extractHost(cleanUrl) ?: cleanUrl
@@ -390,15 +390,15 @@ fun ExtensionsScreen(
             } catch (e: IllegalArgumentException) {
               skillUrlLocalError = e.message ?: "ลิงก์ไม่ถูกต้อง"
             }
-          }
+          })
         }
       },
       dismissButton = {
         if (!importingSkill) {
-          CapsuleButton("ยกเลิก", outline = true) {
+          CapsuleButton("ยกเลิก", outline = true, onClick = {
             showSkillUrlDialog = false
             onDismissImportSkill()
-          }
+          })
         }
       },
       containerColor = HakuColors.Surface,

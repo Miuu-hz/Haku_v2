@@ -1,5 +1,7 @@
 package com.bbpillow.haku
 
+import com.bbpillow.haku.surface.chat.ChatRoute
+import com.bbpillow.haku.surface.chat.ContextInspectorScreen
 import com.bbpillow.haku.surface.onboarding.PermissionKind
 import com.bbpillow.haku.surface.onboarding.AppStart
 import com.bbpillow.haku.skill.MentionParser
@@ -460,6 +462,7 @@ private fun SettingsTab(
     SettingsPage.EXTENSIONS -> return ExtensionsTab(graph) { page = SettingsPage.MAIN }
     SettingsPage.LLM -> return LlmSettingsHost(graph, onOpenModels, onLlmBack)
     SettingsPage.AUDIT -> return AuditTab(graph) { page = SettingsPage.MAIN }
+    SettingsPage.INSPECTOR -> return ContextInspectorScreen(graph.lastContext.last.collectAsState().value, onBack = { page = SettingsPage.MAIN }, contentPadding = FullScreenPadding)
     SettingsPage.PRIVACY -> return PrivacyNoticeScreen(onBack = { page = SettingsPage.MAIN }, contentPadding = FullScreenPadding)
     SettingsPage.LICENSES -> return LicensesScreen(
       onBack = { page = SettingsPage.MAIN },
@@ -479,6 +482,7 @@ private fun SettingsTab(
     onOpenNotificationAccess = { page = SettingsPage.NOTIFICATION_APPS },
     onOpenExtensions = { page = SettingsPage.EXTENSIONS },
     onOpenAudit = { page = SettingsPage.AUDIT },
+    onOpenInspector = { page = SettingsPage.INSPECTOR },
     onOpenPrivacyNotice = { page = SettingsPage.PRIVACY },
     onOpenLicenses = { page = SettingsPage.LICENSES },
     onBack = onClose,
@@ -534,7 +538,7 @@ private fun SettingsTab(
 
 private val CAPTURE_KINDS = listOf(PermissionKind.LOCATION, PermissionKind.ACTIVITY, PermissionKind.CALENDAR)
 
-private enum class SettingsPage { MAIN, EXTENSIONS, AUDIT, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS }
+private enum class SettingsPage { MAIN, EXTENSIONS, AUDIT, INSPECTOR, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS }
 
 /** P5.8: one switch per chat app, each saved at once. The listener reads the same store. */
 @Composable
@@ -605,10 +609,39 @@ private fun ExtensionsTab(graph: AppGraph, onBack: () -> Unit) {
   var addError by remember { mutableStateOf<String?>(null) }
   var addedServer by remember { mutableStateOf<McpServerRecord?>(null) }
   // ponytail: built-ins always on for now, show switch disabled with "เปิดอยู่เสมอ"
-  val skills = BuiltInSkills.ALL
-  LaunchedEffect(Unit) { reload() }
+  val context = LocalContext.current
+  var imported by remember { mutableStateOf<List<SkillRecord>>(emptyList()) }
+  var importing by remember { mutableStateOf(false) }
+  var importError by remember { mutableStateOf<String?>(null) }
+  suspend fun reloadSkills() {
+    graph.safeIo { skills.all() }?.let { imported = it }
+  }
+  fun importSkill(read: suspend () -> Unit) {
+    if (importing) return
+    importing = true
+    importError = null
+    scope.launch {
+      try {
+        read()
+        reloadSkills()
+        Toast.makeText(context, "เพิ่มทักษะแล้ว", Toast.LENGTH_SHORT).show()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        importError = e.message ?: "เพิ่มทักษะไม่สำเร็จ"
+        Toast.makeText(context, importError, Toast.LENGTH_LONG).show()
+      } finally {
+        importing = false
+      }
+    }
+  }
+  val pickSkill = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri != null) importSkill { graph.importSkill(withContext(Dispatchers.IO) { readSkillFile(context, uri) }) }
+  }
+  val skillList = BuiltInSkills.ALL + imported
+  LaunchedEffect(Unit) { reload(); reloadSkills() }
   ExtensionsScreen(
-    skills = skills,
+    skills = skillList,
     servers = servers,
     adding = adding,
     addError = addError,
@@ -628,6 +661,21 @@ private fun ExtensionsTab(graph: AppGraph, onBack: () -> Unit) {
         reload()
       }
     },
+    onToggleAlwaysAllow = { url, tool, allow ->
+      scope.launch {
+        graph.safeIo {
+          mcpServers.setToolAlwaysAllow(url, tool, allow)
+          mcpServers.all()
+        }?.let { servers = it }
+      }
+    },
+    onToggleSkill = { name, on -> scope.launch { graph.safeIo { skills.setEnabled(name, on) }; reloadSkills() } },
+    onDeleteSkill = { name -> scope.launch { graph.safeIo { skills.remove(name) }; reloadSkills() } },
+    onPickSkillFile = { pickSkill.launch(arrayOf("text/*", "application/octet-stream")) },
+    onImportSkillUrl = { url -> importSkill { graph.importSkillFrom(url) } },
+    importingSkill = importing,
+    importSkillError = importError,
+    onDismissImportSkill = { importError = null },
     serversWithKey = serversWithKey,
     onConnectServer = { url, apiKey ->
       adding = true
@@ -652,6 +700,23 @@ private fun ExtensionsTab(graph: AppGraph, onBack: () -> Unit) {
     },
     contentPadding = FullScreenPadding,
   )
+}
+
+/** Same cap as a downloaded skill. */
+private fun readSkillFile(context: android.content.Context, uri: android.net.Uri): String {
+  val max = com.bbpillow.haku.platform.skill.SkillUrlFetcher.MAX_BYTES
+  val out = java.io.ByteArrayOutputStream()
+  val input = context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("เปิดไฟล์ไม่ได้")
+  input.use { stream ->
+    val buf = ByteArray(8 * 1024)
+    while (true) {
+      val n = stream.read(buf)
+      if (n < 0) break
+      out.write(buf, 0, n)
+      if (out.size() > max) throw java.io.IOException("ไฟล์ใหญ่เกิน 64 KB")
+    }
+  }
+  return out.toByteArray().decodeToString()
 }
 
 /** P4.1 audit log + emergency stop. The stop flag survives process death (AppGraph.actionGate). */
@@ -1245,7 +1310,8 @@ private suspend fun answerWithoutModel(graph: AppGraph, question: String, mentio
     val what = if (mention.trigger == MentionParser.SERVICE) "บริการ" else "คำสั่ง"
     ChatAnswerOutput(question, "ไม่พบ$what ${mention.trigger}${mention.name} ลองพิมพ์ ${mention.trigger} เพื่อดูรายการที่มี", emptyList(), ChatAnswerSource.MODEL)
   }
-  null -> proposeAppointment(graph, question)
+  null -> graph.deviceCommand.tryHandle(question) // P4.4: "เปิดไฟฉาย" never waits for a model
+    ?: proposeAppointment(graph, question)
     ?: graph.safeIo { intentCommand.tryHandle(question, System.currentTimeMillis()) } // P5.3 "ถ้า … ให้เตือน …"
       ?.also { if (it.text != IntentCommand.UNCLEAR) graph.needNotifications.value = true }
 }
@@ -1274,6 +1340,8 @@ private suspend fun askOnce(
   val semantic = graph.questionSemantic(question) // words-only while the embedder is cold or absent
   val (presenter, retrieval) = graph.safeIo { composeRecent(System.currentTimeMillis()); chat to chat.retrieve(ChatQuestionInput(question, System.currentTimeMillis(), profile.load().style, session), semantic) } ?: return null
   val config = modelConfigOrNull(graph) ?: return retrieval.fallback
+  // general chat sends no records, so there is nothing to inspect
+  if (retrieval.route == ChatRoute.DIARY) graph.lastContext.record(retrieval.context) else graph.lastContext.clear()
   val model = LiteRtLocalModel()
   return try {
     val client = LocalModelClient(model, onFinished = graph::recordAnswerMetrics)
@@ -1310,7 +1378,8 @@ private suspend fun proposeAppointment(graph: AppGraph, text: String): ChatAnswe
 
 /** Built-ins plus the MCP tools the user turned on (Settings → ความสามารถเสริม). */
 private suspend fun availableSkills(graph: AppGraph): List<SkillRecord> =
-  BuiltInSkills.ALL + (graph.safeIo { mcpServers.all().flatMap { it.tools }.filter { it.enabled } } ?: emptyList())
+  BuiltInSkills.ALL + (graph.safeIo { skills.all().filter { it.enabled } } ?: emptyList()) +
+    (graph.safeIo { mcpServers.all().flatMap { it.tools }.filter { it.enabled } } ?: emptyList())
 
 private const val MAX_SERVICE_TOOLS = 3
 
@@ -1365,6 +1434,14 @@ private suspend fun runSkill(
     answer("ใช้ ${skills.joinToString { it.title }} ไม่สำเร็จ ลองใหม่อีกครั้ง")
   } finally {
     withContext(NonCancellable) { runCatching { session.close() } }
+  }
+  // an always-allowed read-only tool already ran: its outside text is summarised here, like a confirmed one
+  val ran = proposal?.takeIf { it.request.action == SkillActions.MCP_ACTION && it.status == ActionStatus.DONE }
+  if (ran != null) {
+    onProgress("ได้ผลแล้ว กำลังสรุป")
+    graph.rememberToolResult(ran)
+    val text = ran.message?.takeIf { it.isNotBlank() }?.let { summarizeToolText(graph, question, ran.request.title, it) } ?: McpResultSummary.FALLBACK
+    return answer(text).copy(toolSource = graph.toolSourceAfterRun(ran))
   }
   val (skill, record) = kept ?: return direct
   // the model may have asked for a second call beside the kept one: this answer has no place for its card
