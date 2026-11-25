@@ -70,4 +70,18 @@ class HealthStoreTest {
     store.prune("2026-10-26")
     assertEquals(listOf("2026-10-26", "2026-11-24"), store.range("2026-01-01", "2026-12-31").map { it.day })
   }
+
+  @Test fun partialOrLateRecordNeverWipesAnotherType() {
+    val store = HealthStore(openDb())
+    store.setConsent(HealthDataType.SLEEP, true)
+    store.setConsent(HealthDataType.RESTING_HR, true)
+    store.upsert(DailyHealthRecord("2026-11-24", sleepMinutes = 420, restingHrBpm = 62.0))
+    store.upsert(DailyHealthRecord("2026-11-24", sleepMinutes = 430)) // the pulse read failed this time
+    assertEquals(62.0, store.range("2026-11-24", "2026-11-24").single().restingHrBpm)
+    store.setConsent(HealthDataType.RESTING_HR, false)
+    store.upsert(DailyHealthRecord("2026-11-24", restingHrBpm = 62.0)) // an older sync finishing late
+    val row = store.range("2026-11-24", "2026-11-24").single()
+    assertEquals(430, row.sleepMinutes)
+    assertNull(row.restingHrBpm)
+  }
 }

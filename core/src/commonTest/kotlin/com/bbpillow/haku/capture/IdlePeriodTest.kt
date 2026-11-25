@@ -82,4 +82,17 @@ class IdlePeriodTest {
     }
     assertTrue(idles.isEmpty())
   }
+
+  @Test fun notificationOnTheLockScreenKeepsTheNightAsOneSpanAndUseWithoutALockEndsIt() {
+    val events = InMemoryCaptureEvents()
+    val recorder = CaptureRecorder(events)
+    recorder.recordScreenOff(0L)
+    recorder.recordScreenOff(470 * min) // a notification lit the lock screen for a moment
+    assertTrue(recorder.recordUnlock(480 * min))
+
+    recorder.recordScreenOff(500 * min)
+    recorder.recordScreenInUse() // woke without a lock screen
+    recorder.recordScreenOff(560 * min)
+    assertFalse(recorder.recordUnlock(565 * min))
+  }
 }

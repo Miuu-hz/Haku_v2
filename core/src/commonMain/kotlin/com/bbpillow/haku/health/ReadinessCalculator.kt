@@ -185,7 +185,9 @@ object ReadinessCalculator {
         "เมื่อวานอยู่นอกบ้าน ${formatHours(load.awayFromHomeMinutes)}"
       heavyAppts ->
         "เมื่อวานมีนัด $appts รายการ"
-      load.awayFromHomeMinutes > 0 || appts > 0 ->
+      load.awayFromHomeMinutes == 0 && appts > 0 ->
+        "เมื่อวานมีนัด $appts รายการ"
+      load.awayFromHomeMinutes > 0 ->
         "เมื่อวานมีกิจกรรมนอกบ้าน ${formatHours(load.awayFromHomeMinutes)}"
       else ->
         "เมื่อวานพักอยู่บ้าน ไม่มีนัด"

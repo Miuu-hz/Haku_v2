@@ -29,6 +29,7 @@ import com.bbpillow.haku.capture.appointmentsOfDay
 import com.bbpillow.haku.capture.PlaceRecognitionInput
 import com.bbpillow.haku.capture.PlaceRecognizer
 import com.bbpillow.haku.capture.diary.DiaryTemplates
+import com.bbpillow.haku.health.DailyHealthRecord
 import com.bbpillow.haku.health.HealthDataType
 import com.bbpillow.haku.health.ReadinessCalculator
 import com.bbpillow.haku.health.ReadinessScoreOutput
@@ -60,8 +61,8 @@ internal suspend fun loadStatsExtras(graph: AppGraph): StatsExtrasState? {
     val lines = buildList {
       dailySteps.forDay(today).takeIf { it > 0 }?.let { add("ก้าววันนี้ราว $it ก้าว (นับเมื่อ Haku ตื่น)") }
       addAll(routeLines(graph, now))
-      screenTime.forDay(graph.today(now - DAY_MS)).takeIf { it.isNotEmpty() }?.let { totals ->
-        add("หน้าจอเมื่อวาน: " + totals.joinToString(" · ") { "${it.category.thai()} ${it.durationMs / MIN_MS} นาที" })
+      screenTime.forDay(graph.today(now - DAY_MS)).takeIf { l -> l.any { it.durationMs >= MIN_MS } }?.let { totals ->
+        add("หน้าจอเมื่อวาน: " + totals.filter { it.durationMs >= MIN_MS }.joinToString(" · ") { "${it.category.thai()} ${it.durationMs / MIN_MS} นาที" })
       }
     }
     StatsExtrasState(scores.last().second, scores.map { (d, s) -> d to s?.score }, lines)
@@ -92,12 +93,12 @@ private fun AppGraph.Data.readinessOf(graph: AppGraph, day: String): ReadinessSc
   val start = requireNotNull(MemoryFormat.parseUtc("${day}T00:00:00.000Z"))
   fun dayBefore(n: Int) = MemoryFormat.dayOf(start - n * DAY_MS)
   val history = health.range(dayBefore(15), dayBefore(1))
-  val today = health.range(day, day).firstOrNull() ?: return null
   val yesterday = dayBefore(1)
+  val today = health.range(day, day).firstOrNull() ?: DailyHealthRecord(day)
   val record = today.copy(steps = history.firstOrNull { it.day == yesterday }?.steps)
-  val before = history.filter { it.day < yesterday }.map { it.day to it }.toMap()
+  if (record.sleepMinutes == null && record.steps == null && record.restingHrBpm == null) return null
   // steps compare yesterday with the days before it; sleep and pulse compare today with all of them
-  val baseline = history.map { if (it.day == yesterday) it.copy(steps = null) else it }.ifEmpty { before.values.toList() }
+  val baseline = history.map { if (it.day == yesterday) it.copy(steps = null) else it }
   return ReadinessCalculator.compute(record, baseline, loadOf(graph, yesterday, start - DAY_MS - graph.tzOffsetMinutes * MIN_MS))
 }
 
@@ -105,6 +106,7 @@ private fun AppGraph.Data.loadOf(graph: AppGraph, day: String, startUtcMs: Long)
   val homes = places.list().filter { it.confirmed && it.category == PlaceCategory.HOME }.map { it.id }.toSet()
   if (homes.isEmpty()) return null
   val seen = diary.placesOfDay(day, graph.tzOffsetMinutes)
+  if (seen.visits.isEmpty()) return null // nothing captured is not a day at home
   val away = seen.visits.filter { it.placeId !in homes }
     .sumOf { (minOf(it.endUtcMs, startUtcMs + DAY_MS) - maxOf(it.startUtcMs, startUtcMs)).coerceAtLeast(0) }
   return YesterdayLoadInput((away / MIN_MS).toInt(), events.appointmentsOfDay(startUtcMs).size)

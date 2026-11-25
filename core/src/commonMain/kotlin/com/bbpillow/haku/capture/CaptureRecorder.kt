@@ -41,9 +41,14 @@ class CaptureRecorder(
   fun recordSignal(kind: DeviceSignalKind, timeUtcMs: Long, confidence: Double = 1.0): Boolean =
     events.append(CaptureEvent(CaptureIds.device(kind, timeUtcMs), timeUtcMs, CaptureSource.DeviceSignal(kind), confidence = confidence))
 
-  /** Remembers when the screen turned off so the next unlock can spot an untouched idle span. */
+  /** Remembers when the screen first turned off since the last unlock: a notification that lights the lock screen does not end the span. */
   fun recordScreenOff(timeUtcMs: Long) {
-    lastScreenOffUtcMs = timeUtcMs
+    if (lastScreenOffUtcMs == null) lastScreenOffUtcMs = timeUtcMs
+  }
+
+  /** The screen came on without a lock screen: the user is back, though no unlock will follow. */
+  fun recordScreenInUse() {
+    lastScreenOffUtcMs = null
   }
 
   /**

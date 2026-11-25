@@ -121,11 +121,13 @@ object HakuBuiltInSkills {
   private fun prepareExpense(args: Map<String, String>, nowUtcMs: Long, tz: Int): SkillCall {
     val amountRaw = args.getValue("amount")
     val label = args.getValue("label")
-    val (_, satang) = ExpenseParser.parse(amountRaw)
+    val (amountKind, satang) = ExpenseParser.parse(amountRaw)
       ?: return SkillCall.AskUser("จำนวนเงินไม่ถูกต้อง กรุณาระบุจำนวนเงินเป็นตัวเลขที่มากกว่า 0")
     val kindRaw = args["kind"]
     val kind = if (!kindRaw.isNullOrBlank()) {
       ExpenseParser.parseKind(kindRaw)
+    } else if (amountKind == ExpenseKind.INCOME) {
+      amountKind
     } else {
       ExpenseParser.parseKind(label)
     }

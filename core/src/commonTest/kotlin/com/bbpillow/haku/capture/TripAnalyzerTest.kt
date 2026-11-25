@@ -73,4 +73,9 @@ class TripAnalyzerTest {
     assertEquals("cafe", trips.single().toPlaceId)
     assertNull(trips.single().mode)
   }
+
+  @Test fun leavingAndReturningToTheSamePlaceIsNotARoute() {
+    val visits = (0L..3L).map { PlaceVisitRecord("home", it * 80 * min, (it * 80 + 60) * min) }
+    assertTrue(TripAnalyzer.trips(visits, places, emptyList()).isEmpty())
+  }
 }
