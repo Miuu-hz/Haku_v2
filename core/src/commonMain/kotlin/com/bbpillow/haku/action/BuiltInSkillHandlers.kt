@@ -222,7 +222,8 @@ class NotesSearchActionHandler(
   }
 
   private fun parseCategoryFilter(raw: String?): CategoryFilter {
-    if (raw == null) return CategoryFilter(null, null)
+    // reminders are stored as rules, not sentences: they have their own list
+    if (raw == null) return CategoryFilter(setOf(MemoryLevel.DAILY, MemoryLevel.CORE, MemoryLevel.STANDING), null)
     return when (raw.lowercase()) {
       "daily", "รายวัน" -> CategoryFilter(setOf(MemoryLevel.DAILY), null)
       "core", "ความจำหลัก" -> CategoryFilter(setOf(MemoryLevel.CORE), null)
@@ -398,7 +399,7 @@ class FollowUpListActionHandler(
       if (activeOffers.isNotEmpty()) {
         appendLine("นัดรอยืนยัน (${activeOffers.size}):")
         activeOffers.forEach { o ->
-          appendLine("- ${o.title} · ${o.detail}")
+          appendLine("- ${o.title.take(MAX_TITLE_CHARS)} · ${o.detail}")
         }
       }
       if (intentions.isNotEmpty()) {
@@ -414,6 +415,7 @@ class FollowUpListActionHandler(
 
   companion object {
     const val ACTION = "followup.list"
+    private const val MAX_TITLE_CHARS = 60
     private const val DEFAULT_TZ_OFFSET_MINUTES = 7 * 60
   }
 }

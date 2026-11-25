@@ -141,7 +141,11 @@ internal fun HealthHost(graph: AppGraph, contentPadding: PaddingValues, onBack: 
   var consented by remember { mutableStateOf<Set<HealthDataType>>(emptySet()) }
   var asking by remember { mutableStateOf<HealthDataType?>(null) }
   suspend fun set(type: HealthDataType, on: Boolean) {
-    graph.safeIo { health.setConsent(type, on); health.consent() }?.let { consented = it }
+    graph.safeIo {
+      health.setConsent(type, on)
+      if (type == HealthDataType.STEPS && !on) dailySteps.clear()
+      health.consent()
+    }?.let { consented = it }
   }
   LaunchedEffect(Unit) { graph.safeIo { health.consent() }?.let { consented = it } }
   val ask = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->

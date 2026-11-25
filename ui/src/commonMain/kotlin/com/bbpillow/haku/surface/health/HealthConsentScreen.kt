@@ -119,6 +119,6 @@ fun HealthConsentScreen(
 
 private fun copyFor(type: HealthDataType): Pair<String, String> = when (type) {
   HealthDataType.SLEEP -> "การนอน" to "ระยะเวลานอนในแต่ละคืน เทียบกับค่าเฉลี่ย 14 วันของตัวคุณ"
-  HealthDataType.STEPS -> "ก้าวเดิน" to "จำนวนก้าวรวมรายวัน ใช้ดูระดับการเคลื่อนไหวเทียบปกติ"
+  HealthDataType.STEPS -> "ก้าวเดิน" to "จำนวนก้าวรวมรายวัน จาก Health Connect และตัวนับก้าวของเครื่อง ใช้ดูระดับการเคลื่อนไหวเทียบปกติ"
   HealthDataType.RESTING_HR -> "ชีพจรขณะพัก" to "ค่าเฉลี่ยชีพจรขณะพักรายวัน เทียบกับค่าเฉลี่ย 14 วันของตัวคุณ"
 }

@@ -5,6 +5,7 @@ import com.bbpillow.haku.platform.script.ScriptActionHandler
 import com.bbpillow.haku.platform.script.JsSandboxRunner
 import com.bbpillow.haku.expense.ExpenseStore
 import com.bbpillow.haku.thinking.routing.RoutingStatsStore
+import com.bbpillow.haku.health.HealthDataType
 import com.bbpillow.haku.health.HealthStore
 import com.bbpillow.haku.capture.ScreenTimeStore
 import com.bbpillow.haku.capture.DailyStepStore
@@ -251,11 +252,12 @@ class AppGraph(val app: Application) {
     ScriptActionHandler(JsSandboxRunner(app)) { ScriptSkills.scriptFor(it) },
   )
 
-  /** P2.4 one sensor reading, at the moments Haku is awake anyway. */
+  /** P2.4 one sensor reading, at the moments Haku is awake anyway. Only with the steps consent: the movement permission was asked for without counting. */
   suspend fun recordSteps() {
+    if (safeIo { HealthDataType.STEPS in health.consent() } != true) return
     val raw = StepCounterSnapshot.readOnce(app) ?: return
     val now = System.currentTimeMillis()
-    safeIo { dailySteps.recordReading(today(now), raw, SystemClock.elapsedRealtime()) }
+    safeIo { if (HealthDataType.STEPS in health.consent()) dailySteps.recordReading(today(now), raw, SystemClock.elapsedRealtime()) }
   }
 
   /** P2.9 only the types the user switched on, only while the app is open (no background health permission). */
