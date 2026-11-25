@@ -28,6 +28,8 @@ android {
 }
 
 dependencies {
+  implementation(libs.health.connect.client)
+  implementation(libs.javascript.engine)
   implementation(project(":core"))
   implementation(project(":ui"))
   implementation(compose.material3)

@@ -281,6 +281,7 @@ fun ChatScreen(
                 ActionCard(p, onConfirm = { onConfirmAction(p.id) }, onDismiss = { onDismissAction(p.id) })
               }
             }
+            turn.answer?.chart?.let { ScriptChart(it) }
             turn.answer?.toolSource?.let { toolSource ->
               ToolSourceRow(
                 source = toolSource,

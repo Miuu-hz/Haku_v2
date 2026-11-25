@@ -43,6 +43,7 @@ fun StatsScreen(
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
   backLabel: String = "กลับ",
+  extra: @Composable (() -> Unit)? = null,
 ) {
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
     item {
@@ -70,6 +71,7 @@ fun StatsScreen(
     val lines = state.lines
     if (lines == null) {
       item { LockedBoard(onOpenPlus) }
+      extra?.let { item { it() } }
       return@LazyColumn
     }
     item {
@@ -107,6 +109,7 @@ fun StatsScreen(
         CapsuleButton("เทียบกับ${state.previousLabel}ใน Haku Plus", onOpenPlus, outline = true)
       }
     }
+    extra?.let { item { it() } }
   }
 }
 

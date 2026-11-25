@@ -22,8 +22,12 @@ ktor = "3.4.3"
 serializationJson = "1.7.3"
 mapsforge = "0.25.0"
 androidsvg = "1.4"
+healthConnect = "1.1.0"
+javascriptEngine = "1.1.1"
 
 [libraries]
+health-connect-client = { module = "androidx.health.connect:connect-client", version.ref = "healthConnect" }
+javascript-engine = { module = "androidx.javascriptengine:javascriptengine", version.ref = "javascriptEngine" }
 mapsforge-map-android = { module = "org.mapsforge:mapsforge-map-android", version.ref = "mapsforge" }
 mapsforge-map-reader = { module = "org.mapsforge:mapsforge-map-reader", version.ref = "mapsforge" }
 mapsforge-themes = { module = "org.mapsforge:mapsforge-themes", version.ref = "mapsforge" }

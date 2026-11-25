@@ -17,8 +17,6 @@ object ExternalAiArgs {
   const val KEY_HOST = "host"
   const val KEY_MODEL = "model"
   const val KEY_PROMPT = "prompt"
-  const val KEY_SYSTEM = "system"
-  const val KEY_MAX_TOKENS = "maxTokens"
 
   fun toRequest(
     host: String,
@@ -73,9 +71,8 @@ class ExternalAiActionHandler(
     val apiKey = keyRepo.load()?.takeIf { it.isNotBlank() }
       ?: return ActionResultOutput(ok = false, message = KEY_MISSING_MESSAGE)
 
-    val system = arguments[ExternalAiArgs.KEY_SYSTEM]?.takeIf { it.isNotBlank() }
-    val maxTokens = arguments[ExternalAiArgs.KEY_MAX_TOKENS]?.toIntOrNull()?.takeIf { it > 0 } ?: DEFAULT_MAX_TOKENS
-    val request = ExternalAiRequestInput(prompt = prompt, system = system, maxTokens = maxTokens)
+    // exactly what the card showed: no hidden system text
+    val request = ExternalAiRequestInput(prompt = prompt, maxTokens = DEFAULT_MAX_TOKENS)
 
     return try {
       val response = client.complete(config, apiKey, request, clock())

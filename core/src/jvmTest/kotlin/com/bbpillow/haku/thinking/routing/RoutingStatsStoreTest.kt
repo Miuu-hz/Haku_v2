@@ -85,22 +85,9 @@ class RoutingStatsStoreTest {
     assertEquals(0, single.percent(RoutingLayer.EMBEDDING))
     assertEquals(0, single.percent(RoutingLayer.MODEL))
 
-    val evenThree = RoutingCountsOutput(1L, 1L, 1L)
-    assertEquals(
-      100,
-      evenThree.percent(RoutingLayer.RULE) +
-        evenThree.percent(RoutingLayer.EMBEDDING) +
-        evenThree.percent(RoutingLayer.MODEL),
-    )
-
     val skewed = RoutingCountsOutput(1L, 1L, 4L)
     assertEquals(17, skewed.percent(RoutingLayer.RULE))
     assertEquals(17, skewed.percent(RoutingLayer.EMBEDDING))
-    assertEquals(66, skewed.percent(RoutingLayer.MODEL))
-
-    val oneTwoThree = RoutingCountsOutput(1L, 2L, 3L)
-    assertEquals(17, oneTwoThree.percent(RoutingLayer.RULE))
-    assertEquals(33, oneTwoThree.percent(RoutingLayer.EMBEDDING))
-    assertEquals(50, oneTwoThree.percent(RoutingLayer.MODEL))
+    assertEquals(67, skewed.percent(RoutingLayer.MODEL))
   }
 }

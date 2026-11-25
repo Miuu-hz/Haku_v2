@@ -3,6 +3,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
   xmlns:tools="http://schemas.android.com/tools">
 
+  <!-- P2.5 screen time by category: debug only until the Play policy question is decided -->
+  <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+
   <application android:networkSecurityConfig="@xml/debug_network">
     <!-- P3.5 open the quick note over adb: adb shell am start -n com.bbpillow.haku/.QuickNoteActivity -->
     <activity

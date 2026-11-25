@@ -1,5 +1,10 @@
 package com.bbpillow.haku.surface.memory
 
+import com.bbpillow.haku.expense.ExpenseRepository
+import com.bbpillow.haku.thinking.routing.RoutingStatsRepository
+import com.bbpillow.haku.health.HealthRepository
+import com.bbpillow.haku.capture.ScreenTimeRepository
+import com.bbpillow.haku.capture.DailyStepRepository
 import com.bbpillow.haku.action.AuditRepository
 import com.bbpillow.haku.action.PendingOfferRepository
 import com.bbpillow.haku.capture.CaptureEventRepository
@@ -40,6 +45,12 @@ class ForgetEverything(
   private val offers: PendingOfferRepository? = null,
   /** Tasks; null only in tests that predate it. */
   private val tasks: TaskRepository? = null,
+  /** Everything measured or typed since layers 2 and 4: steps, screen time, health, routing counts, money. Null only in older tests. */
+  private val steps: DailyStepRepository? = null,
+  private val screenTime: ScreenTimeRepository? = null,
+  private val health: HealthRepository? = null,
+  private val routing: RoutingStatsRepository? = null,
+  private val expenses: ExpenseRepository? = null,
 ) {
   /** Returns how many capture events were erased. */
   fun run(): Int {
@@ -53,6 +64,11 @@ class ForgetEverything(
     toolMemory?.clear()
     offers?.clear()
     tasks?.clear()
+    steps?.clear()
+    screenTime?.clear()
+    health?.clear()
+    routing?.clear()
+    expenses?.clear()
     memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
     if (p.style.nickname.isNotEmpty()) profile.save(p.copy(style = p.style.copy(nickname = "")))

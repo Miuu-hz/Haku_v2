@@ -13,6 +13,10 @@
   <uses-permission android:name="android.permission.INTERNET" />
   <!-- P5.2 morning/evening brief, asked only when the user turns one on in Settings; see docs/permissions.md -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <!-- P2.9 read only, one type at a time, each asked for only after its own switch in Settings (PDPA s.26) -->
+  <uses-permission android:name="android.permission.health.READ_SLEEP" />
+  <uses-permission android:name="android.permission.health.READ_STEPS" />
+  <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
   <!-- P4.4 set an alarm or timer in the clock app; no runtime dialog -->
   <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
@@ -22,6 +26,8 @@
       <action android:name="android.intent.action.MAIN" />
       <category android:name="android.intent.category.LAUNCHER" />
     </intent>
+    <!-- Health Connect on Android 13 and older is a separate app -->
+    <package android:name="com.google.android.apps.healthdata" />
   </queries>
 
   <application
@@ -47,7 +53,22 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <!-- Health Connect "why does this app ask" link (Android 13 and older) -->
+      <intent-filter>
+        <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+      </intent-filter>
     </activity>
+    <!-- The same link on Android 14+ -->
+    <activity-alias
+      android:name=".HealthPermissionUsage"
+      android:exported="true"
+      android:permission="android.permission.START_VIEW_PERMISSION_USAGE"
+      android:targetActivity=".MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+        <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+      </intent-filter>
+    </activity-alias>
 
     <!-- P3.5 quick note: input only, never shows diary data, so it may open over the lock screen.
          Own task (empty affinity), not in recents, so closing it never brings the app forward. -->

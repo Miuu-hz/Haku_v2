@@ -45,8 +45,6 @@ import kotlinx.serialization.json.putJsonArray
  */
 class KtorExternalAiClient(
   private val onConnection: suspend (ConnectionRecord) -> Unit = {},
-  // Advisor Wiring adds ConnectionPurpose.EXTERNAL_AI to ConnectionRepository.kt and passes/sets it here.
-  private val purpose: ConnectionPurpose = ConnectionPurpose.MCP,
 ) : ExternalAiClient {
 
   private val httpClient = HttpClient(Android) {
@@ -163,7 +161,7 @@ class KtorExternalAiClient(
     result: String,
   ) {
     try {
-      onConnection(ConnectionRecord.of(atMs, url, purpose, bytesIn, bytesOut, result))
+      onConnection(ConnectionRecord.of(atMs, url, ConnectionPurpose.EXTERNAL_AI, bytesIn, bytesOut, result))
     } catch (e: Exception) {
       Log.w(TAG, "connection log write failed: ${e.javaClass.simpleName}")
     }

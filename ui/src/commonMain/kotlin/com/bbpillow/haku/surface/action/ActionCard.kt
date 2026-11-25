@@ -1,5 +1,6 @@
 package com.bbpillow.haku.surface.action
 
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
@@ -133,6 +134,8 @@ fun ActionCard(
               text = proposal.message ?: if (isCalendar) "เพิ่มลงปฏิทินแล้ว · เตือนก่อน 15 นาที" else "ทำเสร็จแล้ว",
               style = MaterialTheme.typography.bodySmall,
               color = HakuColors.Ink,
+              maxLines = 4,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }

@@ -1,5 +1,19 @@
 package com.bbpillow.haku
 
+import com.bbpillow.haku.action.chartAsText
+import com.bbpillow.haku.action.ScriptRunOutput
+import com.bbpillow.haku.thinking.routing.RoutingLayer
+import com.bbpillow.haku.skill.SkillSource
+import com.bbpillow.haku.skill.SkillSlot
+import com.bbpillow.haku.network.ExternalAiUrls
+import com.bbpillow.haku.action.BlockReason
+import com.bbpillow.haku.action.ActionOrigin
+import com.bbpillow.haku.action.ExternalAiArgs
+import com.bbpillow.haku.action.WikipediaActionHandler
+import com.bbpillow.haku.action.SummarizeTextActionHandler
+import com.bbpillow.haku.action.FollowUpListActionHandler
+import com.bbpillow.haku.action.NotesSearchActionHandler
+import com.bbpillow.haku.action.ExpenseAddActionHandler
 import com.bbpillow.haku.surface.chat.ChatRoute
 import com.bbpillow.haku.surface.chat.ContextInspectorScreen
 import com.bbpillow.haku.surface.onboarding.PermissionKind
@@ -462,6 +476,8 @@ private fun SettingsTab(
     SettingsPage.EXTENSIONS -> return ExtensionsTab(graph) { page = SettingsPage.MAIN }
     SettingsPage.LLM -> return LlmSettingsHost(graph, onOpenModels, onLlmBack)
     SettingsPage.AUDIT -> return AuditTab(graph) { page = SettingsPage.MAIN }
+    SettingsPage.EXTERNAL_AI -> return ExternalAiHost(graph) { page = SettingsPage.MAIN }
+    SettingsPage.HEALTH -> return HealthHost(graph, FullScreenPadding) { page = SettingsPage.MAIN }
     SettingsPage.INSPECTOR -> return ContextInspectorScreen(graph.lastContext.last.collectAsState().value, onBack = { page = SettingsPage.MAIN }, contentPadding = FullScreenPadding)
     SettingsPage.PRIVACY -> return PrivacyNoticeScreen(onBack = { page = SettingsPage.MAIN }, contentPadding = FullScreenPadding)
     SettingsPage.LICENSES -> return LicensesScreen(
@@ -483,6 +499,8 @@ private fun SettingsTab(
     onOpenExtensions = { page = SettingsPage.EXTENSIONS },
     onOpenAudit = { page = SettingsPage.AUDIT },
     onOpenInspector = { page = SettingsPage.INSPECTOR },
+    onOpenExternalAi = { page = SettingsPage.EXTERNAL_AI },
+    onOpenHealth = { page = SettingsPage.HEALTH },
     onOpenPrivacyNotice = { page = SettingsPage.PRIVACY },
     onOpenLicenses = { page = SettingsPage.LICENSES },
     onBack = onClose,
@@ -538,7 +556,7 @@ private fun SettingsTab(
 
 private val CAPTURE_KINDS = listOf(PermissionKind.LOCATION, PermissionKind.ACTIVITY, PermissionKind.CALENDAR)
 
-private enum class SettingsPage { MAIN, EXTENSIONS, AUDIT, INSPECTOR, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS }
+private enum class SettingsPage { MAIN, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS }
 
 /** P5.8: one switch per chat app, each saved at once. The listener reads the same store. */
 @Composable
@@ -702,6 +720,48 @@ private fun ExtensionsTab(graph: AppGraph, onBack: () -> Unit) {
   )
 }
 
+/** P4.8 the user's own AI service. The key is written, never shown again. */
+@Composable
+private fun ExternalAiHost(graph: AppGraph, onBack: () -> Unit) {
+  val scope = rememberCoroutineScope()
+  val context = LocalContext.current
+  var config by remember { mutableStateOf<com.bbpillow.haku.network.ExternalAiConfig?>(null) }
+  var hasKey by remember { mutableStateOf(false) }
+  suspend fun reload() = withContext(Dispatchers.IO) {
+    config = graph.externalAiConfig.load()
+    hasKey = graph.externalAiKey.load() != null
+  }
+  LaunchedEffect(Unit) { reload() }
+  com.bbpillow.haku.surface.settings.ExternalAiScreen(
+    config = config,
+    hasKey = hasKey,
+    onSave = { baseUrl, model, apiKey ->
+      scope.launch {
+        try {
+          withContext(Dispatchers.IO) {
+            if (apiKey != null) graph.externalAiKey.save(apiKey)
+            graph.externalAiConfig.save(com.bbpillow.haku.network.ExternalAiConfig(baseUrl, model, enabled = true))
+          }
+          reload()
+          Toast.makeText(context, "บันทึกแล้ว พิมพ์ @ai ในแชทเพื่อถาม", Toast.LENGTH_LONG).show()
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Toast.makeText(context, e.message ?: "บันทึกไม่สำเร็จ", Toast.LENGTH_LONG).show()
+        }
+      }
+    },
+    onRemove = {
+      scope.launch {
+        withContext(Dispatchers.IO) { graph.externalAiKey.clear(); graph.externalAiConfig.clear() }
+        reload()
+      }
+    },
+    onBack = onBack,
+    contentPadding = FullScreenPadding,
+  )
+}
+
 /** Same cap as a downloaded skill. */
 private fun readSkillFile(context: android.content.Context, uri: android.net.Uri): String {
   val max = com.bbpillow.haku.platform.skill.SkillUrlFetcher.MAX_BYTES
@@ -726,8 +786,11 @@ private fun AuditTab(graph: AppGraph, onBack: () -> Unit) {
   val stopped by gate.stopped.collectAsState()
   var records by remember { mutableStateOf<List<com.bbpillow.haku.action.AuditRecord>>(emptyList()) }
   LaunchedEffect(stopped) { graph.safeIo { audit.recent(AUDIT_PAGE) }?.let { records = it } }
+  var counts by remember { mutableStateOf<com.bbpillow.haku.thinking.routing.RoutingCountsOutput?>(null) }
+  LaunchedEffect(Unit) { counts = graph.safeIo { routingStats.counts() } }
   com.bbpillow.haku.surface.action.AuditScreen(
     records = records,
+    extra = counts?.let { c -> { com.bbpillow.haku.surface.settings.RoutingStatsCard(c) } },
     stopped = stopped,
     onToggleStop = { stop -> if (stop) gate.stopAll() else gate.resume() },
     onBack = onBack,
@@ -989,6 +1052,11 @@ internal fun StatsTab(
   onBack: () -> Unit,
   contentPadding: PaddingValues = TabPadding,
 ) {
+  var consentOpen by rememberSaveable { mutableStateOf(false) }
+  var extras by remember { mutableStateOf<StatsExtrasState?>(null) }
+  LaunchedEffect(consentOpen) { if (!consentOpen) extras = loadStatsExtras(graph) }
+  BackHandler(enabled = consentOpen) { consentOpen = false }
+  if (consentOpen) return HealthHost(graph, contentPadding) { consentOpen = false }
   var kind by rememberSaveable { mutableStateOf(PeriodKind.WEEK) }
   var state by remember { mutableStateOf<StatsUiState?>(null) }
   val entitlements by graph.billing.entitlements.collectAsState()
@@ -997,7 +1065,7 @@ internal fun StatsTab(
     state = graph.safeIo { home.stats.load(kind, now, profile.load().style) }
   }
   val s = state ?: return
-  StatsScreen(s, onSelect = { kind = it }, onOpenPlus = onOpenPlus, onBack = onBack, contentPadding = contentPadding)
+  StatsScreen(s, onSelect = { kind = it }, onOpenPlus = onOpenPlus, onBack = onBack, contentPadding = contentPadding, extra = extras?.let { x -> { StatsExtras(x) { consentOpen = true } } })
 }
 
 @Composable
@@ -1191,13 +1259,23 @@ private fun ChatTab(
         val scanned = needsScan && askBiometric(context as FragmentActivity)
         if (needsScan && !scanned) return@launch // the card stays, the user can try again
         val record = graph.confirmAction(id, biometricPassed = scanned) ?: return@launch
-        if (record.request.action != SkillActions.MCP_ACTION || record.status != ActionStatus.DONE) return@launch
+        if (record.status != ActionStatus.DONE) return@launch
         // re-read each time: the summary takes seconds and a question asked meanwhile must be kept
         fun update(change: (ChatAnswerOutput) -> ChatAnswerOutput) {
           val i = latestTurns.indexOfFirst { it.answer?.actionId == id }.takeIf { it >= 0 } ?: return
           val turn = latestTurns[i]
           onTurns(latestTurns.toMutableList().also { it[i] = turn.copy(answer = turn.answer?.let(change)) })
         }
+        if (record.request.action == ScriptRunOutput.ACTION) {
+          when (val out = ScriptRunOutput.decode(record.message.orEmpty())) {
+            is ScriptRunOutput.Chart -> update { it.copy(text = chartAsText(out), chart = out, actionId = null) }
+            is ScriptRunOutput.Text -> update { it.copy(text = out.text, actionId = null) }
+            is ScriptRunOutput.Error -> Unit // the card shows it
+          }
+          graph.actionGate.dismiss(id) // the answer holds the result; the card's copy is a raw envelope
+        }
+        if (record.request.action in SHOWN_IN_BUBBLE) update { it.copy(text = record.message.orEmpty()) }
+        if (record.request.action != SkillActions.MCP_ACTION) return@launch
         val question = latestTurns.firstOrNull { it.answer?.actionId == id }?.answer?.question ?: return@launch
         update { it.copy(text = "กำลังสรุปผล…", toolSource = null) }
         val text = summarizeMcpResult(graph, question, record)
@@ -1254,7 +1332,8 @@ internal suspend fun askHaku(
 ): ChatAnswerOutput? {
   val skills = availableSkills(graph)
   val mention = MentionParser.parse(question, skills)
-  return answerWithoutModel(graph, question, mention) ?: graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, onProgress, onPartial) }
+  answerWithoutModel(graph, question, mention)?.let { graph.safeIo { routingStats.increment(RoutingLayer.RULE) }; return it }
+  return graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, onProgress, onPartial) }
 }
 
 /** Past 60% of the context: the older part of [session] as a summary, or forgotten when there is no model to write one. */
@@ -1304,7 +1383,8 @@ internal class ChatStop {
 private suspend fun answerWithoutModel(graph: AppGraph, question: String, mention: Mention?): ChatAnswerOutput? = when (mention) {
   // "@ปฏิทิน พรุ่งนี้ 10 โมง ทำฟัน": the pick itself is the appointment cue, so "นัด" is put in front for the parser
   is Mention.Skill ->
-    if (mention.skill.action == CalendarAddArgs.ACTION && mention.rest.isNotBlank()) proposeAppointment(graph, "นัด ${mention.rest}") else null
+    if (mention.skill.action == CalendarAddArgs.ACTION && mention.rest.isNotBlank()) proposeAppointment(graph, "นัด ${mention.rest}")
+    else directArguments(mention.skill, mention.rest)?.let { runDirect(graph, question, mention.skill, it) }
   is Mention.Service -> null
   is Mention.NotFound -> {
     val what = if (mention.trigger == MentionParser.SERVICE) "บริการ" else "คำสั่ง"
@@ -1314,6 +1394,42 @@ private suspend fun answerWithoutModel(graph: AppGraph, question: String, mentio
     ?: proposeAppointment(graph, question)
     ?: graph.safeIo { intentCommand.tryHandle(question, System.currentTimeMillis()) } // P5.3 "ถ้า … ให้เตือน …"
       ?.also { if (it.text != IntentCommand.UNCLEAR) graph.needNotifications.value = true }
+}
+
+/** `@ค้นบันทึก หมอฟัน`: the skills whose slots the typed text fills by itself, so no model is needed. Null = let the model fill them. */
+private fun directArguments(skill: SkillRecord, rest: String): Map<String, String>? = when (skill.action) {
+  FollowUpListActionHandler.ACTION -> emptyMap()
+  NotesSearchActionHandler.ACTION, WikipediaActionHandler.ACTION -> mapOf("query" to rest)
+  SummarizeTextActionHandler.ACTION -> mapOf("text" to rest)
+  ExternalAiArgs.ACTION -> mapOf(ExternalAiArgs.KEY_PROMPT to rest)
+  ExpenseAddActionHandler.ACTION -> mapOf("amount" to rest, "label" to rest.replace(MONEY_WORDS, " ").trim().ifEmpty { "ไม่ระบุ" })
+  else -> null
+}?.takeIf { rest.isNotBlank() || skill.action == FollowUpListActionHandler.ACTION }
+
+private val MONEY_WORDS = Regex("""[+]?[\d๐-๙][\d๐-๙,.]*\s*(?:บาท|฿)?""")
+
+private suspend fun runDirect(graph: AppGraph, question: String, skill: SkillRecord, arguments: Map<String, String>): ChatAnswerOutput {
+  fun answer(t: String, actionId: String? = null) = ChatAnswerOutput(question, t, emptyList(), ChatAnswerSource.MODEL, actionId = actionId)
+  val call = if (skill.action == ExternalAiArgs.ACTION) {
+    val config = withContext(Dispatchers.IO) { graph.externalAiConfig.load() } ?: return answer("ยังไม่ได้ตั้งค่า AI ภายนอก (ตั้งค่า → AI ภายนอก)")
+    SkillCall.Propose(ExternalAiArgs.toRequest(ExternalAiUrls.hostOf(config.baseUrl), config.model, arguments.getValue(ExternalAiArgs.KEY_PROMPT), ActionOrigin.CHAT_RULE))
+  } else {
+    SkillActions.prepare(skill, arguments, System.currentTimeMillis(), graph.tzOffsetMinutes)
+  }
+  return when (call) {
+    is SkillCall.AskUser -> answer(call.message)
+    is SkillCall.Propose -> when (val d = graph.actionGate.submit(call.request)) {
+      is ActionDecision.Ran -> answer(d.proposal.message.orEmpty())
+      is ActionDecision.AwaitingUser -> answer("ดูรายละเอียดในการ์ด แล้วกดยืนยันถ้าถูกต้อง", d.proposal.id)
+      is ActionDecision.Blocked -> answer(if (d.reason == BlockReason.STOPPED) "คุณหยุดการทำงานทั้งหมดไว้ เปิดได้ที่ตั้งค่า → ประวัติการทำงาน" else "ทำไม่ได้ตอนนี้ ลองใหม่อีกครั้ง")
+    }
+  }
+}
+
+/** Shared text → a short summary from the on-device model; null = no model or it failed, the caller has its own fallback. */
+internal suspend fun summarizeShared(graph: AppGraph, text: String): String? {
+  if (modelConfigOrNull(graph) == null) return null
+  return graph.warmth.use { summarizeToolText(graph, "สรุปข้อความนี้เป็นข้อสั้นๆ", "ข้อความที่ผู้ใช้แชร์", text) }.takeIf { it != McpResultSummary.FALLBACK }
 }
 
 /** Everything that needs a model, after [answerWithoutModel] found nothing. */
@@ -1335,11 +1451,13 @@ private suspend fun askOnce(
     is Mention.NotFound, null -> Unit
   }
   if (ChatModes.picksToolsByItself(mode)) {
-    graph.pickSkill(question, skills)?.let { if (BuildConfig.DEBUG) Log.d("HakuSkill", "picked ${it.name}"); return runSkill(graph, question, question, listOf(it), onProgress = onProgress) }
+    val pickable = skills.filter { it.source != SkillSource.BUILT_IN || it.name in BuiltInSkills.AUTO_PICKED }
+    graph.pickSkill(question, pickable)?.let { graph.safeIo { routingStats.increment(RoutingLayer.EMBEDDING) }; if (BuildConfig.DEBUG) Log.d("HakuSkill", "picked ${it.name}"); return runSkill(graph, question, question, listOf(it), onProgress = onProgress) }
   }
   val semantic = graph.questionSemantic(question) // words-only while the embedder is cold or absent
   val (presenter, retrieval) = graph.safeIo { composeRecent(System.currentTimeMillis()); chat to chat.retrieve(ChatQuestionInput(question, System.currentTimeMillis(), profile.load().style, session), semantic) } ?: return null
   val config = modelConfigOrNull(graph) ?: return retrieval.fallback
+  graph.safeIo { routingStats.increment(RoutingLayer.MODEL) }
   // general chat sends no records, so there is nothing to inspect
   if (retrieval.route == ChatRoute.DIARY) graph.lastContext.record(retrieval.context) else graph.lastContext.clear()
   val model = LiteRtLocalModel()
@@ -1378,10 +1496,25 @@ private suspend fun proposeAppointment(graph: AppGraph, text: String): ChatAnswe
 
 /** Built-ins plus the MCP tools the user turned on (Settings → ความสามารถเสริม). */
 private suspend fun availableSkills(graph: AppGraph): List<SkillRecord> =
-  BuiltInSkills.ALL + (graph.safeIo { skills.all().filter { it.enabled } } ?: emptyList()) +
+  BuiltInSkills.ALL + listOfNotNull(EXTERNAL_AI_SKILL.takeIf { withContext(Dispatchers.IO) { graph.externalAiConfig.load()?.enabled == true } }) +
+    (graph.safeIo { skills.all().filter { it.enabled } } ?: emptyList()) +
     (graph.safeIo { mcpServers.all().flatMap { it.tools }.filter { it.enabled } } ?: emptyList())
 
 private const val MAX_SERVICE_TOOLS = 3
+
+/** Confirmed results worth reading in full; the card only keeps the first lines. */
+private val SHOWN_IN_BUBBLE = setOf(WikipediaActionHandler.ACTION, ExternalAiArgs.ACTION)
+
+/** `@ai`: the user's own service, listed only once it is set up. */
+private val EXTERNAL_AI_SKILL = SkillRecord(
+  name = "ai",
+  title = "ถาม AI ภายนอก",
+  description = "Ask the user's own external AI service",
+  instructions = "",
+  slots = listOf(SkillSlot(ExternalAiArgs.KEY_PROMPT, "ข้อความที่จะส่ง")),
+  action = ExternalAiArgs.ACTION,
+  aliases = listOf("ถามเอไอ"),
+)
 
 /**
  * One skill turn: the model gets only [skills] as tools (built from their slots) and the skills' short instructions.

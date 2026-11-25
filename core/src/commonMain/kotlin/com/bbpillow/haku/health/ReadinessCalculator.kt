@@ -36,7 +36,7 @@ object ReadinessCalculator {
   fun compute(
     today: DailyHealthRecord?,
     history14d: List<DailyHealthRecord>,
-    load: YesterdayLoadInput,
+    load: YesterdayLoadInput?,
   ): ReadinessScoreOutput? {
     if (today == null) return null
 
@@ -63,7 +63,7 @@ object ReadinessCalculator {
 
     if (availableTypes.isEmpty()) return null
 
-    components += loadComponent(load)
+    load?.let { components += loadComponent(it) } // unknown (no confirmed home) is left out, never guessed
 
     val totalWeight = components.sumOf { it.weight }
     val score = (components.sumOf { it.score * it.weight } / totalWeight)
@@ -157,9 +157,9 @@ object ReadinessCalculator {
 
     val absDiff = abs(diff).roundToInt()
     val reason = when {
-      ratio >= 1.35 && absDiff >= 1500 -> "ก้าวเดิน $todaySteps ก้าว มากกว่าปกติ $absDiff ก้าว"
-      ratio <= 0.6 && absDiff >= 1500 -> "ก้าวเดิน $todaySteps ก้าว น้อยกว่าปกติ $absDiff ก้าว"
-      else -> "ก้าวเดิน $todaySteps ก้าว ใกล้เคียงปกติ"
+      ratio >= 1.35 && absDiff >= 1500 -> "เมื่อวานเดิน $todaySteps ก้าว มากกว่าปกติ $absDiff ก้าว"
+      ratio <= 0.6 && absDiff >= 1500 -> "เมื่อวานเดิน $todaySteps ก้าว น้อยกว่าปกติ $absDiff ก้าว"
+      else -> "เมื่อวานเดิน $todaySteps ก้าว ใกล้เคียงปกติ"
     }
 
     return Component(
