@@ -272,6 +272,7 @@ fun MainShell(
     modelsOpen = false
     closeSettings()
     a2aOpen = false
+    editingTaskId = null // as a notification tap does
     chatOpen = true // the chat takes it from there
   }
   val openDay = { d: String ->
