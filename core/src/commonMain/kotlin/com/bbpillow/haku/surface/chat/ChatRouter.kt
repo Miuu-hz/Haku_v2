@@ -26,6 +26,10 @@ object ChatRouter {
 
   private val ARITHMETIC_REGEX = Regex("""\d\s*[-+*/x×]\s*\d""")
 
+  // an English request with no question mark ("Explain…", "multiply that by 10"); "tell me where I went" is about the user
+  private val ENGLISH_REQUEST = Regex("""^(explain|describe|define|tell|write|give|list|translate|summari[sz]e|compare|calculate|multiply|divide|add|subtract|convert)\b""", RegexOption.IGNORE_CASE)
+  private val ENGLISH_SELF = Regex("""\b(i|my|mine)\b""", RegexOption.IGNORE_CASE)
+
   private val FOLLOW_UP = listOf(
     "อันนั้น", "อันนี้", "เรื่องนั้น", "เรื่องนี้", "ข้อนั้น", "ข้อนี้", "ที่ว่า", "ที่บอก",
     "ต่อสิ", "ต่อเลย", "ต่ออีก", "ขยายความ", "ยกตัวอย่าง", "อีกที", "กว่านี้",
@@ -63,13 +67,14 @@ object ChatRouter {
 
     // a follow-up stays where the chat already is, also with a cue that only points back ("แล้วทำไมถึงไป"); "แล้วสูตรต้มยำล่ะ" names a new topic
     val knowledge = KNOWLEDGE.filter { it in trimmed }
-    val arithmetic = ARITHMETIC_REGEX.containsMatchIn(trimmed)
-    if (previous != null && isFollowUp(trimmed) && !arithmetic && knowledge.all { it in POINTS_BACK }) {
+    val task = ARITHMETIC_REGEX.containsMatchIn(trimmed) ||
+      (ENGLISH_REQUEST.containsMatchIn(trimmed) && !ENGLISH_SELF.containsMatchIn(trimmed))
+    if (previous != null && isFollowUp(trimmed) && !task && knowledge.all { it in POINTS_BACK }) {
       return previous
     }
 
-    // 2. any KNOWLEDGE cue, or an arithmetic expression -> GENERAL
-    if (knowledge.isNotEmpty() || arithmetic) {
+    // 2. any KNOWLEDGE cue, an arithmetic expression or an English request -> GENERAL
+    if (knowledge.isNotEmpty() || task) {
       return ChatRoute.GENERAL
     }
 

@@ -172,6 +172,15 @@ class ChatRouterTest {
   }
 
   @Test
+  fun anEnglishRequestIsGeneralUnlessAboutTheUser() {
+    for (q in listOf("Explain in detail how photosynthesis works", "multiply that by 10", "Translate this to Thai")) {
+      assertEquals(ChatRoute.GENERAL, ChatRouter.route(q, isQuestion = false, hasTimeWord = false, hasWordHit = false, previous = ChatRoute.DIARY), q)
+    }
+    assertEquals(ChatRoute.DIARY, ChatRouter.route("tell me where I went", isQuestion = false, hasTimeWord = false, hasWordHit = false))
+    assertEquals(ChatRoute.DIARY, ChatRouter.route("Additionally it rained", isQuestion = false, hasTimeWord = false, hasWordHit = false))
+  }
+
+  @Test
   fun howLongATripTakesIsGeneral() {
     for (q in listOf("ไปเชียงใหม่ขับรถกี่ชั่วโมง", "ไปหัวหินไกลไหม", "ไปสนามบินกี่กิโล")) {
       assertEquals(ChatRoute.GENERAL, ChatRouter.route(q, isQuestion = true, hasTimeWord = false, hasWordHit = false), q)
