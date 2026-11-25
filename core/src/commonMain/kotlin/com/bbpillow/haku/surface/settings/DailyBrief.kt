@@ -1,8 +1,12 @@
 package com.bbpillow.haku.surface.settings
 
 import com.bbpillow.haku.capture.diary.DiaryStyle
+import com.bbpillow.haku.health.ReadinessScoreOutput
 import com.bbpillow.haku.surface.home.HomeBriefUiState
 import com.bbpillow.haku.surface.onboarding.ProfileRecord
+import com.bbpillow.haku.task.TaskQuadrant
+import com.bbpillow.haku.task.TaskRecord
+import com.bbpillow.haku.task.TaskRules
 import com.bbpillow.haku.thinking.summary.SummaryTemplate
 
 /** P5.2 the two opt-in daily notifications. */
@@ -61,9 +65,9 @@ object DailyBrief {
 
   /**
    * Text from the Home Brief state of the fire time (morning = yesterday's story, evening = today's). Null when there is
-   * nothing to say: no diary line for the story day and (morning) no appointment today. Never a zero or a made-up line.
+   * nothing to say: no diary line for the story day and (morning) no appointment and no [readinessLine] today. Never a zero or a made-up line.
    */
-  fun compose(kind: BriefKind, home: HomeBriefUiState, style: DiaryStyle): BriefNoticeOutput? {
+  fun compose(kind: BriefKind, home: HomeBriefUiState, style: DiaryStyle, readiness: String? = null): BriefNoticeOutput? {
     val story = when {
       home.storyLines.isEmpty() -> null
       else -> home.storySummary ?: SummaryTemplate.paragraph(home.storyDay, home.storyLines, style)
@@ -73,13 +77,29 @@ object DailyBrief {
       val total = a.rows.size + a.moreCount
       "วันนี้มีนัด $total นัด" + (next?.let { " ถัดไป ${it.timeText} ${it.title}" } ?: "")
     }
-    if (story == null && appointments == null) return null
+    val ready = readiness?.takeIf { kind == BriefKind.MORNING }
+    if (story == null && appointments == null && ready == null) return null
     val text = when (kind) {
-      BriefKind.MORNING -> listOfNotNull(appointments, story?.let { "${home.storyTitle}: $it" })
+      BriefKind.MORNING -> listOfNotNull(appointments, ready, story?.let { "${home.storyTitle}: $it" })
       BriefKind.EVENING -> listOfNotNull(story, EVENING_INVITE)
     }.joinToString("\n")
     return BriefNoticeOutput(home.greeting, text)
   }
+
+  /**
+   * P2.9 the morning's one line: the score with its main reason, and on a low day one task of the "สักวันหนึ่ง" box that can wait
+   * (the soonest due). Text only: the user moves it. Null without a score.
+   */
+  fun readinessLine(readiness: ReadinessScoreOutput?, tasks: List<TaskRecord>, nowUtcMs: Long): String? {
+    if (readiness == null) return null
+    val line = "ความพร้อมวันนี้ ${readiness.score}/100" + (readiness.reasons.firstOrNull()?.let { ": $it" } ?: "")
+    if (readiness.score >= LOW_READINESS) return line
+    val canWait = tasks.filter { it.doneUtcMs == null && it.dueUtcMs != null && TaskRules.quadrantOf(it, nowUtcMs) == TaskQuadrant.SOMEDAY }.minByOrNull { it.dueUtcMs!! }
+    return line + (canWait?.let { " · “${it.title.take(MAX_TASK_CHARS)}” ไม่ด่วน เลื่อนได้" } ?: "")
+  }
+
+  private const val LOW_READINESS = 60
+  private const val MAX_TASK_CHARS = 40
 
   fun formatMinute(minuteOfDay: Int): String {
     val m = minuteOfDay.coerceIn(0, DAY_MINUTES - 1)

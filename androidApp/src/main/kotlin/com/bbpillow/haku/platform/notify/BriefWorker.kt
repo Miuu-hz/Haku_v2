@@ -8,6 +8,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.bbpillow.haku.readinessOf
 import com.bbpillow.haku.BuildConfig
 import com.bbpillow.haku.HakuApplication
 import com.bbpillow.haku.platform.widget.HakuWidget
@@ -88,11 +89,12 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
       val dueDay = graph.today(DailyBrief.lastFireUtc(now, graph.tzOffsetMinutes, minute))
       val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
       if (!force && prefs.getString(kind.name, null) == dueDay) return "already posted today".also(::log)
+      graph.tidyHealth(now) // a withdrawn permission must not show in the notification
       val notice = graph.io {
         val style = profile.load().style
         compose(graph.today(now - 86_400_000L)) // the diary exists even if nobody opened the app (as Home does)
         compose(today)
-        DailyBrief.compose(kind, home.load(now, style), style)
+        DailyBrief.compose(kind, home.load(now, style), style, DailyBrief.readinessLine(readinessOf(graph, today), tasks.all(), now))
       } ?: return "nothing to say".also(::log)
       if (!BriefNotifier.post(context, kind, notice)) return "notifications off".also(::log)
       prefs.edit().putString(kind.name, dueDay).apply()

@@ -2,6 +2,8 @@ package com.bbpillow.haku.surface.settings
 
 import com.bbpillow.haku.capture.diary.DiaryStyle
 import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.health.ReadinessScoreOutput
+import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.surface.home.AppointmentRow
 import com.bbpillow.haku.surface.home.BriefPeriod
 import com.bbpillow.haku.surface.home.HomeBriefUiState
@@ -76,6 +78,18 @@ class DailyBriefTest {
     val out = assertNotNull(DailyBrief.compose(BriefKind.MORNING, home(listOf("08:30 ออกจากบ้าน"), "เมื่อวานไปทำงาน", appts), DiaryStyle()))
     assertEquals("อรุณสวัสดิ์", out.title)
     assertEquals("วันนี้มีนัด 3 นัด ถัดไป 09:00 ประชุม\nเมื่อวาน: เมื่อวานไปทำงาน", out.text)
+  }
+
+  @Test fun readinessIsOneMorningLineAndALowDayNamesATaskThatCanWait() {
+    val now = utc("2026-10-29T00:30:00.000Z")
+    fun task(id: String, days: Int, important: Boolean = false) = TaskRecord(id, id, now + days * 86_400_000L, important, now)
+    val tasks = listOf(task("ล้างรถ", 9), task("จัดตู้", 5), task("ส่งงาน", 1), task("ภาษี", 4, important = true))
+    fun score(n: Int) = ReadinessScoreOutput("2026-10-29", n, listOf("นอน 5 ชม. น้อยกว่าปกติ"), emptySet())
+    assertEquals("ความพร้อมวันนี้ 45/100: นอน 5 ชม. น้อยกว่าปกติ · “จัดตู้” ไม่ด่วน เลื่อนได้", DailyBrief.readinessLine(score(45), tasks, now))
+    assertEquals("ความพร้อมวันนี้ 80/100: นอน 5 ชม. น้อยกว่าปกติ", DailyBrief.readinessLine(score(80), tasks, now))
+    assertNull(DailyBrief.readinessLine(null, tasks, now))
+    assertEquals("x", assertNotNull(DailyBrief.compose(BriefKind.MORNING, home(emptyList()), DiaryStyle(), "x")).text)
+    assertNull(DailyBrief.compose(BriefKind.EVENING, home(emptyList()), DiaryStyle(), "x"))
   }
 
   @Test fun eveningFallsBackToTheTemplateAndInvites() {
