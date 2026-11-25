@@ -1466,7 +1466,8 @@ private suspend fun askOnce(
     graph.pickSkill(question, pickable)?.let { graph.safeIo { routingStats.increment(RoutingLayer.EMBEDDING) }; if (BuildConfig.DEBUG) Log.d("HakuSkill", "picked ${it.name}"); return runSkill(graph, question, question, listOf(it), onProgress = onProgress) }
   }
   val semantic = graph.questionSemantic(question) // words-only while the embedder is cold or absent
-  val (presenter, retrieval) = graph.safeIo { composeRecent(System.currentTimeMillis()); chat to chat.retrieve(ChatQuestionInput(question, System.currentTimeMillis(), profile.load().style, session), semantic) } ?: return null
+  val categories = graph.questionCategories(question)
+  val (presenter, retrieval) = graph.safeIo { composeRecent(System.currentTimeMillis()); chat to chat.retrieve(ChatQuestionInput(question, System.currentTimeMillis(), profile.load().style, session), semantic, categories) } ?: return null
   val config = modelConfigOrNull(graph) ?: return retrieval.fallback
   graph.safeIo { routingStats.increment(RoutingLayer.MODEL) }
   // general chat sends no records, so there is nothing to inspect

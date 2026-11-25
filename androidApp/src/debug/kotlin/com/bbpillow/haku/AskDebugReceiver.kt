@@ -121,8 +121,9 @@ class AskDebugReceiver : BroadcastReceiver() {
     val answer: ChatAnswerOutput = intent ?: try {
       // as MainShell.askHaku, but waits for a cold embedder so every adb run uses the semantic tier when it can
       val semantic = graph.questionSemantic(question, waitForLoad = true, force = forceSemantic)
+      val categories = graph.questionCategories(question)
       val (presenter, retrieval) = graph.io {
-        chat to chat.retrieve(ChatQuestionInput(question, System.currentTimeMillis(), profile.load().style), semantic)
+        chat to chat.retrieve(ChatQuestionInput(question, System.currentTimeMillis(), profile.load().style), semantic, categories)
       }
       semanticLines = retrieval.context.items.count { RetrievalTier.SEMANTIC in it.tiers && it.tiers.size == 1 }
       semanticOn = semantic != null

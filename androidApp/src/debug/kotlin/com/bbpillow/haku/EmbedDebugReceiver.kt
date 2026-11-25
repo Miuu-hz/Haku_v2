@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Debug
 import android.util.Log
+import com.bbpillow.haku.memory.CoreCategories
+import com.bbpillow.haku.thinking.context.EmbeddingCategoryPicker
 import com.bbpillow.haku.platform.LiteRtTextEmbedder
 import com.bbpillow.haku.surface.onboarding.ModelChoice
 import com.bbpillow.haku.thinking.cosine
@@ -41,6 +43,16 @@ class EmbedDebugReceiver : BroadcastReceiver() {
       }
       return
     }
+    if (intent.action == ACTION_CATEGORY) {
+      DebugJob.start(context) {
+        try {
+          mutex.withLock { categories(app) }
+        } catch (t: Throwable) {
+          Log.e(TAG, "category failed", t)
+        }
+      }
+      return
+    }
     if (intent.action != ACTION_EMBED) {
       return
     }
@@ -69,6 +81,24 @@ class EmbedDebugReceiver : BroadcastReceiver() {
     }
     json.put("ms", mark.elapsedNow().inWholeMilliseconds)
     Log.i(TAG, json.toString())
+  }
+
+  /** P1.9 measurement: made-up questions against the default category descriptions, one line of cosines per question. */
+  private suspend fun categories(app: HakuApplication) {
+    val embedder = LiteRtTextEmbedder(requireNotNull(app.graph.embeddingModelPath()) { "no embedding model" }, cacheDir = app.cacheDir.path, gpu = false)
+    try {
+      embedder.load()
+      for ((set, docs) in mapOf("en" to CoreCategories.defaults, "th" to EmbeddingCategoryPicker.THAI)) {
+        val vectors = docs.mapValues { (slug, d) -> embedder.embed(listOf("title: none | text: " + (if (set == "en") "$slug · $d" else d))).single() }
+        for ((want, question) in CATEGORY_QUESTIONS) {
+          val q = embedder.embed(listOf("task: search result | query: $question")).single()
+          Log.i(TAG, "CAT $set|$want|$question|" + vectors.entries.joinToString(",") { "${it.key}=${round3(cosine(q, it.value))}" })
+        }
+      }
+      Log.i(TAG, "CAT done")
+    } finally {
+      embedder.close()
+    }
   }
 
   private suspend fun run(app: HakuApplication, n: Int, path: String, cpu: Boolean) {
@@ -119,6 +149,23 @@ class EmbedDebugReceiver : BroadcastReceiver() {
     const val TAG = "HakuEmbed"
     const val ACTION_EMBED = "com.bbpillow.haku.debug.EMBED"
     const val ACTION_INDEX = "com.bbpillow.haku.debug.EMBED_INDEX"
+    const val ACTION_CATEGORY = "com.bbpillow.haku.debug.EMBED_CATEGORY"
+    /** wanted category ("-" = none) to a made-up question. */
+    val CATEGORY_QUESTIONS = listOf(
+      "you" to "ฉันแพ้อะไรบ้าง", "you" to "ฉันชอบกินอะไร", "you" to "วันเกิดฉันวันไหน", "you" to "ฉันเป็นคนแบบไหน", "you" to "กาแฟที่ฉันสั่งประจำคือแบบไหน",
+      "topics" to "ช่วงนี้ฉันสนใจเรื่องอะไร", "topics" to "หนังสือที่ฉันอยากอ่านมีอะไรบ้าง", "topics" to "ฉันกำลังเรียนภาษาอะไรอยู่", "topics" to "ฉันตามทีมฟุตบอลทีมไหน", "topics" to "แนวเพลงที่ฉันฟัง",
+      "areas" to "หมอสั่งให้ฉันกินยาอะไร", "areas" to "ฉันทำงานตำแหน่งอะไร", "areas" to "ลูกฉันเรียนโรงเรียนไหน", "areas" to "ฉันผ่อนบ้านเดือนละเท่าไร", "areas" to "แม่ฉันป่วยเป็นโรคอะไร",
+      "projects" to "โปรเจกต์เว็บร้านถึงไหนแล้ว", "projects" to "งานรีโนเวตบ้านต้องเสร็จเมื่อไร", "projects" to "ใครอยู่ในทีมเปิดสาขาใหม่", "projects" to "เป้าหมายของโครงการปีนี้คืออะไร", "projects" to "แอปที่ฉันทำอยู่ติดปัญหาอะไร",
+      // held out: written after the floor and margin were chosen on the others
+      "you" to "ฉันไม่ชอบอาหารแบบไหน", "you" to "ฉันสูงเท่าไร", "you" to "สีที่ฉันชอบ", "you" to "ฉันนอนดึกไหม", "you" to "ฉันใส่รองเท้าเบอร์อะไร",
+      "topics" to "ฉันสนใจหุ้นตัวไหน", "topics" to "ซีรีส์ที่ฉันติดตามอยู่", "topics" to "งานอดิเรกของฉันคืออะไร", "topics" to "ฉันอยากรู้เรื่องดาราศาสตร์แค่ไหน", "topics" to "กีฬาที่ฉันเล่น",
+      "areas" to "ความดันของฉันเป็นยังไง", "areas" to "หัวหน้าฉันชื่ออะไร", "areas" to "พ่อฉันอายุเท่าไร", "areas" to "ฉันมีหนี้อะไรบ้าง", "areas" to "บ้านฉันอยู่แถวไหน",
+      "projects" to "แผนเปิดร้านใหม่ไปถึงขั้นไหน", "projects" to "โครงการวิจัยส่งเมื่อไร", "projects" to "งานออกบูธมีใครช่วยบ้าง", "projects" to "ระบบบัญชีที่ทำอยู่เหลืออะไร", "projects" to "กำหนดส่งหนังสือเล่มใหม่",
+      "-" to "ต้มไข่กี่นาที", "-" to "ใครแต่งพระอภัยมณี", "-" to "ช่วยคิดคำอวยพรปีใหม่", "-" to "สัปดาห์ก่อนฉันไปที่ไหนบ้าง", "-" to "25 คูณ 14 เท่ากับเท่าไร",
+      "-" to "สวัสดีตอนเช้า", "-" to "เมื่อเช้าออกจากบ้านกี่โมง", "-" to "วิธีทำต้มยำกุ้ง", "-" to "ราคาทองวันนี้", "-" to "นัดต่อไปคืออะไร",
+      "-" to "พรุ่งนี้ฝนตกไหม", "-" to "แปลคำว่า apple", "-" to "1 ไมล์เท่ากับกี่กิโลเมตร", "-" to "เมืองหลวงของฝรั่งเศสคืออะไร", "-" to "เล่าเรื่องตลกหน่อย",
+      "-" to "เมื่อวานฉันไปไหน", "-" to "ตอนนี้กี่โมง", "-" to "ขอบคุณนะ", "-" to "แบตเหลือเท่าไร", "-" to "วันนี้มีนัดอะไร",
+    )
     const val MIB = 1024.0 * 1024.0
     val mutex = Mutex()
 
