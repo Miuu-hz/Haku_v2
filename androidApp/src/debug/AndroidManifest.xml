@@ -70,6 +70,11 @@
       android:name=".PipelineReportReceiver"
       android:exported="true"
       android:permission="android.permission.DUMP" />
+    <!-- Take the demo data out again (dry run unless confirmed), logcat tag HakuDemo -->
+    <receiver
+      android:name=".DemoCleanReceiver"
+      android:exported="true"
+      android:permission="android.permission.DUMP" />
     <!-- MCP server add/list/enable + confirm the newest gate card over adb, logcat tag HakuMcp -->
     <receiver
       android:name=".McpDebugReceiver"

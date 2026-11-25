@@ -2,6 +2,15 @@ package com.bbpillow.haku.demo
 
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.bbpillow.haku.capture.CaptureEvent
+import com.bbpillow.haku.capture.CaptureQueryInput
+import com.bbpillow.haku.capture.CaptureSource
+import com.bbpillow.haku.capture.PlaceCategory
+import com.bbpillow.haku.capture.PlaceRecord
+import com.bbpillow.haku.capture.diary.DiaryComposeInput
+import com.bbpillow.haku.memory.CoreCategories
+import com.bbpillow.haku.memory.CoreFactInput
+import com.bbpillow.haku.memory.DailyEventInput
 import com.bbpillow.haku.capture.CaptureEventStore
 import com.bbpillow.haku.capture.PlaceStore
 import com.bbpillow.haku.capture.diary.DiaryComposer
@@ -129,5 +138,34 @@ class DemoSeedTest {
     val again = seeder().seed(now + 5_000, tz)
     assertFalse(again.alreadySeeded)
     assertTrue(again.events > 100)
+  }
+
+  @Test fun cleanTakesBackTheSeedAndLeavesRealData() = runTest {
+    seeder().seed(now, tz)
+    val realAt = now - 3 * 86_400_000L
+    val real = CaptureEvent("real-1", realAt, CaptureSource.CalendarEntry("นัดจริงของฉัน"), endUtcMs = realAt + 3_600_000L)
+    events.append(real)
+    places.addNew(listOf(PlaceRecord("p-real", 18.79, 98.98)))
+    places.confirm(DemoPlace.MALL.id, "ห้างที่ฉันตั้งชื่อเอง", PlaceCategory.OTHER)
+    memory.writeCoreFact(CoreFactInput(CoreCategories.YOU, "ของจริง", Provenance.USER_TYPED, now))
+    memory.appendDaily(DailyEventInput("จดเองจริง", Provenance.USER_TYPED, realAt))
+    diary.compose(DiaryComposeInput(MemoryFormat.dayOf(realAt + tz * 60_000L), tz, profile.load().style))
+
+    val clean = DemoClean(events, places, memory, diary, summaries, profile)
+    val plan = clean.run(now, tz, dryRun = true)
+    assertTrue(events.count() > 100, "a dry run deletes nothing")
+    val out = clean.run(now, tz, dryRun = false)
+
+    assertEquals(plan.copy(inferredFactsLeft = 0), out.copy(inferredFactsLeft = 0))
+    assertTrue(out.diaryLines > 80 && out.notes > 0, out.toString())
+    assertEquals(listOf(real.id), events.query(CaptureQueryInput(0, now + 86_400_000L)).map { it.id })
+    assertEquals(setOf("p-real", DemoPlace.MALL.id), places.list().map { it.id }.filter { it == "p-real" || it.startsWith("demo-") }.toSet())
+    assertEquals(listOf("ของจริง"), memory.readCategory(CoreCategories.YOU).filter { it.provenance == Provenance.USER_TYPED }.map { it.text })
+    assertTrue(memory.readStanding().isEmpty() && memory.readIntentions().isEmpty())
+    val left = memory.listDays().flatMap(memory::readDay).map { it.text }
+    assertEquals(2, left.size, left.toString())
+    assertTrue(left.any { it.contains("นัดจริงของฉัน") } && "จดเองจริง" in left)
+    assertEquals("", profile.load().style.nickname)
+    assertEquals(0, clean.run(now, tz, dryRun = false).events, "running again finds nothing")
   }
 }

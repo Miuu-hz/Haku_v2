@@ -18,4 +18,7 @@ interface PlaceRepository {
 
   /** Forget everything: empty the place library (recognition rebuilds from events, which are forgotten too). */
   fun deleteAll()
+
+  /** Removes one place. False when there is none. */
+  fun delete(id: String): Boolean = false
 }

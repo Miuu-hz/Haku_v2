@@ -63,6 +63,11 @@ class PlaceStore(private val db: SQLiteConnection) : PlaceRepository {
     changes() > 0
   }
 
+  override fun delete(id: String): Boolean = inTransaction {
+    run("DELETE FROM places WHERE id = ?") { it.bindText(1, id) }
+    changes() > 0
+  }
+
   override fun deleteAll() { inTransaction { run("DELETE FROM places") {} } }
 
   private fun hasColumn(column: String): Boolean = db.prepare("PRAGMA table_info(places)").use { st ->
