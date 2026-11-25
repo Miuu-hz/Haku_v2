@@ -26,7 +26,6 @@ import com.bbpillow.haku.action.ActionProposalRecord
 import com.bbpillow.haku.action.ActionStatus
 import com.bbpillow.haku.action.CalendarAddArgs
 import com.bbpillow.haku.action.PermissionLevel
-import com.bbpillow.haku.skill.SkillActions
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
@@ -47,8 +46,9 @@ fun ActionCard(
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val isCalendar = proposal.request.action == CalendarAddArgs.ACTION
   val confirmLabel = when {
-    proposal.request.action == CalendarAddArgs.ACTION -> "เพิ่มลงปฏิทิน"
+    isCalendar -> "เพิ่มลงปฏิทิน"
     proposal.level == PermissionLevel.BIOMETRIC -> "ยืนยันด้วยลายนิ้วมือ"
     else -> "ยืนยัน"
   }
@@ -65,7 +65,7 @@ fun ActionCard(
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Icon(
-        imageVector = if (proposal.request.action == SkillActions.MCP_ACTION) HakuIcons.Spark else HakuIcons.Calendar,
+        imageVector = if (isCalendar) HakuIcons.Calendar else HakuIcons.Spark,
         contentDescription = "คำสั่งที่รอยืนยัน",
         tint = HakuColors.Body,
         modifier = Modifier.padding(top = 2.dp).size(20.dp),
@@ -130,7 +130,7 @@ fun ActionCard(
               modifier = Modifier.semantics { contentDescription = "สำเร็จ" },
             )
             Text(
-              text = proposal.message ?: "เพิ่มลงปฏิทินแล้ว · เตือนก่อน 15 นาที",
+              text = proposal.message ?: if (isCalendar) "เพิ่มลงปฏิทินแล้ว · เตือนก่อน 15 นาที" else "ทำเสร็จแล้ว",
               style = MaterialTheme.typography.bodySmall,
               color = HakuColors.Ink,
             )
@@ -147,7 +147,7 @@ fun ActionCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             Text(
-              text = proposal.message ?: "ต้องอนุญาตให้ Haku เขียนปฏิทินก่อน",
+              text = proposal.message ?: if (isCalendar) "ต้องอนุญาตให้ Haku เขียนปฏิทินก่อน" else "ต้องให้สิทธิ์ก่อนจึงทำได้",
               style = MaterialTheme.typography.bodySmall,
               color = HakuColors.Muted,
             )
@@ -160,7 +160,7 @@ fun ActionCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            StatusChip(proposal.message ?: "เพิ่มไม่สำเร็จ", SemanticTone.ORANGE)
+            StatusChip(proposal.message ?: if (isCalendar) "เพิ่มไม่สำเร็จ" else "ทำไม่สำเร็จ", SemanticTone.ORANGE)
             CapsuleButton(text = "ลองอีกครั้ง", onClick = onConfirm, outline = true)
           }
         }

@@ -20,6 +20,7 @@ import com.bbpillow.haku.action.ActionProposalRecord
 import com.bbpillow.haku.action.ActionDecision
 import com.bbpillow.haku.action.ActionStatus
 import com.bbpillow.haku.action.CalendarAddArgs
+import com.bbpillow.haku.action.PermissionLevel
 import android.Manifest
 import android.util.Log
 import android.widget.Toast
@@ -133,7 +134,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 private val NavItems = listOf(
   NavItem(HakuIcons.File, "โน้ต"),
@@ -651,7 +654,7 @@ private fun ExtensionsTab(graph: AppGraph, onBack: () -> Unit) {
   )
 }
 
-/** P4.1 audit log + emergency stop. ponytail: the stop flag is in memory (gate), it resets on process death. */
+/** P4.1 audit log + emergency stop. The stop flag survives process death (AppGraph.actionGate). */
 @Composable
 private fun AuditTab(graph: AppGraph, onBack: () -> Unit) {
   val gate = graph.actionGate
@@ -1118,7 +1121,11 @@ private fun ChatTab(
     actions = proposals.associateBy { it.id },
     onConfirmAction = { id ->
       scope.launch {
-        val record = graph.confirmAction(id) ?: return@launch
+        // read live, and true only after a real prompt: a card this screen does not know must not count as scanned
+        val needsScan = graph.actionGate.proposals.value.firstOrNull { it.id == id }?.level == PermissionLevel.BIOMETRIC
+        val scanned = needsScan && askBiometric(context as FragmentActivity)
+        if (needsScan && !scanned) return@launch // the card stays, the user can try again
+        val record = graph.confirmAction(id, biometricPassed = scanned) ?: return@launch
         if (record.request.action != SkillActions.MCP_ACTION || record.status != ActionStatus.DONE) return@launch
         // re-read each time: the summary takes seconds and a question asked meanwhile must be kept
         fun update(change: (ChatAnswerOutput) -> ChatAnswerOutput) {
@@ -1152,6 +1159,17 @@ private fun ChatTab(
     contentPadding = FullScreenPadding,
     onBack = onBack,
   )
+}
+
+/** P4.1 BIOMETRIC cards. No screen lock on the phone = not passed, the action stays on its card. */
+private suspend fun askBiometric(activity: FragmentActivity): Boolean {
+  if (!BiometricLock.available(activity)) {
+    Toast.makeText(activity, "ตั้งล็อกหน้าจอหรือสแกนนิ้วในการตั้งค่าเครื่องก่อน", Toast.LENGTH_LONG).show()
+    return false
+  }
+  return suspendCancellableCoroutine { done ->
+    BiometricLock.prompt(activity, "ยืนยันคำสั่ง") { ok -> if (done.isActive) done.resume(ok) }
+  }
 }
 
 /**
@@ -1337,7 +1355,7 @@ private suspend fun runSkill(
     val p = proposal
     when {
       p != null && p.status == ActionStatus.PENDING -> answer("ดูรายละเอียดในการ์ด แล้วกดยืนยันถ้าถูกต้อง", p.id)
-      p != null -> answer(p.message ?: out.text.trim(), p.id)
+      p != null -> answer(p.message ?: out.text.trim()) // already ran: no card to point at
       else -> answer(out.text.trim().ifBlank { "ยังทำไม่ได้ ลองบอกรายละเอียดเพิ่มอีกนิด" })
     }
   } catch (e: CancellationException) {

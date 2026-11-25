@@ -314,7 +314,7 @@ class AppGraph(val app: Application) {
    * Every confirm goes through here (chat card, heads-up offer, model tool card): a `calendar.add` that ran also gets its
    * diary line "นัด …", so the appointment reaches memory whichever road it came by.
    */
-  suspend fun confirmAction(id: String): ActionProposalRecord? = actionGate.confirm(id)?.also { record ->
+  suspend fun confirmAction(id: String, biometricPassed: Boolean = false): ActionProposalRecord? = actionGate.confirm(id, biometricPassed)?.also { record ->
     if (record.status != ActionStatus.DONE) return@also
     rememberToolResult(record)
     val appointment = CalendarAddArgs.toProposal(record) ?: return@also // not a calendar.add
