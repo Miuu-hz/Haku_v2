@@ -91,8 +91,13 @@ class IdlePeriodTest {
     assertTrue(recorder.recordUnlock(480 * min))
 
     recorder.recordScreenOff(500 * min)
-    recorder.recordScreenInUse() // woke without a lock screen
+    assertFalse(recorder.recordScreenInUse(501 * min)) // woke without a lock screen
     recorder.recordScreenOff(560 * min)
     assertFalse(recorder.recordUnlock(565 * min))
+
+    // fingerprint: the keyguard is gone before the screen-on broadcast, the night still counts, once
+    recorder.recordScreenOff(600 * min)
+    assertTrue(recorder.recordScreenInUse(1080 * min))
+    assertFalse(recorder.recordUnlock(1080 * min))
   }
 }

@@ -72,6 +72,8 @@ class ExternalAiActionHandler(
     }
     val apiKey = keyRepo.load()?.takeIf { it.isNotBlank() }
       ?: return ActionResultOutput(ok = false, message = KEY_MISSING_MESSAGE)
+    // settings saved meanwhile: the new config is written before the new key, so an unchanged config means this key is its own
+    if (configRepo.load() != config) return ActionResultOutput(ok = false, message = HOST_MISMATCH_MESSAGE)
 
     // exactly what the card showed: no hidden system text
     val request = ExternalAiRequestInput(prompt = prompt, maxTokens = DEFAULT_MAX_TOKENS)

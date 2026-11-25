@@ -51,8 +51,8 @@ internal class StatsExtrasState(val readiness: ReadinessScoreOutput?, val week: 
 
 /** P2.4/P2.5/P2.9 beside the period statistics: steps, usual routes, screen time by category, readiness. DB thread. */
 internal suspend fun loadStatsExtras(graph: AppGraph): StatsExtrasState? {
-  graph.recordSteps()
   graph.syncHealth()
+  graph.recordSteps()
   val now = System.currentTimeMillis()
   return graph.safeIo {
     val today = graph.today(now)
@@ -148,7 +148,7 @@ internal fun HealthHost(graph: AppGraph, contentPadding: PaddingValues, onBack: 
       health.consent()
     }?.let { consented = it }
   }
-  LaunchedEffect(Unit) { graph.safeIo { health.consent() }?.let { consented = it } }
+  LaunchedEffect(Unit) { consented = graph.tidyHealth() }
   val ask = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
     val type = asking ?: return@rememberLauncherForActivityResult
     asking = null

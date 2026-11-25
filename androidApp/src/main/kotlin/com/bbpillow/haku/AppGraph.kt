@@ -266,18 +266,29 @@ class AppGraph(val app: Application) {
 
   /** P2.9 only the types the user switched on, only while the app is open (no background health permission). */
   suspend fun syncHealth() {
-    val consented = safeIo { health.consent() }?.takeIf { it.isNotEmpty() } ?: return
     val now = System.currentTimeMillis()
     val from = today(now - HEALTH_DAYS * 86_400_000L)
-    val granted = withContext(Dispatchers.IO) { healthReader.grantedTypes() }
-    safeIo {
-      if (granted != null) (consented - granted).forEach { setHealthConsent(it, false) } // taken back in Health Connect = withdrawn here
-      health.prune(from)
-      dailySteps.prune(from)
-    }
-    val types = consented.filterTo(mutableSetOf()) { granted == null || it in granted }
+    val types = tidyHealth(now)
+    if (types.isEmpty()) return
     val days = withContext(Dispatchers.IO) { healthReader.readDays(types, from, today(now), tz) }
     safeIo { days.forEach(health::upsert) } // upsert drops any type switched off meanwhile
+  }
+
+  /**
+   * PDPA: a permission taken back in Health Connect is a withdrawal here, and nothing is kept past [HEALTH_DAYS]. Runs at night
+   * and before anything health is read, so it does not wait for a screen to be opened. Returns the types still consented.
+   */
+  suspend fun tidyHealth(now: Long = System.currentTimeMillis()): Set<HealthDataType> {
+    val consented = safeIo { health.consent() }.orEmpty()
+    if (consented.isEmpty()) return emptySet() // switching a type off already deleted it
+    val granted = withContext(Dispatchers.IO) { healthReader.grantedTypes() }
+    return safeIo {
+      if (granted != null) (consented - granted).forEach { setHealthConsent(it, false) }
+      val from = today(now - HEALTH_DAYS * 86_400_000L)
+      health.prune(from)
+      dailySteps.prune(from)
+      health.consent()
+    }.orEmpty()
   }
 
   /** The stores and presenters. Touch only inside [io]: their constructors create tables. */

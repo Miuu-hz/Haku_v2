@@ -286,4 +286,22 @@ class DeviceCommandParserTest {
     assertEquals(DeviceCommand.CheckIn(null), DeviceCommandParser.parse("เช็คอินที่นี่"))
     assertEquals(DeviceCommand.CheckIn(null), DeviceCommandParser.parse("เช็คอิน"))
   }
+
+  @Test
+  fun sentencesFromTheSecondReview() {
+    val none = listOf(
+      "เปิด เทอม", "เปิด ขวด", "เปิด บริการตามปกติ", "เปิดแอป ไม่ขึ้น", "เปิดแอป ไลน์แล้วจอดำ", "เช็คอินที่พักบ่ายสอง", "เช็คอินที่โรงแรมบ่ายสอง",
+      "เช็คอินที่ร้านกาแฟแล้วนะ", "ส่งข้อความหา 0812345678 ไม่ตอบ", "ส่งข้อความ 0812345678 ผิดเบอร์", "ส่งข้อความ 500 ตัวอักษร",
+      "ตั้งปลุก 6 โมง ไม่ดัง", "ปลุก สามีตอน 6 โมง", "ตั้งเวลาปิดไฟ 30 นาที", "จับเวลาวิ่ง 5 นาทีต่อรอบ", "ขึ้นเสียง",
+    )
+    for (q in none) assertEquals(null, DeviceCommandParser.parse(q), q)
+    assertEquals(DeviceCommand.Sms("0812345678", "สวัสดี"), DeviceCommandParser.parse("ส่งข้อความ 081 234 5678 สวัสดี"))
+    assertEquals(DeviceCommand.Alarm(21, 0), DeviceCommandParser.parse("ตั้งปลุกตอนสามทุ่ม"))
+    assertEquals(DeviceCommand.Alarm(20, 0), DeviceCommandParser.parse("ตั้งปลุกตอน2ทุ่ม"))
+    assertEquals(DeviceCommand.OpenApp("ไลน์"), DeviceCommandParser.parse("เข้าแอปไลน์"))
+    assertEquals(DeviceCommand.OpenApp("Spotify"), DeviceCommandParser.parse("เปิด Spotify"))
+    for (q in listOf("ตั้งปลุก 9 โมง ไปห้าง", "ตั้งปลุก 6 โมง ไปตีแบด", "ตั้งปลุก 12:30 ประชุมบ่าย", "ตั้งปลุก 8 โมง กินยา 2 เม็ด")) {
+      assertTrue(DeviceCommandParser.parse(q) is DeviceCommand.Alarm, q)
+    }
+  }
 }

@@ -103,7 +103,7 @@ object DeviceActionHandlers {
 
   private class TimerHandler(private val context: Context) : ActionHandler {
     override val action: String = DeviceActionIds.TIMER
-    override val level: PermissionLevel = PermissionLevel.NOTIFY
+    override val level: PermissionLevel = PermissionLevel.CONFIRM // a sentence about time must not start one
 
     override suspend fun run(arguments: Map<String, String>): ActionResultOutput {
       val seconds = arguments["seconds"]?.toIntOrNull()?.takeIf { it > 0 }
