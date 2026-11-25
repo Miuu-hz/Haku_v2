@@ -80,13 +80,18 @@ class MainActivity : FragmentActivity() {
 
   /** Another app can send this too: it only ever picks one of the four tabs, behind the app lock. */
   private fun openRequestedTab(intent: Intent) {
-    val tab = intent.getIntExtra(EXTRA_TAB, NO_TAB)
+    val tab = runCatching { intent.getIntExtra(EXTRA_TAB, NO_TAB) }.getOrDefault(NO_TAB) // extras from another app may not unparcel
     if (tab in TAB_NOTES..TAB_FOLLOW) (application as HakuApplication).graph.openTab.value = tab
   }
 
   /** P4.7 share sheet. Untrusted: text is capped, a picture is decoded here while its read grant lasts; the chat shows it after the app lock. */
   private fun takeShared(intent: Intent) {
-    if (intent.action != Intent.ACTION_SEND) return
+    // reopened from Recents: the task's first intent comes again, it was answered already
+    if (intent.action != Intent.ACTION_SEND || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+    runCatching { readShared(intent) } // extras from another app may not unparcel
+  }
+
+  private fun readShared(intent: Intent) {
     val graph = (application as HakuApplication).graph
     val type = intent.type.orEmpty()
     if (type.startsWith("image/")) {

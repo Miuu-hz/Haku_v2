@@ -1193,6 +1193,8 @@ private fun ChatTab(
     mentionSkills = availableSkills(graph)
     mentionServiceNames = graph.safeIo { mcpServers.all().associate { it.host to it.name } } ?: emptyMap()
   }
+  val sharedIn by graph.sharedIn.collectAsState()
+  LaunchedEffect(sharedIn) { if (sharedIn != null) historyOpen = false }
   if (historyOpen) {
     BackHandler { historyOpen = false }
     ChatHistoryScreen(
@@ -1238,7 +1240,6 @@ private fun ChatTab(
         show(ChatTurn(q, answer))
       }
   }
-  val sharedIn by graph.sharedIn.collectAsState()
   LaunchedEffect(sharedIn, turns.lastOrNull()?.answer) {
     val s = sharedIn ?: return@LaunchedEffect
     if (turns.lastOrNull()?.let { it.answer == null } == true) return@LaunchedEffect // a question is being answered: after it
