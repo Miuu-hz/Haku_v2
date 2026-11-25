@@ -4,12 +4,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.util.Log
 import com.bbpillow.haku.AppGraph
 import com.bbpillow.haku.expense.SlipText
 import com.bbpillow.haku.thinking.GenerateEvent
 import com.bbpillow.haku.thinking.GenerateInput
 import com.bbpillow.haku.thinking.LocalModelClient
 import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -37,7 +39,16 @@ object SlipReader {
   }
 
   /** Satang. Null = no model, it could not read the picture, or it found no amount. [onAnswer] sees the raw answer (debug only). */
-  suspend fun read(graph: AppGraph, jpeg: ByteArray, onAnswer: (String) -> Unit = {}): Long? {
+  suspend fun read(graph: AppGraph, jpeg: ByteArray, onAnswer: (String) -> Unit = {}): Long? = try {
+    readOrThrow(graph, jpeg, onAnswer)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Log.e("HakuModel", "slip not read: ${e::class.simpleName}") // a model file without a vision encoder, or no memory for it
+    null
+  }
+
+  private suspend fun readOrThrow(graph: AppGraph, jpeg: ByteArray, onAnswer: (String) -> Unit): Long? {
     val config = graph.modelConfig() ?: return null
     graph.warmth.stop() // the chat's engine goes first: two do not fit
     withTimeoutOrNull(WAIT_MS) { while (!SharedEngines.noneOpen()) delay(200) } ?: return null
