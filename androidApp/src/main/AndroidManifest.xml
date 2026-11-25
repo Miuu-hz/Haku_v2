@@ -29,8 +29,10 @@
     <activity
       android:name=".MainActivity"
       android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden"
-      android:exported="true">
-      <!-- Compose redraws on fold/unfold itself; keeping the activity keeps onboarding state and the open tab. -->
+      android:exported="true"
+      android:windowSoftInputMode="adjustResize">
+      <!-- Compose redraws on fold/unfold itself; keeping the activity keeps onboarding state and the open tab.
+           adjustResize: the insets already lift a focused field, the default pan would lift it twice. -->
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
