@@ -1,9 +1,30 @@
 package com.bbpillow.haku.surface.chat
 
+import kotlin.math.abs
+
 /** DIARY = the existing path, checked against the user's records. GENERAL = the model's own knowledge, labelled as possibly wrong. */
-enum class ChatRoute { DIARY, GENERAL }
+enum class ChatRoute {
+  DIARY, GENERAL;
+
+  fun other(): ChatRoute = if (this == DIARY) GENERAL else DIARY
+}
+
+/** Which layer of the 4-layer chat router made the final decision. */
+enum class RouteDecisionLayer { RULE, EXEMPLARS, FALLBACK, FORCED }
+
+/** Layer 2 embedding similarity scores and margin (`lifeScore - generalScore`). */
+data class RouteEmbedOutput(val lifeScore: Float, val generalScore: Float, val margin: Float)
+
+/** Full routing decision including layer provenance and whether the question landed in the grey zone. */
+data class RouteDecisionOutput(
+  val route: ChatRoute,
+  val layer: RouteDecisionLayer,
+  val margin: Float? = null,
+  val greyZone: Boolean = false,
+)
 
 object ChatRouter {
+  const val ROUTE_MARGIN = 0.01f
   private val STRONG_LIFE = listOf("ฉัน", "ตัวเอง", "ล่าสุด", "ครั้งก่อน", "ไปไหน", "ไปที่ไหน", "นัด", "บันทึก", "จำได้", "วันไหน", "เดือนไหน", "ที่แล้ว")
 
   // Thai drops the subject: "ไปเซ็นทรัลเวิลด์ทำไม" is about the user even with a knowledge cue. Not ไปรษณีย์.
@@ -52,12 +73,10 @@ object ChatRouter {
   fun refersToChat(question: String): Boolean = CHAT_REFERENCE.any { it in question }
 
   /**
-   * @param isQuestion the message asks something (ChatPresenter.isQuestion)
-   * @param hasTimeWord the message names a date or period the diary can look up, or asks about right now
-   * @param hasWordHit the word search found a record or core fact for this message
-   * @param previous the route of the turn before, null at the start of a chat
+   * Layers 1 & 2 word rules only (step 1, follow-up continuity, step 2). Returns null when the question
+   * is ambiguous enough for Layer 2 embeddings / Layer 3 fallback.
    */
-  fun route(question: String, isQuestion: Boolean, hasTimeWord: Boolean, hasWordHit: Boolean, previous: ChatRoute? = null): ChatRoute {
+  fun sureRuleRoute(question: String, hasTimeWord: Boolean, previous: ChatRoute? = null): ChatRoute? {
     val trimmed = question.trim()
 
     // 1. hasTimeWord or any STRONG_LIFE cue -> DIARY. "ไปเชียงใหม่ขับรถกี่ชั่วโมง" asks about the trip, not about the user.
@@ -79,22 +98,63 @@ object ChatRouter {
       return ChatRoute.GENERAL
     }
 
-    // 3. any WEAK_PRONOUN cue -> DIARY
-    if (WEAK_PRONOUN.any { trimmed.contains(it) }) {
-      return ChatRoute.DIARY
-    }
-
-    // 4. hasWordHit -> DIARY
-    if (hasWordHit) {
-      return ChatRoute.DIARY
-    }
-
-    // 5. isQuestion -> GENERAL
-    if (isQuestion) {
-      return ChatRoute.GENERAL
-    }
-
-    // 6. otherwise -> DIARY (a statement keeps today's short acknowledgement path)
-    return ChatRoute.DIARY
+    return null
   }
+
+  /**
+   * Full 4-layer decision: forced route -> sure word rules -> statement guard -> exemplar embeddings -> steps 3-5 fallback.
+   */
+  fun decide(
+    question: String,
+    isQuestion: Boolean,
+    hasTimeWord: Boolean,
+    hasWordHit: Boolean,
+    previous: ChatRoute? = null,
+    embedVerdict: RouteEmbedOutput? = null,
+    forcedRoute: ChatRoute? = null,
+  ): RouteDecisionOutput {
+    if (forcedRoute != null) {
+      return RouteDecisionOutput(forcedRoute, RouteDecisionLayer.FORCED, margin = null, greyZone = false)
+    }
+
+    sureRuleRoute(question, hasTimeWord, previous)?.let {
+      return RouteDecisionOutput(it, RouteDecisionLayer.RULE, margin = null, greyZone = false)
+    }
+
+    // 6. Statements keep today's short acknowledgement path and never enter Layer 2 or the grey zone.
+    if (!isQuestion) {
+      return RouteDecisionOutput(ChatRoute.DIARY, RouteDecisionLayer.RULE, margin = null, greyZone = false)
+    }
+
+    if (embedVerdict != null && abs(embedVerdict.margin) >= ROUTE_MARGIN) {
+      val route = if (embedVerdict.margin >= 0f) ChatRoute.DIARY else ChatRoute.GENERAL
+      return RouteDecisionOutput(route, RouteDecisionLayer.EXEMPLARS, margin = embedVerdict.margin, greyZone = false)
+    }
+
+    val trimmed = question.trim()
+    val fallbackRoute = when {
+      // 3. any WEAK_PRONOUN cue -> DIARY
+      WEAK_PRONOUN.any { trimmed.contains(it) } -> ChatRoute.DIARY
+      // 4. hasWordHit -> DIARY
+      hasWordHit -> ChatRoute.DIARY
+      // 5. isQuestion -> GENERAL
+      else -> ChatRoute.GENERAL
+    }
+    return RouteDecisionOutput(fallbackRoute, RouteDecisionLayer.FALLBACK, margin = embedVerdict?.margin, greyZone = true)
+  }
+
+  /**
+   * @param isQuestion the message asks something (ChatPresenter.isQuestion)
+   * @param hasTimeWord the message names a date or period the diary can look up, or asks about right now
+   * @param hasWordHit the word search found a record or core fact for this message
+   * @param previous the route of the turn before, null at the start of a chat
+   */
+  fun route(
+    question: String,
+    isQuestion: Boolean,
+    hasTimeWord: Boolean,
+    hasWordHit: Boolean,
+    previous: ChatRoute? = null,
+    embedVerdict: RouteEmbedOutput? = null,
+  ): ChatRoute = decide(question, isQuestion, hasTimeWord, hasWordHit, previous, embedVerdict).route
 }
