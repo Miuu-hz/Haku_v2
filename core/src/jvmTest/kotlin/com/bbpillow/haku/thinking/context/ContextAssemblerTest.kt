@@ -181,6 +181,10 @@ class ContextAssemblerTest {
     val broken = asm { _, _ -> error("model down") }.assemble(q.copy(question = "เมื่อวานไปไหนมา"))
     assertEquals(3, broken.items.size)
     assertTrue(broken.trace.any { "semantic tier failed" in it })
+    val brokenWords = asm { _, _ -> error("model down") }.assemble(q.copy(question = "ร้านกาแฟ"))
+    assertEquals(3, brokenWords.items.size)
+    assertTrue(brokenWords.items.all { RetrievalTier.WORDS in it.tiers })
+    assertTrue(brokenWords.trace.any { "semantic tier failed" in it })
   }
 
   @Test fun `link hook adds items from the top word hits`() {
@@ -306,5 +310,69 @@ class ContextAssemblerTest {
     val c = askNow("ตอนนี้ไปไหนมาบ้าง", nowState)
     // "ตอนนี้" is a real search word here, so no recent fallback; the point is only that the now item stays out
     assertTrue(c.items.none { it.section == ContextSection.NOW }, c.promptText())
+  }
+
+  private fun semanticHitFor(query: String, score: Double = 0.9): SearchHitOutput {
+    val mem = rig.index.search(com.bbpillow.haku.memory.index.SearchQueryInput(query)).first().memory!!
+    return SearchHitOutput(mem.ref.key, "", score, com.bbpillow.haku.memory.index.MatchKind.SEMANTIC, mem)
+  }
+
+  private fun askSemantic(q: String, hits: List<SearchHitOutput>, budget: Int = 2000) =
+    rig.assembler.assemble(AssembleInput(q, budget, RecallRig.NOW, RecallRig.OFFSET_MIN), semantic = { _, _ -> hits })
+
+  @Test fun `rrf line found by both searches outlives better-ranked word-only line`() {
+    seedDiary()
+    // word hits newest-first: rank 1 = 2026-09-29 (ไปกินข้าวที่ร้านกาแฟ), rank 2 = 2026-09-20 (ไปร้านกาแฟ)
+    val wordRank2Mem = rig.index.search(com.bbpillow.haku.memory.index.SearchQueryInput("ร้านกาแฟ"))
+      .first { it.memory!!.ref.group == "2026-09-20" }.memory!!
+    val rank2AsSem1 = SearchHitOutput(wordRank2Mem.ref.key, "", 0.9, com.bbpillow.haku.memory.index.MatchKind.SEMANTIC, wordRank2Mem)
+
+    val full = askSemantic("ครั้งล่าสุดที่ไปร้านกาแฟคือเมื่อไร", listOf(rank2AsSem1))
+    val both = full.items.single { "2026-09-20" in it.text }
+    val wordOnlyRank1 = full.items.single { "2026-09-29" in it.text }
+    assertTrue(both.value > wordOnlyRank1.value, "both=${both.value} wordOnlyRank1=${wordOnlyRank1.value}")
+
+    val tight = askSemantic("ครั้งล่าสุดที่ไปร้านกาแฟคือเมื่อไร", listOf(rank2AsSem1), budget = both.tokens)
+    assertEquals(listOf(both.text), texts(tight))
+  }
+
+  @Test fun `rrf semantic rank 1 outlives word-only rank 3 or worse`() {
+    seedDiary()
+    val meeting = semanticHitFor("ประชุม") // not in word hits for ร้านกาแฟ
+    val full = askSemantic("ครั้งล่าสุดที่ไปร้านกาแฟคือเมื่อไร", listOf(meeting))
+    val sem = full.items.single { "ประชุม" in it.text }
+    val wordRank3 = full.items.single { "2026-09-10" in it.text }
+    assertTrue(sem.value > wordRank3.value, "sem=${sem.value} wordRank3=${wordRank3.value}")
+
+    val tight = askSemantic("ครั้งล่าสุดที่ไปร้านกาแฟคือเมื่อไร", listOf(meeting), budget = sem.tokens)
+    assertEquals(listOf(sem.text), texts(tight))
+    assertTrue(tight.dropped.any { it.text == wordRank3.text })
+  }
+
+  @Test fun `rrf fused values match exact bounds for rank 1 in both or one list`() {
+    seedDiary()
+    val newestCafe = rig.index.search(com.bbpillow.haku.memory.index.SearchQueryInput("ร้านกาแฟ"))
+      .first { it.memory!!.ref.group == "2026-09-29" }.memory!!
+    val semCafe = SearchHitOutput(newestCafe.ref.key, "", 0.9, com.bbpillow.haku.memory.index.MatchKind.SEMANTIC, newestCafe)
+    val semMeeting = semanticHitFor("ประชุม")
+
+    val both = askSemantic("ครั้งล่าสุดที่ไปร้านกาแฟคือเมื่อไร", listOf(semCafe))
+    assertEquals(60.0, both.items.single { "2026-09-29" in it.text }.value, 1e-9)
+
+    val wordOnly = rig.ask("ครั้งล่าสุดที่ไปร้านกาแฟคือเมื่อไร")
+    assertEquals(45.0, wordOnly.items.single { "2026-09-29" in it.text }.value, 1e-9)
+
+    val semOnly = askSemantic("ครั้งล่าสุดที่ไปร้านกาแฟคือเมื่อไร", listOf(semMeeting))
+    assertEquals(45.0, semOnly.items.single { "ประชุม" in it.text }.value, 1e-9)
+  }
+
+  @Test fun `date-range in-range values stay unchanged when semantic tier also hits`() {
+    seedDiary()
+    val base = rig.ask("เมื่อวานไปร้านกาแฟไหม")
+    val cafeMem = rig.index.search(com.bbpillow.haku.memory.index.SearchQueryInput("ร้านกาแฟ"))
+      .first { it.memory!!.ref.group == "2026-09-29" }.memory!!
+    val withSem = askSemantic("เมื่อวานไปร้านกาแฟไหม", listOf(SearchHitOutput(cafeMem.ref.key, "", 0.95, com.bbpillow.haku.memory.index.MatchKind.SEMANTIC, cafeMem)))
+    assertEquals(base.items.map { it.value }, withSem.items.map { it.value })
+    assertTrue(withSem.items.single { "ร้านกาแฟ" in it.text }.value > 100.0)
   }
 }

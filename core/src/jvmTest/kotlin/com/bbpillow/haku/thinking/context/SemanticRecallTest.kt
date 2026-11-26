@@ -112,7 +112,7 @@ class SemanticRecallTest {
     assertTrue(ask("ซื้อ", tier("ซื้อ")).items.isEmpty())
   }
 
-  @Test fun `semantic lines rank below word hits and fit the budget`() = runTest {
+  @Test fun `semantic lines and word hits share one RRF scale and fit the budget`() = runTest {
     seed()
     indexer.run(embedder)
     val q = "ร้านกาแฟ สุขภาพ" // words find the cafe line; the semantic tier adds the runs
@@ -121,11 +121,13 @@ class SemanticRecallTest {
     assertTrue(RetrievalTier.WORDS in cafe.tiers)
     val semantic = full.items.filter { it.tiers == listOf(RetrievalTier.SEMANTIC) }
     assertTrue(semantic.isNotEmpty())
-    assertTrue(semantic.all { it.value < cafe.value })
+    // rank 1 in one list = 45 for either search: no fixed band keeps every semantic line under every word hit any more
+    assertEquals(45.0, cafe.value, 1e-9)
+    assertTrue((semantic + cafe).all { it.value in 30.0..60.0 })
 
     val tight = ask(q, tier(q), budget = cafe.tokens)
     assertTrue(tight.usedTokens <= cafe.tokens)
-    assertEquals(listOf(cafe.text), tight.items.map { it.text })
+    assertEquals(1, tight.items.size)
   }
 
   @Test fun `date questions keep the structural answer and semantic stays inside the range`() = runTest {
