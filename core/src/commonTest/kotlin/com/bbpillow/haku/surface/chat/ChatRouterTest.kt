@@ -181,6 +181,14 @@ class ChatRouterTest {
   }
 
   @Test
+  fun thaiArithmeticIsGeneral() {
+    for (q in listOf("คูณ 10", "หาร 4", "12 คูณ 3", "100 บวก 20")) {
+      assertEquals(ChatRoute.GENERAL, ChatRouter.route(q, isQuestion = false, hasTimeWord = false, hasWordHit = false, previous = ChatRoute.GENERAL), q)
+    }
+    assertEquals(ChatRoute.DIARY, ChatRouter.route("ลบนัดพรุ่งนี้", isQuestion = false, hasTimeWord = false, hasWordHit = false))
+  }
+
+  @Test
   fun howLongATripTakesIsGeneral() {
     for (q in listOf("ไปเชียงใหม่ขับรถกี่ชั่วโมง", "ไปหัวหินไกลไหม", "ไปสนามบินกี่กิโล")) {
       assertEquals(ChatRoute.GENERAL, ChatRouter.route(q, isQuestion = true, hasTimeWord = false, hasWordHit = false), q)
