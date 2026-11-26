@@ -21,8 +21,9 @@ import com.bbpillow.haku.memory.index.SearchRepository
  *
  * Selection: standing instructions always; the "ตอนนี้" line when [AssembleInput.now] is given; curated-core categories whose description (or facts) match the question
  * words; daily records by D18 order: date-word filter -> word search -> semantic (embedded question, when a
- * [SemanticTier] is given) -> [link hook]. Semantic lines only add what words missed, rank below them, and stay inside
- * the asked date range, so date questions keep their structural/word answer.
+ * [SemanticTier] is given) -> [link hook]. Word and semantic daily hits outside a date range are valued by
+ * Reciprocal Rank Fusion (RRF), so agreement outranks single-tier hits; semantic still stays inside the asked date
+ * range, so date questions keep their structural/word answer.
 
  * Over budget: the lowest-value item goes first (standing instructions are highest value, so they go last).
  * Long-term levels only ever contribute records with canBePermanent provenance, even if a file was hand-edited.
@@ -69,9 +70,18 @@ class ContextAssembler(
     val standing = standingItems(trace) + listOfNotNull(now?.let { nowItem(it, input, trace) })
     val pool = Pool()
     val fallback = range == null && words.isEmpty()
+    val wordRanks = mutableMapOf<MemoryRef, Int>()
+    val semanticRanks = mutableMapOf<MemoryRef, Int>()
     coreCandidates(input.question, words, lang, categoryTier, pool, trace)
-    dailyCandidates(input, range, words, latest, fallback, pool, trace)
-    val topCosine = semantic?.let { semanticCandidates(it, input.question, range, pool, trace) }
+    dailyCandidates(input, range, words, latest, fallback, pool, wordRanks, trace)
+    val topCosine = semantic?.let { semanticCandidates(it, input.question, range, pool, semanticRanks, trace) }
+    // RRF over daily search hits outside a date range: agreement outranks single-tier hits.
+    for (c in pool.items.values) {
+      if (c.section != ContextSection.RECALL || RetrievalTier.STRUCTURAL in c.tiers) continue
+      val rrf = (wordRanks[c.ref]?.let { 1.0 / (RRF_K + it) } ?: 0.0) +
+        (semanticRanks[c.ref]?.let { 1.0 / (RRF_K + it) } ?: 0.0)
+      if (rrf > 0.0) c.value = maxOf(c.value, SEARCH_FLOOR + SEARCH_SPAN * rrf / RRF_BEST)
+    }
     val others = pool.items.values.map { toItem(it, input.utcOffsetMinutes) }
     return fit(input, standing, others, trace, newestFirst = fallback).copy(topSemanticCosine = topCosine)
   }
@@ -190,7 +200,16 @@ class ContextAssembler(
   }
 
   // --- daily: D18 order ---
-  private fun dailyCandidates(input: AssembleInput, range: TimeRange?, words: List<String>, latest: Boolean, fallback: Boolean, pool: Pool, trace: MutableList<String>) {
+  private fun dailyCandidates(
+    input: AssembleInput,
+    range: TimeRange?,
+    words: List<String>,
+    latest: Boolean,
+    fallback: Boolean,
+    pool: Pool,
+    wordRanks: MutableMap<MemoryRef, Int>,
+    trace: MutableList<String>,
+  ) {
     // 1. structural: every record inside the date range (or last RECENT_FALLBACK_DAYS when the question has no words and no range)
     val structuralRange = range ?: if (fallback) recentRange(input) else null
     if (structuralRange != null) {
@@ -216,10 +235,11 @@ class ContextAssembler(
     val hits = wordSearch(words, base, trace).filter { it.memory != null }
     val ordered = if (latest) hits.sortedByDescending { it.memory!!.atEpochMs } else hits
     ordered.forEachIndexed { i, h ->
+      val ref = h.memory!!.ref
       // inside a date range the question's own words lift a line above the rest of that range
-      val inRange = pool.items[h.memory!!.ref]?.takeIf { RetrievalTier.STRUCTURAL in it.tiers }?.let { it.value + WORD_IN_RANGE_BONUS }
-      val v = inRange ?: (50.0 + 10.0 * (1.0 - i.toDouble() / maxOf(1, ordered.size)))
-      addHit(h, RetrievalTier.WORDS, v, if (latest) "word match, newest first" else "word match rank ${i + 1}", pool)
+      val inRange = pool.items[ref]?.takeIf { RetrievalTier.STRUCTURAL in it.tiers }?.let { it.value + WORD_IN_RANGE_BONUS }
+      wordRanks.getOrPut(ref) { i + 1 }
+      addHit(h, RetrievalTier.WORDS, inRange ?: 0.0, if (latest) "word match, newest first" else "word match rank ${i + 1}", pool)
     }
     // 3. semantic: semanticCandidates, run by assemble after this so it sees every word/link pick
     // 4. link following from the best word hits
@@ -230,11 +250,18 @@ class ContextAssembler(
   }
 
   /**
-   * Up to [AssemblerLimits.maxSemanticHits] daily lines the word tiers did not already pick (those only get the tag),
-   * valued below every word hit and ranked by similarity. A failure falls back to the word results.
+   * Up to [AssemblerLimits.maxSemanticHits] new daily lines; lines already in the pool are tagged and ranked for RRF
+   * without counting against the cap. A failure falls back to the word results.
    * Returns the best cosine among the daily lines it saw (null = tier failed or found nothing).
    */
-  private fun semanticCandidates(tier: SemanticTier, question: String, range: TimeRange?, pool: Pool, trace: MutableList<String>): Double? {
+  private fun semanticCandidates(
+    tier: SemanticTier,
+    question: String,
+    range: TimeRange?,
+    pool: Pool,
+    semanticRanks: MutableMap<MemoryRef, Int>,
+    trace: MutableList<String>,
+  ): Double? {
     val hits = try {
       tier.search(question, limits.maxSemanticHits + pool.items.size)
     } catch (e: Exception) {
@@ -245,10 +272,11 @@ class ContextAssembler(
       val m = h.memory ?: return@filter false
       m.ref.level == MemoryLevel.DAILY && (range == null || (m.atEpochMs >= range.fromEpochMs && m.atEpochMs < range.toEpochMs))
     }
+    daily.forEachIndexed { i, h -> semanticRanks.getOrPut(h.memory!!.ref) { i + 1 } }
     val (known, fresh) = daily.partition { it.memory!!.ref in pool.items }
     known.forEach { pool.items.getValue(it.memory!!.ref).add(RetrievalTier.SEMANTIC, 0.0, "also a semantic match") }
     val added = fresh.take(limits.maxSemanticHits)
-    added.forEach { addHit(it, RetrievalTier.SEMANTIC, SEMANTIC_VALUE + SEMANTIC_SPREAD * it.score.coerceIn(0.0, 1.0), "semantic match (cos ${round2(it.score)})", pool) }
+    added.forEach { addHit(it, RetrievalTier.SEMANTIC, 0.0, "semantic match (cos ${round2(it.score)})", pool) }
     trace += "semantic: ${hits.size} hits, ${added.size} new lines" + (if (range != null) " inside '${range.word}'" else "")
     return daily.maxOfOrNull { it.score }
   }
@@ -336,9 +364,11 @@ class ContextAssembler(
     private const val REPEAT_PENALTY = 20.0
     private const val OUTSIDE_WINDOW_PENALTY = 30.0
     private const val WORD_IN_RANGE_BONUS = 10.0
-    /** Semantic lines sit in 30..40: below word hits (50+), above links (20). */
-    private const val SEMANTIC_VALUE = 30.0
-    private const val SEMANTIC_SPREAD = 10.0
+    /** RRF over daily search hits sits in 30..60: above links (20), below structural in-range lines (100). */
+    private const val RRF_K = 60.0
+    private const val RRF_BEST = 2.0 / (RRF_K + 1.0)
+    private const val SEARCH_FLOOR = 30.0
+    private const val SEARCH_SPAN = 30.0
 
     /** Question filler that never helps retrieval. Grow from real queries. */
     private val STOP = setOf(
