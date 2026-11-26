@@ -1488,6 +1488,8 @@ private suspend fun askOnce(
   val semantic = graph.questionSemantic(question) // words-only while the embedder is cold or absent
   val categories = graph.questionCategories(question)
   val (presenter, retrieval) = graph.safeIo { composeRecent(System.currentTimeMillis()); chat to chat.retrieve(ChatQuestionInput(question, System.currentTimeMillis(), profile.load().style, session), semantic, categories) } ?: return null
+  // numbers only, no question text: the evidence the router saw (tuning the retrieval gate on device)
+  if (BuildConfig.DEBUG) Log.d("HakuRoute", "route=${retrieval.route} wordHit=${retrieval.wordHit} topCos=${retrieval.context.topSemanticCosine} semantic=${semantic != null}")
   val config = modelConfigOrNull(graph) ?: return retrieval.fallback
   graph.safeIo { routingStats.increment(RoutingLayer.MODEL) }
   // general chat, a statement and a question with no matching record send none, so there is nothing to inspect
