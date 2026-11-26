@@ -167,6 +167,25 @@ class EmbeddingRouteClassifierTest {
     assertTrue("${p}other-gen" !in reembedded)
   }
 
+  @Test fun examplesReadBeforeAClearDoNotComeBackIntoMemory() = runTest {
+    val p = EmbeddingRouteClassifier.PROMPT_PREFIX
+    val builtIn = listOf(RouteExampleRecord("life", ChatRoute.DIARY), RouteExampleRecord("gen", ChatRoute.GENERAL))
+    val embedder = MapEmbedder(
+      mapOf("${p}q" to unitVecForCosine(1f), "${p}life" to unitVecForCosine(0.5f), "${p}gen" to unitVecForCosine(0.5f), "${p}user" to unitVecForCosine(0.95f)),
+    )
+    val classifier = EmbeddingRouteClassifier(embedder, builtIn)
+    val readAt = classifier.epoch()
+    classifier.clearUserCache() // forget-everything lands between the store read and the classify call
+
+    val stale = classifier.classify("q", listOf(RouteExampleRecord("user", ChatRoute.GENERAL)), readAt)!!
+    assertEquals(0f, stale.margin, 1e-5f, "user examples read before the clear are ignored")
+    classifier.warmExample("user", readAt)
+    assertTrue(embedder.calls.flatten().none { it == "${p}user" }, "no stale example is embedded or cached")
+
+    val fresh = classifier.classify("q", listOf(RouteExampleRecord("user", ChatRoute.GENERAL)), classifier.epoch())!!
+    assertTrue(fresh.margin < 0f, "examples read after the clear count again")
+  }
+
   @Test fun blankInputOrMissingRouteSetReturnsNull() = runTest {
     val embedder = MapEmbedder(emptyMap())
     val emptyLife = EmbeddingRouteClassifier(embedder, listOf(RouteExampleRecord("g1", ChatRoute.GENERAL)))

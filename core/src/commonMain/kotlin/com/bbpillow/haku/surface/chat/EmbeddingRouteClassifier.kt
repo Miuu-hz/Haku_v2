@@ -3,6 +3,8 @@ package com.bbpillow.haku.surface.chat
 import com.bbpillow.haku.thinking.TextEmbedder
 import com.bbpillow.haku.thinking.cosine
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Layer 2 embedding classifier using EmbeddingGemma classification prompts.
@@ -16,13 +18,25 @@ class EmbeddingRouteClassifier(
   private val builtInCache = mutableMapOf<String, FloatArray>()
   private val userCache = mutableMapOf<String, FloatArray>()
 
+  // One caller at a time: the caches change across embed() suspensions. [epoch] moves on every clear, so a caller that
+  // read user examples before a forget-everything cannot put them back into RAM after it.
+  private val lock = Mutex()
+  private var epoch = 0
+
+  /** Read before loading user examples from the store; pass it to [classify] / [warmExample]. */
+  suspend fun epoch(): Int = lock.withLock { epoch }
+
   /**
    * Classifies [question] against merged [builtIn] and [userExamples] (user examples override built-in
    * entries with identical trimmed text). Returns null on blank input, empty route set, or embedder error.
    */
-  suspend fun classify(question: String, userExamples: List<RouteExampleRecord>): RouteEmbedOutput? {
+  suspend fun classify(question: String, userExamples: List<RouteExampleRecord>, readAt: Int? = null): RouteEmbedOutput? {
     val trimmed = question.trim()
     if (trimmed.isEmpty()) return null
+    return lock.withLock { classifyLocked(trimmed, if (readAt == null || readAt == epoch) userExamples else emptyList()) }
+  }
+
+  private suspend fun classifyLocked(trimmed: String, userExamples: List<RouteExampleRecord>): RouteEmbedOutput? {
     return try {
       val merged = mergeExemplars(userExamples)
       val builtInTexts = merged.entries.filter { !it.value.second }.map { it.key }
@@ -53,11 +67,11 @@ class EmbeddingRouteClassifier(
   }
 
   /** Pre-embeds [question] into [userCache] when saved; ignores non-cancellation failures. */
-  suspend fun warmExample(question: String) {
+  suspend fun warmExample(question: String, readAt: Int? = null) = lock.withLock {
     val trimmed = question.trim()
-    if (trimmed.isEmpty() || trimmed in userCache) return
+    if (trimmed.isEmpty() || trimmed in userCache || (readAt != null && readAt != epoch)) return@withLock
     try {
-      val vec = embedder.embed(listOf(PROMPT_PREFIX + trimmed)).singleOrNull() ?: return
+      val vec = embedder.embed(listOf(PROMPT_PREFIX + trimmed)).singleOrNull() ?: return@withLock
       userCache[trimmed] = vec
     } catch (e: CancellationException) {
       throw e
@@ -67,8 +81,9 @@ class EmbeddingRouteClassifier(
   }
 
   /** Clears cached user example vectors (e.g. on forget-everything or embedding model deletion). */
-  fun clearUserCache() {
+  suspend fun clearUserCache() = lock.withLock {
     userCache.clear()
+    epoch++
   }
 
   private fun mergeExemplars(userExamples: List<RouteExampleRecord>): Map<String, Pair<ChatRoute, Boolean>> {
