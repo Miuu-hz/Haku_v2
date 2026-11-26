@@ -69,6 +69,18 @@ class EmbedDebugReceiver : BroadcastReceiver() {
       }
       return
     }
+    if (intent.action == ACTION_ROUTE) {
+      val exemplars = File(requireNotNull(intent.getStringExtra("exemplars")))
+      val tests = File(requireNotNull(intent.getStringExtra("tests")))
+      DebugJob.start(context) {
+        try {
+          mutex.withLock { route(app, exemplars, tests) }
+        } catch (t: Throwable) {
+          Log.e(TAG, "route failed", t)
+        }
+      }
+      return
+    }
     if (intent.action != ACTION_EMBED) {
       return
     }
@@ -112,6 +124,32 @@ class EmbedDebugReceiver : BroadcastReceiver() {
         }
       }
       Log.i(TAG, "CAT done")
+    } finally {
+      embedder.close()
+    }
+  }
+
+  /**
+   * Router experiment: each test question against labelled example questions (not against the diary), one line per
+   * question and prompt: `ROUTE prompt|label|question|LIFE=top3 mean,GENERAL=top3 mean`. Files hold `LABEL<TAB>question`.
+   * Only these made-up questions are embedded and logged, no diary text.
+   */
+  private suspend fun route(app: HakuApplication, exemplarFile: File, testFile: File) {
+    fun read(f: File) = f.readLines().mapNotNull { l -> l.split('\t', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1].trim() } }
+    val exemplars = read(exemplarFile)
+    val tests = read(testFile)
+    val embedder = LiteRtTextEmbedder(requireNotNull(app.graph.embeddingModelPath()) { "no embedding model" }, cacheDir = app.cacheDir.path, gpu = false)
+    try {
+      embedder.load()
+      for (prompt in ROUTE_PROMPTS) {
+        val byLabel = exemplars.groupBy({ it.first }) { embedder.embed(listOf(prompt + it.second)).single() }
+        for ((label, q) in tests) {
+          val v = embedder.embed(listOf(prompt + q)).single()
+          val scores = byLabel.entries.joinToString(",") { (l, vs) -> "$l=${round3(vs.map { cosine(v, it) }.sortedDescending().take(3).average().toFloat())}" }
+          Log.i(TAG, "ROUTE ${prompt.substringBefore(" |")}|$label|$q|$scores")
+        }
+      }
+      Log.i(TAG, "ROUTE done exemplars=${exemplars.size} tests=${tests.size}")
     } finally {
       embedder.close()
     }
@@ -167,6 +205,9 @@ class EmbedDebugReceiver : BroadcastReceiver() {
     const val ACTION_INDEX = "com.bbpillow.haku.debug.EMBED_INDEX"
     const val ACTION_SLIP = "com.bbpillow.haku.debug.SLIP"
     const val ACTION_CATEGORY = "com.bbpillow.haku.debug.EMBED_CATEGORY"
+    const val ACTION_ROUTE = "com.bbpillow.haku.debug.EMBED_ROUTE"
+    /** EmbeddingGemma task prompts to compare for the router experiment. */
+    val ROUTE_PROMPTS = listOf("task: classification | query: ", "task: search result | query: ", "task: question answering | query: ")
     /** wanted category ("-" = none) to a made-up question. */
     val CATEGORY_QUESTIONS = listOf(
       "you" to "ฉันแพ้อะไรบ้าง", "you" to "ฉันชอบกินอะไร", "you" to "วันเกิดฉันวันไหน", "you" to "ฉันเป็นคนแบบไหน", "you" to "กาแฟที่ฉันสั่งประจำคือแบบไหน",
