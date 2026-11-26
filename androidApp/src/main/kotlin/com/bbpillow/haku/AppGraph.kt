@@ -117,9 +117,14 @@ import com.bbpillow.haku.surface.intent.IntentListPresenter
 import com.bbpillow.haku.thinking.intent.IntentFireOutput
 import com.bbpillow.haku.thinking.intent.IntentService
 import com.bbpillow.haku.surface.chat.ChatPresenter
+import com.bbpillow.haku.surface.chat.ChatRoute
+import com.bbpillow.haku.surface.chat.EmbeddingRouteClassifier
 import com.bbpillow.haku.surface.chat.NowStateBuilder
 import com.bbpillow.haku.surface.home.HomeBriefPresenter
 import com.bbpillow.haku.surface.chat.ChatHistoryStore
+import com.bbpillow.haku.surface.chat.RouteEmbedOutput
+import com.bbpillow.haku.surface.chat.RouteExampleRecord
+import com.bbpillow.haku.surface.chat.RouteExampleStore
 import com.bbpillow.haku.surface.memory.ForgetEverything
 import com.bbpillow.haku.surface.memory.TransparencyPresenter
 import com.bbpillow.haku.surface.note.NotesPresenter
@@ -335,6 +340,7 @@ class AppGraph(val app: Application) {
     /** PDPA s.26: per-type consent and what was read under it. */
     val health = HealthStore(db)
     val routingStats = RoutingStatsStore(db)
+    val routeExamples = RouteExampleStore(db)
     val expenses = ExpenseStore(db)
     val tasksPresenter = TasksPresenter(tasks, tz, System::currentTimeMillis, { UUID.randomUUID().toString() }, events)
 
@@ -366,7 +372,7 @@ class AppGraph(val app: Application) {
     /** P3.5 widget / lock-screen / notification-reply notes (write-only). */
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
-      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses), connections, tz,
+      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples), connections, tz,
       diary, places, System::currentTimeMillis,
     )
     val onboarding = OnboardingPresenter(profile, places)
@@ -517,6 +523,7 @@ class AppGraph(val app: Application) {
     val state = safeIo { transparency.forgetEverything() } ?: return null
     actionGate.clear()
     lastContext.clear()
+    clearRouteCache(all = false)
     NotificationManagerCompat.from(app).cancelAll()
     offersVersion.update { it + 1 }
     HakuWidget.refresh(app)
@@ -702,6 +709,37 @@ class AppGraph(val app: Application) {
   } catch (e: Exception) {
     Log.e(EMBED_TAG, "category tier unavailable: ${e::class.simpleName}")
     null
+  }
+
+  private var routeClassifier: Pair<TextEmbedder, EmbeddingRouteClassifier>? = null
+
+  /** Layer 2 exemplar classifier (warm embedder only); never logs text and never throws. */
+  suspend fun routeQuestion(question: String): RouteEmbedOutput? = try {
+    val embed = embedder()?.takeIf { it.isLoaded } ?: return null
+    val classifier = routeClassifier?.takeIf { it.first === embed }?.second
+      ?: EmbeddingRouteClassifier(embed).also { routeClassifier = embed to it }
+    val examples = io { routeExamples.list() }
+    classifier.classify(question, examples)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Log.e(EMBED_TAG, "route classifier unavailable: ${e::class.simpleName}")
+    null
+  }
+
+  /** Saves a user grey-zone route switch (encrypted DB) and warms the RAM vector cache if loaded. */
+  suspend fun saveRouteExample(question: String, route: ChatRoute) {
+    val trimmed = question.trim()
+    if (trimmed.isEmpty()) return
+    safeIo { routeExamples.save(RouteExampleRecord(trimmed, route, System.currentTimeMillis())) }
+    val embed = embedder()?.takeIf { it.isLoaded } ?: return
+    val classifier = routeClassifier?.takeIf { it.first === embed }?.second ?: return
+    classifier.warmExample(trimmed)
+  }
+
+  /** Drops cached user vectors (e.g. forget-everything) or the whole classifier on embedding model delete. */
+  fun clearRouteCache(all: Boolean = false) {
+    if (all) routeClassifier = null else routeClassifier?.second?.clearUserCache()
   }
 
   suspend fun questionSemantic(question: String, waitForLoad: Boolean = false, force: Boolean = false): SemanticTier? {

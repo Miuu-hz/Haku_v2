@@ -108,6 +108,7 @@ fun ChatScreen(
   turns: List<ChatTurn>,
   engineLabel: String,
   onAsk: (String) -> Unit,
+  onSwitchRoute: (String, ChatRoute) -> Unit = { _, _ -> },
   onStop: () -> Unit = {},
   onNewTopic: () -> Unit = {},
   resumeTitle: String? = null,
@@ -292,20 +293,7 @@ fun ChatScreen(
               )
             }
             if (i == turns.lastIndex && turn.answer != null && turn.answer.appointment == null && turn.answer.actionId == null) {
-              Box(
-                modifier = Modifier
-                  .defaultMinSize(minHeight = 44.dp)
-                  .clip(HakuRadius.Button)
-                  .clickable(role = Role.Button, onClickLabel = "ถามใหม่") { onAsk(turn.question) }
-                  .padding(horizontal = 4.dp, vertical = 10.dp),
-                contentAlignment = Alignment.CenterStart,
-              ) {
-                Text(
-                  text = "ถามใหม่",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = HakuColors.Muted,
-                )
-              }
+              TurnActionsRow(turn.question, turn.answer.alternateRoute, onAsk, onSwitchRoute)
             }
           }
         }
@@ -323,6 +311,32 @@ fun ChatScreen(
       onSelectMode = onSelectMode,
       modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp),
     )
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TurnActionsRow(
+  question: String,
+  alternateRoute: ChatRoute?,
+  onAsk: (String) -> Unit,
+  onSwitchRoute: (String, ChatRoute) -> Unit,
+) {
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (alternateRoute != null) {
+      val label = if (alternateRoute == ChatRoute.DIARY) "ค้นในบันทึกแทน" else "ตอบแบบความรู้ทั่วไปแทน"
+      CapsuleButton(text = label, onClick = { onSwitchRoute(question, alternateRoute) }, outline = true, onClickLabel = label)
+    }
+    Box(
+      modifier = Modifier
+        .defaultMinSize(minHeight = 44.dp)
+        .clip(HakuRadius.Button)
+        .clickable(role = Role.Button, onClickLabel = "ถามใหม่") { onAsk(question) }
+        .padding(horizontal = 4.dp, vertical = 10.dp),
+      contentAlignment = Alignment.CenterStart,
+    ) {
+      Text(text = "ถามใหม่", style = MaterialTheme.typography.labelLarge, color = HakuColors.Muted)
+    }
   }
 }
 
