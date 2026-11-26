@@ -456,7 +456,15 @@ private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (S
       Text("คัดลอกแล้ว", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 8.dp))
     }
     answer.citations.forEachIndexed { i, c ->
-      if (i == 0) HorizontalDivider(Modifier.padding(top = 10.dp), color = HakuColors.Line)
+      if (i == 0) {
+        HorizontalDivider(Modifier.padding(top = 10.dp), color = HakuColors.Line)
+        Text(
+          text = "ที่มา · ${answer.citations.size} รายการ",
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.Muted,
+          modifier = Modifier.padding(top = 8.dp),
+        )
+      }
       Row(
         Modifier.fillMaxWidth()
           .defaultMinSize(minHeight = 44.dp)

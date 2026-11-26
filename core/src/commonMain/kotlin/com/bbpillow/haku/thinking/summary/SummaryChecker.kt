@@ -100,7 +100,7 @@ object SummaryChecker {
 
   private fun stripParticle(s: String) = allParticles.fold(s) { acc, p -> acc.removeSuffix(p) }.trim()
 
-  private fun hhmm(s: String): String {
+  internal fun hhmm(s: String): String {
     val (h, m) = s.split(':', '.')
     return "${h.toInt()}:$m"
   }
@@ -111,5 +111,5 @@ object SummaryChecker {
     return letters.count { it in '฀'..'๿' }.toDouble() / letters.length
   }
 
-  private fun arabic(s: String) = s.map { if (it in '๐'..'๙') '0' + (it - '๐') else it }.joinToString("")
+  internal fun arabic(s: String) = s.map { if (it in '๐'..'๙') '0' + (it - '๐') else it }.joinToString("")
 }

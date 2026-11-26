@@ -355,7 +355,7 @@ class ChatPresenterTest {
     val model = ReplyModel("ครั้งล่าสุดที่ไปร้านกาแฟคือวันอังคารที่ 29 กันยายน ตอน 12:00")
     val out = chat.answer(ask(coffee), LocalModelClient(model))
     assertEquals(ChatAnswerSource.MODEL, out.source, out.rejectedReasons.toString())
-    assertEquals(2, out.citations.size)
+    assertEquals(listOf("12:00 ไปกินข้าวที่ร้านกาแฟ"), out.citations.map { it.text })
     assertTrue("[2026-09-29 12:00]" in model.prompts.single())
   }
 
@@ -486,7 +486,7 @@ class ChatPresenterTest {
     val model = ReplyModel("ครั้งล่าสุดที่ไปร้านกาแฟคือวันอังคารที่ 29 กันยายน ตอน 12:00")
     val out = chat.answer(ask(coffee), LocalModelClient(model))
     assertEquals(ChatAnswerSource.MODEL, out.source)
-    assertEquals(2, out.citations.size)
+    assertEquals(listOf("12:00 ไปกินข้าวที่ร้านกาแฟ"), out.citations.map { it.text })
     val prompt = model.prompts.single()
     assertTrue("ข้อเท็จจริง:" in prompt)
     assertTrue("[2026-09-29 12:00]" in prompt)
@@ -601,5 +601,84 @@ class ChatPresenterTest {
     chat.answer(r, LocalModelClient(model))
     assertTrue("คำขอ: $q" in model.prompts.single())
     assertEquals(null, model.threads.single())
+  }
+
+  @Test fun `model answer with a time from line 2 only keeps line 2`() = runTest {
+    val p = Provenance.INFERRED_FROM_USER_DATA
+    rig.daily("08:00 ออกจากบ้าน", "2026-09-29T01:00:00.000Z", p)
+    rig.daily("12:00 ไปกินข้าว", "2026-09-29T05:00:00.000Z", p)
+    rig.daily("18:00 กลับบ้าน", "2026-09-29T11:00:00.000Z", p)
+    val out = chat.answer(ask("เมื่อวานไปไหนมา"), LocalModelClient(ReplyModel("กินข้าวตอน 12:00")))
+    assertEquals(ChatAnswerSource.MODEL, out.source, out.rejectedReasons.toString())
+    assertEquals(listOf("12:00 ไปกินข้าว"), out.citations.map { it.text })
+  }
+
+  @Test fun `model answer naming a place from two lines keeps both`() = runTest {
+    val p = Provenance.INFERRED_FROM_USER_DATA
+    rig.daily("08:00 ถึงสวนลุมพินี", "2026-09-29T01:00:00.000Z", p)
+    rig.daily("12:00 ถึงตลาดนัด", "2026-09-29T05:00:00.000Z", p)
+    rig.daily("17:00 ถึงสวนลุมพินี", "2026-09-29T10:00:00.000Z", p)
+    val out = chat.answer(ask("เมื่อวานไปไหนมา"), LocalModelClient(ReplyModel("ไปที่สวนลุมพินี")))
+    assertEquals(ChatAnswerSource.MODEL, out.source, out.rejectedReasons.toString())
+    assertEquals(listOf("08:00 ถึงสวนลุมพินี", "17:00 ถึงสวนลุมพินี"), out.citations.map { it.text })
+  }
+
+  @Test fun `model answer with no fact keeps the first 2 citations`() = runTest {
+    val p = Provenance.INFERRED_FROM_USER_DATA
+    rig.daily("08:00 ออกจากบ้าน", "2026-09-29T01:00:00.000Z", p)
+    rig.daily("12:00 ไปกินข้าว", "2026-09-29T05:00:00.000Z", p)
+    rig.daily("18:00 กลับถึงที่พัก", "2026-09-29T11:00:00.000Z", p)
+    val out = chat.answer(ask("เมื่อวานไปไหนมา"), LocalModelClient(ReplyModel("มีบันทึกอยู่หลายรายการ")))
+    assertEquals(ChatAnswerSource.MODEL, out.source, out.rejectedReasons.toString())
+    assertEquals(listOf("08:00 ออกจากบ้าน", "12:00 ไปกินข้าว"), out.citations.map { it.text })
+  }
+
+  @Test fun `retrieval answer keeps all citations`() = runTest {
+    val p = Provenance.INFERRED_FROM_USER_DATA
+    rig.daily("08:00 ออกจากบ้าน", "2026-09-29T01:00:00.000Z", p)
+    rig.daily("12:00 ไปกินข้าว", "2026-09-29T05:00:00.000Z", p)
+    rig.daily("18:00 กลับบ้าน", "2026-09-29T11:00:00.000Z", p)
+    val retrieval = ask("เมื่อวานไปไหนมา")
+    val offline = chat.answer(retrieval, client = null)
+    assertEquals(ChatAnswerSource.RETRIEVAL, offline.source)
+    assertEquals(3, offline.citations.size)
+    val rejected = chat.answer(retrieval, LocalModelClient(ReplyModel("ไปสนามบินเวลา 23:59")))
+    assertEquals(ChatAnswerSource.RETRIEVAL, rejected.source)
+    assertEquals(3, rejected.citations.size)
+  }
+
+  @Test fun `thai-digit time in answer matches 09 colon 30 in citation`() = runTest {
+    val p = Provenance.INFERRED_FROM_USER_DATA
+    rig.daily("08:00 ออกจากบ้าน", "2026-09-29T01:00:00.000Z", p)
+    rig.daily("09:30 ประชุมทีม", "2026-09-29T02:30:00.000Z", p)
+    rig.daily("15:00 อ่านหนังสือ", "2026-09-29T08:00:00.000Z", p)
+    val out = chat.answer(ask("เมื่อวานไปไหนมา"), LocalModelClient(ReplyModel("มีประชุมตอน ๙.๓๐")))
+    assertEquals(ChatAnswerSource.MODEL, out.source, out.rejectedReasons.toString())
+    assertEquals(listOf("09:30 ประชุมทีม"), out.citations.map { it.text })
+  }
+
+  @Test fun `citations match 2-digit numbers, quotes, thai dates, and NOW_LABEL`() = runTest {
+    val p = Provenance.INFERRED_FROM_USER_DATA
+    rig.daily("08:00 ออกจากบ้าน", "2026-09-29T01:00:00.000Z", p)
+    rig.daily("10:00 ซื้อของ 250 บาท", "2026-09-29T03:00:00.000Z", p)
+    rig.daily("14:00 มีนัด “หมอฟัน”", "2026-09-28T07:00:00.000Z", p)
+    val withNow = ChatPresenter(rig.memory, rig.index, rig.pipeline, RecallRig.OFFSET_MIN, nowState = { NowStateInput(placeName = "ร้านกาแฟ") })
+
+    val numOut = chat.answer(ask("เมื่อวานไปไหนมา"), LocalModelClient(ReplyModel("ใช้เงินไป 250 บาท")))
+    assertEquals(ChatAnswerSource.MODEL, numOut.source, numOut.rejectedReasons.toString())
+    assertEquals(listOf("10:00 ซื้อของ 250 บาท"), numOut.citations.map { it.text })
+
+    val quoteOut = chat.answer(ask("ไปไหนมาบ้าง"), LocalModelClient(ReplyModel("มีนัด “หมอฟัน”")))
+    assertEquals(ChatAnswerSource.MODEL, quoteOut.source, quoteOut.rejectedReasons.toString())
+    assertEquals(listOf("14:00 มีนัด “หมอฟัน”"), quoteOut.citations.map { it.text })
+
+    val dayOut = chat.answer(ask("ไปไหนมาบ้าง"), LocalModelClient(ReplyModel("วันที่ 28 ก.ย. มีนัด")))
+    assertEquals(ChatAnswerSource.MODEL, dayOut.source, dayOut.rejectedReasons.toString())
+    assertEquals(listOf("14:00 มีนัด “หมอฟัน”"), dayOut.citations.map { it.text })
+
+    val nowRetrieval = withNow.retrieve(ChatQuestionInput("ตอนนี้อยู่ไหน", RecallRig.NOW))
+    val nowOut = withNow.answer(nowRetrieval, LocalModelClient(ReplyModel("ตอนนี้เวลา 10:00")))
+    assertEquals(ChatAnswerSource.MODEL, nowOut.source, nowOut.rejectedReasons.toString())
+    assertEquals(listOf(ContextAssembler.NOW_LABEL), nowOut.citations.map { it.label })
   }
 }
