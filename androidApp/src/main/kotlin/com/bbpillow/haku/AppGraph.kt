@@ -718,8 +718,9 @@ class AppGraph(val app: Application) {
     val embed = embedder()?.takeIf { it.isLoaded } ?: return null
     val classifier = routeClassifier?.takeIf { it.first === embed }?.second
       ?: EmbeddingRouteClassifier(embed).also { routeClassifier = embed to it }
+    val readAt = classifier.epoch()
     val examples = io { routeExamples.list() }
-    classifier.classify(question, examples)
+    classifier.classify(question, examples, readAt)
   } catch (e: CancellationException) {
     throw e
   } catch (e: Exception) {
@@ -731,14 +732,14 @@ class AppGraph(val app: Application) {
   suspend fun saveRouteExample(question: String, route: ChatRoute) {
     val trimmed = question.trim()
     if (trimmed.isEmpty()) return
+    val classifier = embedder()?.takeIf { it.isLoaded }?.let { e -> routeClassifier?.takeIf { it.first === e }?.second }
+    val readAt = classifier?.epoch() // before the save: a forget-everything after it must win over the warm-up below
     safeIo { routeExamples.save(RouteExampleRecord(trimmed, route, System.currentTimeMillis())) }
-    val embed = embedder()?.takeIf { it.isLoaded } ?: return
-    val classifier = routeClassifier?.takeIf { it.first === embed }?.second ?: return
-    classifier.warmExample(trimmed)
+    classifier?.warmExample(trimmed, readAt)
   }
 
   /** Drops cached user vectors (e.g. forget-everything) or the whole classifier on embedding model delete. */
-  fun clearRouteCache(all: Boolean = false) {
+  suspend fun clearRouteCache(all: Boolean = false) {
     if (all) routeClassifier = null else routeClassifier?.second?.clearUserCache()
   }
 
