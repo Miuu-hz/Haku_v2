@@ -466,7 +466,7 @@ class ChatPresenterTest {
     assertEquals(EndingParticle.KA.appendTo(ChatPresenter.ACKNOWLEDGEMENT), out.text)
     assertTrue(out.citations.isEmpty())
     assertTrue(out.rejectedReasons.isNotEmpty())
-    assertEquals("[areas] ค่ะ", out.rejectedText)
+    assertEquals("[areas]", out.rejectedText) // Latin only, so no particle is added
   }
 
   @Test fun `statement with many matching records and accepted model text has no citations`() = runTest {
