@@ -93,8 +93,10 @@ object ChatRouter {
       return previous
     }
 
-    // 2. any KNOWLEDGE cue, an arithmetic expression or an English request -> GENERAL
-    if (knowledge.isNotEmpty() || task) {
+    // 2. any KNOWLEDGE cue, an arithmetic expression, an English request or how far/long a trip is -> GENERAL.
+    // The trip rule is sure: without it the example questions read "ไปเชียงใหม่ขับรถกี่ชั่วโมง" as about the user.
+    val tripInfo = STARTS_WITH_GOING.containsMatchIn(trimmed) && TRAVEL_INFO.any { it in trimmed }
+    if (knowledge.isNotEmpty() || task || tripInfo) {
       return ChatRoute.GENERAL
     }
 

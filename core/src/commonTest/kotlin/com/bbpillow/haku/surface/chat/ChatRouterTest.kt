@@ -197,6 +197,14 @@ class ChatRouterTest {
   }
 
   @Test
+  fun tripInfoIsASureRuleThatExamplesCannotOverride() {
+    val leansLife = RouteEmbedOutput(0.80f, 0.76f, 0.04f) // measured on the Fold 5 for this question, 27 Nov
+    val d = ChatRouter.decide("ไปเชียงใหม่ขับรถกี่ชั่วโมง", isQuestion = true, hasTimeWord = false, hasWordHit = false, embedVerdict = leansLife)
+    assertEquals(ChatRoute.GENERAL, d.route)
+    assertEquals(RouteDecisionLayer.RULE, d.layer)
+  }
+
+  @Test
   fun routePreviousNullStaysDiaryWhenNotQuestion() {
     assertEquals(ChatRoute.DIARY, ChatRouter.route("แล้วอันนั้นล่ะ", isQuestion = false, hasTimeWord = false, hasWordHit = false, previous = null))
   }
