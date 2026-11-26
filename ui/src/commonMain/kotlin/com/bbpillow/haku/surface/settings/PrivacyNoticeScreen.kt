@@ -19,7 +19,7 @@ import com.bbpillow.haku.surface.theme.HakuColors
 
 /** Who answers privacy questions. ponytail: rough draft for the closed beta; replace with the legal name and a real address. */
 const val PRIVACY_CONTACT = "ทีมพัฒนา Haku (รุ่นทดสอบ) · ติดต่อผ่านช่องทางที่ได้รับตอนเข้าร่วมทดสอบ"
-const val PRIVACY_NOTICE_VERSION = "2026-11-25"
+const val PRIVACY_NOTICE_VERSION = "2026-11-27"
 
 /**
  * The full PDPA s.23 notice (what, why, where, how long, who else sees it, your rights, contact). The onboarding
@@ -80,6 +80,7 @@ internal val PrivacyNoticeSections: List<Pair<String, List<String>>> = listOf(
     "หายเองใน 7 วันนับจากข้อความล่าสุดของเรื่องนั้น เว้นแต่คุณปักหมุดไว้ ซึ่งจะเก็บจนกว่าคุณจะลบ",
     "ลบได้ทีละเรื่องที่ \"ดูแชทก่อนหน้า\" และ \"ลืมทุกอย่าง\" ลบแชททั้งหมดด้วย",
     "แชทไม่ถูกเขียนลงไดอารีหรือความจำ เว้นแต่คุณสั่งตั้งเตือนเงื่อนไข (เก็บในความตั้งใจค้างไว้) หรือกดยืนยันเพิ่มนัดจากแชท (บันทึกลงปฏิทินและจดเป็นบันทึกของวันนั้น)",
+    "ตัวอย่างการแยกคำถาม (เมื่อคุณกดสลับระหว่างค้นในบันทึกกับความรู้ทั่วไป): เก็บข้อความคำถามและทางที่เลือกแบบเข้ารหัสในเครื่องไม่เกิน 200 รายการล่าสุด เพื่อให้แยกคำถามครั้งต่อไปแม่นยำขึ้น ไม่ส่งออกนอกเครื่อง และถูกลบพร้อม \"ลืมทุกอย่าง\"",
   ),
   "สิทธิ์ของคุณ" to listOf(
     "ดูว่า Haku จำอะไรไว้ (หน้าความจำ) และส่งออกเป็นไฟล์ได้",

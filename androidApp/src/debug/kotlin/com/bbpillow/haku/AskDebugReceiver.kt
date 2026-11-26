@@ -11,6 +11,7 @@ import com.bbpillow.haku.platform.LiteRtLocalModel
 import com.bbpillow.haku.surface.chat.ChatAnswerOutput
 import com.bbpillow.haku.surface.chat.ChatAnswerSource
 import com.bbpillow.haku.surface.chat.ChatMode
+import com.bbpillow.haku.surface.chat.ChatPresenter
 import com.bbpillow.haku.surface.chat.ChatQuestionInput
 import com.bbpillow.haku.surface.chat.ChatSessionState
 import com.bbpillow.haku.thinking.GenerateEvent
@@ -115,16 +116,24 @@ class AskDebugReceiver : BroadcastReceiver() {
     var error: String? = null
     var semanticOn = false
     var semanticLines = 0
+    var routeName: String? = null
+    var routeLayerName: String? = null
+    var routeMargin: Float? = null
 
     // P5.3 as MainShell.askHaku: "ถ้า … ให้เตือน …" is stored and confirmed, not retrieved
     val intent = runCatching { graph.io { intentCommand.tryHandle(question, System.currentTimeMillis()) } }.getOrNull()
     val answer: ChatAnswerOutput = intent ?: try {
       // as MainShell.askHaku, but waits for a cold embedder so every adb run uses the semantic tier when it can
+      val now = System.currentTimeMillis()
+      val embedRoute = if (ChatPresenter.shouldRunEmbedRoute(question, now, graph.tzOffsetMinutes, null)) graph.routeQuestion(question) else null
       val semantic = graph.questionSemantic(question, waitForLoad = true, force = forceSemantic)
       val categories = graph.questionCategories(question)
       val (presenter, retrieval) = graph.io {
-        chat to chat.retrieve(ChatQuestionInput(question, System.currentTimeMillis(), profile.load().style), semantic, categories)
+        chat to chat.retrieve(ChatQuestionInput(question, now, profile.load().style), semantic, categories, embedVerdict = embedRoute)
       }
+      routeName = retrieval.route.name
+      routeLayerName = retrieval.routeLayer.name
+      routeMargin = retrieval.routeMargin
       semanticLines = retrieval.context.items.count { RetrievalTier.SEMANTIC in it.tiers && it.tiers.size == 1 }
       semanticOn = semantic != null
       val config = try {
@@ -228,6 +237,9 @@ class AskDebugReceiver : BroadcastReceiver() {
       .put("batteryTempC", batteryTempC ?: JSONObject.NULL)
       .put("semantic", semanticOn)
       .put("semanticLines", semanticLines)
+      .put("route", routeName ?: JSONObject.NULL)
+      .put("routeLayer", routeLayerName ?: JSONObject.NULL)
+      .put("routeMargin", routeMargin ?: JSONObject.NULL)
       .put("error", error ?: JSONObject.NULL)
     Log.i(TAG, json.toString())
   }

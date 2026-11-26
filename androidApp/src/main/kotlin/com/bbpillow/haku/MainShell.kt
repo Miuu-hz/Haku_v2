@@ -92,6 +92,7 @@ import com.bbpillow.haku.surface.chat.ChatAnswerOutput
 import com.bbpillow.haku.surface.chat.ChatAnswerSource
 import com.bbpillow.haku.surface.chat.ChatMode
 import com.bbpillow.haku.surface.chat.ChatModes
+import com.bbpillow.haku.surface.chat.ChatPresenter
 import com.bbpillow.haku.surface.chat.ChatQuestionInput
 import com.bbpillow.haku.surface.chat.ChatHistoryScreen
 import com.bbpillow.haku.surface.chat.ChatScreen
@@ -954,7 +955,10 @@ private fun ModelManagerTab(
         val choice = card.choice
         if (choice != null) graph.downloader.delete(choice) else graph.importer.delete(card.fileName)
         // the vectors are derived from the user's diary by this model: they go with it (PDPA review stage 3, finding 3)
-        if (choice?.kind == ModelKind.EMBEDDING) graph.safeIo { vectors.clear() }
+        if (choice?.kind == ModelKind.EMBEDDING) {
+          graph.safeIo { vectors.clear() }
+          graph.clearRouteCache(all = true)
+        }
         val ram = graph.ramGb()
         val installed = withContext(Dispatchers.IO) { graph.installedModels() }
         val currentDl = graph.downloader.state.value
@@ -1251,6 +1255,12 @@ private fun ChatTab(
     turns,
     engineLabel = modelLabel,
     onAsk = { q -> submit(q) { fitted, progress, partial -> askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial) } },
+    onSwitchRoute = { q, target ->
+      submit(q) { fitted, progress, partial ->
+        graph.saveRouteExample(q, target)
+        askHaku(graph, q, activeMode, fitted, chatStop, forcedRoute = target, onProgress = progress, onPartial = partial)
+      }
+    },
     onStop = chatStop::stop,
     onNewTopic = startNewChat,
     resumeTitle = savedChats.firstOrNull()?.title,
@@ -1357,13 +1367,16 @@ internal suspend fun askHaku(
   mode: ChatMode = ChatMode.AGENT,
   session: ChatSessionState? = null,
   stop: ChatStop? = null,
+  forcedRoute: ChatRoute? = null,
   onProgress: (String) -> Unit = {},
   onPartial: (String) -> Unit = {},
 ): ChatAnswerOutput? {
   val skills = availableSkills(graph)
   val mention = MentionParser.parse(question, skills)
-  answerWithoutModel(graph, question, mention)?.let { graph.safeIo { routingStats.increment(RoutingLayer.RULE) }; return it }
-  return graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, onProgress, onPartial) }
+  if (forcedRoute == null) {
+    answerWithoutModel(graph, question, mention)?.let { graph.safeIo { routingStats.increment(RoutingLayer.RULE) }; return it }
+  }
+  return graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, forcedRoute, onProgress, onPartial) }
 }
 
 /** Past 60% of the context: the older part of [session] as a summary, or forgotten when there is no model to write one. */
@@ -1472,24 +1485,29 @@ private suspend fun askOnce(
   mode: ChatMode,
   session: ChatSessionState?,
   stop: ChatStop?,
+  forcedRoute: ChatRoute? = null,
   onProgress: (String) -> Unit,
   onPartial: (String) -> Unit,
 ): ChatAnswerOutput? {
-  // "@ปฏิทิน …" / "@host …" (popup pick) = use exactly that, no picker; the gate card still asks before anything runs
-  when (mention) {
-    is Mention.Skill -> return runSkill(graph, question, mention.rest.ifBlank { question }, listOf(mention.skill), chosen = true, onProgress = onProgress)
-    is Mention.Service -> return runSkill(graph, question, mention.rest.ifBlank { question }, mention.tools.take(MAX_SERVICE_TOOLS), chosen = true, onProgress = onProgress)
-    is Mention.NotFound, null -> Unit
+  if (forcedRoute == null) {
+    // "@ปฏิทิน …" / "@host …" (popup pick) = use exactly that, no picker; the gate card still asks before anything runs
+    when (mention) {
+      is Mention.Skill -> return runSkill(graph, question, mention.rest.ifBlank { question }, listOf(mention.skill), chosen = true, onProgress = onProgress)
+      is Mention.Service -> return runSkill(graph, question, mention.rest.ifBlank { question }, mention.tools.take(MAX_SERVICE_TOOLS), chosen = true, onProgress = onProgress)
+      is Mention.NotFound, null -> Unit
+    }
+    if (ChatModes.picksToolsByItself(mode)) {
+      val pickable = skills.filter { it.source != SkillSource.BUILT_IN || it.name in BuiltInSkills.AUTO_PICKED }
+      graph.pickSkill(question, pickable)?.let { graph.safeIo { routingStats.increment(RoutingLayer.EMBEDDING) }; if (BuildConfig.DEBUG) Log.d("HakuSkill", "picked ${it.name}"); return runSkill(graph, question, question, listOf(it), onProgress = onProgress) }
+    }
   }
-  if (ChatModes.picksToolsByItself(mode)) {
-    val pickable = skills.filter { it.source != SkillSource.BUILT_IN || it.name in BuiltInSkills.AUTO_PICKED }
-    graph.pickSkill(question, pickable)?.let { graph.safeIo { routingStats.increment(RoutingLayer.EMBEDDING) }; if (BuildConfig.DEBUG) Log.d("HakuSkill", "picked ${it.name}"); return runSkill(graph, question, question, listOf(it), onProgress = onProgress) }
-  }
+  val now = System.currentTimeMillis()
+  val embedRoute = if (forcedRoute == null && ChatPresenter.shouldRunEmbedRoute(question, now, graph.tzOffsetMinutes, session)) graph.routeQuestion(question) else null
   val semantic = graph.questionSemantic(question) // words-only while the embedder is cold or absent
   val categories = graph.questionCategories(question)
-  val (presenter, retrieval) = graph.safeIo { composeRecent(System.currentTimeMillis()); chat to chat.retrieve(ChatQuestionInput(question, System.currentTimeMillis(), profile.load().style, session), semantic, categories) } ?: return null
+  val (presenter, retrieval) = graph.safeIo { composeRecent(now); chat to chat.retrieve(ChatQuestionInput(question, now, profile.load().style, session), semantic, categories, embedVerdict = embedRoute, forcedRoute = forcedRoute) } ?: return null
   // numbers only, no question text: the evidence the router saw (tuning the retrieval gate on device)
-  if (BuildConfig.DEBUG) Log.d("HakuRoute", "route=${retrieval.route} wordHit=${retrieval.wordHit} topCos=${retrieval.context.topSemanticCosine} semantic=${semantic != null}")
+  if (BuildConfig.DEBUG) Log.d("HakuRoute", "route=${retrieval.route} layer=${retrieval.routeLayer} margin=${retrieval.routeMargin?.let { "%.4f".format(it) } ?: "null"} wordHit=${retrieval.wordHit} topCos=${retrieval.context.topSemanticCosine} semantic=${semantic != null}")
   val config = modelConfigOrNull(graph) ?: return retrieval.fallback
   graph.safeIo { routingStats.increment(RoutingLayer.MODEL) }
   // general chat, a statement and a question with no matching record send none, so there is nothing to inspect
