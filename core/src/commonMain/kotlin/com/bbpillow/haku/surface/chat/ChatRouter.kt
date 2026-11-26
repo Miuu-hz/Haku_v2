@@ -24,7 +24,8 @@ object ChatRouter {
   // how far or how long a trip takes: general knowledge even when the message starts with ไป
   private val TRAVEL_INFO = listOf("กี่ชั่วโมง", "กี่นาที", "กี่กิโล", "กี่กม", "ไกลไหม", "ไกลแค่ไหน", "ไกลเท่าไหร่")
 
-  private val ARITHMETIC_REGEX = Regex("""\d\s*[-+*/x×]\s*\d""")
+  // "12 คูณ 3", or "คูณ 10" after a number. ponytail: "ลบ 5" reads as minus, not delete; there is no delete-by-count command
+  private val ARITHMETIC_REGEX = Regex("""\d\s*([-+*/x×]|คูณ|หาร|บวก|ลบ)\s*\d|^(คูณ|หาร|บวก|ลบ|ยกกำลัง)\s*\d""")
 
   // an English request with no question mark ("Explain…", "multiply that by 10"); "tell me where I went" is about the user
   private val ENGLISH_REQUEST = Regex("""^(explain|describe|define|tell|write|give|list|translate|summari[sz]e|compare|calculate|multiply|divide|add|subtract|convert)\b""", RegexOption.IGNORE_CASE)
