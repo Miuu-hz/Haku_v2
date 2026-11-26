@@ -125,8 +125,9 @@ class AskDebugReceiver : BroadcastReceiver() {
     val answer: ChatAnswerOutput = intent ?: try {
       // as MainShell.askHaku, but waits for a cold embedder so every adb run uses the semantic tier when it can
       val now = System.currentTimeMillis()
-      val embedRoute = if (ChatPresenter.shouldRunEmbedRoute(question, now, graph.tzOffsetMinutes, null)) graph.routeQuestion(question) else null
       val semantic = graph.questionSemantic(question, waitForLoad = true, force = forceSemantic)
+      // after questionSemantic: routeQuestion only uses an embedder that is already loaded
+      val embedRoute = if (ChatPresenter.shouldRunEmbedRoute(question, now, graph.tzOffsetMinutes, null)) graph.routeQuestion(question) else null
       val categories = graph.questionCategories(question)
       val (presenter, retrieval) = graph.io {
         chat to chat.retrieve(ChatQuestionInput(question, now, profile.load().style), semantic, categories, embedVerdict = embedRoute)
