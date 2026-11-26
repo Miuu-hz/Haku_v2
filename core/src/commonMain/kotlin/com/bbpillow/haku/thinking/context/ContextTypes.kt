@@ -67,6 +67,8 @@ data class AssembledContext(
   val dropped: List<ContextItem>,
   /** Human-readable log of the steps taken (tiers run, filters, fallbacks). */
   val trace: List<String>,
+  /** Best cosine of a daily line the semantic tier found (above its floor); null = tier off, failed or found nothing. */
+  val topSemanticCosine: Double? = null,
 ) {
   val usedTokens: Int get() = items.sumOf { it.tokens }
 

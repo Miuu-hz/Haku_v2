@@ -73,6 +73,8 @@ data class ChatRetrievalOutput(
   val route: ChatRoute = ChatRoute.DIARY,
   /** A diary follow-up: the earlier question this one leans on. It widens the search and goes in the prompt, never as a fact. */
   val followsUp: String? = null,
+  /** One retrieved line holds most of the question's words (the router's word evidence). */
+  val wordHit: Boolean = false,
 )
 
 /**
@@ -113,25 +115,26 @@ class ChatPresenter(
     val found = context.items.count { it.section in RECORD_SECTIONS } // all retrieved lines, not just the cited few
     val records = citations.filter { it.label != ContextAssembler.NOW_LABEL }
     val aboutTheChat = session != null && session.general.isNotEmpty() && !ownTime && ChatRouter.refersToChat(question)
+    val wordHit = context.items.any { it.section in RECORD_SECTIONS && RetrievalTier.WORDS in it.tiers && answersWords(it, askedWords) }
     val route = if (aboutTheChat) ChatRoute.GENERAL else ChatRouter.route(
       question,
       isQuestion = isQuestion(question),
       // a NOW line means the assembler read this as a question about right now ("ตอนนี้อยู่ไหน"). Not when the search was
       // widened with an earlier question: that question's "ตอนนี้" says nothing about this one.
       hasTimeWord = (topic == null && context.items.any { it.section == ContextSection.NOW }) || ownTime,
-      hasWordHit = context.items.any { it.section in RECORD_SECTIONS && RetrievalTier.WORDS in it.tiers && answersWords(it, askedWords) },
+      hasWordHit = wordHit,
       previous = session?.lastRoute,
     )
     if (route == ChatRoute.GENERAL) {
       val unavailable = ChatAnswerOutput(question, input.style.particle.appendTo(GENERAL_UNAVAILABLE), emptyList(), ChatAnswerSource.RETRIEVAL)
-      return ChatRetrievalOutput(input, context, emptyList(), unavailable, route)
+      return ChatRetrievalOutput(input, context, emptyList(), unavailable, route, wordHit = wordHit)
     }
     val fallback = if (isQuestion(question) || topic != null) {
       ChatAnswerOutput(question, retrievalText(records, found, input.style), citations, ChatAnswerSource.RETRIEVAL)
     } else {
       ChatAnswerOutput(question, withParticle(ACKNOWLEDGEMENT, input.style.particle.text), emptyList(), ChatAnswerSource.RETRIEVAL)
     }
-    return ChatRetrievalOutput(input, context, citations, fallback, route = route, followsUp = topic)
+    return ChatRetrievalOutput(input, context, citations, fallback, route = route, followsUp = topic, wordHit = wordHit)
   }
 
   /**

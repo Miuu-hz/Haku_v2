@@ -71,9 +71,9 @@ class ContextAssembler(
     val fallback = range == null && words.isEmpty()
     coreCandidates(input.question, words, lang, categoryTier, pool, trace)
     dailyCandidates(input, range, words, latest, fallback, pool, trace)
-    semantic?.let { semanticCandidates(it, input.question, range, pool, trace) }
+    val topCosine = semantic?.let { semanticCandidates(it, input.question, range, pool, trace) }
     val others = pool.items.values.map { toItem(it, input.utcOffsetMinutes) }
-    return fit(input, standing, others, trace, newestFirst = fallback)
+    return fit(input, standing, others, trace, newestFirst = fallback).copy(topSemanticCosine = topCosine)
   }
 
   // --- standing: always ---
@@ -232,13 +232,14 @@ class ContextAssembler(
   /**
    * Up to [AssemblerLimits.maxSemanticHits] daily lines the word tiers did not already pick (those only get the tag),
    * valued below every word hit and ranked by similarity. A failure falls back to the word results.
+   * Returns the best cosine among the daily lines it saw (null = tier failed or found nothing).
    */
-  private fun semanticCandidates(tier: SemanticTier, question: String, range: TimeRange?, pool: Pool, trace: MutableList<String>) {
+  private fun semanticCandidates(tier: SemanticTier, question: String, range: TimeRange?, pool: Pool, trace: MutableList<String>): Double? {
     val hits = try {
       tier.search(question, limits.maxSemanticHits + pool.items.size)
     } catch (e: Exception) {
       trace += "semantic tier failed (${e::class.simpleName}: ${e.message}); using word results only"
-      return
+      return null
     }
     val daily = hits.filter { h ->
       val m = h.memory ?: return@filter false
@@ -249,6 +250,7 @@ class ContextAssembler(
     val added = fresh.take(limits.maxSemanticHits)
     added.forEach { addHit(it, RetrievalTier.SEMANTIC, SEMANTIC_VALUE + SEMANTIC_SPREAD * it.score.coerceIn(0.0, 1.0), "semantic match (cos ${round2(it.score)})", pool) }
     trace += "semantic: ${hits.size} hits, ${added.size} new lines" + (if (range != null) " inside '${range.word}'" else "")
+    return daily.maxOfOrNull { it.score }
   }
 
   private fun round2(v: Double) = kotlin.math.round(v * 100) / 100
