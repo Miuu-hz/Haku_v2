@@ -681,4 +681,89 @@ class ChatPresenterTest {
     assertEquals(ChatAnswerSource.MODEL, nowOut.source, nowOut.rejectedReasons.toString())
     assertEquals(listOf(ContextAssembler.NOW_LABEL), nowOut.citations.map { it.label })
   }
+
+  @Test fun `grey zone sets alternateRoute on both diary and general answers including no-model general`() = runTest {
+    seed()
+    val grey = RouteEmbedOutput(0.70f, 0.696f, 0.004f)
+
+    // Ambiguous question with word hit -> FALLBACK DIARY -> alternateRoute GENERAL
+    val rDiary = chat.retrieve(ChatQuestionInput("กินข้าวที่ร้านกาแฟไหม", RecallRig.NOW), embedVerdict = grey)
+    assertEquals(ChatRoute.DIARY, rDiary.route)
+    assertEquals(RouteDecisionLayer.FALLBACK, rDiary.routeLayer)
+    assertEquals(0.004f, rDiary.routeMargin)
+    val aDiary = chat.answer(rDiary, client = null)
+    assertEquals(ChatRoute.GENERAL, aDiary.alternateRoute)
+
+    // Ambiguous question without word hit -> FALLBACK GENERAL -> alternateRoute DIARY (both with model and without model)
+    val rGeneral = chat.retrieve(ChatQuestionInput("แมวกินช็อกโกแลตได้ไหม", RecallRig.NOW), embedVerdict = grey)
+    assertEquals(ChatRoute.GENERAL, rGeneral.route)
+    assertEquals(RouteDecisionLayer.FALLBACK, rGeneral.routeLayer)
+    assertEquals(0.004f, rGeneral.routeMargin)
+
+    val noModelGeneral = chat.answer(rGeneral, client = null)
+    assertEquals(ChatAnswerSource.RETRIEVAL, noModelGeneral.source)
+    assertEquals(ChatRoute.DIARY, noModelGeneral.alternateRoute)
+
+    val modelGeneral = chat.answer(rGeneral, LocalModelClient(ReplyModel("ไม่ควรให้แมวกิน")))
+    assertEquals(ChatAnswerSource.GENERAL, modelGeneral.source)
+    assertEquals(ChatRoute.DIARY, modelGeneral.alternateRoute)
+
+    // Sure exemplar verdict clears alternateRoute
+    val sureGeneral = chat.retrieve(ChatQuestionInput("แมวกินช็อกโกแลตได้ไหม", RecallRig.NOW), embedVerdict = RouteEmbedOutput(0.6f, 0.7f, -0.1f))
+    assertEquals(RouteDecisionLayer.EXEMPLARS, sureGeneral.routeLayer)
+    assertEquals(null, chat.answer(sureGeneral, LocalModelClient(ReplyModel("ไม่ควร"))).alternateRoute)
+  }
+
+  @Test fun `chip re-ask via forcedRoute switches route and clears alternateRoute and followsUp`() = runTest {
+    seed()
+    val grey = RouteEmbedOutput(0.70f, 0.70f, 0.0f)
+
+    // Grey-zone DIARY -> re-ask on alternateRoute (GENERAL)
+    val session = ChatSessionState(id = 1L, lastRoute = ChatRoute.DIARY, lastDiaryQuestion = coffee)
+    val firstDiary = chat.answer(chat.retrieve(ChatQuestionInput("กินข้าวที่ร้านกาแฟไหม", RecallRig.NOW, session = session), embedVerdict = grey), client = null)
+    assertEquals(ChatRoute.GENERAL, firstDiary.alternateRoute)
+
+    val switchedToGeneral = chat.retrieve(ChatQuestionInput("กินข้าวที่ร้านกาแฟไหม", RecallRig.NOW, session = session), forcedRoute = firstDiary.alternateRoute)
+    assertEquals(ChatRoute.GENERAL, switchedToGeneral.route)
+    assertEquals(RouteDecisionLayer.FORCED, switchedToGeneral.routeLayer)
+    assertEquals(null, switchedToGeneral.followsUp)
+    val generalAnswer = chat.answer(switchedToGeneral, LocalModelClient(ReplyModel("ตอบความรู้ทั่วไป")))
+    assertEquals(ChatAnswerSource.GENERAL, generalAnswer.source)
+    assertEquals(null, generalAnswer.alternateRoute)
+
+    // Grey-zone GENERAL -> re-ask on alternateRoute (DIARY)
+    val firstGeneral = chat.answer(chat.retrieve(ChatQuestionInput("ร้านกาแฟดีไหม", RecallRig.NOW), embedVerdict = grey), LocalModelClient(ReplyModel("ดี")))
+    assertEquals(ChatRoute.DIARY, firstGeneral.alternateRoute)
+
+    val switchedToDiary = chat.retrieve(ChatQuestionInput("ร้านกาแฟดีไหม", RecallRig.NOW), forcedRoute = firstGeneral.alternateRoute)
+    assertEquals(ChatRoute.DIARY, switchedToDiary.route)
+    assertEquals(RouteDecisionLayer.FORCED, switchedToDiary.routeLayer)
+    assertTrue(switchedToDiary.citations.isNotEmpty())
+    val diaryAnswer = chat.answer(switchedToDiary, client = null)
+    assertEquals(ChatAnswerSource.RETRIEVAL, diaryAnswer.source)
+    assertEquals(null, diaryAnswer.alternateRoute)
+  }
+
+  @Test fun `statements and aboutTheChat never trigger grey zone or embed routing`() = runTest {
+    val forceGeneral = RouteEmbedOutput(0.1f, 0.9f, -0.8f)
+    for (s in listOf("ฝนตกหนักมาก", "ขอบคุณนะ", "เหนื่อยมาก")) {
+      assertFalse(ChatPresenter.shouldRunEmbedRoute(s, RecallRig.NOW, RecallRig.OFFSET_MIN), s)
+      val r = chat.retrieve(ChatQuestionInput(s, RecallRig.NOW), embedVerdict = forceGeneral)
+      assertEquals(ChatRoute.DIARY, r.route, s)
+      assertEquals(RouteDecisionLayer.RULE, r.routeLayer, s)
+      assertEquals(null, chat.answer(r, client = null).alternateRoute, s)
+    }
+
+    val inChat = ChatSessionState(id = 1L, general = listOf(ChatExchange("สูตรต้มยำกุ้งทำยังไง", "ต้มน้ำ")), turns = 1, lastRoute = ChatRoute.GENERAL)
+    val aboutQ = "เมื่อกี้ถามอะไรไป"
+    assertFalse(ChatPresenter.shouldRunEmbedRoute(aboutQ, RecallRig.NOW, RecallRig.OFFSET_MIN, inChat))
+    val rAbout = chat.retrieve(ChatQuestionInput(aboutQ, RecallRig.NOW, session = inChat), embedVerdict = RouteEmbedOutput(0.9f, 0.1f, 0.8f))
+    assertEquals(ChatRoute.GENERAL, rAbout.route)
+    assertEquals(RouteDecisionLayer.RULE, rAbout.routeLayer)
+    assertEquals(null, chat.answer(rAbout, LocalModelClient(ReplyModel("ถามสูตรต้มยำ"))).alternateRoute)
+
+    assertFalse(ChatPresenter.shouldRunEmbedRoute("สูตรต้มยำกุ้งทำยังไง", RecallRig.NOW, RecallRig.OFFSET_MIN))
+    assertFalse(ChatPresenter.shouldRunEmbedRoute("เมื่อวานไปไหน", RecallRig.NOW, RecallRig.OFFSET_MIN))
+    assertTrue(ChatPresenter.shouldRunEmbedRoute("กาแฟร้านประจำชื่ออะไร", RecallRig.NOW, RecallRig.OFFSET_MIN))
+  }
 }

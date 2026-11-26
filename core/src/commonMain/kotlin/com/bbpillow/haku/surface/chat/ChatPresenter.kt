@@ -62,6 +62,8 @@ data class ChatAnswerOutput(
   val toolSource: com.bbpillow.haku.skill.ToolSource? = null,
   /** A confirmed script's chart (P4.3); [text] says the same in words. */
   val chart: com.bbpillow.haku.action.ScriptRunOutput.Chart? = null,
+  /** Set on grey-zone answers so the UI can offer a single switch-route chip to re-ask on the other route. */
+  val alternateRoute: ChatRoute? = null,
 )
 
 /** What [ChatPresenter.retrieve] found: the model context, its citations and the no-model answer. */
@@ -75,6 +77,8 @@ data class ChatRetrievalOutput(
   val followsUp: String? = null,
   /** One retrieved line holds most of the question's words (the router's word evidence). */
   val wordHit: Boolean = false,
+  val routeLayer: RouteDecisionLayer = RouteDecisionLayer.RULE,
+  val routeMargin: Float? = null,
 )
 
 /**
@@ -100,12 +104,18 @@ class ChatPresenter(
   private val assembler = ContextAssembler(memory, search, pipeline, synonyms)
 
   /** [semantic] = this question's embedded-vector tier (VectorSemanticTier.forQuestion), null = words only. */
-  fun retrieve(input: ChatQuestionInput, semantic: SemanticTier? = null, categoryTier: CategoryTier? = null): ChatRetrievalOutput {
+  fun retrieve(
+    input: ChatQuestionInput,
+    semantic: SemanticTier? = null,
+    categoryTier: CategoryTier? = null,
+    embedVerdict: RouteEmbedOutput? = null,
+    forcedRoute: ChatRoute? = null,
+  ): ChatRetrievalOutput {
     val question = input.question.trim()
     val now = nowState?.invoke(input.nowEpochMs)
     val ownTime = TimeWords.find(Normalizer.normalize(TextInput(question, "th")).normalized, input.nowEpochMs, tzOffsetMinutes) != null
     val session = input.session
-    val topic = if (session != null && session.lastRoute == ChatRoute.DIARY && ChatRouter.isFollowUp(question) && !ownTime) {
+    val topic = if (forcedRoute != ChatRoute.GENERAL && session != null && session.lastRoute == ChatRoute.DIARY && ChatRouter.isFollowUp(question) && !ownTime) {
       session.lastDiaryQuestion
     } else null
     val assembleQuestion = if (topic != null) "$topic $question" else question
@@ -116,25 +126,56 @@ class ChatPresenter(
     val records = citations.filter { it.label != ContextAssembler.NOW_LABEL }
     val aboutTheChat = session != null && session.general.isNotEmpty() && !ownTime && ChatRouter.refersToChat(question)
     val wordHit = context.items.any { it.section in RECORD_SECTIONS && RetrievalTier.WORDS in it.tiers && answersWords(it, askedWords) }
-    val route = if (aboutTheChat) ChatRoute.GENERAL else ChatRouter.route(
-      question,
-      isQuestion = isQuestion(question),
-      // a NOW line means the assembler read this as a question about right now ("ตอนนี้อยู่ไหน"). Not when the search was
-      // widened with an earlier question: that question's "ตอนนี้" says nothing about this one.
-      hasTimeWord = (topic == null && context.items.any { it.section == ContextSection.NOW }) || ownTime,
-      hasWordHit = wordHit,
-      previous = session?.lastRoute,
-    )
-    if (route == ChatRoute.GENERAL) {
-      val unavailable = ChatAnswerOutput(question, input.style.particle.appendTo(GENERAL_UNAVAILABLE), emptyList(), ChatAnswerSource.RETRIEVAL)
-      return ChatRetrievalOutput(input, context, emptyList(), unavailable, route, wordHit = wordHit)
+    val decision = when {
+      forcedRoute != null -> RouteDecisionOutput(forcedRoute, RouteDecisionLayer.FORCED, margin = null, greyZone = false)
+      aboutTheChat -> RouteDecisionOutput(ChatRoute.GENERAL, RouteDecisionLayer.RULE, margin = null, greyZone = false)
+      else -> ChatRouter.decide(
+        question,
+        isQuestion = isQuestion(question),
+        // a NOW line means the assembler read this as a question about right now ("ตอนนี้อยู่ไหน"). Not when the search was
+        // widened with an earlier question: that question's "ตอนนี้" says nothing about this one.
+        hasTimeWord = (topic == null && context.items.any { it.section == ContextSection.NOW }) || ownTime,
+        hasWordHit = wordHit,
+        previous = session?.lastRoute,
+        embedVerdict = embedVerdict,
+      )
+    }
+    val alternateRoute = if (decision.greyZone) decision.route.other() else null
+    if (decision.route == ChatRoute.GENERAL) {
+      val unavailable = ChatAnswerOutput(
+        question,
+        input.style.particle.appendTo(GENERAL_UNAVAILABLE),
+        emptyList(),
+        ChatAnswerSource.RETRIEVAL,
+        alternateRoute = alternateRoute,
+      )
+      return ChatRetrievalOutput(
+        input,
+        context,
+        emptyList(),
+        unavailable,
+        decision.route,
+        wordHit = wordHit,
+        routeLayer = decision.layer,
+        routeMargin = decision.margin,
+      )
     }
     val fallback = if (isQuestion(question) || topic != null) {
-      ChatAnswerOutput(question, retrievalText(records, found, input.style), citations, ChatAnswerSource.RETRIEVAL)
+      ChatAnswerOutput(question, retrievalText(records, found, input.style), citations, ChatAnswerSource.RETRIEVAL, alternateRoute = alternateRoute)
     } else {
-      ChatAnswerOutput(question, withParticle(ACKNOWLEDGEMENT, input.style.particle.text), emptyList(), ChatAnswerSource.RETRIEVAL)
+      ChatAnswerOutput(question, withParticle(ACKNOWLEDGEMENT, input.style.particle.text), emptyList(), ChatAnswerSource.RETRIEVAL, alternateRoute = alternateRoute)
     }
-    return ChatRetrievalOutput(input, context, citations, fallback, route = route, followsUp = topic, wordHit = wordHit)
+    return ChatRetrievalOutput(
+      input,
+      context,
+      citations,
+      fallback,
+      route = decision.route,
+      followsUp = topic,
+      wordHit = wordHit,
+      routeLayer = decision.layer,
+      routeMargin = decision.margin,
+    )
   }
 
   /**
@@ -408,6 +449,21 @@ class ChatPresenter(
     )
     // whole asks only: a bare "ขอ"/"หา" would also match ขอบคุณ, ของ, ปัญหา, หาย
     val ASK_CUES = listOf("ช่วย", "ขอให้", "ขอดู", "บอกหน่อย", "บอกที", "สรุป", "หาให้", "ค้นหา")
+
+    /** True when Layer 2 embedding classification should run for [question]. */
+    fun shouldRunEmbedRoute(
+      question: String,
+      nowEpochMs: Long,
+      tzOffsetMinutes: Int,
+      session: ChatSessionState? = null,
+    ): Boolean {
+      val q = question.trim()
+      if (!isQuestion(q)) return false
+      val ownTime = TimeWords.find(Normalizer.normalize(TextInput(q, "th")).normalized, nowEpochMs, tzOffsetMinutes) != null
+      val aboutTheChat = session != null && session.general.isNotEmpty() && !ownTime && ChatRouter.refersToChat(q)
+      if (aboutTheChat) return false
+      return ChatRouter.sureRuleRoute(q, ownTime, session?.lastRoute) == null
+    }
 
     // ponytail: pure classification helper; question if ends with '?' or contains a question/imperative cue, else statement
     internal fun isQuestion(text: String): Boolean {

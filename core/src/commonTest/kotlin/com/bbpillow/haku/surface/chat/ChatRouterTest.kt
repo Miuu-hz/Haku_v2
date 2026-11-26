@@ -200,4 +200,116 @@ class ChatRouterTest {
   fun routePreviousNullStaysDiaryWhenNotQuestion() {
     assertEquals(ChatRoute.DIARY, ChatRouter.route("แล้วอันนั้นล่ะ", isQuestion = false, hasTimeWord = false, hasWordHit = false, previous = null))
   }
+
+  @Test
+  fun chatRouteOtherFlipsBetweenDiaryAndGeneral() {
+    assertEquals(ChatRoute.GENERAL, ChatRoute.DIARY.other())
+    assertEquals(ChatRoute.DIARY, ChatRoute.GENERAL.other())
+  }
+
+  @Test
+  fun embedderMarginAtOrAboveThresholdDecidesAmbiguousQuestions() {
+    val ambiguous = "กาแฟร้านนั้นดีไหม"
+    val diaryBoundary = ChatRouter.decide(
+      ambiguous, isQuestion = true, hasTimeWord = false, hasWordHit = false,
+      embedVerdict = RouteEmbedOutput(0.71f, 0.70f, ChatRouter.ROUTE_MARGIN),
+    )
+    assertEquals(ChatRoute.DIARY, diaryBoundary.route)
+    assertEquals(RouteDecisionLayer.EXEMPLARS, diaryBoundary.layer)
+    assertFalse(diaryBoundary.greyZone)
+
+    val generalBoundary = ChatRouter.decide(
+      "ผมชอบอะไร", isQuestion = true, hasTimeWord = false, hasWordHit = true,
+      embedVerdict = RouteEmbedOutput(0.69f, 0.70f, -ChatRouter.ROUTE_MARGIN),
+    )
+    assertEquals(ChatRoute.GENERAL, generalBoundary.route)
+    assertEquals(RouteDecisionLayer.EXEMPLARS, generalBoundary.layer)
+    assertFalse(generalBoundary.greyZone)
+  }
+
+  @Test
+  fun greyZoneAndMissingEmbedderFallBackToSteps3To5() {
+    val ambiguous = "กาแฟร้านนั้นดีไหม"
+    for (margin in listOf(0.005f, -0.005f, 0f, null)) {
+      val verdict = margin?.let { RouteEmbedOutput(0.7f, 0.7f - it, it) }
+
+      val weak = ChatRouter.decide("ผมเป็นคนยังไง", isQuestion = true, hasTimeWord = false, hasWordHit = false, embedVerdict = verdict)
+      assertEquals(ChatRoute.DIARY, weak.route)
+      assertEquals(RouteDecisionLayer.FALLBACK, weak.layer)
+      assertTrue(weak.greyZone)
+      assertEquals(margin, weak.margin)
+
+      val hit = ChatRouter.decide(ambiguous, isQuestion = true, hasTimeWord = false, hasWordHit = true, embedVerdict = verdict)
+      assertEquals(ChatRoute.DIARY, hit.route)
+      assertEquals(RouteDecisionLayer.FALLBACK, hit.layer)
+      assertTrue(hit.greyZone)
+      assertEquals(margin, hit.margin)
+
+      val miss = ChatRouter.decide(ambiguous, isQuestion = true, hasTimeWord = false, hasWordHit = false, embedVerdict = verdict)
+      assertEquals(ChatRoute.GENERAL, miss.route)
+      assertEquals(RouteDecisionLayer.FALLBACK, miss.layer)
+      assertTrue(miss.greyZone)
+      assertEquals(margin, miss.margin)
+    }
+  }
+
+  @Test
+  fun sureRulesAndFollowUpsWinOverOpposingEmbedVerdict() {
+    val forceGeneral = RouteEmbedOutput(0.1f, 0.9f, -0.8f)
+    val forceDiary = RouteEmbedOutput(0.9f, 0.1f, 0.8f)
+
+    val timeRule = ChatRouter.decide("เมื่อวานไปไหน", isQuestion = true, hasTimeWord = true, hasWordHit = false, embedVerdict = forceGeneral)
+    assertEquals(ChatRoute.DIARY, timeRule.route)
+    assertEquals(RouteDecisionLayer.RULE, timeRule.layer)
+    assertFalse(timeRule.greyZone)
+
+    val strongLife = ChatRouter.decide("ฉันชื่ออะไร", isQuestion = true, hasTimeWord = false, hasWordHit = false, embedVerdict = forceGeneral)
+    assertEquals(ChatRoute.DIARY, strongLife.route)
+    assertEquals(RouteDecisionLayer.RULE, strongLife.layer)
+    assertFalse(strongLife.greyZone)
+
+    val going = ChatRouter.decide("ไปเซ็นทรัลเวิลด์ทำไม", isQuestion = true, hasTimeWord = false, hasWordHit = false, embedVerdict = forceGeneral)
+    assertEquals(ChatRoute.DIARY, going.route)
+    assertEquals(RouteDecisionLayer.RULE, going.layer)
+    assertFalse(going.greyZone)
+
+    val knowledge = ChatRouter.decide("สูตรต้มยำกุ้งทำยังไง", isQuestion = true, hasTimeWord = false, hasWordHit = true, embedVerdict = forceDiary)
+    assertEquals(ChatRoute.GENERAL, knowledge.route)
+    assertEquals(RouteDecisionLayer.RULE, knowledge.layer)
+    assertFalse(knowledge.greyZone)
+
+    val math = ChatRouter.decide("12 * 3", isQuestion = true, hasTimeWord = false, hasWordHit = false, embedVerdict = forceDiary)
+    assertEquals(ChatRoute.GENERAL, math.route)
+    assertEquals(RouteDecisionLayer.RULE, math.layer)
+    assertFalse(math.greyZone)
+
+    val english = ChatRouter.decide("Explain photosynthesis", isQuestion = true, hasTimeWord = false, hasWordHit = false, embedVerdict = forceDiary)
+    assertEquals(ChatRoute.GENERAL, english.route)
+    assertEquals(RouteDecisionLayer.RULE, english.layer)
+    assertFalse(english.greyZone)
+
+    for (followUp in listOf("แล้วอันนั้นล่ะ", "ต่อสิ", "แล้วทำไมถึงไป")) {
+      val d = ChatRouter.decide(followUp, isQuestion = true, hasTimeWord = false, hasWordHit = false, previous = ChatRoute.DIARY, embedVerdict = forceGeneral)
+      assertEquals(ChatRoute.DIARY, d.route, followUp)
+      assertEquals(RouteDecisionLayer.RULE, d.layer, followUp)
+      assertFalse(d.greyZone, followUp)
+
+      val g = ChatRouter.decide(followUp, isQuestion = true, hasTimeWord = false, hasWordHit = false, previous = ChatRoute.GENERAL, embedVerdict = forceDiary)
+      assertEquals(ChatRoute.GENERAL, g.route, followUp)
+      assertEquals(RouteDecisionLayer.RULE, g.layer, followUp)
+      assertFalse(g.greyZone, followUp)
+    }
+  }
+
+  @Test
+  fun statementsNeverEnterLayer2OrGreyZone() {
+    val forceGeneral = RouteEmbedOutput(0.1f, 0.9f, -0.8f)
+    for (s in listOf("ฝนตกหนักมาก", "ขอบคุณนะ", "เหนื่อยมาก")) {
+      val d = ChatRouter.decide(s, isQuestion = false, hasTimeWord = false, hasWordHit = false, embedVerdict = forceGeneral)
+      assertEquals(ChatRoute.DIARY, d.route, s)
+      assertEquals(RouteDecisionLayer.RULE, d.layer, s)
+      assertFalse(d.greyZone, s)
+      assertEquals(null, d.margin, s)
+    }
+  }
 }
