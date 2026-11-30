@@ -3,8 +3,10 @@ package com.bbpillow.haku.surface.plan
 import com.bbpillow.haku.action.PendingOfferRepository
 import com.bbpillow.haku.capture.CalendarRowInput
 import com.bbpillow.haku.capture.CaptureEventRepository
+import com.bbpillow.haku.capture.CaptureQueryInput
+import com.bbpillow.haku.capture.CaptureSource
+import com.bbpillow.haku.capture.CaptureTypes
 import com.bbpillow.haku.capture.appointmentTitle
-import com.bbpillow.haku.capture.appointmentsOfDay
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.task.TaskQuadrant
@@ -24,6 +26,8 @@ data class PlanCalendarItem(
   val tone: PlanItemTone,
   val isOverdue: Boolean = false,
   val isImportant: Boolean = false,
+  val startMinuteOfDay: Int? = null,
+  val endMinuteOfDay: Int? = null,
 )
 
 data class PlanDayUi(
@@ -48,9 +52,33 @@ data class PlanWeekUiState(
   val counts: PlanWeekCounts,
 )
 
+data class PlanMonthCellUi(
+  val day: String,
+  val dayOfMonth: Int,
+  val isCurrentMonth: Boolean,
+  val isToday: Boolean,
+  val items: List<PlanCalendarItem>,
+)
+
+data class PlanMonthUiState(
+  val monthLabel: String,
+  val year: Int,
+  val month: Int,
+  val monthOffset: Int,
+  val cells: List<PlanMonthCellUi>,
+  val counts: PlanWeekCounts,
+)
+
+private data class TimedEntry(
+  val id: String,
+  val startUtcMs: Long,
+  val endUtcMs: Long?,
+  val title: String,
+)
+
 /**
- * Aggregates a Monday–Sunday local week of appointments, open due tasks, and active offers. Capture stores appointments
- * only up to tomorrow, so from today on the shown week also reads [calendar] live; those rows are drawn and never stored.
+ * Aggregates local weeks and months of appointments, open due tasks, and active offers. Capture stores appointments
+ * only up to tomorrow, so from today on the shown range also reads [calendar] live; those rows are drawn and never stored.
  */
 class PlanWeekPresenter(
   private val events: CaptureEventRepository,
@@ -62,13 +90,96 @@ class PlanWeekPresenter(
 ) {
   fun load(nowUtcMs: Long, weekOffset: Int = 0): PlanWeekUiState {
     val today = MemoryFormat.dayOf(nowUtcMs + tzOffsetMinutes * MIN_MS)
-    val todayMidnightUtc = requireNotNull(MemoryFormat.parseUtc("${today}T00:00:00.000Z")) { "bad day: $today" }
-    val epochDay = todayMidnightUtc.floorDiv(DAY_MS)
-    // 1970-01-01 (epochDay 0) was Thursday: (epochDay + 3) mod 7 gives 0 for Monday..6 for Sunday.
-    val mondayOffset = -((epochDay + 3).mod(7L).toInt()) + weekOffset * 7
+    val todayMonday = mondayEpochDay(epochDayOf(today))
+    val mondayEpoch = todayMonday + weekOffset.toLong() * DAYS_IN_WEEK
     val weekDays = (0 until DAYS_IN_WEEK).map { i ->
-      MemoryFormat.dayOf(todayMidnightUtc + (mondayOffset + i) * DAY_MS)
+      MemoryFormat.dayOf((mondayEpoch + i) * DAY_MS)
     }
+
+    val itemsByDay = loadItemsByDay(nowUtcMs, today, weekDays)
+    val days = weekDays.map { day ->
+      PlanDayUi(
+        day = day,
+        weekday = ThaiDateFormat.shortWeekday(day),
+        dayOfMonth = day.takeLast(2).toInt(),
+        isToday = day == today,
+        items = itemsByDay[day].orEmpty(),
+      )
+    }
+
+    val monDay = weekDays.first()
+    val sunDay = weekDays.last()
+    val rangeLabel = if (monDay.substring(0, 7) == sunDay.substring(0, 7)) {
+      "${monDay.takeLast(2).toInt()}–${sunDay.takeLast(2).toInt()} ${ThaiDateFormat.shortDate(sunDay).substringAfter(' ')}"
+    } else {
+      "${ThaiDateFormat.shortDate(monDay)} – ${ThaiDateFormat.shortDate(sunDay)}"
+    }
+
+    val counts = countsOf(days.flatMap { it.items })
+
+    return PlanWeekUiState(
+      rangeLabel = rangeLabel,
+      weekOffset = weekOffset,
+      days = days,
+      counts = counts,
+    )
+  }
+
+  fun loadMonth(nowUtcMs: Long, monthOffset: Int = 0): PlanMonthUiState {
+    val today = MemoryFormat.dayOf(nowUtcMs + tzOffsetMinutes * MIN_MS)
+    val todayYear = today.substring(0, 4).toInt()
+    val todayMonth = today.substring(5, 7).toInt()
+    val totalMonths = todayYear * 12 + (todayMonth - 1) + monthOffset
+    val year = totalMonths.floorDiv(12)
+    val month = totalMonths.mod(12) + 1
+
+    val firstDay = formatDay(year, month, 1)
+    val nextTotal = totalMonths + 1
+    val nextFirstDay = formatDay(nextTotal.floorDiv(12), nextTotal.mod(12) + 1, 1)
+
+    val firstEpochDay = epochDayOf(firstDay)
+    val daysInMonth = (epochDayOf(nextFirstDay) - firstEpochDay).toInt()
+    val leadingDays = (firstEpochDay + 3).mod(7L).toInt()
+    val totalCells = ((leadingDays + daysInMonth + 6) / 7) * 7
+    val gridDays = (0 until totalCells).map { i ->
+      MemoryFormat.dayOf((firstEpochDay - leadingDays + i) * DAY_MS)
+    }
+
+    val itemsByDay = loadItemsByDay(nowUtcMs, today, gridDays)
+    val monthPrefix = firstDay.substring(0, 8)
+    val cells = gridDays.map { day ->
+      PlanMonthCellUi(
+        day = day,
+        dayOfMonth = day.takeLast(2).toInt(),
+        isCurrentMonth = day.startsWith(monthPrefix),
+        isToday = day == today,
+        items = itemsByDay[day].orEmpty(),
+      )
+    }
+    val counts = countsOf(cells.filter { it.isCurrentMonth }.flatMap { it.items })
+
+    return PlanMonthUiState(
+      monthLabel = "${THAI_MONTHS[month - 1]} $year",
+      year = year,
+      month = month,
+      monthOffset = monthOffset,
+      cells = cells,
+      counts = counts,
+    )
+  }
+
+  fun weekOffsetForDay(nowUtcMs: Long, day: String): Int =
+    Companion.weekOffsetForDay(nowUtcMs, tzOffsetMinutes, day)
+
+  fun monthOffsetForDay(nowUtcMs: Long, day: String): Int =
+    Companion.monthOffsetForDay(nowUtcMs, tzOffsetMinutes, day)
+
+  private fun loadItemsByDay(
+    nowUtcMs: Long,
+    today: String,
+    rangeDays: List<String>,
+  ): Map<String, List<PlanCalendarItem>> {
+    if (rangeDays.isEmpty()) return emptyMap()
 
     val openDueTasksByDay = tasks.all()
       .filter { it.doneUtcMs == null && it.dueUtcMs != null }
@@ -78,22 +189,41 @@ class PlanWeekPresenter(
     val activeOffersByDay = offers.active(nowUtcMs)
       .groupBy { MemoryFormat.dayOf(it.startUtcMs + tzOffsetMinutes * MIN_MS) }
 
-    val weekStartUtc = dayStartUtc(weekDays.first())
-    val rowsByDay = calendar(weekStartUtc, weekStartUtc + DAYS_IN_WEEK * DAY_MS)
+    val rangeStartUtc = dayStartUtc(rangeDays.first())
+    val rangeEndUtc = dayStartUtc(rangeDays.last()) + DAY_MS
+
+    val storedByDay = events.query(CaptureQueryInput(rangeStartUtc, rangeEndUtc, setOf(CaptureTypes.CALENDAR)))
+      .filter { it.source is CaptureSource.CalendarEntry }
+      .groupBy { MemoryFormat.dayOf(it.timeUtcMs + tzOffsetMinutes * MIN_MS) }
+
+    val rowsByDay = calendar(rangeStartUtc, rangeEndUtc)
       .filter { !it.canceled && !it.declined && !it.title.isNullOrBlank() }
       .flatMap { row -> daysOf(row).map { it to row } }
       .groupBy({ it.first }, { it.second })
 
-    val days = weekDays.map { day ->
-      val dayStartUtc = dayStartUtc(day)
-      val stored = events.appointmentsOfDay(dayStartUtc).map { Triple(it.id, it.timeUtcMs, it.appointmentTitle()) }
+    return rangeDays.associateWith { day ->
       // past days are what the diary kept: a line the user deleted there does not come back from the calendar
       val live = if (day < today) emptyList() else rowsByDay[day].orEmpty()
-      val timed = (stored + live.filter { !it.allDay }.map { Triple("cal-${it.eventId}-${it.beginUtcMs}", it.beginUtcMs, it.title!!.trim()) })
-        .distinctBy { it.second to it.third }
-        .sortedBy { it.second }
-      val appointmentItems = live.filter { it.allDay }.map { appointment("cal-${it.eventId}-$day", it.title!!.trim(), ALL_DAY) } +
-        timed.map { (id, startUtcMs, title) -> appointment(id, title, hhmm(startUtcMs)) }
+      val liveTimed = live.filter { !it.allDay }.map {
+        TimedEntry("cal-${it.eventId}-${it.beginUtcMs}", it.beginUtcMs, it.endUtcMs, it.title!!.trim())
+      }
+      val liveEndByKey = liveTimed.associate { (it.startUtcMs to it.title) to it.endUtcMs }
+      val storedTimed = storedByDay[day].orEmpty().map { event ->
+        val title = event.appointmentTitle()
+        val endMs = event.endUtcMs ?: liveEndByKey[event.timeUtcMs to title]
+        TimedEntry(event.id, event.timeUtcMs, endMs, title)
+      }
+      val timed = (storedTimed + liveTimed)
+        .distinctBy { it.startUtcMs to it.title }
+        .sortedBy { it.startUtcMs }
+
+      val appointmentItems = live.filter { it.allDay }.map {
+        appointment("cal-${it.eventId}-$day", it.title!!.trim(), ALL_DAY)
+      } + timed.map { entry ->
+        val (startMin, endMin) = minuteBounds(entry.startUtcMs, entry.endUtcMs)
+        appointment(entry.id, entry.title, hhmm(entry.startUtcMs), startMin, endMin)
+      }
+
       val taskItems = openDueTasksByDay[day].orEmpty().map { task ->
         val tone = when (TaskRules.quadrantOf(task, nowUtcMs)) {
           TaskQuadrant.IMPORTANT_URGENT, TaskQuadrant.URGENT -> PlanItemTone.URGENT
@@ -110,51 +240,64 @@ class PlanWeekPresenter(
           isImportant = task.important,
         )
       }
+
       val offerItems = activeOffersByDay[day].orEmpty().map { offer ->
-        PlanCalendarItem(
-          id = offer.id,
-          kind = PlanItemKind.OFFER,
-          title = offer.title,
-          timeText = if (offer.allDay) ALL_DAY else hhmm(offer.startUtcMs),
-          tone = PlanItemTone.OFFERED,
-        )
+        if (offer.allDay) {
+          PlanCalendarItem(
+            id = offer.id,
+            kind = PlanItemKind.OFFER,
+            title = offer.title,
+            timeText = ALL_DAY,
+            tone = PlanItemTone.OFFERED,
+          )
+        } else {
+          val (startMin, endMin) = minuteBounds(offer.startUtcMs, offer.endUtcMs)
+          PlanCalendarItem(
+            id = offer.id,
+            kind = PlanItemKind.OFFER,
+            title = offer.title,
+            timeText = hhmm(offer.startUtcMs),
+            tone = PlanItemTone.OFFERED,
+            startMinuteOfDay = startMin,
+            endMinuteOfDay = endMin,
+          )
+        }
       }
 
-      PlanDayUi(
-        day = day,
-        weekday = ThaiDateFormat.shortWeekday(day),
-        dayOfMonth = day.takeLast(2).toInt(),
-        isToday = day == today,
-        items = appointmentItems + taskItems + offerItems,
-      )
+      appointmentItems + taskItems + offerItems
     }
-
-    val monDay = weekDays.first()
-    val sunDay = weekDays.last()
-    val rangeLabel = if (monDay.substring(0, 7) == sunDay.substring(0, 7)) {
-      "${monDay.takeLast(2).toInt()}–${sunDay.takeLast(2).toInt()} ${ThaiDateFormat.shortDate(sunDay).substringAfter(' ')}"
-    } else {
-      "${ThaiDateFormat.shortDate(monDay)} – ${ThaiDateFormat.shortDate(sunDay)}"
-    }
-
-    val allItems = days.flatMap { it.items }
-    val counts = PlanWeekCounts(
-      urgent = allItems.count { it.tone == PlanItemTone.URGENT },
-      important = allItems.count { it.tone == PlanItemTone.IMPORTANT },
-      normal = allItems.count { it.tone == PlanItemTone.NORMAL },
-      offered = allItems.count { it.tone == PlanItemTone.OFFERED },
-    )
-
-    return PlanWeekUiState(
-      rangeLabel = rangeLabel,
-      weekOffset = weekOffset,
-      days = days,
-      counts = counts,
-    )
   }
 
-  private fun appointment(id: String, title: String, timeText: String) =
-    PlanCalendarItem(id, PlanItemKind.APPOINTMENT, title, timeText, PlanItemTone.NORMAL)
+  private fun countsOf(items: List<PlanCalendarItem>): PlanWeekCounts = PlanWeekCounts(
+    urgent = items.count { it.tone == PlanItemTone.URGENT },
+    important = items.count { it.tone == PlanItemTone.IMPORTANT },
+    normal = items.count { it.tone == PlanItemTone.NORMAL },
+    offered = items.count { it.tone == PlanItemTone.OFFERED },
+  )
+
+  private fun appointment(
+    id: String,
+    title: String,
+    timeText: String,
+    startMinuteOfDay: Int? = null,
+    endMinuteOfDay: Int? = null,
+  ) = PlanCalendarItem(
+    id = id,
+    kind = PlanItemKind.APPOINTMENT,
+    title = title,
+    timeText = timeText,
+    tone = PlanItemTone.NORMAL,
+    startMinuteOfDay = startMinuteOfDay,
+    endMinuteOfDay = endMinuteOfDay,
+  )
+
+  private fun minuteBounds(startUtcMs: Long, endUtcMs: Long?): Pair<Int, Int> {
+    val startMin = ((startUtcMs + tzOffsetMinutes * MIN_MS).mod(DAY_MS) / MIN_MS).toInt()
+    val durationMs = if (endUtcMs != null && endUtcMs > startUtcMs) endUtcMs - startUtcMs else -1L
+    val durationMin = if (durationMs in 1L..DAY_MS) (durationMs / MIN_MS).toInt().coerceAtLeast(15) else 60
+    val endMin = (startMin + durationMin).coerceAtMost(1440)
+    return startMin to endMin
+  }
 
   /** The local days a row is drawn on. All-day rows are stored as UTC midnights, end exclusive, and cover each of their days. */
   private fun daysOf(row: CalendarRowInput): List<String> {
@@ -169,11 +312,42 @@ class PlanWeekPresenter(
   private fun hhmm(utcMs: Long): String =
     MemoryFormat.formatUtc(utcMs + tzOffsetMinutes * MIN_MS).substring(11, 16)
 
-  private companion object {
-    const val DAYS_IN_WEEK = 7
-    const val MAX_ALL_DAY_DAYS = 366L
-    const val ALL_DAY = "ทั้งวัน"
-    const val MIN_MS = 60_000L
-    const val DAY_MS = 86_400_000L
+  companion object {
+    private const val DAYS_IN_WEEK = 7
+    private const val MAX_ALL_DAY_DAYS = 366L
+    private const val ALL_DAY = "ทั้งวัน"
+    private const val MIN_MS = 60_000L
+    private const val DAY_MS = 86_400_000L
+
+    private val THAI_MONTHS = listOf(
+      "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
+      "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",
+    )
+
+    private fun formatDay(year: Int, month: Int, day: Int): String =
+      "${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}"
+
+    private fun epochDayOf(day: String): Long =
+      requireNotNull(MemoryFormat.parseUtc("${day}T00:00:00.000Z")) { "bad day: $day" }.floorDiv(DAY_MS)
+
+    // 1970-01-01 (epochDay 0) was Thursday: (epochDay + 3) mod 7 gives 0 for Monday..6 for Sunday.
+    private fun mondayEpochDay(epochDay: Long): Long =
+      epochDay - (epochDay + 3).mod(7L)
+
+    fun weekOffsetForDay(nowUtcMs: Long, tzOffsetMinutes: Int, day: String): Int {
+      val today = MemoryFormat.dayOf(nowUtcMs + tzOffsetMinutes * MIN_MS)
+      val todayMonday = mondayEpochDay(epochDayOf(today))
+      val targetMonday = mondayEpochDay(epochDayOf(day))
+      return ((targetMonday - todayMonday) / DAYS_IN_WEEK).toInt()
+    }
+
+    fun monthOffsetForDay(nowUtcMs: Long, tzOffsetMinutes: Int, day: String): Int {
+      val today = MemoryFormat.dayOf(nowUtcMs + tzOffsetMinutes * MIN_MS)
+      val todayYear = today.substring(0, 4).toInt()
+      val todayMonth = today.substring(5, 7).toInt()
+      val dayYear = day.substring(0, 4).toInt()
+      val dayMonth = day.substring(5, 7).toInt()
+      return (dayYear * 12 + (dayMonth - 1)) - (todayYear * 12 + (todayMonth - 1))
+    }
   }
 }
