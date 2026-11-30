@@ -339,6 +339,9 @@ fun MainShell(
                 },
                 contentPadding = TabPadding,
                 draft = noteDraft,
+                // ponytail: both land on the Plan tab's default view; pass the view in when the calendar should open directly
+                onOpenTasks = { switchTab(TAB_PLAN) },
+                onOpenPlan = { switchTab(TAB_PLAN) },
               )
               TAB_TODAY -> if (homeStatsOpen) {
                 StatsTab(graph, { plusOpen = true }, onBack = { homeStatsOpen = false }, contentPadding = TabPadding)

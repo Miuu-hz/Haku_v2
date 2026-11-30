@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.theme.HakuColors
 
-private const val SHEET_HEIGHT_FRACTION = 0.92f
+private const val SHEET_HEIGHT_FRACTION = 0.8f // NAskSheet: the page stays visible above the sheet
 
 /**
  * "ถาม Haku" as a sheet over the current tab (the tab and the nav stay visible behind the scrim). Swipe down, tap the

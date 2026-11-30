@@ -25,6 +25,7 @@ import com.bbpillow.haku.memory.index.DictionarySegmenter
 import com.bbpillow.haku.memory.index.IndexedMemoryRepository
 import com.bbpillow.haku.memory.index.SearchIndexStore
 import com.bbpillow.haku.network.ConnectionStore
+import com.bbpillow.haku.task.TaskStore
 import com.bbpillow.haku.surface.onboarding.ProfileStore
 import com.bbpillow.haku.thinking.summary.EveningSummaryStore
 import kotlin.test.AfterTest
@@ -53,7 +54,7 @@ class PdpaGoalExportTest {
   private val goals = GoalStore(db)
   private val at = 1_790_121_600_000L
   private val forget = ForgetEverything(events, places, ledger, summaries, memory, profile, connections, goals = goals)
-  private val presenter = TransparencyPresenter(memory, forget, connections, tz, diary, places, goals = goals) { at }
+  private val presenter = TransparencyPresenter(memory, forget, connections, tz, diary, places, TaskStore(db), goals = goals) { at }
 
   @AfterTest fun close() = db.close()
 
