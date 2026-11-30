@@ -3,6 +3,7 @@ package com.bbpillow.haku.surface.places
 import com.bbpillow.haku.capture.CaptureEventRepository
 import com.bbpillow.haku.capture.CaptureQueryInput
 import com.bbpillow.haku.capture.PlaceCategory
+import com.bbpillow.haku.capture.PlaceLifeArea
 import com.bbpillow.haku.capture.PlaceRecognitionInput
 import com.bbpillow.haku.capture.PlaceRecognizer
 import com.bbpillow.haku.capture.PlaceRepository
@@ -18,6 +19,8 @@ data class PlaceRow(
   val confirmed: Boolean,
   val visits: Int,
   val guess: PlaceCategory? = null,
+  /** Which part of life this place counts toward; null = not chosen yet. */
+  val lifeArea: PlaceLifeArea? = null,
 )
 
 data class PlacesUiState(val rows: List<PlaceRow>)
@@ -44,6 +47,7 @@ class PlacesPresenter(
           confirmed = p.confirmed,
           visits = visits[p.id] ?: 0,
           guess = if (p.confirmed) null else guesses[p.id],
+          lifeArea = p.lifeArea,
         )
       }.sortedWith(compareByDescending<PlaceRow> { it.visits }.thenByDescending { it.confirmed }.thenBy { it.id }),
     )
@@ -57,6 +61,9 @@ class PlacesPresenter(
     diary.relabel(before, tzOffsetMinutes, style)
     return true
   }
+
+  /** Saves which life area this place counts toward. False = unknown place. */
+  fun setLifeArea(id: String, area: PlaceLifeArea): Boolean = places.setLifeArea(id, area)
 
   companion object {
     const val WINDOW_DAYS = 30

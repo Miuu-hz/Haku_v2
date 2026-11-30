@@ -28,8 +28,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.capture.PlaceCategory
+import com.bbpillow.haku.capture.PlaceLifeArea
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.ConfirmDialog
+import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
@@ -48,6 +50,7 @@ fun PlacesScreen(
   onRename: (id: String, name: String, category: PlaceCategory) -> Unit,
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
+  onLifeArea: (id: String, area: PlaceLifeArea) -> Unit = { _, _ -> },
   /** A save that failed, in Thai; null = nothing to say. */
   message: String? = null,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
@@ -71,11 +74,20 @@ fun PlacesScreen(
         }
       }
     }
+    item {
+      Text(
+        "พิกัดดิบไม่ออกจากเครื่อง ส่งออกเฉพาะตอนถามชื่อพื้นที่ของที่ใหม่ ครั้งเดียวต่อแห่ง",
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Muted,
+        modifier = Modifier.padding(horizontal = 4.dp),
+      )
+    }
   }
   naming?.let { row ->
     NamePlaceDialog(
       row,
       onSave = { name, category -> onRename(row.id, name, category); naming = null },
+      onLifeArea = { onLifeArea(row.id, it) },
       onDismiss = { naming = null },
     )
   }
@@ -120,7 +132,8 @@ private fun PlaceListRow(row: PlaceRow, onClick: () -> Unit, divider: Boolean) {
 }
 
 @Composable
-private fun NamePlaceDialog(row: PlaceRow, onSave: (String, PlaceCategory) -> Unit, onDismiss: () -> Unit) {
+private fun NamePlaceDialog(row: PlaceRow, onSave: (String, PlaceCategory) -> Unit, onLifeArea: (PlaceLifeArea) -> Unit, onDismiss: () -> Unit) {
+  var lifeArea by remember(row) { mutableStateOf(row.lifeArea) }
   val start = row.category.takeIf { row.confirmed } ?: row.guess ?: PlaceCategory.OTHER
   var category by remember(row) { mutableStateOf(start) }
   var name by remember(row) { mutableStateOf(row.name ?: Categories.first { it.first == start }.second.takeIf { start != PlaceCategory.OTHER }.orEmpty()) }
@@ -140,5 +153,24 @@ private fun NamePlaceDialog(row: PlaceRow, onSave: (String, PlaceCategory) -> Un
       textStyle = MaterialTheme.typography.bodyMedium,
     )
     StyleSegmented(options = Categories, selected = category, onSelect = { category = it })
+    Text("นับเวลาที่นี่เป็นด้านไหน", style = MaterialTheme.typography.labelMedium, color = HakuColors.Ink)
+    LifeAreaPicker(lifeArea) { lifeArea = it; onLifeArea(it) }
+  }
+}
+
+private val LifeAreas = listOf(
+  PlaceLifeArea.HEALTH to "สุขภาพ",
+  PlaceLifeArea.FAMILY to "ครอบครัว",
+  PlaceLifeArea.WORK to "งาน",
+  PlaceLifeArea.FRIENDS to "เพื่อน",
+  PlaceLifeArea.NONE to "ไม่นับ",
+)
+
+/** One tap saves; nothing is selected until the user chooses (null = not chosen yet). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LifeAreaPicker(selected: PlaceLifeArea?, onSelect: (PlaceLifeArea) -> Unit) {
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LifeAreas.forEach { (area, label) -> FilterChip(label, selected = area == selected, onClick = { onSelect(area) }) }
   }
 }

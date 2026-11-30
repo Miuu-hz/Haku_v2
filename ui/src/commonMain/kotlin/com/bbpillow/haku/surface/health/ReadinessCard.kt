@@ -22,10 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -33,13 +30,12 @@ import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.health.ReadinessScoreOutput
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.StatusChip
+import com.bbpillow.haku.surface.components.drawHatch
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
 
-private val StripeLight = Color(0xFFFFFFFF)
-private val StripeBase = Color(0xFFE3E3DF)
 private val SwatchRadius = RoundedCornerShape(3.dp)
 private val ChartHeight = 76.dp
 private val MissingBarHeight = 54.dp
@@ -226,30 +222,14 @@ private fun WeekReadinessChart(days: List<Pair<String, Int?>>) {
     ) {
       LegendSwatch(color = HakuColors.Blue, hatched = false, label = "วันนี้")
       LegendSwatch(color = HakuColors.Grey, hatched = false, label = "วันก่อนหน้า")
-      LegendSwatch(color = StripeBase, hatched = true, label = "ไม่มีข้อมูล")
+      LegendSwatch(color = HakuColors.Track, hatched = true, label = "ไม่มีข้อมูล")
     }
   }
 }
 
 @Composable
 private fun HatchedBar(modifier: Modifier = Modifier) {
-  Canvas(modifier.clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))) {
-    drawRect(StripeBase, topLeft = Offset.Zero, size = size)
-    clipRect {
-      val step = 6.dp.toPx()
-      val stroke = 2.dp.toPx()
-      var sx = -size.height
-      while (sx < size.width + size.height) {
-        drawLine(
-          color = StripeLight,
-          start = Offset(sx, size.height),
-          end = Offset(sx + size.height, 0f),
-          strokeWidth = stroke,
-        )
-        sx += step
-      }
-    }
-  }
+  Canvas(modifier.clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))) { drawHatch() }
 }
 
 @Composable
@@ -259,15 +239,7 @@ private fun LegendSwatch(color: Color, hatched: Boolean, label: String) {
     horizontalArrangement = Arrangement.spacedBy(5.dp),
   ) {
     if (hatched) {
-      Canvas(Modifier.size(12.dp).clip(SwatchRadius)) {
-        drawRect(StripeBase)
-        val step = 5.dp.toPx()
-        var sx = -size.height
-        while (sx < size.width + size.height) {
-          drawLine(StripeLight, Offset(sx, size.height), Offset(sx + size.height, 0f), strokeWidth = 1.5.dp.toPx())
-          sx += step
-        }
-      }
+      Canvas(Modifier.size(12.dp).clip(SwatchRadius)) { drawHatch(step = 5.dp, stroke = 1.5.dp) }
     } else {
       Box(Modifier.size(12.dp).background(color, SwatchRadius))
     }

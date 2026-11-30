@@ -47,7 +47,17 @@ object StatsCalculator {
       travelMs = travel(started),
       appointments = input.events.count { it.source is CaptureSource.CalendarEntry && it.timeUtcMs in p.fromUtcMs until p.toUtcMs },
       weekdays = weekdays(segments, other),
+      dailyAwayMs = dailyAway(input, segments, category, hasHome),
     )
+  }
+
+  private fun dailyAway(input: PeriodStatsInput, segments: List<Segment>, category: (String) -> PlaceCategory?, hasHome: Boolean): List<Long?> {
+    val first = StatsPeriods.localDay(input.period.fromUtcMs, input.tzOffsetMinutes)
+    val byDay = segments.groupBy { it.localDay }
+    return (0 until input.period.dayCount).map { i ->
+      val day = byDay[first + i]
+      if (!hasHome || day == null) null else day.filter { category(it.placeId) != PlaceCategory.HOME }.sumOf { it.ms }
+    }
   }
 
   /** Claims from one period alone. Empty for a week (no weekday repeats). */

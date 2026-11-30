@@ -2,8 +2,6 @@ package com.bbpillow.haku.surface.plus
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,18 +24,19 @@ import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.SemanticTone
 
-/** What Plus adds; [soon] = not built yet, said plainly. */
-private val Benefits = listOf(
-  "สถิติรายเดือนและรายปี พร้อมเทียบกับช่วงก่อน" to false,
-  "สรุปการประชุมจากเสียง ทำในเครื่อง" to true,
-  "เครื่องที่บ้าน (Home Node) ช่วยคิดงานใหญ่" to true,
+/** Only what exists in each tier; [soon] = not built yet, said plainly. */
+private val FreeItems = listOf("ไดอารีและไทม์ไลน์", "ถาม AI ในเครื่อง", "ปฏิทินและเตือนความจำ", "สถิติสัปดาห์นี้")
+private val PlusItems = listOf(
+  "สถิติรายเดือนและรายปี" to false,
+  "เทียบกับช่วงก่อน" to false,
+  "สรุปประชุมจากเสียง" to true,
+  "เครื่องที่บ้าน (Home Node)" to true,
 )
 
 /**
  * P9.4 Haku Plus. State-hoisted: [state] comes from PlayBilling; every price string is Play's own. The promise that
  * free memory is never locked or deleted sits above the prices on purpose.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlusScreen(
   state: PlusUiState,
@@ -64,16 +63,18 @@ fun PlusScreen(
       }
     }
     item {
-      SurfaceCard(Modifier.fillMaxWidth()) {
-        Text("Plus เพิ่มอะไร", style = MaterialTheme.typography.titleSmall)
-        Benefits.forEach { (text, soon) ->
-          FlowRow(
-            Modifier.padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            Text("• $text", style = MaterialTheme.typography.bodyMedium)
-            if (soon) StatusChip("เร็ว ๆ นี้", SemanticTone.GREY)
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        SurfaceCard(Modifier.weight(1f)) {
+          Text("ฟรี", style = MaterialTheme.typography.titleSmall)
+          FreeItems.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp)) }
+        }
+        SurfaceCard(Modifier.weight(1f)) {
+          Text("Plus", style = MaterialTheme.typography.titleSmall)
+          PlusItems.forEach { (text, soon) ->
+            Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text("• $text", style = MaterialTheme.typography.bodyMedium)
+              if (soon) StatusChip("เร็ว ๆ นี้", SemanticTone.GREY)
+            }
           }
         }
       }
@@ -91,16 +92,16 @@ fun PlusScreen(
     } else {
       items(state.prices, key = { it.productId }) { p ->
         SurfaceCard(Modifier.fillMaxWidth()) {
-          Text(p.label, style = MaterialTheme.typography.titleSmall)
-          Text(p.price, style = MaterialTheme.typography.titleLarge)
+          Text("Plus · ${p.price} · จ่าย${p.label}", style = MaterialTheme.typography.titleSmall)
           p.founderNote?.let { StatusChip(it, SemanticTone.GREY, Modifier.padding(top = 6.dp)) }
-          CapsuleButton("สมัคร${p.label}", { onBuy(p.productId) }, Modifier.padding(top = 12.dp))
+          CapsuleButton("สมัครผ่าน Google Play", { onBuy(p.productId) }, Modifier.padding(top = 12.dp))
         }
       }
     }
     state.message?.let { m -> item { Text(m, style = MaterialTheme.typography.bodyMedium) } }
     item {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("สิทธิ์ใช้ได้แม้ออฟไลน์", style = MaterialTheme.typography.bodySmall, color = HakuColors.Body)
         CapsuleButton("กู้คืนการซื้อ", onRestore, outline = true)
         CapsuleButton("กลับ", onBack, outline = true)
         Text(

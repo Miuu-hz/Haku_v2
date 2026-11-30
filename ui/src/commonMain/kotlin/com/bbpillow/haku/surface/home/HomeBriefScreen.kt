@@ -289,10 +289,10 @@ private fun HomeTopTaskRow(row: FlatTaskRow, full: Boolean, divider: Boolean, on
   }
 }
 
-/** "ร่าง" (violet: unsent, Haku-side) for a delegated task never sent, else the same badge the task table uses. */
+/** "ร่าง" (grey: the user's own unsent task; violet is only Haku speaking) for a delegated task never sent, else the same badge the task table uses. */
 @Composable
 private fun RowStatusChip(row: FlatTaskRow) {
-  if (row.isDraft) StatusChip("ร่าง", SemanticTone.VIOLET) else TaskStatusBadge(row.status, row.isOverdue)
+  if (row.isDraft) StatusChip("ร่าง", SemanticTone.GREY) else TaskStatusBadge(row.status, row.isOverdue)
 }
 
 @Composable

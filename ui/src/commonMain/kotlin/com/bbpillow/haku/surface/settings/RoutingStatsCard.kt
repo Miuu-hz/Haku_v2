@@ -46,10 +46,13 @@ fun RoutingStatsCard(
       if (counts.total == 0L) {
         Text("ยังไม่มีสถิติ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
       } else {
+        // One colour = one meaning: only the layer that answered most is emphasised (blue), the rest are grey.
+        val top = maxOf(counts.rule, counts.embedding, counts.model)
+        fun tone(count: Long) = if (count == top) HakuColors.Blue else HakuColors.Grey
         val segments = listOf(
-          Triple(RoutingLayer.RULE, counts.rule, HakuColors.Green),
-          Triple(RoutingLayer.EMBEDDING, counts.embedding, HakuColors.Blue),
-          Triple(RoutingLayer.MODEL, counts.model, HakuColors.Violet),
+          Triple(RoutingLayer.RULE, counts.rule, tone(counts.rule)),
+          Triple(RoutingLayer.EMBEDDING, counts.embedding, tone(counts.embedding)),
+          Triple(RoutingLayer.MODEL, counts.model, tone(counts.model)),
         )
         Row(
           Modifier
@@ -71,9 +74,9 @@ fun RoutingStatsCard(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          LayerRow("กฎ", counts.rule, counts.percent(RoutingLayer.RULE), HakuColors.Green)
-          LayerRow("ฝังความหมาย", counts.embedding, counts.percent(RoutingLayer.EMBEDDING), HakuColors.Blue)
-          LayerRow("โมเดล", counts.model, counts.percent(RoutingLayer.MODEL), HakuColors.Violet)
+          LayerRow("กฎ", counts.rule, counts.percent(RoutingLayer.RULE), tone(counts.rule))
+          LayerRow("ฝังความหมาย", counts.embedding, counts.percent(RoutingLayer.EMBEDDING), tone(counts.embedding))
+          LayerRow("โมเดล", counts.model, counts.percent(RoutingLayer.MODEL), tone(counts.model))
         }
       }
     }
