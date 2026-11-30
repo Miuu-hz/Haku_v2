@@ -11,6 +11,12 @@ class DiaryLedgerStore(private val db: SQLiteConnection) : DiaryLedgerRepository
       "CREATE TABLE IF NOT EXISTS diary_lines(id TEXT PRIMARY KEY, memory_day TEXT NOT NULL, record_id TEXT NOT NULL, deleted INTEGER NOT NULL, type_key TEXT NOT NULL DEFAULT '')",
     )
     if (!hasColumn("diary_lines", "type_key")) db.execSQL("ALTER TABLE diary_lines ADD COLUMN type_key TEXT NOT NULL DEFAULT ''")
+    if (!hasColumn("diary_lines", "source_kind")) {
+      db.execSQL(
+        "ALTER TABLE diary_lines ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'UNKNOWN' " +
+          "CHECK(source_kind IN ('LOCATION','CALENDAR','NOTIFICATION','NOTE','USER','UNKNOWN'))",
+      )
+    }
     db.execSQL("CREATE TABLE IF NOT EXISTS diary_type_strikes(type_key TEXT PRIMARY KEY, strikes INTEGER NOT NULL)")
     db.execSQL("CREATE INDEX IF NOT EXISTS diary_lines_record ON diary_lines(memory_day, record_id)")
   }
@@ -25,12 +31,13 @@ class DiaryLedgerStore(private val db: SQLiteConnection) : DiaryLedgerRepository
     }
 
   // INSERT OR IGNORE: a tombstone is never overwritten by a later write
-  override fun recordWritten(lineId: String, memoryDay: String, memoryRecordId: String, typeKey: String) {
-    run("INSERT OR IGNORE INTO diary_lines(id, memory_day, record_id, deleted, type_key) VALUES(?,?,?,0,?)") {
+  override fun recordWritten(lineId: String, memoryDay: String, memoryRecordId: String, typeKey: String, sourceKind: DiarySourceKind) {
+    run("INSERT OR IGNORE INTO diary_lines(id, memory_day, record_id, deleted, type_key, source_kind) VALUES(?,?,?,0,?,?)") {
       it.bindText(1, lineId)
       it.bindText(2, memoryDay)
       it.bindText(3, memoryRecordId)
       it.bindText(4, typeKey)
+      it.bindText(5, sourceKind.name)
     }
   }
 

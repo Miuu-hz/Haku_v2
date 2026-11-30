@@ -87,6 +87,7 @@ class NightlyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
       toolMemory.deleteFetchedBefore(System.currentTimeMillis() - ToolMemory.KEEP_RAW_MS)
       pendingOffers.deleteExpired(System.currentTimeMillis())
       tasks.deleteDoneBefore(System.currentTimeMillis() - TaskRules.KEEP_DONE_MS)
+      eventMarks.deleteOlderThan(System.currentTimeMillis() - KEEP_EVENT_MARKS_MS)
     }
     embed(graph) // before summarize: the embedder must open before (or after) the LLM, never while it is open
     if (config != null && plan.summarizeDays.isNotEmpty()) summarize(graph, config, plan.summarizeDays, facts)
@@ -254,6 +255,8 @@ class NightlyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     private const val MAX_LOOKUPS = 30
     private const val LOOKUP_GAP_MS = 300L
     private const val GEOCODER_HOST = "Google (Android Geocoder)"
+    /** Calendar "done" ticks older than this are dropped by the nightly purge (matches EventMarkStore's 30-day promise). */
+    private const val KEEP_EVENT_MARKS_MS = 30L * 86_400_000L
 
     /**
      * After onboarding and on every main-screen start. UPDATE keeps the period's timing but swaps in these constraints,
