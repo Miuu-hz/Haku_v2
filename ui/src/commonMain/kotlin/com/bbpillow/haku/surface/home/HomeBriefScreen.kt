@@ -228,11 +228,11 @@ private fun TopTasksSection(
 }
 
 // card width below this (outer screen about 344dp or narrower) drops ผู้รับ and ความสำคัญ
-private val FULL_TABLE_MIN_WIDTH = 340.dp
-private val StatusColWidth = 72.dp
-private val AssigneeColWidth = 66.dp
-private val DueColWidth = 52.dp
-private val ImportanceColWidth = 50.dp
+private val FULL_TABLE_MIN_WIDTH = 520.dp
+private val StatusColWidth = 96.dp
+private val AssigneeColWidth = 72.dp
+private val DueColWidth = 80.dp
+private val ImportanceColWidth = 76.dp
 
 @Composable
 private fun HeaderCell(text: String, modifier: Modifier) {
