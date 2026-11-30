@@ -320,4 +320,55 @@ class ChatRouterTest {
       assertEquals(null, d.margin, s)
     }
   }
+
+  @Test fun `thai translation request of X ของคำว่า Y is sure general rule`() {
+    val forceDiary = RouteEmbedOutput(0.9f, 0.1f, 0.8f)
+    val d = ChatRouter.decide(
+      "ภาษาอังกฤษของคำว่าเกรงใจ",
+      isQuestion = true,
+      hasTimeWord = false,
+      hasWordHit = true,
+      embedVerdict = forceDiary,
+    )
+    assertEquals(ChatRoute.GENERAL, d.route)
+    assertEquals(RouteDecisionLayer.RULE, d.layer)
+  }
+
+  @Test fun `comparison and advice questions ignore non-personal time words while personal past-tense stays diary`() {
+    for (q in listOf("ออกกำลังกายตอนเช้าหรือตอนเย็นดีกว่ากัน", "ตอนเช้าควรดื่มกาแฟไหม")) {
+      val d = ChatRouter.decide(q, isQuestion = true, hasTimeWord = true, hasWordHit = false)
+      assertEquals(ChatRoute.GENERAL, d.route, q)
+      assertEquals(RouteDecisionLayer.RULE, d.layer, q)
+    }
+    val adviceWithTime = ChatRouter.decide("กินผลไม้ตอนเช้าดีไหม", isQuestion = true, hasTimeWord = true, hasWordHit = false)
+    assertEquals(ChatRoute.GENERAL, adviceWithTime.route)
+
+    for (q in listOf(
+      "เมื่อวานออกกำลังกายตอนเช้าดีไหม",
+      "วันนี้ฉันควรออกกำลังกายตอนเช้าไหม",
+      "ผมไปวิ่งตอนเช้ามาแล้ว ควรพักไหม",
+      "ไปไหนมาตอนเช้าดีไหม",
+      "กี่โมงที่ไปวิ่งตอนเช้าดีไหม",
+    )) {
+      assertEquals(ChatRoute.DIARY, ChatRouter.route(q, isQuestion = true, hasTimeWord = true, hasWordHit = false), q)
+    }
+  }
+
+  @Test fun `questions about the assistant itself are sure general rules but other people are not`() {
+    val forceDiary = RouteEmbedOutput(0.9f, 0.1f, 0.8f)
+    for (q in listOf("คุณชื่ออะไร", "คุณทำอะไรได้บ้าง", "Haku คืออะไร", "ฮากุเป็นใคร", "คุณช่วยอะไรได้บ้าง")) {
+      val d = ChatRouter.decide(q, isQuestion = true, hasTimeWord = false, hasWordHit = false, embedVerdict = forceDiary)
+      assertEquals(ChatRoute.GENERAL, d.route, q)
+      assertEquals(RouteDecisionLayer.RULE, d.layer, q)
+    }
+    for (q in listOf("คุณแม่ชื่ออะไร", "คุณหมอทำอะไรได้บ้าง")) {
+      assertEquals(null, ChatRouter.sureRuleRoute(q, hasTimeWord = false), q)
+    }
+  }
+
+  @Test fun `regression - diary queries still route diary`() {
+    assertEquals(ChatRoute.DIARY, ChatRouter.route("วันนี้ไปไหนมาบ้าง", isQuestion = true, hasTimeWord = true, hasWordHit = false))
+    assertEquals(ChatRoute.DIARY, ChatRouter.route("เมื่อวานกินข้าวที่ไหน", isQuestion = true, hasTimeWord = true, hasWordHit = false))
+    assertEquals(ChatRoute.DIARY, ChatRouter.route("เบอร์หมอฟันเบอร์อะไร", isQuestion = true, hasTimeWord = false, hasWordHit = true))
+  }
 }

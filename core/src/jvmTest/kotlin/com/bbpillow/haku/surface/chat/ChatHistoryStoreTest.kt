@@ -267,4 +267,21 @@ class ChatHistoryStoreTest {
     assertEquals("a".repeat(ChatHistoryStore.TITLE_CHARS), session.title)
     assertEquals(ChatHistoryStore.TITLE_CHARS, session.title.length)
   }
+
+  @Test fun turnsReturnsOldestFirstWithTimestampsAndEmptyForUnknownSession() {
+    val db = openDb()
+    val store = ChatHistoryStore(db)
+    store.append(1L, 1_000L, ChatAnswerOutput("คำถาม 1", "คำตอบ 1", emptyList(), ChatAnswerSource.GENERAL))
+    store.append(1L, 2_500L, ChatAnswerOutput("คำถาม 2", "คำตอบ 2", emptyList(), ChatAnswerSource.MODEL))
+
+    val turns = store.turns(1L)
+    assertEquals(
+      listOf(
+        ChatTurnRecord(1_000L, "คำถาม 1", "คำตอบ 1"),
+        ChatTurnRecord(2_500L, "คำถาม 2", "คำตอบ 2"),
+      ),
+      turns,
+    )
+    assertTrue(store.turns(999L).isEmpty())
+  }
 }

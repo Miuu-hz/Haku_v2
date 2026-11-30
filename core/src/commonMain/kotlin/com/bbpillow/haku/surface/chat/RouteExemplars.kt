@@ -66,5 +66,10 @@ object RouteExemplars {
     RouteExampleRecord("ร้านอาหารส่วนใหญ่ปิดกี่ทุ่ม", ChatRoute.GENERAL),
     RouteExampleRecord("แอร์ควรตั้งกี่องศาถึงประหยัดไฟ", ChatRoute.GENERAL),
     RouteExampleRecord("50 หาร 4 ได้เท่าไหร่", ChatRoute.GENERAL),
+    RouteExampleRecord("คุณชื่ออะไร", ChatRoute.GENERAL),
+    RouteExampleRecord("คุณทำอะไรได้บ้าง", ChatRoute.GENERAL),
+    RouteExampleRecord("Haku คืออะไร", ChatRoute.GENERAL),
+    RouteExampleRecord("คุณเป็นใคร", ChatRoute.GENERAL),
+    RouteExampleRecord("ฮากุช่วยอะไรได้บ้าง", ChatRoute.GENERAL),
   )
 }
