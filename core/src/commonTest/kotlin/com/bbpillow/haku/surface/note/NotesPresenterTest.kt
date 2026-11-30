@@ -1,5 +1,7 @@
 package com.bbpillow.haku.surface.note
 
+import com.bbpillow.haku.capture.CaptureEvent
+import com.bbpillow.haku.capture.CaptureSource
 import com.bbpillow.haku.capture.diary.DiaryComposer
 import com.bbpillow.haku.capture.diary.FakeEvents
 import com.bbpillow.haku.capture.diary.FakeLedger
@@ -10,9 +12,21 @@ import com.bbpillow.haku.memory.MemoryStore
 import com.bbpillow.haku.memory.Provenance
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.bbpillow.haku.task.TaskRecord
+import com.bbpillow.haku.task.TaskRepository
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
+
+private class MemTasks(private val rows: List<TaskRecord>) : TaskRepository {
+  override fun all() = rows
+  override fun find(id: String) = rows.firstOrNull { it.id == id }
+  override fun put(record: TaskRecord) = Unit
+  override fun delete(id: String) = Unit
+  override fun deleteDoneBefore(cutoffUtcMs: Long) = 0
+  override fun clear() = Unit
+}
 
 class NotesPresenterTest {
   private val tz = 420 // UTC+7
@@ -72,5 +86,58 @@ class NotesPresenterTest {
     val todayRow = presenter.load(afternoon).days.first()
     assertEquals(2, todayRow.lineCount)
     assertEquals("08:00 กินข้าวเช้า", todayRow.preview)
+  }
+
+  private fun utc(s: String) = requireNotNull(MemoryFormat.parseUtc(s))
+
+  @Test fun countsOpenTasksAndImportantNotUrgentOnly() {
+    val now = utc("2026-11-25T05:00:00.000Z")
+    val far = now + 10 * 86_400_000L
+    val tasks = MemTasks(
+      listOf(
+        TaskRecord("a", "สำคัญไม่ด่วน", far, important = true, createdUtcMs = 0),
+        TaskRecord("b", "สำคัญไม่มีวัน", null, important = true, createdUtcMs = 0),
+        TaskRecord("c", "ด่วนสำคัญ", now + 3_600_000L, important = true, createdUtcMs = 0),
+        TaskRecord("d", "ปกติ", null, important = false, createdUtcMs = 0),
+        TaskRecord("e", "เสร็จแล้ว", far, important = true, createdUtcMs = 0, doneUtcMs = now - 1),
+      ),
+    )
+    val state = NotesPresenter(diary, tz, tasks).load(now)
+    assertEquals(4, state.openTaskCount)
+    assertEquals(2, state.importantNotUrgentCount)
+  }
+
+  @Test fun countsAppointmentsOfThisMondayToSundayWeek() {
+    val now = utc("2026-11-25T05:00:00.000Z") // Wednesday 12:00 +07:00
+    fun appt(id: String, at: String) = CaptureEvent(id, utc(at), CaptureSource.CalendarEntry(id))
+    val events = FakeEvents(
+      listOf(
+        appt("sunBefore", "2026-11-22T13:00:00.000Z"), // Sun 22 20:00 local: last week
+        appt("mon", "2026-11-23T03:00:00.000Z"),
+        appt("wed", "2026-11-25T08:00:00.000Z"),
+        appt("sun", "2026-11-29T13:00:00.000Z"), // Sun 29 20:00 local: still this week
+        appt("monAfter", "2026-11-30T01:00:00.000Z"), // Mon 30 08:00 local: next week
+      ),
+    )
+    assertEquals(3, NotesPresenter(diary, tz, events = events).load(now).weekAppointmentCount)
+  }
+
+  @Test fun todayLineCountIsTheRealDiaryLineCount() {
+    val now = utc("2026-11-25T05:00:00.000Z")
+    assertEquals(0, presenter.load(now).todayLineCount)
+    memory.appendDaily(DailyEventInput("08:00 กินข้าวเช้า", Provenance.USER_TYPED, utc("2026-11-25T01:00:00.000Z")))
+    memory.appendDaily(DailyEventInput("09:00 ประชุม", Provenance.USER_TYPED, utc("2026-11-25T02:00:00.000Z")))
+    assertEquals(2, presenter.load(now).todayLineCount)
+  }
+
+  @Test fun searchFindsMatchingDiaryLinesAndNothingElse() {
+    val now = utc("2026-11-25T05:00:00.000Z")
+    memory.appendDaily(DailyEventInput("08:00 กินข้าวเช้า", Provenance.USER_TYPED, utc("2026-11-24T01:00:00.000Z")))
+    memory.appendDaily(DailyEventInput("09:00 ประชุมทีม", Provenance.USER_TYPED, utc("2026-11-25T02:00:00.000Z")))
+    val hits = presenter.search("ประชุม", now)
+    assertEquals(listOf("2026-11-25"), hits.map { it.day })
+    assertEquals("09:00 ประชุมทีม", hits.single().line)
+    assertTrue(presenter.search("ไม่มีคำนี้", now).isEmpty())
+    assertTrue(presenter.search("  ", now).isEmpty())
   }
 }

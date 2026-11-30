@@ -29,6 +29,7 @@ import com.bbpillow.haku.surface.tasks.buildFlatTaskRows
 import com.bbpillow.haku.task.TaskCounts
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.task.TaskRules
+import com.bbpillow.haku.task.TaskStatus
 import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 
 /** Part of the day the brief is shaped for (P3.1): morning looks back at yesterday, midday and evening at today. */
@@ -87,6 +88,8 @@ data class HomeBriefUiState(
   val taskCounts: TaskCounts = TaskCounts(),
   val todayLabel: String = "",
   val topTasks: List<FlatTaskRow> = emptyList(),
+  /** Open delegated tasks still waiting for the assignee's reply ("รอตอบ N คน"). */
+  val waitingReplyCount: Int = 0,
 )
 
 /**
@@ -172,6 +175,7 @@ class HomeBriefPresenter(
       taskCounts = taskCounts,
       todayLabel = "วันนี้ · ${ThaiDateFormat.weekdayShortDate(today)}",
       topTasks = topTasks,
+      waitingReplyCount = allTasks.count { it.isDelegated && it.doneUtcMs == null && it.status == TaskStatus.WAITING_REPLY },
     )
   }
 
