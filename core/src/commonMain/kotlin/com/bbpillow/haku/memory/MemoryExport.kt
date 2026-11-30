@@ -28,10 +28,15 @@ data class ExportGoalRecord(
   val startsDay: String,
   val endsDay: String,
   val status: GoalStatus,
+  val reason: String,
+  val weeklyHours: Double?,
   val steps: List<ExportGoalStepRecord>,
 )
 
-data class ExportGoalStepRecord(val title: String, val done: Boolean)
+data class ExportGoalStepRecord(val title: String, val done: Boolean, val dueDay: String?, val delegateName: String?)
+
+/** One weekly review: [note] null when none was written. */
+data class ExportWeeklyReviewRecord(val weekKey: String, val skipped: Boolean, val note: String?)
 
 /** One life area with the user's own rating (null = not answered) and its minimums. */
 data class ExportLifeAreaRecord(val name: String, val rate: LifeRate?, val minimums: List<ExportMinimumRecord>)
@@ -54,6 +59,7 @@ object MemoryExport {
     goals: List<ExportGoalRecord> = emptyList(),
     lifeAreas: List<ExportLifeAreaRecord> = emptyList(),
     places: List<ExportPlaceRecord> = emptyList(),
+    reviews: List<ExportWeeklyReviewRecord> = emptyList(),
   ): String = buildString {
     appendLine("# Haku: ความจำทั้งหมดของคุณ")
     section("คำสั่งถาวร", memory.readStanding())
@@ -62,6 +68,7 @@ object MemoryExport {
     for (day in memory.listDays()) section("บันทึกประจำวัน $day", memory.readDay(day))
     for (day in memory.listDreamDays()) memory.readDreamReport(day)?.let { appendLine("\n## รายงานการย่อยความจำ $day\n\n$it") }
     goalsSection(goals)
+    reviewsSection(reviews)
     lifeAreasSection(lifeAreas)
     placesSection(places)
     for (chat in chats) chatSection(chat)
@@ -72,8 +79,23 @@ object MemoryExport {
     if (goals.isEmpty()) return
     appendLine("\n## เป้าหมาย")
     for (g in goals) {
-      appendLine("\n### ${g.title}\n\nประเภท: ${g.kind.thai()} · ช่วง ${g.seasonKey} (${g.startsDay} ถึง ${g.endsDay}) · สถานะ: ${g.status.thai()}")
-      for (s in g.steps) appendLine("- [${if (s.done) "x" else " "}] ${s.title}")
+      val hours = g.weeklyHours?.let { " · ชั่วโมงต่อสัปดาห์ $it" }.orEmpty()
+      appendLine("\n### ${g.title}\n\nประเภท: ${g.kind.thai()} · ช่วง ${g.seasonKey} (${g.startsDay} ถึง ${g.endsDay}) · สถานะ: ${g.status.thai()}$hours")
+      if (g.reason.isNotBlank()) appendLine("\nเหตุผล: ${g.reason}")
+      for (s in g.steps) {
+        val due = s.dueDay?.let { " · กำหนด $it" }.orEmpty()
+        val delegate = s.delegateName?.let { " · มอบให้ $it" }.orEmpty()
+        appendLine("- [${if (s.done) "x" else " "}] ${s.title}$due$delegate")
+      }
+    }
+  }
+
+  private fun StringBuilder.reviewsSection(reviews: List<ExportWeeklyReviewRecord>) {
+    if (reviews.isEmpty()) return
+    appendLine("\n## ทบทวนรายสัปดาห์")
+    for (r in reviews) {
+      appendLine("\n### ${r.weekKey}\n\nข้ามสัปดาห์นี้: ${if (r.skipped) "ใช่" else "ไม่"}")
+      r.note?.takeIf { it.isNotBlank() }?.let { appendLine("\nโน้ต: $it") }
     }
   }
 
