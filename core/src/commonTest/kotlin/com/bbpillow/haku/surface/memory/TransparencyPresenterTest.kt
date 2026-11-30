@@ -16,8 +16,13 @@ import com.bbpillow.haku.network.ConnectionPurpose
 import com.bbpillow.haku.network.ConnectionRecord
 import com.bbpillow.haku.network.ConnectionRepository
 import com.bbpillow.haku.surface.onboarding.ProfileStore
+import com.bbpillow.haku.task.TaskProposalRecord
+import com.bbpillow.haku.task.TaskRecord
+import com.bbpillow.haku.task.TaskRepository
+import com.bbpillow.haku.task.TaskStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
@@ -146,6 +151,83 @@ class TransparencyPresenterTest {
     connections.add(ConnectionRecord.of(sep23, "https://huggingface.co/x", ConnectionPurpose.MODEL_DOWNLOAD, 1, null, "สำเร็จ"))
     assertTrue(presenter.forgetEverything().connections.isEmpty())
   }
+
+  @Test fun exportAndForgetEverythingIncludeDelegatedTasksRepliesAndProposals() {
+    val taskRepo = FakeTasksRepo()
+    taskRepo.put(
+      TaskRecord(
+        id = "t-1",
+        title = "ส่งใบเสนอราคา",
+        dueUtcMs = null,
+        important = true,
+        createdUtcMs = sep23,
+        status = TaskStatus.ACCEPTED,
+        assigneeName = "น้องซี",
+        code = "H7K2",
+        replyText = "รับทราบ เดี๋ยวส่งพรุ่งนี้ค่ะ",
+        replyUtcMs = sep23 + 60_000L,
+        replyApp = "Google Messages",
+      ),
+    )
+    taskRepo.putProposal(
+      TaskProposalRecord(
+        id = "p-1",
+        tag = "กาแฟ",
+        title = "เช็กสต็อกกาแฟ",
+        sender = "พี่เอก",
+        appName = "Google Messages",
+        createdUtcMs = sep23,
+      ),
+    )
+
+    val forgetWithTasks = ForgetEverything(
+      FakeEvents(emptyList()),
+      FakePlaces(emptyList()),
+      FakeLedger(),
+      FakeSummaries(),
+      memory,
+      ProfileStore(FakeFileSystem(), "/p2.txt".toPath()),
+      connections,
+      tasks = taskRepo,
+    )
+    val presenterWithTasks = TransparencyPresenter(memory, forgetWithTasks, connections, 420, diary, places, taskRepo) { sep23 }
+
+    val exportedBefore = presenterWithTasks.exportMarkdown()
+    assertTrue("## งานและการติดตาม" in exportedBefore)
+    assertTrue("ส่งใบเสนอราคา" in exportedBefore)
+    assertTrue("#H7K2" in exportedBefore)
+    assertTrue("น้องซี" in exportedBefore)
+    assertTrue("รับทราบ เดี๋ยวส่งพรุ่งนี้ค่ะ" in exportedBefore)
+    assertTrue("Google Messages" in exportedBefore)
+    assertTrue("รับแล้ว" in exportedBefore)
+
+    presenterWithTasks.forgetEverything()
+    assertTrue(taskRepo.all().isEmpty())
+    assertTrue(taskRepo.proposals().isEmpty())
+
+    val exportedAfter = presenterWithTasks.exportMarkdown()
+    assertFalse("ส่งใบเสนอราคา" in exportedAfter)
+    assertFalse("รับทราบ เดี๋ยวส่งพรุ่งนี้ค่ะ" in exportedAfter)
+    assertFalse("H7K2" in exportedAfter)
+  }
+}
+
+private class FakeTasksRepo : TaskRepository {
+  private val rows = linkedMapOf<String, TaskRecord>()
+  private val proposalRows = linkedMapOf<String, TaskProposalRecord>()
+  override fun all(): List<TaskRecord> = rows.values.toList()
+  override fun find(id: String): TaskRecord? = rows[id]
+  override fun put(record: TaskRecord) { rows[record.id] = record }
+  override fun delete(id: String) { rows.remove(id) }
+  override fun deleteDoneBefore(cutoffUtcMs: Long): Int = 0
+  override fun clear() {
+    rows.clear()
+    proposalRows.clear()
+  }
+  override fun proposals(): List<TaskProposalRecord> = proposalRows.values.toList()
+  override fun findProposal(id: String): TaskProposalRecord? = proposalRows[id]
+  override fun putProposal(record: TaskProposalRecord) { proposalRows[record.id] = record }
+  override fun deleteProposal(id: String) { proposalRows.remove(id) }
 }
 
 internal class FakeConnections : ConnectionRepository {

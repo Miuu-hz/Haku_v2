@@ -14,6 +14,7 @@ import com.bbpillow.haku.network.ConnectionRecord
 import com.bbpillow.haku.network.ConnectionRepository
 import com.bbpillow.haku.surface.note.QuickNote
 import com.bbpillow.haku.surface.settings.ModelManagerPresenter
+import com.bbpillow.haku.task.TaskRepository
 
 /** One remembered fact. [date] is the local short Thai date it was recorded (`23 ก.ย.`). */
 data class MemoryFact(val category: String, val id: String, val text: String, val date: String, val provenance: Provenance)
@@ -62,8 +63,18 @@ class TransparencyPresenter(
   private val tzOffsetMinutes: Int,
   private val diary: DiaryComposer,
   private val places: PlaceRepository,
+  private val tasks: TaskRepository? = null,
   private val nowMs: () -> Long,
 ) {
+  constructor(
+    memory: MemoryRepository,
+    forgetAll: ForgetEverything,
+    connections: ConnectionRepository,
+    tzOffsetMinutes: Int,
+    diary: DiaryComposer,
+    places: PlaceRepository,
+    nowMs: () -> Long,
+  ) : this(memory, forgetAll, connections, tzOffsetMinutes, diary, places, tasks = null, nowMs = nowMs)
   fun load(): TransparencyUiState {
     val now = nowMs()
     val log = connections.since(now - ConnectionRepository.RETENTION_MS)
@@ -154,7 +165,7 @@ class TransparencyPresenter(
   }
 
   /** All memory as one readable Markdown text. The Android side writes it where the user picks (SAF). User-initiated, not egress. */
-  fun exportMarkdown(): String = MemoryExport.markdown(memory)
+  fun exportMarkdown(): String = MemoryExport.markdown(memory, tasks?.all().orEmpty())
 
   private companion object {
     const val MAX_DREAM_REPORTS = 7

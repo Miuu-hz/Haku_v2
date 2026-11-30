@@ -19,6 +19,7 @@ import com.bbpillow.haku.memory.index.SearchRepository
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.task.TaskRules
+import com.bbpillow.haku.task.normalized
 import com.bbpillow.haku.thinking.context.TimeRange
 import com.bbpillow.haku.thinking.context.TimeWords
 import com.bbpillow.haku.thinking.intent.IntentionText
@@ -391,10 +392,12 @@ class FollowUpListActionHandler(
     val text = buildString {
       if (openTasks.isNotEmpty()) {
         appendLine("งานค้าง (${openTasks.size}):")
-        openTasks.forEach { t ->
+        openTasks.forEach { raw ->
+          val t = raw.normalized()
+          val assignee = t.assigneeName?.let { " · @$it" }.orEmpty()
           val due = t.dueUtcMs?.let { " · ${ThaiDateFormat.shortDate(TaskRules.dayOf(it, tz))}" }.orEmpty()
           val imp = if (t.important) " [สำคัญ]" else ""
-          appendLine("- ${t.title}$due$imp")
+          appendLine("- ${t.title} [${t.status.thai}]$assignee$due$imp")
         }
       }
       if (activeOffers.isNotEmpty()) {

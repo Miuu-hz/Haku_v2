@@ -4,13 +4,18 @@ import com.bbpillow.haku.capture.CaptureEvent
 import com.bbpillow.haku.capture.CaptureSource
 import com.bbpillow.haku.capture.diary.FakeEvents
 import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.task.TaskMatchOutput
+import com.bbpillow.haku.task.TaskNotificationInput
+import com.bbpillow.haku.task.TaskProposalRecord
 import com.bbpillow.haku.task.TaskQuadrant
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.task.TaskRules
+import com.bbpillow.haku.task.TaskStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -24,6 +29,7 @@ class TasksPresenterTest {
 
   private class InMemoryTaskRepository : TaskRepository {
     private val items = linkedMapOf<String, TaskRecord>()
+    private val storedProposals = linkedMapOf<String, TaskProposalRecord>()
 
     override fun all(): List<TaskRecord> = items.values.sortedWith(compareBy({ it.createdUtcMs }, { it.id }))
     override fun find(id: String): TaskRecord? = items[id]
@@ -34,7 +40,18 @@ class TasksPresenterTest {
       toRemove.forEach { items.remove(it.id) }
       return toRemove.size
     }
-    override fun clear() { items.clear() }
+    override fun clear() {
+      items.clear()
+      storedProposals.clear()
+    }
+    override fun proposals(): List<TaskProposalRecord> =
+      storedProposals.values.sortedByDescending { it.createdUtcMs }
+    override fun findProposal(id: String): TaskProposalRecord? = storedProposals[id]
+    override fun putProposal(record: TaskProposalRecord) {
+      storedProposals.values.removeAll { it.tag == record.tag }
+      storedProposals[record.id] = record
+    }
+    override fun deleteProposal(id: String) { storedProposals.remove(id) }
   }
 
   private fun createPresenter(repo: TaskRepository, clock: () -> Long = { fixedNow }) =
@@ -212,7 +229,7 @@ class TasksPresenterTest {
     )
     repo.put(initial)
 
-    val saved = presenter.save("task-keep", TaskDraft("New Clean Title", "2026-11-06", true))
+    val saved = presenter.save("task-keep", TaskDraft("New Clean Title", "2026-11-06", true, status = TaskStatus.DONE, isDone = true))
     assertTrue(saved)
 
     val updated = repo.find("task-keep")
@@ -324,5 +341,157 @@ class TasksPresenterTest {
     assertNull(byId["important-nodue-1"]?.dueText)
     assertEquals(TaskQuadrant.SOMEDAY, byId["someday-nodue-2"]?.quadrant)
     assertTrue(byId["done-earlier"]?.isDone == true)
+  }
+
+  @Test fun statusAndDoneConsistencyAcrossSaveAndToggleDone() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+
+    // Saving a new task with status = DONE sets doneUtcMs = clock()
+    val createdDone = presenter.saveAndGet(
+      null,
+      TaskDraft("Finished on create", null, false, status = TaskStatus.DONE, isDone = false),
+    )
+    assertNotNull(createdDone)
+    assertEquals(TaskStatus.DONE, createdDone.status)
+    assertEquals(fixedNow, createdDone.doneUtcMs)
+
+    // Unchecking done or picking each open status clears doneUtcMs = null
+    for (openStatus in listOf(TaskStatus.NOT_STARTED, TaskStatus.IN_PROGRESS, TaskStatus.WAITING_REPLY, TaskStatus.ACCEPTED)) {
+      assertTrue(
+        presenter.save(
+          createdDone.id,
+          TaskDraft("Reopened", null, false, status = openStatus, isDone = false),
+        ),
+      )
+      val reopened = repo.find(createdDone.id)!!
+      assertEquals(openStatus, reopened.status)
+      assertNull(reopened.doneUtcMs)
+
+      // Mark done again before testing next open status
+      assertTrue(
+        presenter.save(
+          createdDone.id,
+          TaskDraft("Done again", null, false, status = openStatus, isDone = true),
+        ),
+      )
+      assertEquals(TaskStatus.DONE, repo.find(createdDone.id)?.status)
+      assertEquals(fixedNow, repo.find(createdDone.id)?.doneUtcMs)
+    }
+
+    // toggleDone on WAITING_REPLY / IN_PROGRESS sets DONE + clock(), toggling again sets NOT_STARTED + null
+    val waiting = presenter.saveAndGet(
+      null,
+      TaskDraft("Waiting task", null, false, status = TaskStatus.WAITING_REPLY, assigneeName = "น้องซี"),
+    )!!
+    presenter.toggleDone(waiting.id)
+    assertEquals(TaskStatus.DONE, repo.find(waiting.id)?.status)
+    assertEquals(fixedNow, repo.find(waiting.id)?.doneUtcMs)
+
+    presenter.toggleDone(waiting.id)
+    assertEquals(TaskStatus.NOT_STARTED, repo.find(waiting.id)?.status)
+    assertNull(repo.find(waiting.id)?.doneUtcMs)
+  }
+
+  @Test fun recordSentNotificationMatchingClearReplyAndFollowBoard() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+
+    val sent = presenter.recordSent(
+      id = null,
+      draft = TaskDraft(
+        title = "ส่งใบเสนอราคา",
+        dueDay = "2026-11-06", // tomorrow -> triggers reminderBanner
+        important = true,
+        assigneeName = "น้องซี",
+        assigneePhone = "081-234-5678",
+      ),
+      channel = "SMS/RCS",
+      appPackage = "messages",
+    )
+    assertNotNull(sent)
+    assertEquals(TaskStatus.WAITING_REPLY, sent.status)
+    assertNull(sent.doneUtcMs)
+    assertEquals("SMS/RCS", sent.sentChannel)
+    assertEquals("messages", sent.sentAppPackage)
+    assertEquals(fixedNow, sent.sentUtcMs)
+    assertNotNull(sent.code)
+
+    // Follow board shows waiting card and reminder banner
+    val initialBoard = presenter.loadFollowBoard()
+    assertEquals(1, initialBoard.waiting.size)
+    assertEquals("SMS/RCS", initialBoard.waiting.single().channel)
+    assertNotNull(initialBoard.reminderBanner)
+
+    // Notification reply transitions task to ACCEPTED and stores reply
+    val replyOut = presenter.onNotification(
+      TaskNotificationInput(
+        packageName = "com.google.android.apps.messaging",
+        appName = "Google Messages",
+        sender = "คุณน้องซี",
+        body = "รับทราบค่ะ เดี๋ยวส่งพรุ่งนี้",
+        postedUtcMs = fixedNow + 60_000L,
+      ),
+    )
+    assertIs<TaskMatchOutput.ReplyMatched>(replyOut)
+    val acceptedTask = repo.find(sent.id)!!
+    assertEquals(TaskStatus.ACCEPTED, acceptedTask.status)
+    assertEquals("รับทราบค่ะ เดี๋ยวส่งพรุ่งนี้", acceptedTask.replyText)
+    assertEquals("Google Messages", acceptedTask.replyApp)
+
+    val afterReplyBoard = presenter.loadFollowBoard()
+    assertTrue(afterReplyBoard.waiting.isEmpty())
+    assertEquals(1, afterReplyBoard.accepted.size)
+    assertEquals("Google Messages", afterReplyBoard.accepted.single().channel)
+    assertEquals("รับทราบค่ะ เดี๋ยวส่งพรุ่งนี้", afterReplyBoard.accepted.single().replyQuote)
+    assertNull(afterReplyBoard.reminderBanner)
+
+    // PDPA clearReply removes stored reply text/time/app
+    assertTrue(presenter.clearReply(sent.id))
+    val cleared = repo.find(sent.id)!!
+    assertNull(cleared.replyText)
+    assertNull(cleared.replyUtcMs)
+    assertNull(cleared.replyApp)
+
+    // SMS #tag proposal -> accept and dismiss
+    val propOut = presenter.onNotification(
+      TaskNotificationInput(
+        packageName = "com.google.android.apps.messaging",
+        appName = "Google Messages",
+        sender = "พี่เอก",
+        body = "ฝากเช็กสต็อกเมล็ดกาแฟด้วยครับ #กาแฟ",
+        postedUtcMs = fixedNow + 120_000L,
+      ),
+    )
+    assertIs<TaskMatchOutput.NewTaskProposal>(propOut)
+    val boardWithProposal = presenter.loadFollowBoard()
+    assertEquals(1, boardWithProposal.proposals.size)
+    val acceptedProposalTask = presenter.acceptProposal(boardWithProposal.proposals.single().id)
+    assertNotNull(acceptedProposalTask)
+    assertEquals("ฝากเช็กสต็อกเมล็ดกาแฟด้วยครับ", acceptedProposalTask.title)
+    assertTrue(presenter.loadFollowBoard().proposals.isEmpty())
+
+    // Manual markReplied
+    val manualTask = presenter.saveAndGet(
+      null,
+      TaskDraft("ตามงานอีกชิ้น", null, false, status = TaskStatus.WAITING_REPLY, assigneeName = "บี"),
+    )!!
+    assertTrue(presenter.markReplied(manualTask.id))
+    assertEquals(TaskStatus.ACCEPTED, repo.find(manualTask.id)?.status)
+    assertEquals(fixedNow, repo.find(manualTask.id)?.replyUtcMs)
+  }
+
+  @Test fun allTableRowsIncludesAllDoneTasksSortedByDoneDescending() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+
+    val doneOld = TaskRecord("d1", "Done old", null, false, 10L, doneUtcMs = fixedNow - 2 * 86_400_000L)
+    val doneNew = TaskRecord("d2", "Done new", null, false, 20L, doneUtcMs = fixedNow - 1_000L)
+    val open = TaskRecord("o1", "Open", null, true, 30L)
+    listOf(doneOld, doneNew, open).forEach(repo::put)
+
+    val state = presenter.load()
+    assertEquals(2, state.hiddenDoneCount)
+    assertEquals(listOf("o1", "d2", "d1"), state.allTableRows.map { it.id })
   }
 }
