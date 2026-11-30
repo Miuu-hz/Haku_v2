@@ -2,6 +2,12 @@ package com.bbpillow.haku.capture
 
 enum class PlaceCategory { HOME, WORK, OTHER }
 
+/** Which part of life a place counts toward. Null = not asked yet; NONE = the user chose not to count it. */
+enum class PlaceLifeArea { HEALTH, FAMILY, WORK, FRIENDS, NONE }
+
+/** Whether arriving here may nudge the user (only when a task is urgent today). Off unless the user turns it on. */
+enum class ArrivalNudge { OFF, URGENT_TODAY }
+
 /** One completed stay at a coordinate: a dwell-start paired with its dwell-end (see [PlaceRecognizer.pairDwells]). */
 data class DwellRecord(val startUtcMs: Long, val endUtcMs: Long, val lat: Double, val lon: Double) {
   val durationMs: Long get() = endUtcMs - startUtcMs
@@ -20,6 +26,8 @@ data class PlaceRecord(
   val category: PlaceCategory = PlaceCategory.OTHER,
   val confirmed: Boolean = false,
   val autoName: String? = null,
+  val lifeArea: PlaceLifeArea? = null,
+  val arrivalNudge: ArrivalNudge = ArrivalNudge.OFF,
 )
 
 /** A stay (after merging jitter and dropping short stops) attached to a place. */

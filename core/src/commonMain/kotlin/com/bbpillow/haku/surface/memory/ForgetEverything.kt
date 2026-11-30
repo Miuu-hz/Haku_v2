@@ -15,15 +15,19 @@ import com.bbpillow.haku.network.ConnectionRepository
 import com.bbpillow.haku.skill.ToolMemoryRepository
 import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import com.bbpillow.haku.surface.chat.RouteExampleRepository
+import com.bbpillow.haku.surface.onboarding.ProfileRecord
 import com.bbpillow.haku.surface.onboarding.ProfileRepository
+import com.bbpillow.haku.surface.widget.WidgetConfigRepository
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
+import com.bbpillow.haku.capture.EventMarkRepository
+import com.bbpillow.haku.goal.GoalRepository
 
 /**
  * "Forget everything" (PDPA s.33). Order matters: capture events go first (tombstoned, so a calendar re-read cannot
  * refill them), then what was generated from them (places, ledger, summaries), then the memory files and index.
  * The onboarding profile keeps its choices (particle, address, model, lock) so the app still works, but the nickname
- * is personal data and is erased. The dreams level (reports and Dream's ledger day) goes with memory.deleteAll().
+ * is personal data and is erased; the brief, quiet-hour and muted-kind settings go back to their defaults. The dreams level (reports and Dream's ledger day) goes with memory.deleteAll().
  * The connection log (E3) goes too: its rows say when the user used the app. Pending offers and tasks are cleared.
  * The memory is last because it compacts the database file.
  * Runs on the capture thread like every store call.
@@ -54,6 +58,12 @@ class ForgetEverything(
   private val expenses: ExpenseRepository? = null,
   /** User-corrected router examples; null only in older tests. */
   private val routeExamples: RouteExampleRepository? = null,
+  /** Goals, life areas, minimums and their hits; null only in older tests. */
+  private val goals: GoalRepository? = null,
+  /** The user's "done" ticks on calendar activities; null only in older tests. */
+  private val eventMarks: EventMarkRepository? = null,
+  /** Widget settings: no personal data, but forget-everything resets them too. */
+  private val widgets: WidgetConfigRepository? = null,
 ) {
   /** Returns how many capture events were erased. */
   fun run(): Int {
@@ -73,9 +83,19 @@ class ForgetEverything(
     routing?.clear()
     expenses?.clear()
     routeExamples?.clear()
+    goals?.clear()
+    eventMarks?.clear()
+    widgets?.clear()
     memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
-    if (p.style.nickname.isNotEmpty()) profile.save(p.copy(style = p.style.copy(nickname = "")))
+    val cleared = p.copy(
+      style = p.style.copy(nickname = ""),
+      briefMaxPerDay = ProfileRecord.DEFAULT_BRIEF_MAX_PER_DAY,
+      quietFromMinute = null,
+      quietToMinute = null,
+      mutedKinds = emptyList(),
+    )
+    if (cleared != p) profile.save(cleared)
     return erased
   }
 }

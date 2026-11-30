@@ -52,7 +52,18 @@ data class ProfileRecord(
   val morningBriefMinute: Int = DailyBrief.MORNING_DEFAULT_MINUTE,
   val eveningBriefOn: Boolean = false,
   val eveningBriefMinute: Int = DailyBrief.EVENING_DEFAULT_MINUTE,
-)
+  /** Most nudges Haku sends in a day (`brief_max_per_day`). */
+  val briefMaxPerDay: Int = DEFAULT_BRIEF_MAX_PER_DAY,
+  /** Quiet hours as minute of day; null = off (`quiet_from` / `quiet_to`, "HH:MM" or empty in the file). */
+  val quietFromMinute: Int? = null,
+  val quietToMinute: Int? = null,
+  /** Kinds of nudge the user turned off (`muted_kinds`, CSV in the file). */
+  val mutedKinds: List<String> = emptyList(),
+) {
+  companion object {
+    const val DEFAULT_BRIEF_MAX_PER_DAY = 4
+  }
+}
 
 interface ProfileRepository {
   fun load(): ProfileRecord
@@ -83,6 +94,10 @@ class ProfileStore(private val fs: FileSystem, private val file: Path) : Profile
       morningBriefMinute = DailyBrief.parseMinute(kv["brief_morning_at"]) ?: DailyBrief.MORNING_DEFAULT_MINUTE,
       eveningBriefOn = kv["brief_evening"] == "true",
       eveningBriefMinute = DailyBrief.parseMinute(kv["brief_evening_at"]) ?: DailyBrief.EVENING_DEFAULT_MINUTE,
+      briefMaxPerDay = kv["brief_max_per_day"]?.toIntOrNull()?.takeIf { it >= 0 } ?: ProfileRecord.DEFAULT_BRIEF_MAX_PER_DAY,
+      quietFromMinute = DailyBrief.parseMinute(kv["quiet_from"]),
+      quietToMinute = DailyBrief.parseMinute(kv["quiet_to"]),
+      mutedKinds = kv["muted_kinds"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() },
     )
   }
 
@@ -98,6 +113,10 @@ class ProfileStore(private val fs: FileSystem, private val file: Path) : Profile
       "brief_morning_at" to DailyBrief.formatMinute(profile.morningBriefMinute),
       "brief_evening" to profile.eveningBriefOn.toString(),
       "brief_evening_at" to DailyBrief.formatMinute(profile.eveningBriefMinute),
+      "brief_max_per_day" to profile.briefMaxPerDay.toString(),
+      "quiet_from" to profile.quietFromMinute?.let(DailyBrief::formatMinute).orEmpty(),
+      "quiet_to" to profile.quietToMinute?.let(DailyBrief::formatMinute).orEmpty(),
+      "muted_kinds" to profile.mutedKinds.filter { isSafeKind(it) }.joinToString(","),
     ).joinToString("\n", postfix = "\n") { (k, v) -> "$k=$v" }
     file.parent?.let { fs.createDirectories(it) }
     val tmp = file.parent!! / "${file.name}.tmp"
@@ -111,5 +130,8 @@ class ProfileStore(private val fs: FileSystem, private val file: Path) : Profile
     /** One line, trimmed, bounded: the nickname is user input and ends up in every greeting. */
     fun cleanNickname(raw: String): String =
       raw.filterNot { it == '\n' || it == '\r' }.trim().take(MAX_NICKNAME)
+
+    /** A kind name must not break the CSV or the line format. */
+    private fun isSafeKind(kind: String): Boolean = kind.isNotBlank() && kind.none { it == ',' || it == '\n' || it == '\r' }
   }
 }

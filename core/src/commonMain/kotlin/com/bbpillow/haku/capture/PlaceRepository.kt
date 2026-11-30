@@ -21,4 +21,10 @@ interface PlaceRepository {
 
   /** Removes one place. False when there is none. */
   fun delete(id: String): Boolean = false
+
+  /** The life area the user gave a place (null clears it). False when the id is unknown. ponytail: default no-op for read-only fakes. */
+  fun setLifeArea(id: String, area: PlaceLifeArea?): Boolean = false
+
+  /** Whether arriving at the place may nudge. False when the id is unknown. ponytail: default no-op for read-only fakes. */
+  fun setArrivalNudge(id: String, nudge: ArrivalNudge): Boolean = false
 }

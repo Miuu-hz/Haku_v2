@@ -5,10 +5,19 @@ package com.bbpillow.haku.capture.diary
  * A deleted line stays here forever, so re-composing the day never brings it back. Also counts deletions per line
  * type ([LineTypeKey]); at [DiaryThresholds.SUPPRESS_AFTER_DELETES] the type is suppressed (P3.2).
  */
+/** Where a diary line came from (the user's own note is [USER]). Lines written before this column existed are [UNKNOWN]. */
+enum class DiarySourceKind { LOCATION, CALENDAR, NOTIFICATION, NOTE, USER, UNKNOWN }
+
 interface DiaryLedgerRepository {
   fun find(lineId: String): DiaryLedgerEntry?
   fun findByRecord(memoryDay: String, recordId: String): DiaryLedgerEntry?
-  fun recordWritten(lineId: String, memoryDay: String, memoryRecordId: String, typeKey: String = "")
+  fun recordWritten(
+    lineId: String,
+    memoryDay: String,
+    memoryRecordId: String,
+    typeKey: String = "",
+    sourceKind: DiarySourceKind = DiarySourceKind.UNKNOWN,
+  )
 
   /**
    * Tombstone a line (also works for a line never seen). A first-time delete of a line that has a type key adds one
