@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/widget_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/widget_bg"
+  android:orientation="vertical"
+  android:padding="14dp">
+
+  <TextView
+    android:id="@+id/yr_year"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:textColor="@color/widget_muted"
+    android:textSize="12sp"
+    android:maxLines="1"
+    android:textStyle="bold" />
+
+  <TextView
+    android:id="@+id/yr_pct"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:textColor="@color/widget_text"
+    android:textSize="34sp"
+    android:maxLines="1"
+    android:textStyle="bold" />
+
+  <TextView
+    android:id="@+id/yr_passed"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:textColor="@color/widget_text"
+    android:textSize="14sp"
+    android:maxLines="1" />
+
+  <TextView
+    android:id="@+id/yr_left"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:textColor="@color/widget_muted"
+    android:textSize="13sp"
+    android:layout_marginTop="2dp"
+    android:maxLines="1" />
+</LinearLayout>

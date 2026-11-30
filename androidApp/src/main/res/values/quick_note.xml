@@ -1,12 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- P3.5 widget + quick note. System dynamic colors (API 31+); dark variants in values-night. -->
+<!-- Widgets + quick note: the DESIGN.md palette, never the system's dynamic colours. -->
 <resources>
-  <string name="widget_description">สรุปช่วงนี้ของวันและปุ่มบันทึกด่วน (ล็อกแอปอยู่ = ไม่แสดงเนื้อหา)</string>
-  <string name="quick_note_label">บันทึกด่วน</string>
-  <color name="widget_bg">@android:color/system_neutral1_50</color>
-  <color name="widget_text">@android:color/system_neutral1_900</color>
-  <color name="widget_muted">@android:color/system_neutral2_600</color>
-  <color name="widget_button">@android:color/system_accent1_100</color>
-  <color name="widget_button_text">@android:color/system_accent1_900</color>
-  <style name="QuickNoteTheme" parent="@android:style/Theme.DeviceDefault.Light.Dialog.NoActionBar" />
+  <string name="widget_description">สรุปตามช่วงเวลา: นัดวันนี้ สถานะการบันทึก และปุ่มบันทึกด่วน (ล็อกแอปอยู่ = ไม่แสดงเนื้อหา)</string>
+  <string name="widget_next_description">นัดถัดไปของวันนี้ และอีกกี่นัดที่เหลือ</string>
+  <string name="widget_quicknote_description">แตะครั้งเดียวเปิดช่องจดเร็ว</string>
+  <string name="widget_year_description">ผ่านไปแล้วกี่เปอร์เซ็นต์ของปี และเหลืออีกกี่วัน</string>
+  <string name="widget_tasks_description">งานค้างในช่องสำคัญและเร่งด่วน หรือสำคัญ แตะวงกลมเมื่อทำเสร็จ</string>
+  <string name="widget_week_description">แถบสัปดาห์นี้พร้อมนัดจากปฏิทินในเครื่อง</string>
+  <string name="widget_month_description">ปฏิทินเดือนนี้ จุดใต้วันที่มีนัด และจำนวนวันว่าง</string>
+  <string name="quick_note_label">จด Haku</string>
+  <color name="widget_white">#FFFFFF</color>
+  <color name="widget_ink">#1F1F1C</color>
+  <color name="widget_text">#1F1F1C</color>
+  <color name="widget_muted">#6B6B66</color>
+  <color name="widget_line">#E8E8E4</color>
+  <color name="widget_red">#C2362B</color>
+  <color name="widget_blue">#2F6BD8</color>
+  <style name="QuickNoteTheme" parent="@android:style/Theme.DeviceDefault.Light.Dialog.NoActionBar">
+    <item name="android:windowBackground">@color/widget_white</item>
+    <item name="android:colorBackground">@color/widget_white</item>
+    <item name="android:textColorPrimary">@color/widget_ink</item>
+    <item name="android:colorAccent">@color/widget_ink</item>
+  </style>
 </resources>
