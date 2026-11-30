@@ -135,6 +135,8 @@ import com.bbpillow.haku.surface.stats.StatsScreen
 import com.bbpillow.haku.surface.stats.StatsUiState
 import com.bbpillow.haku.surface.tasks.TaskDraft
 import com.bbpillow.haku.surface.tasks.TaskEditScreen
+import com.bbpillow.haku.platform.notify.TaskReminderWorker
+import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.thinking.GenerateEvent
 import com.bbpillow.haku.thinking.GenerateInput
 import com.bbpillow.haku.thinking.GenerateOutput
@@ -1041,25 +1043,84 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
   val isNew = id == NEW_TASK
   var initial by remember(id) { mutableStateOf<TaskDraft?>(null) }
   var ready by remember(id) { mutableStateOf(isNew) }
-  LaunchedEffect(id) {
+  val offersVersion by graph.offersVersion.collectAsState()
+  LaunchedEffect(id, offersVersion) {
     if (!isNew) {
-      initial = graph.safeIo { tasksPresenter.draftOf(id) }
+      val fresh = graph.safeIo { tasksPresenter.draftOf(id) }
+      // a reply that arrives while the page is open shows live; other changes must not wipe what the user is typing
+      if (!ready || fresh?.replyUtcMs != initial?.replyUtcMs) initial = fresh
       ready = true
     }
   }
-  if (!ready) return
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
+  var pickedContact by remember { mutableStateOf<Pair<String, String?>?>(null) }
+  val contactPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    pickedContact = readPickedContact(context, result.data?.data)
+  }
+  if (!ready) return
   val now = System.currentTimeMillis()
+  val taskId = id.takeUnless { isNew }
+  val syncReminders = { TaskReminderWorker.sync(context) }
+  val sentOk: (TaskRecord?, () -> Unit) -> Unit = { saved, launchSend ->
+    if (saved != null) {
+      syncReminders()
+      graph.needNotifications.value = true
+      launchSend()
+      onClosed()
+    } else context.toastNotSaved()
+  }
   TaskEditScreen(
     initial = initial,
     todayDay = graph.today(now),
     tomorrowDay = graph.today(now + DAY_MS),
     onSave = { draft ->
-      scope.launch { if (graph.safeIo { tasksPresenter.save(id.takeUnless { isNew }, draft) } == true) onClosed() else context.toastNotSaved() }
+      scope.launch {
+        if (graph.safeIo { tasksPresenter.save(taskId, draft) } == true) { syncReminders(); onClosed() } else context.toastNotSaved()
+      }
     },
-    onDelete = if (isNew) null else ({ scope.launch { if (graph.safeIo { tasksPresenter.delete(id) } != null) onClosed() else context.toastNotSaved() } }),
+    onDelete = if (isNew) null else ({
+      scope.launch { if (graph.safeIo { tasksPresenter.delete(id) } != null) { syncReminders(); onClosed() } else context.toastNotSaved() }
+    }),
     onBack = onBack,
+    tzOffsetMinutes = graph.tzOffsetMinutes,
+    pickedContact = pickedContact,
+    onConsumePickedContact = { pickedContact = null },
+    onPickContact = {
+      runCatching { contactPicker.launch(pickContactIntent()) }
+        .onFailure { Toast.makeText(context, "ไม่พบแอปรายชื่อ", Toast.LENGTH_SHORT).show() }
+    },
+    onSendSms = { draft, body ->
+      scope.launch {
+        val channel = draft.sentChannel?.takeIf { it == "RCS" || it == "SMS" } ?: "SMS"
+        val saved = graph.safeIo { tasksPresenter.recordSent(taskId, draft, channel = channel, appPackage = "messages") }
+        sentOk(saved) { launchSmsOrRcs(context, saved?.assigneePhone ?: draft.assigneePhone.orEmpty(), body) }
+      }
+    },
+    onShareText = { draft, body ->
+      scope.launch {
+        val saved = graph.safeIo { tasksPresenter.recordSent(taskId, draft, channel = "LINE", appPackage = "share") }
+        sentOk(saved) { launchShareText(context, body) }
+      }
+    },
+    onClearReply = if (isNew) null else ({
+      scope.launch {
+        if (graph.safeIo { tasksPresenter.clearReply(id) } == true) initial = graph.safeIo { tasksPresenter.draftOf(id) } else context.toastNotSaved()
+      }
+    }),
+    onApplyReplyProposal = if (isNew) null else ({ applyStatus, newDueDay ->
+      scope.launch {
+        if (graph.safeIo { tasksPresenter.applyReplyProposal(id, applyStatus, newDueDay) } == true) { syncReminders(); onClosed() } else context.toastNotSaved()
+      }
+    }),
+    onRejectReply = if (isNew) null else ({
+      scope.launch {
+        if (graph.safeIo { tasksPresenter.rejectReply(id) } == true) {
+          syncReminders()
+          initial = graph.safeIo { tasksPresenter.draftOf(id) }
+        } else context.toastNotSaved()
+      }
+    }),
     contentPadding = FullScreenPadding,
   )
 }

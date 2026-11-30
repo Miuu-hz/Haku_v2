@@ -9,6 +9,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.bbpillow.haku.platform.notify.AppointmentOfferHooks
 import com.bbpillow.haku.platform.notify.AppointmentOfferNotifier
+import com.bbpillow.haku.platform.notify.TaskNotificationHooks
+import com.bbpillow.haku.platform.notify.TaskReminderWorker
+import com.bbpillow.haku.task.TaskMatchOutput
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import android.app.Application
 import com.bbpillow.haku.platform.capture.CaptureController
@@ -44,6 +48,16 @@ class HakuApplication : Application() {
     }
     AppointmentOfferHooks.confirm = { id -> graph.confirmOffer(id) } // also writes the "นัด …" diary line, as the chat card
     AppointmentOfferHooks.dismiss = { id -> graph.scope.launch { graph.dismissOffer(id) } }
+    // incoming chat/SMS -> reply to an open delegated task, or a #tag proposal on the follow board
+    TaskNotificationHooks.onNotification = { input ->
+      graph.scope.launch {
+        val out = graph.safeIo { tasksPresenter.onNotification(input) }
+        if (out != null && out !is TaskMatchOutput.Ignored) {
+          graph.offersVersion.update { it + 1 }
+          TaskReminderWorker.sync(this@HakuApplication)
+        }
+      }
+    }
     // No-op until capture was explicitly started once (end of onboarding, CaptureController.start).
     CaptureController.resumeIfEnabled(this)
   }

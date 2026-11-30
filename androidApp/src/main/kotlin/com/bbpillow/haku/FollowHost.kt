@@ -15,7 +15,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.bbpillow.haku.platform.notify.TaskReminderWorker
 import com.bbpillow.haku.surface.follow.FollowScreen
+import com.bbpillow.haku.surface.tasks.FollowBoardUiState
 import com.bbpillow.haku.surface.home.HomeDecisionRow
 import com.bbpillow.haku.surface.intent.IntentItem
 import com.bbpillow.haku.surface.tasks.FlatTaskRow
@@ -25,6 +27,7 @@ private data class FollowLoaded(
   val decisions: List<HomeDecisionRow>,
   val overdueTasks: List<FlatTaskRow>,
   val intentions: List<IntentItem>,
+  val followBoard: FollowBoardUiState,
 )
 
 @Composable
@@ -56,6 +59,7 @@ internal fun FollowTab(
         decisions = home.loadDecisions(now),
         overdueTasks = tasksPresenter.load().flatRows.filter { !it.isDone && it.isOverdue },
         intentions = intentList.load().items.filter { it.active },
+        followBoard = tasksPresenter.loadFollowBoard(),
       )
     } ?: loaded
   }
@@ -69,10 +73,34 @@ internal fun FollowTab(
     overdueTasks = data.overdueTasks,
     onToggleTaskDone = { id ->
       scope.launch {
-        if (graph.safeIo { tasksPresenter.toggleDone(id) } != null) onTasksChanged() else context.toastNotSaved()
+        if (graph.safeIo { tasksPresenter.toggleDone(id) } != null) {
+          TaskReminderWorker.sync(context)
+          onTasksChanged()
+        } else context.toastNotSaved()
       }
     },
     onOpenTask = onOpenTask,
+    followBoard = data.followBoard,
+    onMarkTaskReplied = { id ->
+      scope.launch {
+        if (graph.safeIo { tasksPresenter.markReplied(id) } == true) {
+          TaskReminderWorker.sync(context)
+          onTasksChanged()
+        } else context.toastNotSaved()
+      }
+    },
+    onFollowUpAgain = { card -> onOpenTask(card.id) }, // the task page holds the drafted follow-up and the send buttons
+    onAcceptTaskProposal = { propId ->
+      scope.launch {
+        if (graph.safeIo { tasksPresenter.acceptProposal(propId) } != null) onTasksChanged() else context.toastNotSaved()
+      }
+    },
+    onDismissTaskProposal = { propId ->
+      scope.launch {
+        graph.safeIo { tasksPresenter.dismissProposal(propId) }
+        onTasksChanged()
+      }
+    },
     intentions = data.intentions,
     onCancelIntention = { item ->
       scope.launch {
