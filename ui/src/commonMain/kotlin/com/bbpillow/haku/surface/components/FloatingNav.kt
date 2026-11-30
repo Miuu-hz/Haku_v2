@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -70,29 +71,27 @@ fun FloatingNav(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit, mo
   }
 }
 
-/** Size of [AskHakuFab]. */
+/** Height of [AskHakuFab]. */
 val AskHakuFabSize = 56.dp
 
-/** Round floating button opening the Haku chat screen. */
+/** Floating pill (icon + "ถาม Haku") opening the Haku chat sheet. */
 @Composable
 fun AskHakuFab(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  Box(
+  Row(
     modifier = modifier
-      .size(AskHakuFabSize)
+      .height(AskHakuFabSize)
       .hakuShadow(CircleShape, elevation = 8.dp)
       .clip(CircleShape)
       .background(HakuColors.Ink, CircleShape)
-      .clickable(role = Role.Button, onClickLabel = "ถาม Haku", onClick = onClick),
-    contentAlignment = Alignment.Center,
+      .clickable(role = Role.Button, onClickLabel = "ถาม Haku", onClick = onClick)
+      .padding(horizontal = 20.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Icon(
-      imageVector = HakuIcons.Chat,
-      contentDescription = "ถาม Haku",
-      tint = HakuColors.Surface,
-      modifier = Modifier.size(24.dp),
-    )
+    Icon(imageVector = HakuIcons.Chat, contentDescription = null, tint = HakuColors.Surface, modifier = Modifier.size(22.dp))
+    Text("ถาม Haku", style = MaterialTheme.typography.labelLarge, color = HakuColors.Surface, maxLines = 1)
   }
 }
