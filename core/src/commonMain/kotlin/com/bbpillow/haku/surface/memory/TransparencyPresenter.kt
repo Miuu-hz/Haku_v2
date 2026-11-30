@@ -15,6 +15,7 @@ import com.bbpillow.haku.memory.ExportLifeAreaRecord
 import com.bbpillow.haku.memory.ExportMinimumRecord
 import com.bbpillow.haku.memory.ExportPlaceRecord
 import com.bbpillow.haku.memory.ExportRouteExampleRecord
+import com.bbpillow.haku.memory.ExportWeeklyReviewRecord
 import com.bbpillow.haku.memory.MemoryExport
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.memory.MemoryRepository
@@ -178,6 +179,7 @@ class TransparencyPresenter(
       ExportRouteExampleRecord(e.question, routeLabel(e.route), e.atEpochMs)
     },
     goals = exportGoals(),
+    reviews = exportReviews(),
     lifeAreas = exportLifeAreas(),
     // only places the user set a life area or nudge for: untouched places are location data the export does not list
     places = places.list().filter { it.lifeArea != null || it.arrivalNudge != ArrivalNudge.OFF }.map { p ->
@@ -195,10 +197,15 @@ class TransparencyPresenter(
         startsDay = g.startsDay,
         endsDay = g.endsDay,
         status = g.status,
-        steps = store.steps(g.id).map { ExportGoalStepRecord(it.title, it.doneUtcMs != null) },
+        reason = g.reason,
+        weeklyHours = g.weeklyHours,
+        steps = store.steps(g.id).map { ExportGoalStepRecord(it.title, it.doneUtcMs != null, it.dueDay, it.delegateName) },
       )
     }
   }
+
+  private fun exportReviews(): List<ExportWeeklyReviewRecord> =
+    goals?.reviews().orEmpty().map { ExportWeeklyReviewRecord(it.weekKey, it.skipped, it.note) }
 
   private fun exportLifeAreas(): List<ExportLifeAreaRecord> {
     val store = goals ?: return emptyList()

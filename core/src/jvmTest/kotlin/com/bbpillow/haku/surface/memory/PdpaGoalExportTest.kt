@@ -18,6 +18,7 @@ import com.bbpillow.haku.goal.LifeAreaRecord
 import com.bbpillow.haku.goal.LifeRate
 import com.bbpillow.haku.goal.MinimumHitRecord
 import com.bbpillow.haku.goal.MinimumRecord
+import com.bbpillow.haku.goal.WeeklyReviewRecord
 import com.bbpillow.haku.language.TextPipeline
 import com.bbpillow.haku.memory.MemoryStore
 import com.bbpillow.haku.memory.index.DictionarySegmenter
@@ -57,9 +58,10 @@ class PdpaGoalExportTest {
   @AfterTest fun close() = db.close()
 
   @Test fun exportIncludesSeededGoalAreasMinimumsAndPlaceFields() {
-    goals.putGoal(GoalRecord("g1", GoalKind.WORK, "เปิดสาขาใหม่", "2026-Q4", "2026-10-05", "2027-01-02", at, at))
+    goals.putGoal(GoalRecord("g1", GoalKind.WORK, "เปิดสาขาใหม่", "2026-Q4", "2026-10-05", "2027-01-02", at, at, reason = "อยากขยายร้านไปย่านใหม่"))
     goals.putStep(GoalStepRecord("s1", "g1", "หาทำเล", doneUtcMs = at, sort = 1))
-    goals.putStep(GoalStepRecord("s2", "g1", "จ้างคนแรก", sort = 2))
+    goals.putStep(GoalStepRecord("s2", "g1", "จ้างคนแรก", dueDay = "2026-12-15", delegateName = "พี่ต้น", sort = 2))
+    goals.putReview(WeeklyReviewRecord("2026-11-30", reviewedUtcMs = at, note = "ต้องโฟกัสเรื่องทำเลก่อน"))
     goals.putArea(LifeAreaRecord("a1", "สุขภาพ", rate = LifeRate.GOOD))
     goals.putMinimum(MinimumRecord("m1", "a1", "เดินทุกเช้า", perWeek = 3))
     goals.putHit(MinimumHitRecord("m1", "2026-12-01", HitSource.USER))
@@ -74,7 +76,12 @@ class PdpaGoalExportTest {
     assertTrue(md.contains("## เป้าหมาย"), md)
     assertTrue(md.contains("### เปิดสาขาใหม่"))
     assertTrue(md.contains("- [x] หาทำเล"))
-    assertTrue(md.contains("- [ ] จ้างคนแรก"))
+    assertTrue(md.contains("- [ ] จ้างคนแรก · กำหนด 2026-12-15 · มอบให้ พี่ต้น"), md)
+    assertTrue(md.contains("เหตุผล: อยากขยายร้านไปย่านใหม่"), md)
+    assertTrue(md.contains("## ทบทวนรายสัปดาห์"), md)
+    assertTrue(md.contains("### 2026-11-30"), md)
+    assertTrue(md.contains("ข้ามสัปดาห์นี้: ไม่"), md)
+    assertTrue(md.contains("โน้ต: ต้องโฟกัสเรื่องทำเลก่อน"), md)
     assertTrue(md.contains("### สุขภาพ (ระดับ: ไปได้ดี)"))
     assertTrue(md.contains("- เดินทุกเช้า (ต่อสัปดาห์ 3 ครั้ง) ทำแล้ว: 2026-12-01"))
     assertTrue(md.contains("- ฟิตเนส: ด้าน สุขภาพ · ทักเมื่อถึงถ้ามีงานด่วนวันนี้"))
