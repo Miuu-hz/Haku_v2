@@ -120,7 +120,7 @@
 
     <!-- P5.8 appointments from chat notifications. Notification access is granted by the user in system settings (starts OFF);
          exported=true is required by Android so the system can bind, the BIND permission keeps every other app out.
-         Reads only allowlisted chat apps, stores nothing: docs/permissions.md -->
+         Reads only allowlisted chat apps. Stores only appointment offers, a reply (max 200 chars) matching an open delegated task, and #tag task proposals, in haku.db: docs/permissions.md -->
     <service
       android:name=".platform.capture.HakuNotificationListener"
       android:exported="true"

@@ -37,6 +37,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.bbpillow.haku.platform.BiometricLock
 import com.bbpillow.haku.platform.NightlyWorker
 import com.bbpillow.haku.platform.notify.BriefWorker
+import com.bbpillow.haku.platform.notify.TaskReminderWorker
 import com.bbpillow.haku.platform.widget.HakuWidget
 import androidx.work.ExistingWorkPolicy
 import com.bbpillow.haku.platform.capture.CaptureController
@@ -183,6 +184,7 @@ private fun AppRoot(graph: AppGraph, activity: FragmentActivity) {
         // cheap check (row count + a directory list); the rebuild itself queues on the DB thread, the screen does not wait
         graph.scope.launch { graph.safeIo { rebuildIndexIfEmpty() }?.let { Log.i("HakuIndex", "index rebuilt: ${it.indexed} records") } }
         BriefWorker.sync(activity, profile, ExistingWorkPolicy.KEEP) // P5.2: pending briefs stay; a lost chain is re-made
+        TaskReminderWorker.sync(activity, ExistingWorkPolicy.KEEP)
         graph.billing.refresh() // P9.4 restore on start; offline = keep the saved plan within its 7-day grace
       }
       MainShell(graph, activity) { updated ->
