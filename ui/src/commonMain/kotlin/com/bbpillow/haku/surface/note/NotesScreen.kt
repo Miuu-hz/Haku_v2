@@ -1,7 +1,9 @@
 package com.bbpillow.haku.surface.note
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
@@ -29,7 +32,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SectionLabel
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
@@ -52,6 +54,11 @@ fun NotesScreen(
   savingNote: Boolean = false,
   noteMessage: String? = null,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+  query: String = "",
+  onQueryChange: (String) -> Unit = {},
+  hits: List<NoteSearchHit> = emptyList(),
+  onOpenTasks: () -> Unit = {},
+  onOpenPlan: () -> Unit = {},
 ) {
   val canSave = !savingNote && QuickNote.clean(draft) != null
   val submit = {
@@ -65,7 +72,13 @@ fun NotesScreen(
     contentPadding = contentPadding,
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    item { ScreenTitle("โน้ต") }
+    item { WorkspaceHeader() }
+    item { SearchField(query, onQueryChange) }
+    if (query.isNotBlank()) {
+      item { SearchResults(hits, onOpenDay) }
+      return@LazyColumn
+    }
+    item { TodayCard(state, onOpenDay) }
 
     item {
       SurfaceCard(Modifier.fillMaxWidth()) {
@@ -106,18 +119,7 @@ fun NotesScreen(
       }
     }
 
-    item { SectionLabel("หน้า") }
-    item {
-      SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
-        PageShortcutRow(HakuIcons.Book, "บันทึกประจำวัน", "เปิดดูและแก้บันทึกของวันนี้", onOpenTodayTimeline)
-        PageShortcutRow(HakuIcons.Grid, "ความจำของ Haku", "สิ่งที่จำ การเชื่อมต่อ ส่งออก และลืมข้อมูล", onOpenMemory)
-        PageShortcutRow(HakuIcons.Route, "สถานที่ของคุณ", "ตั้งชื่อที่ที่ไปบ่อย แล้วบันทึกจะใช้ชื่อนั้น", onOpenPlaces)
-        PageShortcutRow(HakuIcons.Chart, "สรุปสัปดาห์", "สถิติจากข้อมูลที่บันทึกไว้จริง", onOpenStats)
-        PageShortcutRow(HakuIcons.Settings, "ตั้งค่า", "AI ในเครื่อง คำลงท้าย สรุป และความเป็นส่วนตัว", onOpenSettings, divider = false)
-      }
-    }
-
-    item { SectionLabel("วันล่าสุด") }
+    item { SectionLabel("หน้าล่าสุด") }
     item {
       SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
         state.days.forEachIndexed { index, row ->
@@ -129,6 +131,26 @@ fun NotesScreen(
         }
       }
     }
+
+    item { SectionLabel("ฐานข้อมูล") }
+    item {
+      SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
+        PageShortcutRow(HakuIcons.Work, "งาน", "${state.openTaskCount} รายการ · สำคัญไม่ด่วน ${state.importantNotUrgentCount}", onOpenTasks)
+        PageShortcutRow(HakuIcons.Calendar, "นัดหมาย", "สัปดาห์นี้ ${state.weekAppointmentCount} นัด", onOpenPlan, divider = false)
+      }
+    }
+
+    item { SectionLabel("เมนู") }
+    item {
+      SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
+        PageShortcutRow(HakuIcons.Book, "บันทึกประจำวัน", "เปิดดูและแก้บันทึกของวันนี้", onOpenTodayTimeline)
+        PageShortcutRow(HakuIcons.Grid, "ความจำของ Haku", "สิ่งที่จำ การเชื่อมต่อ ส่งออก และลืมข้อมูล", onOpenMemory)
+        PageShortcutRow(HakuIcons.Route, "สถานที่ของคุณ", "ตั้งชื่อที่ที่ไปบ่อย แล้วบันทึกจะใช้ชื่อนั้น", onOpenPlaces)
+        PageShortcutRow(HakuIcons.Chart, "สรุปสัปดาห์", "สถิติจากข้อมูลที่บันทึกไว้จริง", onOpenStats)
+        PageShortcutRow(HakuIcons.Settings, "ตั้งค่า", "AI ในเครื่อง คำลงท้าย สรุป และความเป็นส่วนตัว", onOpenSettings, divider = false)
+      }
+    }
+
   }
 }
 
@@ -204,5 +226,80 @@ private fun DaySummaryRow(
       )
     }
     if (divider) HorizontalDivider(color = HakuColors.Line)
+  }
+}
+
+@Composable
+private fun WorkspaceHeader() {
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Box(Modifier.size(32.dp).background(HakuColors.GreySoft, CircleShape), contentAlignment = Alignment.Center) {
+      Text("ฉ", style = MaterialTheme.typography.titleSmall, color = HakuColors.GreyInk)
+    }
+    Text("พื้นที่ของฉัน", style = MaterialTheme.typography.headlineMedium, color = HakuColors.Ink)
+  }
+}
+
+@Composable
+private fun SearchField(query: String, onQueryChange: (String) -> Unit) {
+  OutlinedTextField(
+    value = query,
+    onValueChange = { onQueryChange(it.take(QuickNote.MAX_CHARS)) },
+    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+    placeholder = { Text("ค้นหาหน้า คน งาน…", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted) },
+    textStyle = MaterialTheme.typography.bodyMedium.copy(color = HakuColors.Ink),
+    singleLine = true,
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = HakuColors.Ink, unfocusedBorderColor = HakuColors.Line),
+  )
+}
+
+/** Matching diary lines only; nothing matched says so. */
+@Composable
+private fun SearchResults(hits: List<NoteSearchHit>, onOpenDay: (String) -> Unit) {
+  if (hits.isEmpty()) {
+    Text("ไม่พบในบันทึก", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted, modifier = Modifier.padding(horizontal = 4.dp))
+    return
+  }
+  SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
+    hits.forEachIndexed { index, hit ->
+      Column(Modifier.fillMaxWidth()) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .clip(HakuRadius.Small)
+            .clickable(role = Role.Button) { onOpenDay(hit.day) }
+            .padding(vertical = 10.dp),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          Text(hit.dateLabel, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+          Text(hit.line, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (index < hits.lastIndex) HorizontalDivider(color = HakuColors.Line)
+      }
+    }
+  }
+}
+
+@Composable
+private fun TodayCard(state: NotesUiState, onOpenDay: (String) -> Unit) {
+  val today = state.days.first()
+  SurfaceCard(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(HakuRadius.Card)
+      .clickable(role = Role.Button) { onOpenDay(today.day) },
+  ) {
+    Text(today.dateLabel, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+    Text(
+      "Haku จดให้แล้ว ${state.todayLineCount} รายการ · แก้ได้ทุกบรรทัด",
+      style = MaterialTheme.typography.bodySmall,
+      color = HakuColors.Muted,
+      modifier = Modifier.padding(top = 2.dp),
+    )
   }
 }

@@ -353,7 +353,7 @@ class AppGraph(val app: Application) {
     /** P2.7 evening summaries, one file per local day (written by NightlyWorker, read by Home). */
     val summaries = EveningSummaryStore(DataKeys.files, app.filesDir.resolve("summaries").path.toPath())
     val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks)
-    val notes = NotesPresenter(diary, tz)
+    val notes = NotesPresenter(diary, tz, tasks, events)
     val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz) { from, to ->
       if (CaptureController.isEnabled(app)) runCatching { CalendarReader.read(app, from, to) }.getOrDefault(emptyList()) else emptyList()
     }

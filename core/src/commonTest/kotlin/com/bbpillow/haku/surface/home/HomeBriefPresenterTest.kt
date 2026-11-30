@@ -27,6 +27,7 @@ import com.bbpillow.haku.task.TaskQuadrant
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.task.TaskRules
+import com.bbpillow.haku.task.TaskStatus
 import com.bbpillow.haku.thinking.summary.EveningSummaryRecord
 import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 import com.bbpillow.haku.thinking.summary.SummarySource
@@ -343,6 +344,22 @@ class HomeBriefPresenterTest {
     val state = presenter(offers = store).load(now)
     assertEquals(listOf("o2"), state.decisions.map { it.id })
     assertEquals(listOf("o2"), store.rows.map { it.id })
+  }
+
+  @Test fun waitingReplyCountsOnlyOpenDelegatedTasksWaitingForReply() {
+    fun delegated(id: String, status: TaskStatus, doneUtcMs: Long? = null) =
+      task(id, doneUtcMs = doneUtcMs).copy(status = status, assigneeName = "พี่เอ", sentUtcMs = 1L)
+    val tasks = FakeTasks(
+      listOf(
+        delegated("w1", TaskStatus.WAITING_REPLY),
+        delegated("w2", TaskStatus.WAITING_REPLY),
+        delegated("acc", TaskStatus.ACCEPTED),
+        delegated("done", TaskStatus.WAITING_REPLY, doneUtcMs = 5L),
+        task("mine").copy(status = TaskStatus.WAITING_REPLY),
+      ),
+    )
+    val state = presenter(events = FakeEvents(emptyList()), compose = false, tasks = tasks).load(at(1, 12))
+    assertEquals(2, state.waitingReplyCount)
   }
 
   @Test fun taskCountsIgnoresDoneTasks() {
