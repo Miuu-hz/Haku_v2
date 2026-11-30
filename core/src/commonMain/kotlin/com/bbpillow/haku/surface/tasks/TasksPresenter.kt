@@ -317,6 +317,13 @@ class TasksPresenter(
     )
   }
 
+  /** The draft's code when no open task uses it, else a fresh one: the UI only generates it against an empty set. */
+  private fun keepOrGenerateCode(preferred: String?, openCodes: Set<String>, now: Long): String {
+    val upper = preferred?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+    val used = openCodes.mapTo(HashSet()) { it.uppercase() }
+    return if (upper != null && upper !in used) upper else TaskRules.generateCode(used, now)
+  }
+
   /**
    * [id] null = new task; otherwise keeps that task's created time and, when still done, existing done time.
    * Returns null, storing nothing, when the title is blank or [id] no longer exists.
@@ -340,7 +347,7 @@ class TasksPresenter(
         .mapNotNull { it.code }
         .toSet()
       val cleanedCode = draft.code?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
-      val code = cleanedCode ?: if (hasDelegate) TaskRules.generateCode(openCodes, now) else null
+      val code = if (hasDelegate) keepOrGenerateCode(cleanedCode, openCodes, now) else cleanedCode?.takeIf { it !in openCodes }
       val record = TaskRecord(
         id = newId(),
         title = cleanTitle,
@@ -392,7 +399,7 @@ class TasksPresenter(
     if (stillDelegatedToSamePerson) {
       effectiveStatus = if (isDone) TaskStatus.DONE else draft.status
       effectiveDoneUtcMs = if (isDone) existing.doneUtcMs ?: now else null
-      effectiveCode = (draftCode ?: existing.code) ?: TaskRules.generateCode(openCodes, now)
+      effectiveCode = keepOrGenerateCode(draftCode ?: existing.code, openCodes, now)
       effectiveSentChannel = draft.sentChannel ?: existing.sentChannel
       effectiveSentAppPackage = existing.sentAppPackage
       effectiveSentUtcMs = draft.sentUtcMs ?: existing.sentUtcMs
@@ -430,7 +437,7 @@ class TasksPresenter(
         effectiveCode = if (draftCode == null || draftCode == existing.code) {
           TaskRules.generateCode(openCodes + setOfNotNull(existing.code), now)
         } else {
-          draftCode
+          keepOrGenerateCode(draftCode, openCodes, now)
         }
         effectiveStatus = if (isDone) TaskStatus.DONE else draft.status
         effectiveDoneUtcMs = if (isDone) existing.doneUtcMs ?: now else null
@@ -485,8 +492,7 @@ class TasksPresenter(
       .mapNotNull { it.code }
       .toSet()
     val code = existing?.code
-      ?: draft.code?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
-      ?: TaskRules.generateCode(openCodes, now)
+      ?: keepOrGenerateCode(draft.code?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }, openCodes, now)
     val dueChanged = existing != null && dueUtcMs != existing.dueUtcMs
     val reminderChanged = existing != null && draft.reminderUtcMs != existing.reminderUtcMs
 

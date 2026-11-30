@@ -100,9 +100,13 @@ fun TaskEditScreen(
   onPickContact: (() -> Unit)? = null,
   onSendSms: ((TaskDraft, String) -> Unit)? = null,
   onShareText: ((TaskDraft, String) -> Unit)? = null,
+  /** Launches the composer with a reply draft; must not change the task. */
+  onSendReply: ((channel: String, phone: String?, body: String) -> Unit)? = null,
   onClearReply: (() -> Unit)? = null,
-  onApplyReplyProposal: ((applyStatus: Boolean, newDueDay: String?) -> Unit)? = null,
   onRejectReply: (() -> Unit)? = null,
+  /** The reply part, kept apart from [initial] so it can change without resetting the form. */
+  reply: TaskReplyState = TaskReplyState.of(initial),
+  nowUtcMs: Long = 0L,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
   var title by remember(initial) { mutableStateOf(initial?.title.orEmpty()) }
@@ -114,8 +118,9 @@ fun TaskEditScreen(
   var assigneeName by remember(initial) { mutableStateOf(initial?.assigneeName.orEmpty()) }
   var assigneePhone by remember(initial) { mutableStateOf(initial?.assigneePhone.orEmpty()) }
   var code by remember(initial) { mutableStateOf(initial?.code) }
-  var replyCleared by remember(initial) { mutableStateOf(false) }
-  var proposalHandled by remember(initial) { mutableStateOf(false) }
+  var replyCleared by remember(reply) { mutableStateOf(false) }
+  var proposalHandled by remember(reply) { mutableStateOf(false) }
+  var reminderError by remember { mutableStateOf<String?>(null) }
 
   var channelChoice by remember(initial) { mutableStateOf(mapChannel(initial?.sentChannel)) }
   var draftOverride by remember(initial) { mutableStateOf<String?>(null) }
@@ -178,12 +183,12 @@ fun TaskEditScreen(
 
   val selectedChannel = channelChoice ?: if (cleanPhone != null) "SMS" else "LINE"
   val sentUtcMs = initial?.sentUtcMs
-  val replyText = initial?.replyText
-  val replyApp = initial?.replyApp
-  val replyUtcMs = initial?.replyUtcMs
+  val replyText = reply.text
+  val replyApp = reply.app
+  val replyUtcMs = reply.utcMs
   val sentChannel = initial?.sentChannel
   val hasReply = !replyCleared && replyText != null
-  val proposedDue = initial?.proposedDueDay
+  val proposedDue = reply.proposedDueDay
   val pendingProposal = hasReply && !proposalHandled
   val statusProposed = pendingProposal && status != TaskStatus.ACCEPTED && status != TaskStatus.DONE
   val dueProposed = pendingProposal && proposedDue != null && proposedDue != dueDay
@@ -213,7 +218,7 @@ fun TaskEditScreen(
       replyUtcMs = if (replyCleared) null else replyUtcMs,
       replyApp = if (replyCleared) null else replyApp,
       proposedDueDay = null,
-      nextReminderDayText = initial?.nextReminderDayText,
+      nextReminderDayText = reply.nextReminderDayText,
     )
   }
 
@@ -232,10 +237,8 @@ fun TaskEditScreen(
     if (newDue != null) dueDay = newDue
     proposalHandled = true
     selectingRows = false
-    val callback = onApplyReplyProposal
-    if (callback != null) {
-      callback(applyStatus, newDue)
-    } else if (cleanTitle != null) {
+    // the whole current form is saved with the accepted rows, so other edits are kept; the host then closes the page
+    if (cleanTitle != null) {
       onSave(buildDraft(cleanTitle, activeCode, statusOverride = newStatus, dueDayOverride = newDue ?: dueDay))
     }
   }
@@ -490,9 +493,11 @@ fun TaskEditScreen(
               todayDay = todayDay,
               tomorrowDay = tomorrowDay,
               tzOffsetMinutes = tzOffsetMinutes,
-              onSelectReminder = { reminderUtcMs = it },
+              nowUtcMs = nowUtcMs,
+              onSelectReminder = { reminderUtcMs = it; reminderError = null },
               onPickCustomReminder = { showReminderDatePicker = true },
             )
+            reminderError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted) }
           }
         }
         HorizontalDivider(color = HakuColors.Line)
@@ -580,18 +585,23 @@ fun TaskEditScreen(
 
     // ---- ThC2: message draft ----
     if (hasDelegate && activeCode != null && (!hasReply || showDraftReplyBox)) {
-      val autoDraft = TaskRules.composeNaturalDraft(
-        assigneeName = cleanAssigneeName,
-        title = title.trim().ifBlank { "..." },
-        dueUtcMs = dueUtcMs,
-        hasDueTime = dueDay != null && dueMinuteOfDay != null,
-        tzOffsetMinutes = tzOffsetMinutes,
-        code = activeCode,
-        followUp = sentUtcMs != null,
-      )
+      val autoDraft = if (hasReply) {
+        TaskRules.composeReplyAck(cleanAssigneeName, activeCode)
+      } else {
+        TaskRules.composeNaturalDraft(
+          assigneeName = cleanAssigneeName,
+          title = title.trim().ifBlank { "..." },
+          dueUtcMs = dueUtcMs,
+          hasDueTime = dueDay != null && dueMinuteOfDay != null,
+          tzOffsetMinutes = tzOffsetMinutes,
+          code = activeCode,
+          followUp = sentUtcMs != null,
+        )
+      }
       val draftMessage = draftOverride ?: autoDraft
-      val canSend = cleanTitle != null && when (selectedChannel) {
-        "LINE" -> onShareText != null
+      val canSend = cleanTitle != null && when {
+        hasReply -> onSendReply != null && (selectedChannel == "LINE" || cleanPhone != null)
+        selectedChannel == "LINE" -> onShareText != null
         else -> cleanPhone != null && onSendSms != null
       }
 
@@ -643,7 +653,9 @@ fun TaskEditScreen(
               val clean = cleanTitle ?: return@CapsuleButton
               val finalBody = TaskRules.ensureCodeInMessage(draftMessage, activeCode)
               val base = buildDraft(clean, activeCode)
-              if (selectedChannel == "LINE") {
+              if (hasReply) {
+                onSendReply?.invoke(selectedChannel, cleanPhone, finalBody)
+              } else if (selectedChannel == "LINE") {
                 onShareText?.invoke(base, finalBody)
               } else {
                 onSendSms?.invoke(base.copy(sentChannel = selectedChannel), finalBody)
@@ -738,15 +750,7 @@ fun TaskEditScreen(
             },
           )
           CapsuleButton("ร่างคำตอบ", onClick = { showDraftReplyBox = true }, outline = true)
-          CapsuleButton(
-            text = "ไม่ใช่",
-            outline = true,
-            onClick = {
-              replyCleared = true
-              status = TaskStatus.WAITING_REPLY
-              onRejectReply?.invoke()
-            },
-          )
+          RejectReplyButton(onRejectReply) { replyCleared = true; status = TaskStatus.WAITING_REPLY }
         }
       } else {
         FlowRow(
@@ -755,6 +759,7 @@ fun TaskEditScreen(
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           CapsuleButton("ร่างคำตอบ", onClick = { showDraftReplyBox = true }, outline = true)
+          RejectReplyButton(onRejectReply) { replyCleared = true; status = TaskStatus.WAITING_REPLY }
           if (onClearReply != null) {
             CapsuleButton(
               text = "ลบคำตอบ",
@@ -775,7 +780,7 @@ fun TaskEditScreen(
       if (hasReply) {
         replyUtcMs?.let { add("${cleanAssigneeName ?: "ผู้รับ"}ตอบ" to ThaiDateFormat.shortDate(TaskRules.dayOf(it, tzOffsetMinutes))) }
       }
-      initial?.nextReminderDayText?.let { add("เตือนครั้งถัดไป" to it) }
+      reply.nextReminderDayText?.let { add("เตือนครั้งถัดไป" to it) }
     }
     if (activityRows.isNotEmpty()) {
       Text(
@@ -858,7 +863,13 @@ fun TaskEditScreen(
       initialMinute = initialMin,
       onSelectMinute = { minute ->
         val day = pendingReminderDay ?: dueDay ?: todayDay
-        reminderUtcMs = TaskRules.dueOfDayAndMinute(day, minute, tzOffsetMinutes)
+        val picked = TaskRules.dueOfDayAndMinute(day, minute, tzOffsetMinutes)
+        if (picked <= nowUtcMs) {
+          reminderError = "เวลานี้ผ่านไปแล้ว เลือกเวลาที่ยังไม่ถึง"
+        } else {
+          reminderUtcMs = picked
+          reminderError = null
+        }
         pendingReminderDay = null
       },
       onDismiss = {
@@ -1109,6 +1120,7 @@ private fun ReminderEditor(
   todayDay: String,
   tomorrowDay: String,
   tzOffsetMinutes: Int,
+  nowUtcMs: Long,
   onSelectReminder: (Long?) -> Unit,
   onPickCustomReminder: () -> Unit,
 ) {
@@ -1125,12 +1137,16 @@ private fun ReminderEditor(
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     FilterChip("ไม่เตือน", selected = reminderUtcMs == null, onClick = { onSelectReminder(null) }, role = Role.Button)
-    FilterChip("วันนี้ 09:00", selected = reminderUtcMs == todayNineAm, onClick = { onSelectReminder(todayNineAm) }, role = Role.Button)
-    FilterChip("พรุ่งนี้ 09:00", selected = reminderUtcMs == tomorrowNineAm, onClick = { onSelectReminder(tomorrowNineAm) }, role = Role.Button)
-    if (beforeDueNineAm != null) {
+    if (todayNineAm > nowUtcMs) {
+      FilterChip("วันนี้ 09:00", selected = reminderUtcMs == todayNineAm, onClick = { onSelectReminder(todayNineAm) }, role = Role.Button)
+    }
+    if (tomorrowNineAm > nowUtcMs) {
+      FilterChip("พรุ่งนี้ 09:00", selected = reminderUtcMs == tomorrowNineAm, onClick = { onSelectReminder(tomorrowNineAm) }, role = Role.Button)
+    }
+    if (beforeDueNineAm != null && beforeDueNineAm > nowUtcMs) {
       FilterChip("ก่อนกำหนด 1 วัน 09:00", selected = reminderUtcMs == beforeDueNineAm, onClick = { onSelectReminder(beforeDueNineAm) }, role = Role.Button)
     }
-    if (dueDayNineAm != null) {
+    if (dueDayNineAm != null && dueDayNineAm > nowUtcMs) {
       FilterChip("วันครบกำหนด 09:00", selected = reminderUtcMs == dueDayNineAm, onClick = { onSelectReminder(dueDayNineAm) }, role = Role.Button)
     }
     FilterChip("เลือกเวลาเตือน", selected = isCustom, onClick = onPickCustomReminder, role = Role.Button)
@@ -1243,4 +1259,10 @@ private fun formatHhMm(minuteOfDay: Int): String {
 private fun plusDays(day: String, delta: Int): String {
   val ms = requireNotNull(MemoryFormat.parseUtc("${day}T00:00:00.000Z")) { "bad day: $day" }
   return MemoryFormat.dayOf(ms + delta * DAY_MS)
+}
+
+@Composable
+private fun RejectReplyButton(onReject: (() -> Unit)?, onLocal: () -> Unit) {
+  if (onReject == null) return
+  CapsuleButton(text = "ไม่ใช่", outline = true, onClick = { onLocal(); onReject() })
 }

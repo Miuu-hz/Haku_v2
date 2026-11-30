@@ -299,8 +299,9 @@ class TaskRulesTest {
     val now = TaskRules.dueOfDayAndMinute("2026-11-18", 8 * 60, tz)
     // Earliest across customAt (Nov 18 10:00), waitingTask (Nov 19 09:00), and customLater (Nov 19 14:00)
     assertEquals(customAt, TaskRules.nextReminderWakeUtcMs(listOf(waitingTask, customLater, customTask), now, tz))
-    // After customAt passes, waitingTask's Nov 19 09:00 beats customLater's Nov 19 14:00
-    assertEquals(nov19_0900, TaskRules.nextReminderWakeUtcMs(listOf(waitingTask, customLater, customTask), customAt, tz))
+    // Once customAt is older than the late limit, waitingTask's Nov 19 09:00 beats customLater's Nov 19 14:00
+    val staleNow = customAt + TaskRules.REMINDER_LATE_LIMIT_MS + 1L
+    assertEquals(nov19_0900, TaskRules.nextReminderWakeUtcMs(listOf(waitingTask, customLater, customTask), staleNow, tz))
   }
 
   @Test fun composeNaturalDraftAndEnsureCodeInMessage() {
@@ -342,5 +343,33 @@ class TaskRulesTest {
     assertNull(TaskRules.parseProposedDueDay("รับทราบครับ", anchor, tz))
     assertNull(TaskRules.parseProposedDueDay("ได้เลย เดี๋ยวส่งให้วันศุกร์", anchor, tz))
     assertNull(TaskRules.parseProposedDueDay(null, anchor, tz))
+  }
+
+  @Test fun pastCustomReminderWithinLateLimitWakesNowButOlderOrFiredDoesNot() {
+    val tz = 420
+    val customAt = TaskRules.dueOfDayAndMinute("2026-11-18", 15 * 60, tz)
+    val task = TaskRecord(id = "p1", title = "งาน", dueUtcMs = null, important = false, createdUtcMs = customAt - 1_000L, reminderUtcMs = customAt)
+    val now = customAt + 30 * 60_000L
+    assertEquals(now + 1L, TaskRules.nextReminderWakeUtcMs(listOf(task), now, tz))
+    assertEquals(1, TaskRules.dueReminders(listOf(task), now, tz).size)
+    assertNull(TaskRules.nextReminderWakeUtcMs(listOf(task), customAt + TaskRules.REMINDER_LATE_LIMIT_MS + 1L, tz))
+    assertNull(TaskRules.nextReminderWakeUtcMs(listOf(task.copy(remindedCustomUtcMs = customAt)), now, tz))
+  }
+
+  @Test fun pastNineAmReminderOnDueDayWakesNowWhileStillInWindow() {
+    val tz = 420
+    val dueUtc = TaskRules.dueOfDay("2026-11-20", tz)
+    val task = TaskRecord(
+      id = "p2", title = "งาน", dueUtcMs = dueUtc, important = false, createdUtcMs = 0L,
+      status = TaskStatus.WAITING_REPLY, assigneeName = "บี", remindedBeforeDay = "2026-11-19",
+    )
+    val now = TaskRules.dueOfDayAndMinute("2026-11-20", 9 * 60 + 20, tz)
+    assertEquals(now + 1L, TaskRules.nextReminderWakeUtcMs(listOf(task), now, tz))
+  }
+
+  @Test fun replyAckEndsWithCodeAndWithStoredCodeSwapsCollidingDraftCode() {
+    assertEquals("คุณบีครับ ได้ครับ ขอบคุณครับ #H7K2", TaskRules.composeReplyAck("บี", "h7k2"))
+    assertEquals("ทำให้หน่อย #ZZZ9", TaskRules.withStoredCode("ทำให้หน่อย #AAAA", "AAAA", "ZZZ9"))
+    assertEquals("ทำให้หน่อย #AAAA", TaskRules.withStoredCode("ทำให้หน่อย", "AAAA", "AAAA"))
   }
 }

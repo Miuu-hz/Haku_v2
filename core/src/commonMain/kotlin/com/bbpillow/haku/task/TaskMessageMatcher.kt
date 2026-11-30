@@ -81,6 +81,8 @@ object TaskMessageMatcher {
     if (normSender.isNotEmpty()) {
       val match = openDelegated
         .filter { task ->
+          // Only an unanswered wait: never overwrite a stored reply or a user-set status.
+          if (task.status != TaskStatus.WAITING_REPLY || task.replyText != null) return@filter false
           if (task.assigneeName.isNullOrBlank()) return@filter false
           val sentAt = task.sentUtcMs ?: return@filter false
           val age = input.postedUtcMs - sentAt

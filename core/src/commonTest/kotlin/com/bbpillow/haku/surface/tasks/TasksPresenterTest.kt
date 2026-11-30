@@ -819,7 +819,7 @@ class TasksPresenterTest {
     assertEquals(
       listOf(
         "สั่งงาน 5 พ.ย. ทาง LINE",
-        "เตือนครั้งถัดไป ศ 6 พ.ย.",
+        "เตือนครั้งถัดไป พฤ 5 พ.ย." // 09:00 today passed 1h ago: still due now,
       ),
       waitTodayCard.historyLines,
     )
@@ -888,5 +888,66 @@ class TasksPresenterTest {
     assertEquals(TaskStatus.ACCEPTED, statusOnly.status)
     assertEquals("2026-11-23", TaskRules.dayOf(statusOnly.dueUtcMs!!, tzOffsetMinutes))
     assertFalse(presenter.applyReplyProposal("missing"))
+  }
+
+  private fun smsReply(sender: String, body: String, at: Long) = TaskNotificationInput(
+    packageName = "com.google.android.apps.messaging",
+    appName = "Google Messages",
+    sender = sender,
+    body = body,
+    postedUtcMs = at,
+  )
+
+  @Test fun replyWithoutDateCanBeRejectedAndRemindersAreEligibleAgain() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+    val sent = presenter.recordSent(
+      null,
+      TaskDraft("ส่งงาน", "2026-11-06", false, assigneeName = "บี", code = "H7K2"),
+      channel = "SMS",
+      appPackage = "messages",
+    )!!
+    presenter.onNotification(smsReply("บี", "รับทราบค่ะ", fixedNow + 60_000L))
+    val replied = repo.find(sent.id)!!
+    assertEquals(TaskStatus.ACCEPTED, replied.status)
+    assertNull(presenter.draftOf(sent.id)!!.proposedDueDay)
+    assertTrue(TaskRules.dueReminders(listOf(replied), fixedNow + 86_400_000L, tzOffsetMinutes).isEmpty())
+
+    assertTrue(presenter.rejectReply(sent.id))
+    val rejected = repo.find(sent.id)!!
+    assertEquals(TaskStatus.WAITING_REPLY, rejected.status)
+    assertNull(rejected.replyText)
+    val nineAm = TaskRules.dueOfDayAndMinute("2026-11-05", 9 * 60, tzOffsetMinutes) + 86_400_000L
+    assertTrue(TaskRules.dueReminders(listOf(rejected), nineAm, tzOffsetMinutes).isNotEmpty())
+  }
+
+  @Test fun secondMessageFromSameSenderKeepsTheStoredReply() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+    val sent = presenter.recordSent(
+      null,
+      TaskDraft("ส่งงาน", null, false, assigneeName = "บี", code = "H7K2"),
+      channel = "SMS",
+      appPackage = "messages",
+    )!!
+    presenter.onNotification(smsReply("บี", "ได้ค่ะ", fixedNow + 1_000L))
+    val second = presenter.onNotification(smsReply("บี", "ขอบคุณนะ", fixedNow + 2_000L))
+    assertIs<TaskMatchOutput.Ignored>(second)
+    assertEquals("ได้ค่ะ", repo.find(sent.id)!!.replyText)
+  }
+
+  @Test fun collidingDraftCodeIsReplacedAndTheStoredCodeIsInTheBody() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+    presenter.recordSent(null, TaskDraft("งานแรก", null, false, assigneeName = "เอ", code = "AB23"), "SMS", "messages")
+
+    val draft = TaskDraft("งานสอง", null, false, assigneeName = "บี", code = "AB23")
+    val saved = presenter.recordSent(null, draft, "SMS", "messages")!!
+    assertTrue(saved.code != "AB23" && TaskRules.isValidCode(saved.code))
+    val body = TaskRules.withStoredCode("รบกวนงานสอง #AB23", draft.code, saved.code)
+    assertEquals("รบกวนงานสอง #${saved.code}", body)
+
+    val viaSave = presenter.saveAndGet(null, draft.copy(title = "งานสาม"))!!
+    assertTrue(viaSave.code != "AB23")
   }
 }

@@ -41,8 +41,9 @@ class TaskReminderWorker(context: Context, params: WorkerParameters) : Coroutine
     val now = System.currentTimeMillis()
     val due = graph.safeIo { TaskRules.dueReminders(tasks.all(), now, graph.tzOffsetMinutes) }
       ?: return Result.retry()
-    if (due.isNotEmpty() && NotifyAccess.canPost(applicationContext, CHANNEL_ID)) {
-      due.forEach(::post)
+    if (due.isNotEmpty()) {
+      if (NotifyAccess.canPost(applicationContext, CHANNEL_ID)) due.forEach(::post)
+      // Mark even when posting is blocked, else a past-due reminder would re-wake every second.
       graph.safeIo { due.forEach { markFired(tasks, it) } }
     }
     sync(applicationContext)
@@ -81,6 +82,11 @@ class TaskReminderWorker(context: Context, params: WorkerParameters) : Coroutine
     private const val NOTIFICATION_ID = 7500
     private const val WORK_NAME = "haku-task-reminder"
     private const val MIN_DELAY_MS = 1_000L
+
+    /** Removes the posted reminder of one deleted task. */
+    fun cancelFor(context: Context, taskId: String) {
+      NotificationManagerCompat.from(context).cancel(taskId, NOTIFICATION_ID)
+    }
 
     private fun markFired(tasks: TaskRepository, fire: TaskReminderFireOutput) {
       val task = tasks.find(fire.taskId) ?: return
