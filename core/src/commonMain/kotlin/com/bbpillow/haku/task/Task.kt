@@ -294,6 +294,88 @@ object TaskRules {
     return if (hasCode) trimmed else if (trimmed.isEmpty()) "#$cleanCode" else "$trimmed #$cleanCode"
   }
 
+  private val RESCHEDULE_CUES = listOf("ขอเป็น", "เลื่อนเป็น", "เปลี่ยนเป็น", "ส่งวันที่", "เป็นวัน")
+  private val THAI_MONTH_MAP = mapOf(
+    "ม.ค." to 1, "มกราคม" to 1,
+    "ก.พ." to 2, "กุมภาพันธ์" to 2,
+    "มี.ค." to 3, "มีนาคม" to 3,
+    "เม.ย." to 4, "เมษายน" to 4,
+    "พ.ค." to 5, "พฤษภาคม" to 5,
+    "มิ.ย." to 6, "มิถุนายน" to 6,
+    "ก.ค." to 7, "กรกฎาคม" to 7,
+    "ส.ค." to 8, "สิงหาคม" to 8,
+    "ก.ย." to 9, "กันยายน" to 9,
+    "ต.ค." to 10, "ตุลาคม" to 10,
+    "พ.ย." to 11, "พฤศจิกายน" to 11,
+    "ธ.ค." to 12, "ธันวาคม" to 12,
+  )
+  private val DAY_MONTH_REGEX = Regex(
+    """(\d{1,2})\s*(ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม)""",
+  )
+  private val DAY_ONLY_REGEX = Regex(
+    """(?:จันทร์|อังคาร|พุธ|พฤหัสบดี|พฤหัส|ศุกร์|เสาร์|อาทิตย์|วันที่|ขอเป็น|เลื่อนเป็น|เปลี่ยนเป็น|เป็นวัน)\s*(\d{1,2})(?!\d)""",
+  )
+  private val WEEKDAY_MAP = listOf(
+    "อาทิตย์" to 0,
+    "จันทร์" to 1,
+    "อังคาร" to 2,
+    "พุธ" to 3,
+    "พฤหัส" to 4,
+    "ศุกร์" to 5,
+    "เสาร์" to 6,
+  )
+
+  /**
+   * Detects a reschedule request in [replyText] (e.g. "ขอเป็นจันทร์ 23", "เลื่อนเป็น 23 พ.ย.", "ขอเป็นพรุ่งนี้")
+   * and resolves it to `YYYY-MM-DD` relative to [anchorUtcMs]. Returns null if no reschedule cue is present.
+   */
+  fun parseProposedDueDay(replyText: String?, anchorUtcMs: Long, tzOffsetMinutes: Int): String? {
+    val text = replyText?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val cueIdx = RESCHEDULE_CUES.mapNotNull { cue -> text.indexOf(cue).takeIf { it >= 0 } }.minOrNull() ?: return null
+    val slice = text.substring(cueIdx)
+    val anchorDay = dayOf(anchorUtcMs, tzOffsetMinutes)
+
+    if ("พรุ่งนี้" in slice) return plusDays(anchorDay, 1)
+    if ("มะรืน" in slice) return plusDays(anchorDay, 2)
+
+    val (ay, am, ad) = anchorDay.split('-').map { it.toInt() }
+
+    DAY_MONTH_REGEX.find(slice)?.let { m ->
+      val dayNum = m.groupValues[1].toIntOrNull() ?: return@let
+      val monthNum = THAI_MONTH_MAP[m.groupValues[2]] ?: return@let
+      val year = if (monthNum < am || (monthNum == am && dayNum < ad)) ay + 1 else ay
+      validDayOrNull(year, monthNum, dayNum)?.let { return it }
+    }
+
+    DAY_ONLY_REGEX.find(slice)?.let { m ->
+      val dayNum = m.groupValues[1].toIntOrNull() ?: return@let
+      if (dayNum in 1..31) {
+        if (dayNum >= ad) {
+          validDayOrNull(ay, am, dayNum)?.let { return it }
+        }
+        val (ny, nm) = if (am == 12) (ay + 1 to 1) else (ay to am + 1)
+        validDayOrNull(ny, nm, dayNum)?.let { return it }
+      }
+    }
+
+    val targetWeekday = WEEKDAY_MAP.firstOrNull { (name, _) -> name in slice }?.second
+    if (targetWeekday != null) {
+      val anchorMs = requireNotNull(MemoryFormat.parseUtc("${anchorDay}T00:00:00.000Z"))
+      val currentWeekday = (anchorMs.floorDiv(DAY_MS) + 4).mod(7L).toInt()
+      val delta = (targetWeekday - currentWeekday).let { if (it <= 0) it + 7 else it }
+      return plusDays(anchorDay, delta)
+    }
+
+    return null
+  }
+
+  private fun validDayOrNull(year: Int, month: Int, day: Int): String? {
+    if (month !in 1..12 || day !in 1..31) return null
+    val iso = "${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}"
+    val ms = MemoryFormat.parseUtc("${iso}T00:00:00.000Z") ?: return null
+    return iso.takeIf { MemoryFormat.dayOf(ms) == iso }
+  }
+
   /** Computes all task reminders that should fire at [nowUtcMs]. */
   fun dueReminders(
     tasks: List<TaskRecord>,

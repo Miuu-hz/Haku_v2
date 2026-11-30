@@ -827,4 +827,66 @@ class TasksPresenterTest {
     assertEquals("เลยมา 2 วัน", overdueCard.statusLine)
     assertEquals("พรุ่งนี้ครบกำหนด 2 งาน · Haku จะเตือนคุณ 09:00 และเตือนอีกครั้งวันครบกำหนด", boardAfter.reminderBanner)
   }
+
+  @Test fun applyReplyProposalAcceptAllAndSelectiveAndDraftOfProposedDueDay() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+
+    val dueNov20At1700 = TaskRules.dueOfDayAndMinute("2026-11-20", 17 * 60, tzOffsetMinutes)
+    val anchorReply = TaskRules.dueOfDayAndMinute("2026-11-19", 10 * 60, tzOffsetMinutes)
+    repo.put(
+      TaskRecord(
+        id = "p-all",
+        title = "ทำสื่อโปรโมต",
+        dueUtcMs = dueNov20At1700,
+        important = true,
+        createdUtcMs = anchorReply - 3_600_000L,
+        status = TaskStatus.WAITING_REPLY,
+        hasDueTime = true,
+        assigneeName = "บี",
+        code = "H7K2",
+        replyText = "ได้ครับ แต่ขอเป็นจันทร์ 23 ได้ไหมครับ งานเดิมเต็มถึงพุธ",
+        replyUtcMs = anchorReply,
+        replyApp = "LINE",
+      ),
+    )
+
+    val draft = presenter.draftOf("p-all")!!
+    assertEquals("2026-11-23", draft.proposedDueDay)
+    assertEquals("19 พ.ย.", draft.nextReminderDayText)
+
+    // Pre-mark reminders to verify applyReplyProposal clears them when due date changes
+    repo.put(repo.find("p-all")!!.copy(remindedBeforeDay = "2026-11-19", remindedDueDay = "2026-11-20"))
+
+    // "รับทั้งหมด": status -> ACCEPTED AND due date -> 2026-11-23 preserving 17:00
+    assertTrue(presenter.applyReplyProposal("p-all", applyStatus = true, newDueDay = "2026-11-23"))
+    val allApplied = repo.find("p-all")!!
+    val allDue = allApplied.dueUtcMs!!
+    assertEquals(TaskStatus.ACCEPTED, allApplied.status)
+    assertEquals("2026-11-23", TaskRules.dayOf(allDue, tzOffsetMinutes))
+    assertEquals(17 * 60, TaskRules.minuteOfDay(allDue, tzOffsetMinutes))
+    assertNull(allApplied.remindedBeforeDay)
+    assertNull(allApplied.remindedDueDay)
+
+    // "เลือกรับ": due date only (keeps WAITING_REPLY), then status only (keeps due date)
+    repo.put(
+      allApplied.copy(
+        id = "p-sel",
+        status = TaskStatus.WAITING_REPLY,
+        dueUtcMs = dueNov20At1700,
+      ),
+    )
+    assertTrue(presenter.applyReplyProposal("p-sel", applyStatus = false, newDueDay = "2026-11-23"))
+    val dueOnly = repo.find("p-sel")!!
+    val selDue = dueOnly.dueUtcMs!!
+    assertEquals(TaskStatus.WAITING_REPLY, dueOnly.status)
+    assertEquals("2026-11-23", TaskRules.dayOf(selDue, tzOffsetMinutes))
+    assertEquals(17 * 60, TaskRules.minuteOfDay(selDue, tzOffsetMinutes))
+
+    assertTrue(presenter.applyReplyProposal("p-sel", applyStatus = true, newDueDay = null))
+    val statusOnly = repo.find("p-sel")!!
+    assertEquals(TaskStatus.ACCEPTED, statusOnly.status)
+    assertEquals("2026-11-23", TaskRules.dayOf(statusOnly.dueUtcMs!!, tzOffsetMinutes))
+    assertFalse(presenter.applyReplyProposal("missing"))
+  }
 }
