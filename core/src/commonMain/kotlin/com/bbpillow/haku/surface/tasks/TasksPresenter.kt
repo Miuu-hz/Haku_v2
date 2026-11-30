@@ -5,10 +5,16 @@ import com.bbpillow.haku.capture.appointmentTitle
 import com.bbpillow.haku.capture.appointmentsOfDay
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.task.TaskMatchOutput
+import com.bbpillow.haku.task.TaskMessageMatcher
+import com.bbpillow.haku.task.TaskNotificationInput
+import com.bbpillow.haku.task.TaskProposalRecord
 import com.bbpillow.haku.task.TaskQuadrant
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.task.TaskRules
+import com.bbpillow.haku.task.TaskStatus
+import com.bbpillow.haku.task.normalized
 
 /**
  * One row in a box. [dueText] is Thai: "วันนี้", "พรุ่งนี้", "6 พ.ย."; null = no due day.
@@ -25,7 +31,7 @@ data class TaskRowUi(
 
 data class TaskQuadrantUi(val quadrant: TaskQuadrant, val label: String, val rows: List<TaskRowUi>)
 
-/** Flat task row used by the Tasks table view, Home top tasks, and Follow overdue list. */
+/** Flat task row used by the Tasks table view, Home top tasks, and Follow overdue/done lists. */
 data class FlatTaskRow(
   val id: String,
   val title: String,
@@ -33,16 +39,76 @@ data class FlatTaskRow(
   val isOverdue: Boolean,
   val isDone: Boolean,
   val quadrant: TaskQuadrant,
+  val status: TaskStatus = if (isDone) TaskStatus.DONE else TaskStatus.NOT_STARTED,
+  val assigneeText: String = "ฉัน",
+  val assigneeInitial: String = "ฉ",
+  val isMine: Boolean = true,
+  val important: Boolean = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.IMPORTANT,
+  val isUrgent: Boolean = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.URGENT,
+  val code: String? = null,
 )
 
 /** Always the four boxes, in [TaskQuadrant] order, even when empty. */
 data class TasksUiState(
   val quadrants: List<TaskQuadrantUi>,
   val flatRows: List<FlatTaskRow> = emptyList(),
+  val allTableRows: List<FlatTaskRow> = emptyList(),
+  val hiddenDoneCount: Int = 0,
 )
 
 /** What the add/edit form holds. [dueDay] is local `YYYY-MM-DD`; null = no due day. */
-data class TaskDraft(val title: String, val dueDay: String?, val important: Boolean)
+data class TaskDraft(
+  val title: String,
+  val dueDay: String?,
+  val important: Boolean,
+  val status: TaskStatus = TaskStatus.NOT_STARTED,
+  val isDone: Boolean = status == TaskStatus.DONE,
+  val dueMinuteOfDay: Int? = null,
+  val reminderUtcMs: Long? = null,
+  val assigneeName: String? = null,
+  val assigneePhone: String? = null,
+  val code: String? = null,
+  val sentChannel: String? = null,
+  val sentUtcMs: Long? = null,
+  val replyText: String? = null,
+  val replyUtcMs: Long? = null,
+  val replyApp: String? = null,
+)
+
+/** One delegated task card in the Follow Board (`NFollowBoard`). */
+data class FollowTaskCardUi(
+  val id: String,
+  val title: String,
+  val assigneeName: String,
+  val assigneeInitial: String,
+  val dueText: String?,
+  val isOverdue: Boolean,
+  val channel: String?,
+  val statusLine: String,
+  val replyQuote: String?,
+  val code: String,
+  val assigneePhone: String?,
+  val followUpBody: String,
+)
+
+/** Incoming unmatched `#tag` proposal shown at the top of the Follow Board. */
+data class FollowProposalUi(
+  val id: String,
+  val tag: String,
+  val title: String,
+  val subtitle: String,
+)
+
+/** State for the Follow Board (`ตามงาน`) screen. */
+data class FollowBoardUiState(
+  val reminderBanner: String?,
+  val proposals: List<FollowProposalUi>,
+  val waiting: List<FollowTaskCardUi>,
+  val accepted: List<FollowTaskCardUi>,
+  val overdue: List<FollowTaskCardUi>,
+  val doneCount: Int,
+  val doneTasks: List<FlatTaskRow>,
+)
 
 private val OPEN_TASK_ORDER = Comparator<TaskRecord> { a, b ->
   when {
@@ -52,6 +118,60 @@ private val OPEN_TASK_ORDER = Comparator<TaskRecord> { a, b ->
     a.dueUtcMs != b.dueUtcMs -> a.dueUtcMs.compareTo(b.dueUtcMs)
     else -> a.createdUtcMs.compareTo(b.createdUtcMs)
   }
+}
+
+private const val MIN_PER_DAY = 24 * 60
+
+private fun formatDueText(
+  dueUtcMs: Long?,
+  hasDueTime: Boolean,
+  todayDay: String,
+  tomorrowDay: String,
+  tzOffsetMinutes: Int,
+): String? = dueUtcMs?.let { dueMs ->
+  val day = TaskRules.dayOf(dueMs, tzOffsetMinutes)
+  val dayPart = when (day) {
+    todayDay -> "วันนี้"
+    tomorrowDay -> "พรุ่งนี้"
+    else -> ThaiDateFormat.shortDate(day)
+  }
+  if (!hasDueTime) {
+    dayPart
+  } else {
+    val m = TaskRules.minuteOfDay(dueMs, tzOffsetMinutes).coerceIn(0, MIN_PER_DAY - 1)
+    val hhmm = "${(m / 60).toString().padStart(2, '0')}:${(m % 60).toString().padStart(2, '0')}"
+    "$dayPart $hhmm"
+  }
+}
+
+private fun initialOf(name: String): String =
+  name.trim().firstOrNull()?.uppercase() ?: "ฉ"
+
+private fun toFlatTaskRow(
+  raw: TaskRecord,
+  nowUtcMs: Long,
+  todayDay: String,
+  tomorrowDay: String,
+  tzOffsetMinutes: Int,
+): FlatTaskRow {
+  val task = raw.normalized()
+  val isDone = task.doneUtcMs != null
+  val assigneeText = task.assigneeName?.takeIf { it.isNotBlank() } ?: "ฉัน"
+  return FlatTaskRow(
+    id = task.id,
+    title = task.title,
+    dueText = formatDueText(task.dueUtcMs, task.hasDueTime, todayDay, tomorrowDay, tzOffsetMinutes),
+    isOverdue = !isDone && task.dueUtcMs != null && task.dueUtcMs < nowUtcMs,
+    isDone = isDone,
+    quadrant = TaskRules.quadrantOf(task, nowUtcMs),
+    status = task.status,
+    assigneeText = assigneeText,
+    assigneeInitial = initialOf(assigneeText),
+    isMine = !task.isDelegated,
+    important = task.important,
+    isUrgent = TaskRules.isUrgent(task, nowUtcMs),
+    code = task.code,
+  )
 }
 
 /**
@@ -66,45 +186,27 @@ internal fun buildFlatTaskRows(
 ): List<FlatTaskRow> {
   val todayDay = TaskRules.dayOf(nowUtcMs, tzOffsetMinutes)
   val tomorrowDay = TaskRules.dayOf(TaskRules.dueOfDay(todayDay, tzOffsetMinutes) + 1L, tzOffsetMinutes)
+  val normalized = tasks.map { it.normalized() }
 
-  fun toFlat(task: TaskRecord): FlatTaskRow {
-    val isDone = task.doneUtcMs != null
-    val dueText = task.dueUtcMs?.let { dueMs ->
-      when (val day = TaskRules.dayOf(dueMs, tzOffsetMinutes)) {
-        todayDay -> "วันนี้"
-        tomorrowDay -> "พรุ่งนี้"
-        else -> ThaiDateFormat.shortDate(day)
-      }
-    }
-    return FlatTaskRow(
-      id = task.id,
-      title = task.title,
-      dueText = dueText,
-      isOverdue = !isDone && task.dueUtcMs != null && task.dueUtcMs < nowUtcMs,
-      isDone = isDone,
-      quadrant = TaskRules.quadrantOf(task, nowUtcMs),
-    )
-  }
-
-  val openRows = tasks
+  val openRows = normalized
     .filter { it.doneUtcMs == null }
     .sortedWith(OPEN_TASK_ORDER)
-    .map(::toFlat)
+    .map { toFlatTaskRow(it, nowUtcMs, todayDay, tomorrowDay, tzOffsetMinutes) }
 
   if (!includeDoneToday) return openRows
 
-  val doneRows = tasks
+  val doneRows = normalized
     .filter { it.doneUtcMs != null && TaskRules.dayOf(it.doneUtcMs, tzOffsetMinutes) == todayDay }
     .sortedBy { it.doneUtcMs }
-    .map(::toFlat)
+    .map { toFlatTaskRow(it, nowUtcMs, todayDay, tomorrowDay, tzOffsetMinutes) }
 
   return openRows + doneRows
 }
 
 /**
- * The Tasks screen. Stateless; call on the DB thread like every store user.
+ * The Tasks screen and Follow Board presenter. Stateless; call on the DB thread like every store user.
  * A box lists open tasks soonest due first (no due day last, then oldest first), then tasks finished today, struck through.
- * Tasks finished before today are not listed. Today's appointments still ahead lead the urgent box.
+ * Tasks finished before today are not listed in boxes. Today's appointments still ahead lead the urgent box.
  */
 class TasksPresenter(
   private val tasks: TaskRepository,
@@ -117,7 +219,9 @@ class TasksPresenter(
   fun load(): TasksUiState {
     val now = clock()
     val todayDay = TaskRules.dayOf(now, tzOffsetMinutes)
-    val flatRows = buildFlatTaskRows(tasks.all(), now, tzOffsetMinutes, includeDoneToday = true)
+    val tomorrowDay = TaskRules.dayOf(TaskRules.dueOfDay(todayDay, tzOffsetMinutes) + 1L, tzOffsetMinutes)
+    val allTasks = tasks.all().map { it.normalized() }
+    val flatRows = buildFlatTaskRows(allTasks, now, tzOffsetMinutes, includeDoneToday = true)
     val byQuadrant = flatRows.groupBy { it.quadrant }
 
     val quadrantsUi = TaskQuadrant.entries.map { quadrant ->
@@ -138,7 +242,21 @@ class TasksPresenter(
       )
     }
 
-    return TasksUiState(quadrantsUi, flatRows)
+    val openTableRows = allTasks
+      .filter { it.doneUtcMs == null }
+      .sortedWith(OPEN_TASK_ORDER)
+      .map { toFlatTaskRow(it, now, todayDay, tomorrowDay, tzOffsetMinutes) }
+    val doneTableRows = allTasks
+      .filter { it.doneUtcMs != null }
+      .sortedByDescending { it.doneUtcMs }
+      .map { toFlatTaskRow(it, now, todayDay, tomorrowDay, tzOffsetMinutes) }
+
+    return TasksUiState(
+      quadrants = quadrantsUi,
+      flatRows = flatRows,
+      allTableRows = openTableRows + doneTableRows,
+      hiddenDoneCount = doneTableRows.size,
+    )
   }
 
   private fun appointmentRows(todayDay: String, now: Long): List<TaskRowUi> {
@@ -153,59 +271,325 @@ class TasksPresenter(
 
   /** The form's values for an existing task, or null. */
   fun draftOf(id: String): TaskDraft? {
-    val record = tasks.find(id) ?: return null
+    val record = tasks.find(id)?.normalized() ?: return null
     return TaskDraft(
       title = record.title,
       dueDay = record.dueUtcMs?.let { TaskRules.dayOf(it, tzOffsetMinutes) },
       important = record.important,
+      status = record.status,
+      isDone = record.doneUtcMs != null,
+      dueMinuteOfDay = if (record.hasDueTime && record.dueUtcMs != null) {
+        TaskRules.minuteOfDay(record.dueUtcMs, tzOffsetMinutes)
+      } else {
+        null
+      },
+      reminderUtcMs = record.reminderUtcMs,
+      assigneeName = record.assigneeName,
+      assigneePhone = record.assigneePhone,
+      code = record.code,
+      sentChannel = record.sentChannel,
+      sentUtcMs = record.sentUtcMs,
+      replyText = record.replyText,
+      replyUtcMs = record.replyUtcMs,
+      replyApp = record.replyApp,
     )
   }
 
   /**
-   * [id] null = new task; otherwise keeps that task's created and done times. Returns false, storing nothing, when the
-   * title is blank or [id] no longer exists.
+   * [id] null = new task; otherwise keeps that task's created time and, when still done, existing done time.
+   * Returns null, storing nothing, when the title is blank or [id] no longer exists.
    */
-  fun save(id: String?, draft: TaskDraft): Boolean {
-    val cleanTitle = TaskRules.cleanTitle(draft.title) ?: return false
-    val dueUtcMs = draft.dueDay?.let { TaskRules.dueOfDay(it, tzOffsetMinutes) }
+  fun saveAndGet(id: String?, draft: TaskDraft): TaskRecord? {
+    val cleanTitle = TaskRules.cleanTitle(draft.title) ?: return null
+    val now = clock()
+    val hasDueTime = draft.dueDay != null && draft.dueMinuteOfDay != null
+    val dueUtcMs = draft.dueDay?.let {
+      TaskRules.dueOfDayAndMinute(it, draft.dueMinuteOfDay, tzOffsetMinutes)
+    }
+    val assigneeName = TaskRules.cleanAssignee(draft.assigneeName)
+    val assigneePhone = TaskRules.cleanPhone(draft.assigneePhone)
+    val isDone = draft.isDone || draft.status == TaskStatus.DONE
 
     if (id == null) {
-      tasks.put(
-        TaskRecord(
-          id = newId(),
-          title = cleanTitle,
-          dueUtcMs = dueUtcMs,
-          important = draft.important,
-          createdUtcMs = clock(),
-          doneUtcMs = null,
-        ),
-      )
-      return true
-    }
-
-    val existing = tasks.find(id) ?: return false
-    tasks.put(
-      existing.copy(
+      val openCodes = tasks.all()
+        .filter { it.doneUtcMs == null }
+        .mapNotNull { it.code }
+        .toSet()
+      val cleanedCode = draft.code?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+      val code = cleanedCode ?: if (assigneeName != null) TaskRules.generateCode(openCodes, now) else null
+      val record = TaskRecord(
+        id = newId(),
         title = cleanTitle,
         dueUtcMs = dueUtcMs,
         important = draft.important,
+        createdUtcMs = now,
+        doneUtcMs = if (isDone) now else null,
+        status = if (isDone) TaskStatus.DONE else draft.status,
+        hasDueTime = hasDueTime,
+        reminderUtcMs = draft.reminderUtcMs,
+        assigneeName = assigneeName,
+        assigneePhone = assigneePhone,
+        code = code,
+        sentChannel = draft.sentChannel,
+        sentUtcMs = draft.sentUtcMs,
+        replyText = draft.replyText?.let { TaskRules.cleanReply(it) },
+        replyUtcMs = draft.replyUtcMs,
+        replyApp = draft.replyApp,
+      ).normalized(now)
+      tasks.put(record)
+      return record
+    }
+
+    val existing = tasks.find(id) ?: return null
+    val openCodes = tasks.all()
+      .filter { it.doneUtcMs == null && it.id != existing.id }
+      .mapNotNull { it.code }
+      .toSet()
+    val cleanedCode = draft.code?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: existing.code
+    val code = cleanedCode ?: if (assigneeName != null) TaskRules.generateCode(openCodes, now) else null
+    val dueChanged = dueUtcMs != existing.dueUtcMs
+    val reminderChanged = draft.reminderUtcMs != existing.reminderUtcMs
+
+    val updated = existing.copy(
+      title = cleanTitle,
+      dueUtcMs = dueUtcMs,
+      important = draft.important,
+      doneUtcMs = if (isDone) existing.doneUtcMs ?: now else null,
+      status = if (isDone) TaskStatus.DONE else draft.status,
+      hasDueTime = hasDueTime,
+      reminderUtcMs = draft.reminderUtcMs,
+      assigneeName = assigneeName,
+      assigneePhone = assigneePhone,
+      code = code,
+      sentChannel = draft.sentChannel ?: existing.sentChannel,
+      sentAppPackage = existing.sentAppPackage,
+      sentUtcMs = draft.sentUtcMs ?: existing.sentUtcMs,
+      replyText = draft.replyText?.let { TaskRules.cleanReply(it) } ?: existing.replyText,
+      replyUtcMs = draft.replyUtcMs ?: existing.replyUtcMs,
+      replyApp = draft.replyApp ?: existing.replyApp,
+      remindedBeforeDay = if (dueChanged) null else existing.remindedBeforeDay,
+      remindedDueDay = if (dueChanged) null else existing.remindedDueDay,
+      remindedCustomUtcMs = if (reminderChanged) null else existing.remindedCustomUtcMs,
+    ).normalized(now)
+    tasks.put(updated)
+    return updated
+  }
+
+  /**
+   * [id] null = new task; otherwise updates existing task. Returns false, storing nothing, when the
+   * title is blank or [id] no longer exists.
+   */
+  fun save(id: String?, draft: TaskDraft): Boolean = saveAndGet(id, draft) != null
+
+  /** Saves the task (creating when [id] is null), marks it sent/waiting reply, ensures `#code`, and returns it. */
+  fun recordSent(id: String?, draft: TaskDraft, channel: String, appPackage: String?): TaskRecord? {
+    val saved = saveAndGet(id, draft.copy(status = TaskStatus.WAITING_REPLY, isDone = false)) ?: return null
+    val now = clock()
+    val openCodes = tasks.all()
+      .filter { it.doneUtcMs == null && it.id != saved.id }
+      .mapNotNull { it.code }
+      .toSet()
+    val code = saved.code ?: TaskRules.generateCode(openCodes, now)
+    val updated = saved.copy(
+      status = TaskStatus.WAITING_REPLY,
+      doneUtcMs = null,
+      code = code,
+      sentChannel = channel,
+      sentAppPackage = appPackage,
+      sentUtcMs = now,
+    )
+    tasks.put(updated)
+    return updated
+  }
+
+  /** Manual "ตอบแล้ว" action: transitions task to [TaskStatus.ACCEPTED]. */
+  fun markReplied(id: String): Boolean {
+    val existing = tasks.find(id) ?: return false
+    val now = clock()
+    tasks.put(
+      existing.copy(
+        status = TaskStatus.ACCEPTED,
+        doneUtcMs = null,
+        replyUtcMs = existing.replyUtcMs ?: now,
       ),
     )
     return true
   }
 
-  /** Open becomes done now; done becomes open. Unknown id does nothing. */
-  fun toggleDone(id: String) {
-    val existing = tasks.find(id) ?: return
+  /** PDPA right to erase stored third-party reply fields on a task. */
+  fun clearReply(id: String): Boolean {
+    val existing = tasks.find(id) ?: return false
     tasks.put(
       existing.copy(
-        doneUtcMs = if (existing.doneUtcMs == null) clock() else null,
+        replyText = null,
+        replyUtcMs = null,
+        replyApp = null,
+      ),
+    )
+    return true
+  }
+
+  /** Open becomes done now; done becomes open ([TaskStatus.NOT_STARTED]). Unknown id does nothing. */
+  fun toggleDone(id: String) {
+    val existing = tasks.find(id) ?: return
+    val becomingDone = existing.doneUtcMs == null
+    tasks.put(
+      existing.copy(
+        doneUtcMs = if (becomingDone) clock() else null,
+        status = if (becomingDone) TaskStatus.DONE else TaskStatus.NOT_STARTED,
       ),
     )
   }
 
   fun delete(id: String) {
     tasks.delete(id)
+  }
+
+  /** Matches an incoming chat/SMS notification and either records a reply or stores a proposal. */
+  fun onNotification(input: TaskNotificationInput): TaskMatchOutput {
+    val result = TaskMessageMatcher.match(input, tasks.all())
+    when (result) {
+      is TaskMatchOutput.ReplyMatched -> {
+        val task = tasks.find(result.taskId) ?: return TaskMatchOutput.Ignored
+        tasks.put(
+          task.copy(
+            status = TaskStatus.ACCEPTED,
+            doneUtcMs = null,
+            replyText = result.replyText,
+            replyUtcMs = result.replyUtcMs,
+            replyApp = result.replyApp,
+          ),
+        )
+      }
+      is TaskMatchOutput.NewTaskProposal -> {
+        tasks.putProposal(
+          TaskProposalRecord(
+            id = newId(),
+            tag = result.tag,
+            title = result.title,
+            sender = result.sender,
+            appName = result.appName,
+            createdUtcMs = result.createdUtcMs,
+          ),
+        )
+      }
+      TaskMatchOutput.Ignored -> Unit
+    }
+    return result
+  }
+
+  /** Converts a stored [TaskProposalRecord] into an open task and deletes the proposal. */
+  fun acceptProposal(proposalId: String): TaskRecord? {
+    val proposal = tasks.findProposal(proposalId) ?: return null
+    val title = TaskRules.cleanTitle(proposal.title) ?: return null
+    val record = TaskRecord(
+      id = newId(),
+      title = title,
+      dueUtcMs = null,
+      important = false,
+      createdUtcMs = clock(),
+      doneUtcMs = null,
+      status = TaskStatus.NOT_STARTED,
+    )
+    tasks.put(record)
+    tasks.deleteProposal(proposalId)
+    return record
+  }
+
+  fun dismissProposal(proposalId: String) {
+    tasks.deleteProposal(proposalId)
+  }
+
+  /** Builds the Follow Board (`ตามงาน`) UI state. */
+  fun loadFollowBoard(): FollowBoardUiState {
+    val now = clock()
+    val todayDay = TaskRules.dayOf(now, tzOffsetMinutes)
+    val tomorrowDay = TaskRules.dayOf(TaskRules.dueOfDay(todayDay, tzOffsetMinutes) + 1L, tzOffsetMinutes)
+    val allTasks = tasks.all().map { it.normalized() }
+
+    val openTasks = allTasks.filter { it.doneUtcMs == null }.sortedWith(OPEN_TASK_ORDER)
+    val overdueTasks = openTasks.filter { it.dueUtcMs != null && it.dueUtcMs < now }
+    val nonOverdueDelegated = openTasks.filter {
+      it.isDelegated && (it.dueUtcMs == null || it.dueUtcMs >= now)
+    }
+
+    val waitingTasks = nonOverdueDelegated.filter { it.status == TaskStatus.WAITING_REPLY }
+    val acceptedTasks = nonOverdueDelegated.filter {
+      it.status == TaskStatus.ACCEPTED || it.status == TaskStatus.IN_PROGRESS
+    }
+
+    fun toFollowCard(task: TaskRecord): FollowTaskCardUi {
+      val assignee = task.assigneeName?.takeIf { it.isNotBlank() } ?: "ฉัน"
+      val isOverdue = task.dueUtcMs != null && task.dueUtcMs < now
+      val channel = task.replyApp ?: task.sentChannel
+      val statusLine = when (task.status) {
+        TaskStatus.WAITING_REPLY ->
+          if (task.sentChannel != null) "รอตอบ · ส่งทาง ${task.sentChannel}" else "รอตอบ"
+        TaskStatus.ACCEPTED ->
+          if (task.replyApp != null) "รับแล้ว · ตอบทาง ${task.replyApp}" else "รับแล้ว"
+        else -> task.status.thai
+      }
+      val code = task.code.orEmpty()
+      return FollowTaskCardUi(
+        id = task.id,
+        title = task.title,
+        assigneeName = assignee,
+        assigneeInitial = initialOf(assignee),
+        dueText = formatDueText(task.dueUtcMs, task.hasDueTime, todayDay, tomorrowDay, tzOffsetMinutes),
+        isOverdue = isOverdue,
+        channel = channel,
+        statusLine = statusLine,
+        replyQuote = task.replyText,
+        code = code,
+        assigneePhone = task.assigneePhone,
+        followUpBody = TaskRules.composeSendBody(
+          code = code,
+          title = task.title,
+          dueUtcMs = task.dueUtcMs,
+          hasDueTime = task.hasDueTime,
+          tzOffsetMinutes = tzOffsetMinutes,
+          followUp = true,
+        ),
+      )
+    }
+
+    val doneRows = allTasks
+      .filter { it.doneUtcMs != null }
+      .sortedByDescending { it.doneUtcMs }
+      .map { toFlatTaskRow(it, now, todayDay, tomorrowDay, tzOffsetMinutes) }
+
+    val dueSoonWaiting = waitingTasks.filter { t ->
+      val dueDay = t.dueUtcMs?.let { TaskRules.dayOf(it, tzOffsetMinutes) }
+      dueDay == todayDay || dueDay == tomorrowDay
+    }
+    val reminderBanner = when {
+      dueSoonWaiting.isEmpty() -> null
+      dueSoonWaiting.size == 1 -> {
+        val t = dueSoonWaiting.first()
+        val dueWord = if (TaskRules.dayOf(t.dueUtcMs!!, tzOffsetMinutes) == todayDay) "วันนี้" else "พรุ่งนี้"
+        "มีงานรอตอบครบกำหนด$dueWord: ${t.title}"
+      }
+      else -> "มี ${dueSoonWaiting.size} งานรอตอบที่ครบกำหนดวันนี้หรือพรุ่งนี้"
+    }
+
+    val proposals = tasks.proposals().map { p ->
+      FollowProposalUi(
+        id = p.id,
+        tag = p.tag,
+        title = p.title,
+        subtitle = "จาก ${p.sender} · ${p.appName}",
+      )
+    }
+
+    return FollowBoardUiState(
+      reminderBanner = reminderBanner,
+      proposals = proposals,
+      waiting = waitingTasks.map(::toFollowCard),
+      accepted = acceptedTasks.map(::toFollowCard),
+      overdue = overdueTasks.map(::toFollowCard),
+      doneCount = doneRows.size,
+      doneTasks = doneRows,
+    )
   }
 
   private companion object {

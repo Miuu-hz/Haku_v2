@@ -2,6 +2,7 @@ package com.bbpillow.haku.task
 
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -118,10 +119,144 @@ class TaskStoreTest {
     val store = TaskStore(openDb())
     store.put(TaskRecord("t1", "Item 1", null, false, 100L))
     store.put(TaskRecord("t2", "Item 2", null, true, 200L))
+    store.putProposal(TaskProposalRecord("p1", "กาแฟ", "ซื้อเมล็ดกาแฟ", "น้องบี", "Messages", 300L))
 
     store.clear()
     assertTrue(store.all().isEmpty())
     assertNull(store.find("t1"))
     assertNull(store.find("t2"))
+    assertTrue(store.proposals().isEmpty())
+    assertNull(store.findProposal("p1"))
+  }
+
+  @Test fun migratesLegacySixColumnTableAndRoundTripsNewFields() {
+    val db = openDb()
+    db.execSQL(
+      "CREATE TABLE tasks(" +
+        "id TEXT PRIMARY KEY, " +
+        "title TEXT NOT NULL, " +
+        "due_ms INTEGER, " +
+        "important INTEGER NOT NULL, " +
+        "created_ms INTEGER NOT NULL, " +
+        "done_ms INTEGER)",
+    )
+    db.execSQL(
+      "INSERT INTO tasks(id, title, due_ms, important, created_ms, done_ms) " +
+        "VALUES('legacy-open', 'งานค้างเดิม', 1700100000000, 1, 1700000000000, NULL)",
+    )
+    db.execSQL(
+      "INSERT INTO tasks(id, title, due_ms, important, created_ms, done_ms) " +
+        "VALUES('legacy-done', 'งานเสร็จเดิม', NULL, 0, 1700000001000, 1700050000000)",
+    )
+
+    val store = TaskStore(db)
+    val open = store.find("legacy-open")
+    val done = store.find("legacy-done")
+    assertNotNull(open)
+    assertNotNull(done)
+
+    assertEquals("งานค้างเดิม", open.title)
+    assertEquals(1700100000000L, open.dueUtcMs)
+    assertTrue(open.important)
+    assertEquals(1700000000000L, open.createdUtcMs)
+    assertNull(open.doneUtcMs)
+    assertEquals(TaskStatus.NOT_STARTED, open.status)
+    assertEquals(false, open.hasDueTime)
+    assertNull(open.reminderUtcMs)
+    assertNull(open.assigneeName)
+    assertNull(open.assigneePhone)
+    assertNull(open.code)
+    assertNull(open.sentChannel)
+    assertNull(open.sentAppPackage)
+    assertNull(open.sentUtcMs)
+    assertNull(open.replyText)
+    assertNull(open.replyUtcMs)
+    assertNull(open.replyApp)
+    assertNull(open.remindedBeforeDay)
+    assertNull(open.remindedDueDay)
+    assertNull(open.remindedCustomUtcMs)
+
+    assertEquals("งานเสร็จเดิม", done.title)
+    assertEquals(1700050000000L, done.doneUtcMs)
+    assertEquals(TaskStatus.DONE, done.status)
+    assertEquals(false, done.hasDueTime)
+    assertNull(done.assigneeName)
+
+    val updated = open.copy(
+      status = TaskStatus.ACCEPTED,
+      hasDueTime = true,
+      reminderUtcMs = 1700090000000L,
+      assigneeName = "น้องซี",
+      assigneePhone = "+66812345678",
+      code = "H7K2",
+      sentChannel = "SMS/RCS",
+      sentAppPackage = "messages",
+      sentUtcMs = 1700010000000L,
+      replyText = "รับทราบ เดี๋ยวส่งให้ค่ะ",
+      replyUtcMs = 1700020000000L,
+      replyApp = "Google Messages",
+      remindedBeforeDay = "2026-11-19",
+      remindedDueDay = "2026-11-20",
+      remindedCustomUtcMs = 1700090000000L,
+    )
+    store.put(updated)
+    assertEquals(updated, store.find("legacy-open"))
+  }
+
+  @Test fun deleteDoneBeforeDeletesOldDoneTasksWithStoredReplies() {
+    val store = TaskStore(openDb())
+    val now = 1_800_000_000_000L
+    val thirtyDaysAgo = now - TaskRules.KEEP_DONE_MS
+    val oldDone = TaskRecord(
+      id = "old-done",
+      title = "งานเก่า",
+      dueUtcMs = null,
+      important = false,
+      createdUtcMs = thirtyDaysAgo - 10_000L,
+      doneUtcMs = thirtyDaysAgo - 1L,
+      status = TaskStatus.DONE,
+      assigneeName = "น้องบี",
+      code = "B2C3",
+      replyText = "ข้อความตอบกลับเก่า",
+      replyUtcMs = thirtyDaysAgo - 5_000L,
+      replyApp = "LINE",
+    )
+    val recentDone = oldDone.copy(
+      id = "recent-done",
+      doneUtcMs = thirtyDaysAgo + 1L,
+      replyText = "ข้อความตอบกลับใหม่",
+    )
+    store.put(oldDone)
+    store.put(recentDone)
+
+    val removed = store.deleteDoneBefore(thirtyDaysAgo)
+    assertEquals(1, removed)
+    assertNull(store.find("old-done"))
+    assertNotNull(store.find("recent-done"))
+  }
+
+  @Test fun proposalsCapAtTwentyNewestAndDeleteCleanly() {
+    val store = TaskStore(openDb())
+    for (i in 1..25) {
+      store.putProposal(
+        TaskProposalRecord(
+          id = "p-$i",
+          tag = "tag$i",
+          title = "งาน $i",
+          sender = "ผู้ส่ง $i",
+          appName = "Google Messages",
+          createdUtcMs = 1000L + i,
+        ),
+      )
+    }
+    val all = store.proposals()
+    assertEquals(TaskStore.MAX_PROPOSALS, all.size)
+    assertEquals("p-25", all.first().id)
+    assertEquals("p-6", all.last().id)
+    assertNull(store.findProposal("p-1"))
+
+    store.deleteProposal("p-25")
+    assertNull(store.findProposal("p-25"))
+    assertEquals(TaskStore.MAX_PROPOSALS - 1, store.proposals().size)
   }
 }

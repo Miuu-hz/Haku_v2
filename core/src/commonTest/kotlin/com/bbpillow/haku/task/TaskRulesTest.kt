@@ -102,4 +102,167 @@ class TaskRulesTest {
       assertEquals(day, roundTrip)
     }
   }
+
+  @Test fun normalizedEnforcesDoneConsistencyBothWays() {
+    val openWithDoneStatus = TaskRecord(
+      id = "t1",
+      title = "Task",
+      dueUtcMs = null,
+      important = false,
+      createdUtcMs = 1000L,
+      doneUtcMs = null,
+      status = TaskStatus.DONE,
+    ).normalized(fallbackDoneMs = 2000L)
+    assertEquals(TaskStatus.DONE, openWithDoneStatus.status)
+    assertEquals(2000L, openWithDoneStatus.doneUtcMs)
+
+    val doneWithWaitingStatus = TaskRecord(
+      id = "t2",
+      title = "Task",
+      dueUtcMs = null,
+      important = false,
+      createdUtcMs = 1000L,
+      doneUtcMs = 1500L,
+      status = TaskStatus.WAITING_REPLY,
+    ).normalized()
+    assertEquals(TaskStatus.DONE, doneWithWaitingStatus.status)
+    assertEquals(1500L, doneWithWaitingStatus.doneUtcMs)
+  }
+
+  @Test fun generateCodeAlphabetLengthAndCollisionAvoidance() {
+    val forbidden = setOf('0', 'O', '1', 'I')
+    val first = TaskRules.generateCode(emptySet(), seed = 1700000000000L)
+    assertEquals(TaskRules.CODE_LENGTH, first.length)
+    assertTrue(first.all { it in TaskRules.CODE_ALPHABET && it !in forbidden })
+
+    val second = TaskRules.generateCode(setOf(first.lowercase()), seed = 1700000000000L)
+    assertEquals(TaskRules.CODE_LENGTH, second.length)
+    assertTrue(second != first)
+    assertTrue(second.all { it in TaskRules.CODE_ALPHABET && it !in forbidden })
+
+    val seen = mutableSetOf<String>()
+    for (i in 1L..200L) {
+      val code = TaskRules.generateCode(seen, seed = i)
+      assertEquals(TaskRules.CODE_LENGTH, code.length)
+      assertTrue(code.all { it in TaskRules.CODE_ALPHABET && it !in forbidden })
+      assertTrue(seen.add(code))
+    }
+  }
+
+  @Test fun cleanReplyCollapsesWhitespaceAndCapsAt200WithoutLoneHighSurrogate() {
+    assertNull(TaskRules.cleanReply(" \n\t "))
+    assertEquals("รับทราบครับ เดี๋ยวส่งให้", TaskRules.cleanReply("รับทราบครับ\n\n  เดี๋ยวส่งให้  "))
+
+    val long500 = "ก".repeat(250) + "\n" + "ข".repeat(250)
+    val cleaned = TaskRules.cleanReply(long500)
+    assertNotNull(cleaned)
+    assertEquals(TaskRules.MAX_REPLY_CHARS, cleaned.length)
+
+    // 199 BMP chars + 1 surrogate pair (emoji 😀 = \uD83D\uDE00) -> high surrogate at 199 must be dropped
+    val boundary = "a".repeat(199) + "\uD83D\uDE00"
+    val safe = TaskRules.cleanReply(boundary)
+    assertNotNull(safe)
+    assertEquals(199, safe.length)
+    assertFalse(safe.last().isHighSurrogate())
+  }
+
+  @Test fun cleanAssigneeAndPhoneValidation() {
+    assertNull(TaskRules.cleanAssignee(null))
+    assertNull(TaskRules.cleanAssignee("  "))
+    assertNull(TaskRules.cleanAssignee("ฉัน"))
+    assertNull(TaskRules.cleanAssignee(" ฉัน\n"))
+    assertEquals("คุณบี ฝ่ายขาย", TaskRules.cleanAssignee("  คุณบี\nฝ่ายขาย "))
+    assertEquals(TaskRules.MAX_ASSIGNEE_CHARS, TaskRules.cleanAssignee("ก".repeat(100))?.length)
+
+    assertNull(TaskRules.cleanPhone(null))
+    assertNull(TaskRules.cleanPhone("abc"))
+    assertNull(TaskRules.cleanPhone("12"))
+    assertEquals("+66812345678", TaskRules.cleanPhone(" +66 81-234-5678 "))
+    assertEquals("0812345678", TaskRules.cleanPhone("081-234-5678"))
+    assertEquals(TaskRules.MAX_PHONE_CHARS, TaskRules.cleanPhone("+" + "9".repeat(50))?.length)
+  }
+
+  @Test fun dueOfDayAndMinuteAndComposeSendBody() {
+    val tz = 420
+    val dueNoTime = TaskRules.dueOfDayAndMinute("2026-11-06", null, tz)
+    assertEquals(TaskRules.dueOfDay("2026-11-06", tz), dueNoTime)
+
+    val dueAt1430 = TaskRules.dueOfDayAndMinute("2026-11-06", 14 * 60 + 30, tz)
+    assertEquals("2026-11-06", TaskRules.dayOf(dueAt1430, tz))
+    assertEquals(14 * 60 + 30, TaskRules.minuteOfDay(dueAt1430, tz))
+
+    assertEquals(
+      "#H7K2 ส่งใบเสนอราคา · ภายใน ศ 6 พ.ย. 14:30 — Haku",
+      TaskRules.composeSendBody("H7K2", "ส่งใบเสนอราคา", dueAt1430, hasDueTime = true, tzOffsetMinutes = tz),
+    )
+    assertEquals(
+      "#H7K2 ตามงาน: ส่งใบเสนอราคา · ภายใน ศ 6 พ.ย. — Haku",
+      TaskRules.composeSendBody("H7K2", "ส่งใบเสนอราคา", dueNoTime, hasDueTime = false, tzOffsetMinutes = tz, followUp = true),
+    )
+    assertEquals(
+      "#H7K2 ส่งใบเสนอราคา — Haku",
+      TaskRules.composeSendBody("H7K2", "ส่งใบเสนอราคา", dueUtcMs = null, hasDueTime = false, tzOffsetMinutes = tz),
+    )
+  }
+
+  @Test fun waitingAndCustomRemindersFireOnceAndStopWhenAcceptedOrDone() {
+    val tz = 420
+    val dueUtc = TaskRules.dueOfDay("2026-11-20", tz)
+    val customUtc = TaskRules.dueOfDayAndMinute("2026-11-18", 15 * 60, tz)
+    val waitingTask = TaskRecord(
+      id = "w1",
+      title = "ส่งใบเสนอราคา",
+      dueUtcMs = dueUtc,
+      important = true,
+      createdUtcMs = customUtc - 3_600_000L,
+      status = TaskStatus.WAITING_REPLY,
+      assigneeName = "น้องซี",
+      reminderUtcMs = customUtc,
+    )
+
+    // Before custom reminder -> next wake is customUtc
+    assertEquals(customUtc, TaskRules.nextReminderWakeUtcMs(listOf(waitingTask), customUtc - 60_000L, tz))
+    assertTrue(TaskRules.dueReminders(listOf(waitingTask), customUtc - 1L, tz).isEmpty())
+
+    // At custom reminder -> fires once with markCustomUtcMs
+    val customFired = TaskRules.dueReminders(listOf(waitingTask), customUtc, tz)
+    assertEquals(1, customFired.size)
+    assertEquals("เตือนงาน: ส่งใบเสนอราคา", customFired.single().title)
+    assertEquals(customUtc, customFired.single().markCustomUtcMs)
+
+    val afterCustom = waitingTask.copy(remindedCustomUtcMs = customFired.single().markCustomUtcMs)
+    assertTrue(TaskRules.dueReminders(listOf(afterCustom), customUtc + 60_000L, tz).isEmpty())
+
+    val nov19_0859 = TaskRules.dueOfDayAndMinute("2026-11-19", 8 * 60 + 59, tz)
+    val nov19_0900 = TaskRules.dueOfDayAndMinute("2026-11-19", 9 * 60, tz)
+    val nov20_0900 = TaskRules.dueOfDayAndMinute("2026-11-20", 9 * 60, tz)
+
+    // Before 09:00 on day before due -> does not fire; next wake is nov19_0900
+    assertTrue(TaskRules.dueReminders(listOf(afterCustom), nov19_0859, tz).isEmpty())
+    assertEquals(nov19_0900, TaskRules.nextReminderWakeUtcMs(listOf(afterCustom), nov19_0859, tz))
+
+    // At 2026-11-19 09:00 -> fires day-before reminder
+    val beforeFired = TaskRules.dueReminders(listOf(afterCustom), nov19_0900, tz)
+    assertEquals(1, beforeFired.size)
+    assertEquals("พรุ่งนี้ครบกำหนดงานที่รอตอบ", beforeFired.single().title)
+    assertEquals("2026-11-19", beforeFired.single().markBeforeDay)
+
+    val afterBefore = afterCustom.copy(remindedBeforeDay = "2026-11-19")
+    assertTrue(TaskRules.dueReminders(listOf(afterBefore), nov19_0900 + 60_000L, tz).isEmpty())
+    assertEquals(nov20_0900, TaskRules.nextReminderWakeUtcMs(listOf(afterBefore), nov19_0900, tz))
+
+    // At 2026-11-20 09:00 -> fires due-day reminder
+    val dueFired = TaskRules.dueReminders(listOf(afterBefore), nov20_0900, tz)
+    assertEquals(1, dueFired.size)
+    assertEquals("วันนี้ครบกำหนดงานที่รอตอบ", dueFired.single().title)
+    assertEquals("2026-11-20", dueFired.single().markDueDay)
+
+    val afterDue = afterBefore.copy(remindedDueDay = "2026-11-20")
+    assertTrue(TaskRules.dueReminders(listOf(afterDue), nov20_0900 + 60_000L, tz).isEmpty())
+    assertNull(TaskRules.nextReminderWakeUtcMs(listOf(afterDue), nov20_0900, tz))
+
+    // Stops firing once ACCEPTED or DONE
+    assertTrue(TaskRules.dueReminders(listOf(afterCustom.copy(status = TaskStatus.ACCEPTED)), nov20_0900, tz).isEmpty())
+    assertTrue(TaskRules.dueReminders(listOf(afterCustom.copy(status = TaskStatus.DONE, doneUtcMs = nov19_0859)), nov20_0900, tz).isEmpty())
+  }
 }
