@@ -109,6 +109,16 @@ class PlanWeekPresenterTest {
     assertTrue(week.all { it.items.single().timeText == "ทั้งวัน" })
   }
 
+  @Test fun theSameAllDayHolidayFromTwoCalendarsShowsOnce() {
+    val p = presenter(
+      calendar = listOf(
+        row(1, "2026-11-20T00:00:00.000Z", "2026-11-21T00:00:00.000Z", "วันหยุด", allDay = true),
+        row(2, "2026-11-20T00:00:00.000Z", "2026-11-21T00:00:00.000Z", "วันหยุด ", allDay = true),
+      ),
+    )
+    assertEquals(1, p.load(wednesdayNoon).days.single { it.day == "2026-11-20" }.items.size)
+  }
+
   @Test fun pastDaysCancelledAndUntitledRowsDoNotComeFromTheCalendar() {
     val p = presenter(
       calendar = listOf(

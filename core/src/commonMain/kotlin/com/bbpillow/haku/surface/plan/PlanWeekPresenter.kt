@@ -217,7 +217,8 @@ class PlanWeekPresenter(
         .distinctBy { it.startUtcMs to it.title }
         .sortedBy { it.startUtcMs }
 
-      val appointmentItems = live.filter { it.allDay }.map {
+      // the same holiday often comes from two subscribed calendars
+      val appointmentItems = live.filter { it.allDay }.distinctBy { it.title!!.trim() }.map {
         appointment("cal-${it.eventId}-$day", it.title!!.trim(), ALL_DAY)
       } + timed.map { entry ->
         val (startMin, endMin) = minuteBounds(entry.startUtcMs, entry.endUtcMs)
