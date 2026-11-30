@@ -8,6 +8,9 @@ import com.bbpillow.haku.memory.MemoryRef
 
 data class ChatSessionSummary(val id: Long, val title: String, val lastAtMs: Long, val turns: Int, val pinned: Boolean)
 
+/** One saved chat turn with its timestamp, for PDPA s.30 right-of-access export. */
+data class ChatTurnRecord(val atEpochMs: Long, val question: String, val answer: String)
+
 class ChatHistoryStore(private val db: SQLiteConnection) {
   init {
     db.execSQL(
@@ -153,6 +156,12 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
       }
     }
   }
+
+  /** Oldest first, with timestamps, for PDPA export; empty for an unknown id. */
+  fun turns(sessionId: Long): List<ChatTurnRecord> = query(
+    "SELECT at_ms, question, answer FROM chat_turns WHERE session_id = ? ORDER BY id ASC",
+    listOf(sessionId),
+  ) { st -> ChatTurnRecord(st.getLong(0), st.getText(1), st.getText(2)) }
 
   fun setPinned(sessionId: Long, pinned: Boolean) {
     exec("UPDATE chat_sessions SET pinned = ? WHERE id = ?", listOf(if (pinned) 1L else 0L, sessionId))

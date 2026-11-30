@@ -1,0 +1,121 @@
+package com.bbpillow.haku.surface.memory
+
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.bbpillow.haku.capture.CaptureEventStore
+import com.bbpillow.haku.capture.PlaceStore
+import com.bbpillow.haku.capture.SyntheticWeek
+import com.bbpillow.haku.capture.diary.DiaryComposer
+import com.bbpillow.haku.capture.diary.DiaryLedgerStore
+import com.bbpillow.haku.language.TextPipeline
+import com.bbpillow.haku.memory.CoreCategories
+import com.bbpillow.haku.memory.CoreFactInput
+import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.memory.MemoryStore
+import com.bbpillow.haku.memory.Provenance
+import com.bbpillow.haku.memory.index.DictionarySegmenter
+import com.bbpillow.haku.memory.index.IndexedMemoryRepository
+import com.bbpillow.haku.memory.index.SearchIndexStore
+import com.bbpillow.haku.network.ConnectionStore
+import com.bbpillow.haku.surface.chat.ChatAnswerOutput
+import com.bbpillow.haku.surface.chat.ChatAnswerSource
+import com.bbpillow.haku.surface.chat.ChatHistoryStore
+import com.bbpillow.haku.surface.chat.ChatRoute
+import com.bbpillow.haku.surface.chat.RouteExampleRecord
+import com.bbpillow.haku.surface.chat.RouteExampleStore
+import com.bbpillow.haku.surface.onboarding.ProfileStore
+import com.bbpillow.haku.thinking.summary.EveningSummaryStore
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import okio.Path.Companion.toPath
+import okio.fakefilesystem.FakeFileSystem
+
+class PdpaExportTest {
+  private val tz = SyntheticWeek.TZ_OFFSET_MIN
+  private val fs = FakeFileSystem()
+  private val db: SQLiteConnection = BundledSQLiteDriver().open(":memory:")
+  private var n = 0
+  private val files = MemoryStore(fs, "/mem".toPath()) { "r${++n}" }
+  private val index = SearchIndexStore(db, TextPipeline(DictionarySegmenter(setOf("กาแฟ"))))
+  private val memory = IndexedMemoryRepository(files, index)
+  private val events = CaptureEventStore(db)
+  private val places = PlaceStore(db)
+  private val ledger = DiaryLedgerStore(db)
+  private val summaries = EveningSummaryStore(fs, "/summaries".toPath())
+  private val profile = ProfileStore(fs, "/profile.txt".toPath())
+  private val diary = DiaryComposer(events, places, memory, ledger)
+  private val connections = ConnectionStore(db)
+  private val chats = ChatHistoryStore(db)
+  private val routeExamples = RouteExampleStore(db)
+  private val at = 1_790_121_600_000L
+  private val forgetAll = ForgetEverything(
+    events = events,
+    places = places,
+    ledger = ledger,
+    summaries = summaries,
+    memory = memory,
+    profile = profile,
+    connections = connections,
+    chats = chats,
+    routeExamples = routeExamples,
+  )
+  private val presenter = TransparencyPresenter(
+    memory = memory,
+    forgetAll = forgetAll,
+    connections = connections,
+    tzOffsetMinutes = tz,
+    diary = diary,
+    places = places,
+    chats = chats,
+    routeExamples = routeExamples,
+  ) { at }
+
+  @AfterTest fun close() = db.close()
+
+  @Test fun exportIncludesSeededChatConversationsAndRouteExamples() {
+    val msg1At = at + 60_000L
+    val msg2At = at + 120_000L
+    val exampleDiaryAt = at + 180_000L
+    val exampleGeneralAt = at + 240_000L
+
+    memory.writeCoreFact(CoreFactInput(CoreCategories.YOU, "ชอบดื่มกาแฟดำ", Provenance.USER_TYPED, at))
+    chats.append(
+      sessionId = 10L,
+      atMs = msg1At,
+      answer = ChatAnswerOutput("เมื่อวานไปไหนมา", "ไปร้านกาแฟหน้าออฟฟิศค่ะ", emptyList(), ChatAnswerSource.MODEL),
+    )
+    chats.append(
+      sessionId = 10L,
+      atMs = msg2At,
+      answer = ChatAnswerOutput("กินอะไรไปบ้าง", "ดื่มอเมริกาโน่เย็นค่ะ", emptyList(), ChatAnswerSource.RETRIEVAL),
+    )
+    chats.setPinned(10L, true)
+    routeExamples.save(RouteExampleRecord("กาแฟร้านประจำชื่ออะไร", ChatRoute.DIARY, exampleDiaryAt))
+    routeExamples.save(RouteExampleRecord("ภาษาอังกฤษของคำว่าเกรงใจ", ChatRoute.GENERAL, exampleGeneralAt))
+
+    val md = presenter.exportMarkdown()
+
+    assertTrue(md.contains("## หมวด you"), md)
+    assertTrue(md.contains("ชอบดื่มกาแฟดำ"), md)
+
+    assertTrue(md.contains("## ประวัติการสนทนา: เมื่อวานไปไหนมา (ปักหมุด)"), md)
+    assertTrue(md.contains("### ${MemoryFormat.formatUtc(msg1At)} (ผู้ใช้)\n\nเมื่อวานไปไหนมา"), md)
+    assertTrue(md.contains("### ${MemoryFormat.formatUtc(msg1At)} (Haku)\n\nไปร้านกาแฟหน้าออฟฟิศค่ะ"), md)
+    assertTrue(md.contains("### ${MemoryFormat.formatUtc(msg2At)} (ผู้ใช้)\n\nกินอะไรไปบ้าง"), md)
+    assertTrue(md.contains("### ${MemoryFormat.formatUtc(msg2At)} (Haku)\n\nดื่มอเมริกาโน่เย็นค่ะ"), md)
+
+    assertTrue(md.contains("## ตัวอย่างการเลือกเส้นทางคำถาม"), md)
+    assertTrue(md.contains("### ${MemoryFormat.formatUtc(exampleDiaryAt)} (บันทึกส่วนตัว (DIARY))\n\nกาแฟร้านประจำชื่ออะไร"), md)
+    assertTrue(md.contains("### ${MemoryFormat.formatUtc(exampleGeneralAt)} (ความรู้ทั่วไป (GENERAL))\n\nภาษาอังกฤษของคำว่าเกรงใจ"), md)
+  }
+
+  @Test fun exportWithEmptyChatsAndRouteExamplesOmitsThoseHeadings() {
+    val md = presenter.exportMarkdown()
+    assertEquals("# Haku: ความจำทั้งหมดของคุณ", md.trim())
+    assertFalse(md.contains("ประวัติการสนทนา"))
+    assertFalse(md.contains("ตัวอย่างการเลือกเส้นทางคำถาม"))
+  }
+}

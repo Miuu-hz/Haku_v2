@@ -35,8 +35,18 @@ object ChatRouter {
 
   private val KNOWLEDGE = listOf(
     "สูตร", "วิธี", "ทำยังไง", "ทำอย่างไร", "แก้ยังไง", "ใช้ยังไง", "ควร", "ต่างกัน",
-    "ข้อดี", "ข้อเสีย", "คืออะไร", "หมายถึง", "แปล", "อธิบาย", "คำนวณ", "เท่ากับ",
+    "ข้อดี", "ข้อเสีย", "คืออะไร", "หมายถึง", "แปล", "ของคำว่า", "อธิบาย", "คำนวณ", "เท่ากับ",
     "ทำไม", "เล่า", "แต่ง", "เขียน", "แนะนำ"
+  )
+
+  private val COMPARISON_ADVICE = Regex("""หรือ.+ดีกว่า""")
+  private val ADVICE_QUESTION = Regex("""หรือ.+ดีกว่า|ควร.+(?:ไหม|มั้ย|มั๊ย)|ดี(?:ไหม|มั้ย|มั๊ย)""")
+  private val PERSONAL_PAST_CUE = Regex(
+    """เมื่อวาน|เมื่อเช้า|เมื่อคืน|วันนี้(?:ฉัน|ผม)|ไปไหนมา|กี่โมงที่|(?:ฉัน|(?<![ก-๛])ผม(?!ร่วง|หงอก|แห้ง|มัน|เสีย)).*(?:เคย|เพิ่ง|แล้ว|ไว้|มา)""",
+  )
+  private val ASSISTANT_SELF = Regex(
+    """^(?:(?:สวัสดี|หวัดดี|เฮ้|นี่|แล้ว|เอ่อ)\s*)*(?:คุณ|haku|ฮากุ)\s*(?:นี่|น่ะ)?\s*(?:ชื่อ(?:ว่า)?อะไร|คือ(?:อะไร|ใคร)|เป็น\s*(?:ใคร|อะไร|ตัวอะไร|เอไอ|ai\b|บอท)|(?:สามารถ)?(?:ทำ|ช่วย)(?:อะไร|ไร)ได้|มี(?:หน้าที่|ความสามารถ)อะไร|ทำงาน(?:ยังไง|อย่างไร))""",
+    RegexOption.IGNORE_CASE,
   )
 
   // knowledge cues with no topic of their own: in a follow-up they ask about the turn before
@@ -80,23 +90,27 @@ object ChatRouter {
     val trimmed = question.trim()
 
     // 1. hasTimeWord or any STRONG_LIFE cue -> DIARY. "ไปเชียงใหม่ขับรถกี่ชั่วโมง" asks about the trip, not about the user.
+    val adviceWithoutPast = ADVICE_QUESTION.containsMatchIn(trimmed) && !PERSONAL_PAST_CUE.containsMatchIn(trimmed)
+    val effectiveTimeWord = hasTimeWord && !adviceWithoutPast
     val goingAboutUser = STARTS_WITH_GOING.containsMatchIn(trimmed) && TRAVEL_INFO.none { it in trimmed }
-    if (hasTimeWord || STRONG_LIFE.any { trimmed.contains(it) } || goingAboutUser) {
+    if (effectiveTimeWord || STRONG_LIFE.any { trimmed.contains(it) } || goingAboutUser) {
       return ChatRoute.DIARY
     }
 
     // a follow-up stays where the chat already is, also with a cue that only points back ("แล้วทำไมถึงไป"); "แล้วสูตรต้มยำล่ะ" names a new topic
     val knowledge = KNOWLEDGE.filter { it in trimmed }
+    val comparison = COMPARISON_ADVICE.containsMatchIn(trimmed)
+    val aboutAssistant = ASSISTANT_SELF.containsMatchIn(trimmed)
     val task = ARITHMETIC_REGEX.containsMatchIn(trimmed) ||
       (ENGLISH_REQUEST.containsMatchIn(trimmed) && !ENGLISH_SELF.containsMatchIn(trimmed))
-    if (previous != null && isFollowUp(trimmed) && !task && knowledge.all { it in POINTS_BACK }) {
+    if (previous != null && isFollowUp(trimmed) && !task && !comparison && !aboutAssistant && knowledge.all { it in POINTS_BACK }) {
       return previous
     }
 
     // 2. any KNOWLEDGE cue, an arithmetic expression, an English request or how far/long a trip is -> GENERAL.
     // The trip rule is sure: without it the example questions read "ไปเชียงใหม่ขับรถกี่ชั่วโมง" as about the user.
     val tripInfo = STARTS_WITH_GOING.containsMatchIn(trimmed) && TRAVEL_INFO.any { it in trimmed }
-    if (knowledge.isNotEmpty() || task || tripInfo) {
+    if (knowledge.isNotEmpty() || task || tripInfo || comparison || aboutAssistant) {
       return ChatRoute.GENERAL
     }
 

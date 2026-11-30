@@ -465,11 +465,16 @@ class ChatPresenter(
       return ChatRouter.sureRuleRoute(q, ownTime, session?.lastRoute) == null
     }
 
+    private val THAI_REQUEST_PATTERN = Regex("""\S.*ของคำว่า.*\S|แปลว่า|แปล.+เป็น|หรือ.+ดีกว่า""")
+    private val ENGLISH_QUESTION = Regex("""^(what|who|where|when|why|how|which|is|are|do|does|can)\b""", RegexOption.IGNORE_CASE)
+
     // ponytail: pure classification helper; question if ends with '?' or contains a question/imperative cue, else statement
     internal fun isQuestion(text: String): Boolean {
       val trimmed = text.trim()
       if (trimmed.endsWith('?') || trimmed.endsWith('？') || '?' in trimmed || '？' in trimmed) return true
+      if (ENGLISH_QUESTION.containsMatchIn(trimmed)) return true
       val norm = Normalizer.normalize(TextInput(trimmed, "th")).normalized
+      if (THAI_REQUEST_PATTERN.containsMatchIn(trimmed) || THAI_REQUEST_PATTERN.containsMatchIn(norm)) return true
       return QUESTION_CUES.any { it in trimmed || it in norm } ||
         ASK_CUES.any { it in trimmed || it in norm }
     }

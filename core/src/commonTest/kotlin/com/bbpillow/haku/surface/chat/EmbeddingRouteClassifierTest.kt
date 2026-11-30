@@ -31,10 +31,10 @@ private fun unitVecForCosine(cos: Float): FloatArray {
 }
 
 class EmbeddingRouteClassifierTest {
-  @Test fun builtInHas30LifeAnd30GeneralExemplars() {
-    assertEquals(60, RouteExemplars.BUILT_IN.size)
+  @Test fun builtInHas30LifeAnd35GeneralExemplars() {
+    assertEquals(65, RouteExemplars.BUILT_IN.size)
     assertEquals(30, RouteExemplars.BUILT_IN.count { it.route == ChatRoute.DIARY })
-    assertEquals(30, RouteExemplars.BUILT_IN.count { it.route == ChatRoute.GENERAL })
+    assertEquals(35, RouteExemplars.BUILT_IN.count { it.route == ChatRoute.GENERAL })
   }
 
   @Test fun prependsClassificationPrefixAndComputesExactTop3CosineMeanMargin() = runTest {
@@ -105,19 +105,20 @@ class EmbeddingRouteClassifierTest {
         "${p}q2" to floatArrayOf(0f, 1f),
       ),
     )
-    val classifier = EmbeddingRouteClassifier(embedder) // 60 built-in exemplars
+    val classifier = EmbeddingRouteClassifier(embedder) // 65 built-in exemplars
 
     assertNotNull(classifier.classify("q1", emptyList()))
-    // 60 exemplars in chunks of 32 (2 calls: 32 + 28) + 1 query call = 3 calls
-    assertEquals(3, embedder.calls.size)
+    // 65 exemplars in chunks of 32 (3 calls: 32 + 32 + 1) + 1 query call = 4 calls
+    assertEquals(4, embedder.calls.size)
     assertEquals(32, embedder.calls[0].size)
-    assertEquals(28, embedder.calls[1].size)
-    assertEquals(listOf("${p}q1"), embedder.calls[2])
+    assertEquals(32, embedder.calls[1].size)
+    assertEquals(1, embedder.calls[2].size)
+    assertEquals(listOf("${p}q1"), embedder.calls[3])
 
     assertNotNull(classifier.classify("q2", emptyList()))
     // Only the new query is embedded on the second call
-    assertEquals(4, embedder.calls.size)
-    assertEquals(listOf("${p}q2"), embedder.calls[3])
+    assertEquals(5, embedder.calls.size)
+    assertEquals(listOf("${p}q2"), embedder.calls[4])
   }
 
   @Test fun userExamplesWarmCacheOverrideBuiltInAndClearUserCache() = runTest {

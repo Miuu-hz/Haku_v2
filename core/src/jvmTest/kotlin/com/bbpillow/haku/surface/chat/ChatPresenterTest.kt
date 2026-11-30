@@ -766,4 +766,65 @@ class ChatPresenterTest {
     assertFalse(ChatPresenter.shouldRunEmbedRoute("เมื่อวานไปไหน", RecallRig.NOW, RecallRig.OFFSET_MIN))
     assertTrue(ChatPresenter.shouldRunEmbedRoute("กาแฟร้านประจำชื่ออะไร", RecallRig.NOW, RecallRig.OFFSET_MIN))
   }
+
+  @Test fun `fold5 miss 1 - Thai translation and X ของคำว่า Y patterns are questions and route general`() = RecallRig(JdkWordSegmenter).use { real ->
+    val realChat = ChatPresenter(real.memory, real.index, real.pipeline, RecallRig.OFFSET_MIN)
+    real.daily("21:00 เรียนภาษาอังกฤษออนไลน์", "2026-09-29T14:00:00.000Z", Provenance.INFERRED_FROM_USER_DATA)
+    for (q in listOf("ภาษาอังกฤษของคำว่าเกรงใจ", "เกรงใจแปลว่า", "แปลเกรงใจเป็นภาษาอังกฤษ")) {
+      assertTrue(ChatPresenter.isQuestion(q), q)
+      assertEquals(ChatRoute.GENERAL, realChat.retrieve(ChatQuestionInput(q, RecallRig.NOW)).route, q)
+    }
+  }
+
+  @Test fun `fold5 miss 2 - lowercase English wh and auxiliary questions count as questions and route general`() {
+    for (q in listOf(
+      "what is the capital of australia",
+      "What is the capital of Australia",
+      "where is Tokyo",
+      "can dogs eat grapes",
+      "is water wet",
+      "do cats dream",
+      "does coffee dehydrate",
+      "how tall is Everest",
+    )) {
+      assertTrue(ChatPresenter.isQuestion(q), q)
+      assertEquals(ChatRoute.GENERAL, ask(q).route, q)
+    }
+    assertFalse(ChatPresenter.isQuestion("Additionally it rained"))
+    assertFalse(ChatPresenter.isQuestion("island is big"))
+  }
+
+  @Test fun `fold5 miss 3 - comparison and advice questions with time words route general unless personal past tense`() = RecallRig(JdkWordSegmenter).use { real ->
+    val realChat = ChatPresenter(real.memory, real.index, real.pipeline, RecallRig.OFFSET_MIN)
+    val p = Provenance.INFERRED_FROM_USER_DATA
+    real.daily("07:00 ออกกำลังกายตอนเช้า", "2026-09-29T00:00:00.000Z", p)
+    real.daily("18:00 ออกกำลังกายตอนเย็น", "2026-09-29T11:00:00.000Z", p)
+    for (q in listOf("ออกกำลังกายตอนเช้าหรือตอนเย็นดีกว่ากัน", "ตอนเช้าควรดื่มกาแฟไหม", "กินผลไม้ตอนเช้าดีไหม")) {
+      assertTrue(ChatPresenter.isQuestion(q), q)
+      assertEquals(ChatRoute.GENERAL, realChat.retrieve(ChatQuestionInput(q, RecallRig.NOW)).route, q)
+    }
+    for (q in listOf("เมื่อวานกินข้าวตอนเย็นดีไหม", "วันนี้ฉันควรไปไหนดีไหม", "ผมไปวิ่งตอนเช้ามาแล้ว ควรพักไหม")) {
+      assertEquals(ChatRoute.DIARY, realChat.retrieve(ChatQuestionInput(q, RecallRig.NOW)).route, q)
+    }
+  }
+
+  @Test fun `fold5 miss 4 - questions about the assistant itself route general by sure rule`() {
+    val forceDiary = RouteEmbedOutput(0.9f, 0.1f, 0.8f)
+    for (q in listOf("คุณชื่ออะไร", "คุณทำอะไรได้บ้าง", "Haku คืออะไร", "ฮากุทำอะไรได้บ้าง")) {
+      val r = chat.retrieve(ChatQuestionInput(q, RecallRig.NOW), embedVerdict = forceDiary)
+      assertEquals(ChatRoute.GENERAL, r.route, q)
+      assertEquals(RouteDecisionLayer.RULE, r.routeLayer, q)
+    }
+  }
+
+  @Test fun `regression - diary questions about today, yesterday, and dentist phone still route diary`() = RecallRig(JdkWordSegmenter).use { real ->
+    val realChat = ChatPresenter(real.memory, real.index, real.pipeline, RecallRig.OFFSET_MIN)
+    val p = Provenance.INFERRED_FROM_USER_DATA
+    real.daily("08:00 ออกจากบ้าน", "2026-09-30T01:00:00.000Z", p)
+    real.daily("12:00 ไปกินข้าวที่ร้านกาแฟ", "2026-09-29T05:00:00.000Z", p)
+    real.daily("11:00 เบอร์โทรศัพท์หมอฟัน 02-000-0000", "2026-09-26T04:00:00.000Z", p)
+    for (q in listOf("วันนี้ไปไหนมาบ้าง", "เมื่อวานกินข้าวที่ไหน", "เบอร์หมอฟันเบอร์อะไร")) {
+      assertEquals(ChatRoute.DIARY, realChat.retrieve(ChatQuestionInput(q, RecallRig.NOW)).route, q)
+    }
+  }
 }

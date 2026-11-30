@@ -5,6 +5,9 @@ import com.bbpillow.haku.capture.diary.DiaryComposer
 import com.bbpillow.haku.capture.diary.DiaryLineKind
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.CoreCategories
+import com.bbpillow.haku.memory.ExportChatConversationRecord
+import com.bbpillow.haku.memory.ExportChatMessageRecord
+import com.bbpillow.haku.memory.ExportRouteExampleRecord
 import com.bbpillow.haku.memory.MemoryExport
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.memory.MemoryRepository
@@ -12,6 +15,9 @@ import com.bbpillow.haku.memory.NoteInput
 import com.bbpillow.haku.memory.Provenance
 import com.bbpillow.haku.network.ConnectionRecord
 import com.bbpillow.haku.network.ConnectionRepository
+import com.bbpillow.haku.surface.chat.ChatHistoryStore
+import com.bbpillow.haku.surface.chat.ChatRoute
+import com.bbpillow.haku.surface.chat.RouteExampleRepository
 import com.bbpillow.haku.surface.note.QuickNote
 import com.bbpillow.haku.surface.settings.ModelManagerPresenter
 
@@ -62,6 +68,8 @@ class TransparencyPresenter(
   private val tzOffsetMinutes: Int,
   private val diary: DiaryComposer,
   private val places: PlaceRepository,
+  private val chats: ChatHistoryStore? = null,
+  private val routeExamples: RouteExampleRepository? = null,
   private val nowMs: () -> Long,
 ) {
   fun load(): TransparencyUiState {
@@ -154,11 +162,41 @@ class TransparencyPresenter(
   }
 
   /** All memory as one readable Markdown text. The Android side writes it where the user picks (SAF). User-initiated, not egress. */
-  fun exportMarkdown(): String = MemoryExport.markdown(memory)
+  fun exportMarkdown(): String = MemoryExport.markdown(
+    memory = memory,
+    chats = exportChats(),
+    routeExamples = routeExamples?.list().orEmpty().map { e ->
+      ExportRouteExampleRecord(e.question, routeLabel(e.route), e.atEpochMs)
+    },
+  )
+
+  private fun exportChats(): List<ExportChatConversationRecord> {
+    val chatStore = chats ?: return emptyList()
+    return chatStore.sessions().map { s ->
+      ExportChatConversationRecord(
+        title = s.title,
+        lastAtMs = s.lastAtMs,
+        pinned = s.pinned,
+        messages = chatStore.turns(s.id).flatMap { t ->
+          listOf(
+            ExportChatMessageRecord(ROLE_USER, t.question, t.atEpochMs),
+            ExportChatMessageRecord(ROLE_ASSISTANT, t.answer, t.atEpochMs),
+          )
+        },
+      )
+    }
+  }
+
+  private fun routeLabel(route: ChatRoute): String = when (route) {
+    ChatRoute.DIARY -> "บันทึกส่วนตัว (DIARY)"
+    ChatRoute.GENERAL -> "ความรู้ทั่วไป (GENERAL)"
+  }
 
   private companion object {
     const val MAX_DREAM_REPORTS = 7
     const val UNNAMED_PLACE = "สถานที่ที่ยังไม่มีชื่อ"
+    const val ROLE_USER = "ผู้ใช้"
+    const val ROLE_ASSISTANT = "Haku"
 
     // the store's descriptions are English prompts for the model; the user reads these
     val thaiNames = mapOf(
