@@ -90,11 +90,12 @@
       android:taskAffinity=""
       android:theme="@style/QuickNoteTheme"
       android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
-    <!-- P3.5 home-screen widget; shows no diary text while the app lock is on -->
+    <!-- Home-screen widgets (P3.5 + ui3). None shows diary, task or calendar text while the app lock is on, unless that
+         widget's own "show when locked" is on. -->
     <receiver
       android:name=".platform.widget.HakuWidget"
       android:exported="false"
-      android:label="Haku">
+      android:label="สรุปตามช่วงเวลา">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
       </intent-filter>
@@ -102,6 +103,85 @@
         android:name="android.appwidget.provider"
         android:resource="@xml/haku_widget_info" />
     </receiver>
+    <receiver
+      android:name=".platform.widget.NextAppointmentWidget"
+      android:exported="false"
+      android:label="นัดถัดไป">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_next_info" />
+    </receiver>
+    <receiver
+      android:name=".platform.widget.QuickNoteWidget"
+      android:exported="false"
+      android:label="จดเร็ว">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_quicknote_info" />
+    </receiver>
+    <receiver
+      android:name=".platform.widget.YearProgressWidget"
+      android:exported="false"
+      android:label="ความคืบหน้าของปี">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_year_info" />
+    </receiver>
+    <receiver
+      android:name=".platform.widget.TasksWidget"
+      android:exported="false"
+      android:label="งานสำคัญ">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_tasks_info" />
+    </receiver>
+    <receiver
+      android:name=".platform.widget.WeekStripWidget"
+      android:exported="false"
+      android:label="แถบสัปดาห์">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_week_info" />
+    </receiver>
+    <receiver
+      android:name=".platform.widget.MonthWidget"
+      android:exported="false"
+      android:label="ปฏิทินเดือน">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_month_info" />
+    </receiver>
+    <!-- the done tick on the task widget, via our own PendingIntent only -->
+    <receiver
+      android:name=".platform.widget.WidgetActionReceiver"
+      android:exported="false" />
+    <!-- "ตั้งค่าวิดเจ็ต" when a widget is placed (the launcher starts it, so it must be exported) -->
+    <activity
+      android:name=".WidgetConfigActivity"
+      android:exported="true"
+      android:label="ตั้งค่าวิดเจ็ต">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+      </intent-filter>
+    </activity>
     <!-- P3.5 lock-screen way in: Quick Settings tile that opens the quick note -->
     <service
       android:name=".platform.widget.QuickNoteTile"

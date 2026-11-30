@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- P3.5 home-screen widget (RemoteViews). Defaults here are what shows before the first update: no diary text. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-  android:id="@android:id/background"
+  android:id="@+id/widget_root"
   android:layout_width="match_parent"
   android:layout_height="match_parent"
   android:background="@drawable/widget_bg"
@@ -12,32 +11,32 @@
     android:id="@+id/widget_title"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:textColor="@color/widget_text"
+    android:textSize="16sp"
+    android:text="Haku"
     android:ellipsize="end"
     android:maxLines="1"
-    android:text="Haku"
-    android:textColor="@color/widget_text"
-    android:textSize="15sp"
     android:textStyle="bold" />
 
   <TextView
     android:id="@+id/widget_body"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="4dp"
-    android:ellipsize="end"
-    android:maxLines="2"
     android:textColor="@color/widget_text"
     android:textSize="13sp"
+    android:layout_marginTop="4dp"
+    android:ellipsize="end"
+    android:maxLines="3"
     android:visibility="gone" />
 
   <TextView
     android:id="@+id/widget_status"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="4dp"
-    android:maxLines="1"
     android:textColor="@color/widget_muted"
     android:textSize="12sp"
+    android:layout_marginTop="4dp"
+    android:maxLines="1"
     android:visibility="gone" />
 
   <FrameLayout
@@ -49,10 +48,12 @@
     android:id="@+id/widget_note"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:background="@drawable/widget_button"
+    android:background="@drawable/widget_btn"
+    android:gravity="center"
+    android:minHeight="44dp"
     android:paddingHorizontal="16dp"
-    android:paddingVertical="8dp"
     android:text="บันทึกด่วน"
-    android:textColor="@color/widget_button_text"
-    android:textSize="14sp" />
+    android:textColor="@color/widget_white"
+    android:textSize="14sp"
+    android:textStyle="bold" />
 </LinearLayout>
