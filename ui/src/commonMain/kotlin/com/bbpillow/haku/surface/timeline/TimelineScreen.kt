@@ -1,11 +1,13 @@
 package com.bbpillow.haku.surface.timeline
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -89,16 +91,6 @@ fun TimelineScreen(
         }
       }
     }
-    if (state.lines.isNotEmpty()) {
-      item {
-        Text(
-          "ระบบเขียนเอง แตะรายการเพื่อแก้หรือลบ",
-          style = MaterialTheme.typography.labelSmall,
-          color = HakuColors.Muted,
-          modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
-        )
-      }
-    }
     // stops come from rows, so a map with no rows can only be the stay in progress
     if (state.lines.isEmpty() && map != null) {
       item {
@@ -107,10 +99,9 @@ fun TimelineScreen(
         }
       }
     }
-    items(state.lines, key = { l -> "${l.memoryDay}/${l.recordId}" }) { line ->
-      val dot = line.mapNumber?.let(::mapDot) ?: HakuColors.Grey
-      TimelineRow(line.time, line.text, dot, line.provenance.timelineBadge(), onClick = { editing = line }, marker = line.mapNumber)
-    }
+    val (mine, logged) = state.lines.partition { it.isUserWritten }
+    lineGroup("จดให้แล้ว", "จากตำแหน่ง ปฏิทิน แจ้งเตือน", logged) { editing = it }
+    lineGroup("ที่ฉันเขียน", "แตะรายการเพื่อแก้หรือลบ", mine) { editing = it }
   }
 
   editing?.let { line ->
@@ -129,6 +120,20 @@ fun TimelineScreen(
       onConfirm = { onDelete(line); deleting = null },
       onDismiss = { deleting = null },
     )
+  }
+}
+
+private fun LazyListScope.lineGroup(title: String, subtitle: String, lines: List<TimelineLine>, onEdit: (TimelineLine) -> Unit) {
+  if (lines.isEmpty()) return
+  item(key = "group/$title") {
+    Column(Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp)) {
+      Text("$title · ${lines.size}", style = MaterialTheme.typography.labelMedium, color = HakuColors.Ink)
+      Text(subtitle, style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted)
+    }
+  }
+  items(lines, key = { l -> "${l.memoryDay}/${l.recordId}" }) { line ->
+    val dot = line.mapNumber?.let(::mapDot) ?: HakuColors.Grey
+    TimelineRow(line.time, line.text, dot, line.provenance.timelineBadge(), onClick = { onEdit(line) }, marker = line.mapNumber)
   }
 }
 

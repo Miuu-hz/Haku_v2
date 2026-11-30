@@ -94,7 +94,7 @@ class TasksPresenterTest {
       state.quadrants.map { it.quadrant },
     )
     assertEquals(
-      listOf("สำคัญและเร่งด่วน", "สำคัญ", "เร่งด่วน", "สักวันหนึ่ง"),
+      listOf("สำคัญและเร่งด่วน", "สำคัญ", "เร่งด่วน", "ปกติ"),
       state.quadrants.map { it.label },
     )
     assertTrue(state.quadrants.all { it.rows.isEmpty() })

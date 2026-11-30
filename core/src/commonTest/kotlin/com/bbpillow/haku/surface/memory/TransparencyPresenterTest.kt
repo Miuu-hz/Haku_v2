@@ -244,4 +244,16 @@ internal class FakeConnections : ConnectionRepository {
   override fun add(record: ConnectionRecord) { rows += record }
   override fun since(fromEpochMs: Long) = rows.filter { it.atEpochMs >= fromEpochMs }.sortedByDescending { it.atEpochMs }
   override fun clear() = rows.clear()
+
+  @Test fun filterCategoriesKeepsOnlyMatchingFacts() {
+    val fact = { id: String, text: String -> MemoryFact("people", id, text, "", Provenance.USER_TYPED) }
+    val people = MemoryCategoryItem("people", "คน", "d", 2, listOf(fact("1", "น้องมะลิ ชอบกาแฟ"), fact("2", "พี่ต้น")))
+    val places = MemoryCategoryItem("places", "สถานที่", "d", 1, listOf(fact("3", "ร้านกาแฟหน้าปาก ซอย")))
+    val out = filterCategories(listOf(people, places), "กาแฟ")
+    assertEquals(listOf("people", "places"), out.map { it.slug })
+    assertEquals(listOf(1, 1), out.map { it.count })
+    assertEquals(listOf("คน"), filterCategories(listOf(people, places), "คน").map { it.title })
+    assertTrue(filterCategories(listOf(people, places), "ไม่มี").isEmpty())
+    assertEquals(listOf(people, places), filterCategories(listOf(people, places), "  "))
+  }
 }

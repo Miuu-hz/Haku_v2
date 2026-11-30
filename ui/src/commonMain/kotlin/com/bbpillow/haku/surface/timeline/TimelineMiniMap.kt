@@ -92,7 +92,7 @@ fun PlainDayMap(map: TimelineMapState, modifier: Modifier = Modifier) {
         cornerRadius = CornerRadius(r + grow),
         style = style,
       )
-      if (pin.since != null) pill(HakuColors.Green, 5.dp.toPx(), Stroke(2.dp.toPx()))
+      if (pin.since != null) pill(HakuColors.Ink, 5.dp.toPx(), Stroke(2.dp.toPx())) // neutral ring: "อยู่ตอนนี้" is spoken in the content description
       pill(HakuColors.Surface, 2.dp.toPx())
       pill(mapDot(pin.numbers.first()), 0f)
       drawText(text, topLeft = pinOffset - Offset(text.size.width / 2f, text.size.height / 2f))

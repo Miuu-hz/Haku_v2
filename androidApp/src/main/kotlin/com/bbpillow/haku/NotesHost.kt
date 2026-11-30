@@ -192,6 +192,13 @@ private fun PlacesSubHost(graph: AppGraph, onBack: () -> Unit, contentPadding: P
         state = next ?: state
       }
     },
+    onLifeArea = { id, area ->
+      scope.launch {
+        val next = graph.safeIo { if (placeNames.setLifeArea(id, area)) placeNames.load(System.currentTimeMillis()) else null }
+        message = if (next == null) NOT_SAVED else null
+        state = next ?: state
+      }
+    },
     onBack = onBack,
     message = message,
     contentPadding = contentPadding,

@@ -1,8 +1,11 @@
 package com.bbpillow.haku.surface.stats
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,19 +24,18 @@ import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.capture.stats.PeriodKind
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
-import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.SectionHeader
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
+import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
 
 /**
  * P2.8 statistics: period tabs, the period's measured lines, and the comparison with the previous period. State-hoisted:
  * [state] comes from StatsPresenter. A locked tab or comparison (FREE) opens the existing Haku Plus screen.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatsScreen(
   state: StatsUiState,
@@ -54,37 +56,23 @@ fun StatsScreen(
         backLabel = backLabel,
       )
     }
-    item {
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        state.tabs.forEach { tab ->
-          FilterChip(
-            text = if (tab.locked) "${tab.label} · Plus" else tab.label,
-            selected = tab.kind == state.selected,
-            onClick = { onSelect(tab.kind) },
-          )
-        }
-      }
-    }
+    item { PeriodSegments(state, onSelect) }
     val lines = state.lines
     if (lines == null) {
       item { LockedBoard(onOpenPlus) }
       extra?.let { item { it() } }
       return@LazyColumn
     }
-    item {
-      SurfaceCard(Modifier.fillMaxWidth()) {
-        SectionHeader(state.tabs.first { it.kind == state.selected }.label)
-        Spacer(Modifier.height(6.dp))
-        lines.forEach {
-          Text(
-            it,
-            style = MaterialTheme.typography.bodyMedium,
-            color = HakuColors.Body,
-            modifier = Modifier.padding(vertical = 2.dp),
-          )
+    state.board?.let { item { StatsBoardView(it) } }
+    // the week is fully drawn by the board; month and year keep their measured lines
+    if (state.board?.days.isNullOrEmpty()) {
+      item {
+        SurfaceCard(Modifier.fillMaxWidth()) {
+          SectionHeader(state.tabs.first { it.kind == state.selected }.label)
+          Spacer(Modifier.height(6.dp))
+          lines.forEach {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body, modifier = Modifier.padding(vertical = 2.dp))
+          }
         }
       }
     }
@@ -110,6 +98,34 @@ fun StatsScreen(
       }
     }
     extra?.let { item { it() } }
+  }
+}
+
+/** "สัปดาห์ · เดือน · ปี" as one segmented control; Plus-only periods carry a lock icon. */
+@Composable
+private fun PeriodSegments(state: StatsUiState, onSelect: (PeriodKind) -> Unit) {
+  Row(
+    Modifier.fillMaxWidth().clip(HakuRadius.Button).background(HakuColors.SurfaceSelected).padding(3.dp),
+    horizontalArrangement = Arrangement.spacedBy(3.dp),
+  ) {
+    state.tabs.forEach { tab ->
+      val selected = tab.kind == state.selected
+      Row(
+        Modifier
+          .weight(1f)
+          .defaultMinSize(minHeight = 44.dp)
+          .clip(HakuRadius.Chip)
+          .background(if (selected) HakuColors.Surface else HakuColors.SurfaceSelected)
+          .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(tab.kind) }),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(tab.label, style = MaterialTheme.typography.labelLarge, color = if (selected) HakuColors.Ink else HakuColors.Muted)
+        if (tab.locked) {
+          Icon(HakuIcons.Lock, contentDescription = "ต้องใช้ Haku Plus", tint = HakuColors.Muted, modifier = Modifier.padding(start = 4.dp).size(14.dp))
+        }
+      }
+    }
   }
 }
 

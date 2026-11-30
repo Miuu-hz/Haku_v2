@@ -113,36 +113,31 @@ fun OnboardingScreen(
 @Composable
 private fun BottomBar(state: OnboardingUiState, actions: OnboardingActions) {
   val (label, action) = when (state.step) {
-    OnboardingStep.WELCOME -> "เริ่มต้น" to actions.onNext
+    OnboardingStep.WELCOME -> "เริ่มเลย" to actions.onNext
     OnboardingStep.PERMISSIONS ->
-      if (state.chosenPermissions.all { it in state.grantedPermissions }) "ต่อไป" to actions.onNext
+      if (state.chosenPermissions.all { it in state.grantedPermissions }) "ถัดไป" to actions.onNext
       else "อนุญาต" to actions.onRequestPermissions
     OnboardingStep.STYLE -> "ใช้แบบนี้" to actions.onNext
-    OnboardingStep.MODEL -> if (state.downloadProgress == null) "ดาวน์โหลด" to actions.onStartDownload else "ต่อไป" to actions.onNext
-    OnboardingStep.LOCK -> if (state.lockEnabled) "ต่อไป" to actions.onNext else "ตั้งค่าเลย" to actions.onEnableLock
+    OnboardingStep.MODEL -> if (state.downloadProgress == null) "ดาวน์โหลด" to actions.onStartDownload else "ถัดไป" to actions.onNext
+    OnboardingStep.LOCK -> if (state.lockEnabled) "ถัดไป" to actions.onNext else "ตั้งค่าเลย" to actions.onEnableLock
     OnboardingStep.FIRST_PLACE -> null to actions.onNext // answered by the sheet's own buttons
-    else -> "ต่อไป" to actions.onNext
+    else -> (if (state.index == state.steps.lastIndex) "เริ่มใช้งาน" else "ถัดไป") to actions.onNext
   }
   Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     if (label != null) CapsuleButton(label, action, Modifier.fillMaxWidth())
-    if (state.canSkip) TextLink("ข้ามไปก่อน", actions.onSkip, Modifier.padding(top = 4.dp))
+    if (state.canSkip) TextLink("ไว้ทีหลัง", actions.onSkip, Modifier.padding(top = 4.dp))
   }
 }
 
 @Composable
 private fun StepDots(state: OnboardingUiState, modifier: Modifier = Modifier) {
-  Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {
-    state.steps.forEachIndexed { i, _ ->
-      val current = i == state.index
-      val doneOrCurrent = i <= state.index
-      Box(
-        Modifier
-          .width(if (current) 30.dp else 18.dp)
-          .height(4.dp)
-          .background(if (doneOrCurrent) HakuColors.Ink else HakuColors.Line, HakuRadius.Bar),
-      )
-    }
-  }
+  Text(
+    "ขั้นที่ ${state.index + 1} จาก ${state.steps.size}",
+    modifier,
+    style = MaterialTheme.typography.labelMedium,
+    color = HakuColors.Muted,
+    textAlign = TextAlign.Center,
+  )
 }
 
 @Composable

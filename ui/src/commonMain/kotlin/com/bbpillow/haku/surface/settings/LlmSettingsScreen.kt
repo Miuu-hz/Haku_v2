@@ -64,8 +64,8 @@ fun LlmSettingsScreen(
     BackTitle("AI ในเครื่อง", onBack)
 
     state.notice?.let { notice ->
-      SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Orange) {
-        StatusChip("แจ้งเตือน", SemanticTone.ORANGE)
+      SurfaceCard(Modifier.fillMaxWidth()) {
+        StatusChip("หมายเหตุ", SemanticTone.GREY)
         Text(notice, style = MaterialTheme.typography.bodySmall, color = HakuColors.Ink, modifier = Modifier.padding(top = 6.dp))
       }
     }
