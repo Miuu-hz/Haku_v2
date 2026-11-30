@@ -325,4 +325,22 @@ class TaskRulesTest {
     assertEquals("ข้อความมี #h7k2 อยู่แล้ว", TaskRules.ensureCodeInMessage("ข้อความมี #h7k2 อยู่แล้ว", "H7K2"))
     assertEquals("#H7K2", TaskRules.ensureCodeInMessage("   ", "H7K2"))
   }
+
+  @Test fun parseProposedDueDayDetectsRescheduleCuesAndIgnoresPlainReplies() {
+    val tz = 420
+    val anchor = TaskRules.dueOfDayAndMinute("2026-11-19", 10 * 60, tz) // Thu 2026-11-19
+
+    assertEquals(
+      "2026-11-23",
+      TaskRules.parseProposedDueDay("ได้ครับ แต่ขอเป็นจันทร์ 23 ได้ไหมครับ งานเดิมเต็มถึงพุธ", anchor, tz),
+    )
+    assertEquals("2026-11-23", TaskRules.parseProposedDueDay("ขอเลื่อนเป็น 23 พ.ย.", anchor, tz))
+    assertEquals("2026-11-20", TaskRules.parseProposedDueDay("ขอเป็นพรุ่งนี้", anchor, tz))
+    assertEquals("2026-11-21", TaskRules.parseProposedDueDay("เปลี่ยนเป็นมะรืนครับ", anchor, tz))
+    assertEquals("2026-11-20", TaskRules.parseProposedDueDay("เลื่อนเป็นวันศุกร์ได้ไหม", anchor, tz))
+
+    assertNull(TaskRules.parseProposedDueDay("รับทราบครับ", anchor, tz))
+    assertNull(TaskRules.parseProposedDueDay("ได้เลย เดี๋ยวส่งให้วันศุกร์", anchor, tz))
+    assertNull(TaskRules.parseProposedDueDay(null, anchor, tz))
+  }
 }

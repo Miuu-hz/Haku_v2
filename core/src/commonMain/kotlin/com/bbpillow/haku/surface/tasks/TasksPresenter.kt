@@ -72,6 +72,8 @@ data class TaskDraft(
   val replyText: String? = null,
   val replyUtcMs: Long? = null,
   val replyApp: String? = null,
+  val proposedDueDay: String? = null,
+  val nextReminderDayText: String? = null,
 ) {
   val isDone: Boolean get() = status == TaskStatus.DONE
 }
@@ -285,9 +287,11 @@ class TasksPresenter(
   /** The form's values for an existing task, or null. */
   fun draftOf(id: String): TaskDraft? {
     val record = tasks.find(id)?.normalized() ?: return null
+    val now = clock()
+    val dueDay = record.dueUtcMs?.let { TaskRules.dayOf(it, tzOffsetMinutes) }
     return TaskDraft(
       title = record.title,
-      dueDay = record.dueUtcMs?.let { TaskRules.dayOf(it, tzOffsetMinutes) },
+      dueDay = dueDay,
       important = record.important,
       status = record.status,
       dueMinuteOfDay = if (record.hasDueTime && record.dueUtcMs != null) {
@@ -304,6 +308,12 @@ class TasksPresenter(
       replyText = record.replyText,
       replyUtcMs = record.replyUtcMs,
       replyApp = record.replyApp,
+      proposedDueDay = record.replyText?.let {
+        TaskRules.parseProposedDueDay(it, record.replyUtcMs ?: now, tzOffsetMinutes)
+      }?.takeIf { it != dueDay },
+      nextReminderDayText = TaskRules.nextReminderWakeUtcMs(listOf(record), now, tzOffsetMinutes)?.let {
+        ThaiDateFormat.shortDate(TaskRules.dayOf(it, tzOffsetMinutes))
+      },
     )
   }
 
@@ -544,6 +554,32 @@ class TasksPresenter(
         replyText = null,
         replyUtcMs = null,
         replyApp = null,
+      ),
+    )
+    return true
+  }
+
+  /** Applies selected rows from ThC3 "Haku เสนอแก้": status -> ACCEPTED and/or due date -> [newDueDay] (keeping existing due time of day). */
+  fun applyReplyProposal(id: String, applyStatus: Boolean = true, newDueDay: String? = null): Boolean {
+    val existing = tasks.find(id)?.normalized() ?: return false
+    val preservedMinute = if (existing.hasDueTime && existing.dueUtcMs != null) {
+      TaskRules.minuteOfDay(existing.dueUtcMs, tzOffsetMinutes)
+    } else {
+      null
+    }
+    val updatedDueMs = if (newDueDay != null) {
+      TaskRules.dueOfDayAndMinute(newDueDay, preservedMinute, tzOffsetMinutes)
+    } else {
+      existing.dueUtcMs
+    }
+    val dueChanged = updatedDueMs != existing.dueUtcMs
+    tasks.put(
+      existing.copy(
+        status = if (applyStatus) TaskStatus.ACCEPTED else existing.status,
+        doneUtcMs = null,
+        dueUtcMs = updatedDueMs,
+        remindedBeforeDay = if (dueChanged) null else existing.remindedBeforeDay,
+        remindedDueDay = if (dueChanged) null else existing.remindedDueDay,
       ),
     )
     return true
