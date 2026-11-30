@@ -77,7 +77,6 @@ import com.bbpillow.haku.skill.MentionParser
 import com.bbpillow.haku.skill.SkillRecord
 import com.bbpillow.haku.skill.ToolSource
 import com.bbpillow.haku.surface.action.ActionCard
-import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuCallout
@@ -132,6 +131,8 @@ fun ChatScreen(
   onRefreshTool: (ChatTurn) -> Unit = {},
   tzOffsetMinutes: Int = 0,
   nowUtcMs: () -> Long = { 0L },
+  /** Name of the tab the sheet floats over ("โน้ต", "วันนี้"…); shown as "หน้านี้: …". */
+  contextLabel: String? = null,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
   onBack: () -> Unit,
@@ -164,7 +165,7 @@ fun ChatScreen(
       modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      BackTitle("ถาม Haku", onBack = onBack, eyebrow = "ถามได้ทุกเรื่อง เรื่องของคุณตอบจากบันทึก")
+      AskSheetHeader(contextLabel, onClose = onBack)
       @OptIn(ExperimentalLayoutApi::class)
       FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -388,7 +389,7 @@ private val MENTION_POPUP_MAX = 400.dp
 private val MentionHighlight = VisualTransformation { t ->
   val end = LEADING_MENTION.find(t.text)?.range?.last?.plus(1) ?: 0
   if (end == 0) TransformedText(t, OffsetMapping.Identity)
-  else TransformedText(buildAnnotatedString { append(t); addStyle(SpanStyle(color = HakuColors.Violet, fontWeight = FontWeight.SemiBold), 0, end) }, OffsetMapping.Identity)
+  else TransformedText(buildAnnotatedString { append(t); addStyle(SpanStyle(color = HakuColors.Ink, fontWeight = FontWeight.SemiBold), 0, end) }, OffsetMapping.Identity)
 }
 
 private val LEADING_MENTION = Regex("""^\s*[@/]\S+""")
@@ -589,13 +590,13 @@ private fun InputPill(
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Box(Modifier.weight(1f)) {
-      if (text.text.isEmpty()) Text("พิมพ์คำถาม…", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
+      if (text.text.isEmpty()) Text("ถามเกี่ยวกับหน้านี้หรือทั้งพื้นที่…", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
       BasicTextField(
         text,
         onText,
         Modifier.fillMaxWidth(),
         textStyle = MaterialTheme.typography.bodyMedium.copy(color = HakuColors.Ink),
-        cursorBrush = SolidColor(HakuColors.Violet),
+        cursorBrush = SolidColor(HakuColors.Ink),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
         keyboardActions = KeyboardActions(onSend = { onSend() }),
         maxLines = 3,
