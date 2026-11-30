@@ -63,18 +63,9 @@ class TransparencyPresenter(
   private val tzOffsetMinutes: Int,
   private val diary: DiaryComposer,
   private val places: PlaceRepository,
-  private val tasks: TaskRepository? = null,
+  private val tasks: TaskRepository,
   private val nowMs: () -> Long,
 ) {
-  constructor(
-    memory: MemoryRepository,
-    forgetAll: ForgetEverything,
-    connections: ConnectionRepository,
-    tzOffsetMinutes: Int,
-    diary: DiaryComposer,
-    places: PlaceRepository,
-    nowMs: () -> Long,
-  ) : this(memory, forgetAll, connections, tzOffsetMinutes, diary, places, tasks = null, nowMs = nowMs)
   fun load(): TransparencyUiState {
     val now = nowMs()
     val log = connections.since(now - ConnectionRepository.RETENTION_MS)
@@ -165,7 +156,7 @@ class TransparencyPresenter(
   }
 
   /** All memory as one readable Markdown text. The Android side writes it where the user picks (SAF). User-initiated, not egress. */
-  fun exportMarkdown(): String = MemoryExport.markdown(memory, tasks?.all().orEmpty())
+  fun exportMarkdown(): String = MemoryExport.markdown(memory, tasks.all(), tasks.proposals())
 
   private companion object {
     const val MAX_DREAM_REPORTS = 7

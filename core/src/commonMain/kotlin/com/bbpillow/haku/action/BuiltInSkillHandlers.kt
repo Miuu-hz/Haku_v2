@@ -371,6 +371,7 @@ class FollowUpListActionHandler(
     val tz = arguments["tzOffsetMinutes"]?.toIntOrNull() ?: tzOffsetMinutes
 
     val openTasks = tasks.all()
+      .map { it.normalized() }
       .filter { it.doneUtcMs == null }
       .sortedWith(compareBy<TaskRecord> { it.dueUtcMs ?: Long.MAX_VALUE }.thenBy { it.createdUtcMs })
 
@@ -392,9 +393,8 @@ class FollowUpListActionHandler(
     val text = buildString {
       if (openTasks.isNotEmpty()) {
         appendLine("งานค้าง (${openTasks.size}):")
-        openTasks.forEach { raw ->
-          val t = raw.normalized()
-          val assignee = t.assigneeName?.let { " · @$it" }.orEmpty()
+        openTasks.forEach { t ->
+          val assignee = (t.assigneeName ?: t.assigneePhone)?.let { " · @$it" }.orEmpty()
           val due = t.dueUtcMs?.let { " · ${ThaiDateFormat.shortDate(TaskRules.dayOf(it, tz))}" }.orEmpty()
           val imp = if (t.important) " [สำคัญ]" else ""
           appendLine("- ${t.title} [${t.status.thai}]$assignee$due$imp")

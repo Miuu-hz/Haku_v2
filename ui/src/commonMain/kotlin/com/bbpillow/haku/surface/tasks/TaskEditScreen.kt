@@ -144,7 +144,6 @@ fun TaskEditScreen(
       dueDay = dueDay,
       important = important,
       status = status,
-      isDone = isDone,
       dueMinuteOfDay = effectiveDueMinute,
       reminderUtcMs = reminderUtcMs,
       assigneeName = cleanAssignee,

@@ -133,7 +133,17 @@ class BuiltInSkillHandlersTest {
   @Test
   fun followUpListMergesTasksOffersAndIntentions() = runTest {
     val tasks = FakeTaskRepository().apply {
-      put(TaskRecord("t1", "ส่งรายงานประจำเดือน", dueUtcMs = now + 3_600_000L, important = true, createdUtcMs = now - 1000L))
+      put(
+        TaskRecord(
+          "t1",
+          "ส่งรายงานประจำเดือน",
+          dueUtcMs = now + 3_600_000L,
+          important = true,
+          createdUtcMs = now - 1000L,
+          status = com.bbpillow.haku.task.TaskStatus.WAITING_REPLY,
+          assigneeName = "น้องซี",
+        ),
+      )
       put(TaskRecord("t2", "งานที่เสร็จแล้ว", dueUtcMs = null, important = false, createdUtcMs = now - 2000L, doneUtcMs = now))
     }
     val offers = FakePendingOfferRepository().apply {
@@ -187,6 +197,8 @@ class BuiltInSkillHandlersTest {
     val res = handler.run(emptyMap())
     assertTrue(res.ok)
     assertTrue("ส่งรายงานประจำเดือน" in res.message)
+    assertTrue("[รอตอบ]" in res.message)
+    assertTrue("· @น้องซี" in res.message)
     assertTrue("งานที่เสร็จแล้ว" !in res.message)
     assertTrue("นัดหมอฟัน" in res.message)
     assertTrue("นัดหมดอายุ" !in res.message)

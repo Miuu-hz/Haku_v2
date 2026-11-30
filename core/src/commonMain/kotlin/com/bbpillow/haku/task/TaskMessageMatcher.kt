@@ -1,5 +1,6 @@
 package com.bbpillow.haku.task
 
+import com.bbpillow.haku.capture.notification.NotificationAppointmentRule
 import com.bbpillow.haku.capture.notification.NotificationApps
 
 /** Incoming chat or SMS notification handed to [TaskMessageMatcher.match]. Pure data, no Android imports. */
@@ -42,11 +43,13 @@ object TaskMessageMatcher {
     "com.samsung.android.messaging",
   )
   private val SMS_CHANNELS: Set<String> = setOf("SMS", "RCS", "SMS/RCS")
-  private val TAG_REGEX = Regex("""#([A-Za-z0-9ก-๙_-]{2,20})""")
+  private val TAG_REGEX = Regex("""(?:^|\s)#([A-Za-z0-9ก-๙_-]{2,20})(?=\s|$)""")
   private val WHITESPACE = Regex("""\s+""")
+  private val GROUP_SUFFIX_DELIMITERS = charArrayOf(' ', '(', '[', '·', '-', ':', '/')
 
   fun match(input: TaskNotificationInput, allTasks: List<TaskRecord>): TaskMatchOutput {
     if (input.packageName !in KNOWN_PACKAGES) return TaskMatchOutput.Ignored
+    if (NotificationAppointmentRule.LIVE_STREAM.containsMatchIn(input.body)) return TaskMatchOutput.Ignored
     val cleanedReply = TaskRules.cleanReply(input.body) ?: return TaskMatchOutput.Ignored
     val appName = input.appName.trim().ifEmpty {
       NotificationApps.ALL.first { it.packageName == input.packageName }.name
@@ -78,10 +81,13 @@ object TaskMessageMatcher {
     if (normSender.isNotEmpty()) {
       val match = openDelegated
         .filter { task ->
+          if (task.assigneeName.isNullOrBlank()) return@filter false
           val sentAt = task.sentUtcMs ?: return@filter false
           val age = input.postedUtcMs - sentAt
+          val normAssign = normalizePerson(task.assigneeName)
           age in 0L..TaskRules.REPLY_WINDOW_MS &&
-            normalizePerson(task.assigneeName.orEmpty()) == normSender &&
+            normAssign.isNotEmpty() &&
+            personMatches(normAssign, normSender) &&
             appMatches(task, input.packageName)
         }
         .maxWithOrNull(MATCH_PRIORITY)
@@ -102,17 +108,19 @@ object TaskMessageMatcher {
         !tag.all { it in '0'..'9' } && tag.uppercase() !in allCodesUpper
       }
       if (proposalTag != null) {
-        val stripped = input.body.replace("#$proposalTag", "").replace(WHITESPACE, " ")
-        val cleanTitle = TaskRules.cleanTitle(stripped)
-        if (cleanTitle != null) {
-          return TaskMatchOutput.NewTaskProposal(
-            tag = proposalTag,
-            title = cleanTitle,
-            sender = input.sender.trim().ifEmpty { appName },
-            appName = appName,
-            createdUtcMs = input.postedUtcMs,
-          )
-        }
+        val normalizedTag = proposalTag.uppercase()
+        val tokenRegex = Regex("""(?:^|\s)#${Regex.escape(proposalTag)}(?=\s|$)""", RegexOption.IGNORE_CASE)
+        val stripped = input.body.replace(tokenRegex, " ").replace(WHITESPACE, " ").trim()
+        val cleanTitle = TaskRules.cleanTitle(stripped) ?: TaskRules.cleanTitle(proposalTag) ?: normalizedTag
+        val cleanSender = TaskRules.cleanAssignee(input.sender)
+          ?: input.sender.trim().take(TaskRules.MAX_ASSIGNEE_CHARS).ifEmpty { appName }
+        return TaskMatchOutput.NewTaskProposal(
+          tag = normalizedTag,
+          title = cleanTitle,
+          sender = cleanSender,
+          appName = appName,
+          createdUtcMs = input.postedUtcMs,
+        )
       }
     }
 
@@ -125,10 +133,22 @@ object TaskMessageMatcher {
     val pkg = task.sentAppPackage?.trim()?.takeIf { it.isNotEmpty() }
     return when {
       pkg == "messages" || pkg in SMS_PACKAGES || channel in SMS_CHANNELS -> packageName in SMS_PACKAGES
+      pkg == "share" -> packageName in KNOWN_PACKAGES
       pkg != null -> pkg == packageName
       channel != null -> packageName in KNOWN_PACKAGES
       else -> false
     }
+  }
+
+  private fun personMatches(normAssignee: String, normSender: String): Boolean {
+    if (normAssignee.isEmpty() || normSender.isEmpty()) return false
+    if (normSender == normAssignee) return true
+    // Group / display suffix e.g. "คุณบี (ร้านป้าย)" or "คุณบี · ฝ่ายขาย"
+    if (normSender.startsWith(normAssignee) && normSender.length > normAssignee.length) {
+      val nextChar = normSender[normAssignee.length]
+      if (nextChar in GROUP_SUFFIX_DELIMITERS) return true
+    }
+    return false
   }
 
   private fun normalizePerson(raw: String): String {

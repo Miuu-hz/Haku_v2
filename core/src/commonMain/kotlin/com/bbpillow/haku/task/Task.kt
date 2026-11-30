@@ -49,13 +49,13 @@ data class TaskRecord(
   val remindedDueDay: String? = null,
   val remindedCustomUtcMs: Long? = null,
 ) {
-  val isDelegated: Boolean get() = !assigneeName.isNullOrBlank()
+  val isDelegated: Boolean get() = !assigneeName.isNullOrBlank() || !assigneePhone.isNullOrBlank() || sentUtcMs != null
 }
 
-/** Enforces the invariant `doneUtcMs != null` iff `status == TaskStatus.DONE`. */
-fun TaskRecord.normalized(fallbackDoneMs: Long = createdUtcMs): TaskRecord = when {
+/** Enforces `doneUtcMs` as the single source of truth: `doneUtcMs != null` iff `status == TaskStatus.DONE`. */
+fun TaskRecord.normalized(): TaskRecord = when {
   doneUtcMs != null && status != TaskStatus.DONE -> copy(status = TaskStatus.DONE)
-  doneUtcMs == null && status == TaskStatus.DONE -> copy(doneUtcMs = fallbackDoneMs)
+  doneUtcMs == null && status == TaskStatus.DONE -> copy(status = TaskStatus.NOT_STARTED)
   else -> this
 }
 
@@ -102,6 +102,12 @@ interface TaskRepository {
   fun findProposal(id: String): TaskProposalRecord? = null
   fun putProposal(record: TaskProposalRecord) {}
   fun deleteProposal(id: String) {}
+
+  /** Atomically writes [task] and deletes the proposal [proposalId]. */
+  fun acceptProposal(proposalId: String, task: TaskRecord) {
+    put(task)
+    deleteProposal(proposalId)
+  }
 }
 
 object TaskRules {
@@ -175,6 +181,9 @@ object TaskRules {
     val cleaned = (plus + digits).take(MAX_PHONE_CHARS)
     return cleaned.takeIf { it.count { c -> c in '0'..'9' } >= 3 }
   }
+
+  fun isValidCode(raw: String?): Boolean =
+    raw != null && raw.length == CODE_LENGTH && raw.all { it.uppercaseChar() in CODE_ALPHABET }
 
   /** Deterministic collision-free 4-char code from [CODE_ALPHABET] not in [existingOpenCodes]. */
   fun generateCode(existingOpenCodes: Set<String>, seed: Long): String {

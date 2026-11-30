@@ -1,15 +1,20 @@
 package com.bbpillow.haku.memory
 
+import com.bbpillow.haku.task.TaskProposalRecord
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.normalized
 
 /**
  * P3.4 export: every memory record as one readable Markdown document (standing, intentions, core by category, daily
- * log, dream reports, and tasks/replies). Record text is written verbatim, one block per record, so nothing is reworded or cut.
+ * log, dream reports, tasks/replies, and task proposals). Record text is written verbatim, one block per record, so nothing is reworded or cut.
  * User-initiated and handed to the OS file picker by the caller: it is not network egress.
  */
 object MemoryExport {
-  fun markdown(memory: MemoryRepository, tasks: List<TaskRecord> = emptyList()): String = buildString {
+  fun markdown(
+    memory: MemoryRepository,
+    tasks: List<TaskRecord> = emptyList(),
+    proposals: List<TaskProposalRecord> = emptyList(),
+  ): String = buildString {
     appendLine("# Haku: ความจำทั้งหมดของคุณ")
     section("คำสั่งถาวร", memory.readStanding())
     section("สิ่งที่ต้องจำไว้ทำ", memory.readIntentions())
@@ -21,16 +26,24 @@ object MemoryExport {
       for (raw in tasks) {
         val t = raw.normalized()
         val assignee = t.assigneeName ?: "ฉัน"
+        val phonePart = t.assigneePhone?.let { " ($it)" }.orEmpty()
         val codePart = t.code?.let { " #$it" }.orEmpty()
         val duePart = t.dueUtcMs?.let { " · ครบกำหนด ${MemoryFormat.formatUtc(it)}" }.orEmpty()
         appendLine("\n### ${t.title}$codePart")
-        appendLine("- สถานะ: ${t.status.thai} · ผู้รับผิดชอบ: $assignee$duePart")
+        appendLine("- สถานะ: ${t.status.thai} · ผู้รับผิดชอบ: $assignee$phonePart$duePart")
         if (t.replyText != null || t.replyUtcMs != null || t.replyApp != null) {
           val app = t.replyApp?.let { " ($it)" }.orEmpty()
           val at = t.replyUtcMs?.let { " @ ${MemoryFormat.formatUtc(it)}" }.orEmpty()
           val reply = t.replyText.orEmpty()
           appendLine("- คำตอบล่าสุด$app$at: $reply")
         }
+      }
+    }
+    if (proposals.isNotEmpty()) {
+      appendLine("\n## ข้อเสนองานจากข้อความ")
+      for (p in proposals) {
+        appendLine("\n### #${p.tag} ${p.title}")
+        appendLine("- ผู้ส่ง: ${p.sender} (${p.appName}) · ${MemoryFormat.formatUtc(p.createdUtcMs)}")
       }
     }
   }

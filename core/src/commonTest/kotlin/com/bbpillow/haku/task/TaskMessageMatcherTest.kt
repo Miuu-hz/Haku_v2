@@ -251,4 +251,180 @@ class TaskMessageMatcherTest {
     assertFalse('\n' in reply.replyText)
     assertFalse(reply.replyText.last().isHighSurrogate())
   }
+
+  @Test fun matchPriorityPrefersWaitingOverAcceptedAndNewerSentMs() {
+    val acceptedNewer = delegatedTask(
+      id = "acc",
+      code = "A2B3",
+      status = TaskStatus.ACCEPTED,
+      sentUtcMs = baseTime - 1_000L,
+    )
+    val waitingOlder = delegatedTask(
+      id = "wait-old",
+      code = "C4D5",
+      status = TaskStatus.WAITING_REPLY,
+      sentUtcMs = baseTime - 10_000L,
+    )
+    val waitingNewer = delegatedTask(
+      id = "wait-new",
+      code = "E6F7",
+      status = TaskStatus.WAITING_REPLY,
+      sentUtcMs = baseTime - 5_000L,
+    )
+
+    val matchWaiting = TaskMessageMatcher.match(
+      TaskNotificationInput(
+        packageName = "com.google.android.apps.messaging",
+        appName = "Google Messages",
+        sender = "น้องซี",
+        body = "โอเคค่ะ",
+        postedUtcMs = baseTime,
+      ),
+      listOf(acceptedNewer, waitingOlder, waitingNewer),
+    )
+    assertEquals("wait-new", assertIs<TaskMatchOutput.ReplyMatched>(matchWaiting).taskId)
+
+    val matchWaitingVsAccepted = TaskMessageMatcher.match(
+      TaskNotificationInput(
+        packageName = "com.google.android.apps.messaging",
+        appName = "Google Messages",
+        sender = "น้องซี",
+        body = "โอเคค่ะ",
+        postedUtcMs = baseTime,
+      ),
+      listOf(acceptedNewer, waitingOlder),
+    )
+    assertEquals("wait-old", assertIs<TaskMatchOutput.ReplyMatched>(matchWaitingVsAccepted).taskId)
+  }
+
+  @Test fun ruleBIgnoresNegativeAgeAndRuleABeatsRuleB() {
+    val task1 = delegatedTask(id = "t1", assignee = "พี่เอก", code = "H7K2", sentUtcMs = baseTime - 5_000L)
+    val task2 = delegatedTask(id = "t2", assignee = "น้องซี", code = "M9P4", sentUtcMs = baseTime - 1_000L)
+
+    // Negative age -> ignored
+    val futureSent = delegatedTask(id = "t-future", sentUtcMs = baseTime + 1_000L)
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("com.google.android.apps.messaging", "Google Messages", "น้องซี", "ได้ค่ะ", baseTime),
+        listOf(futureSent),
+      ),
+    )
+
+    // Rule (a) #H7K2 on task1 beats Rule (b) sender "น้องซี" on task2
+    val matched = TaskMessageMatcher.match(
+      TaskNotificationInput(
+        packageName = "com.google.android.apps.messaging",
+        appName = "Google Messages",
+        sender = "น้องซี",
+        body = "ส่งแล้วค่ะ #H7K2",
+        postedUtcMs = baseTime,
+      ),
+      listOf(task1, task2),
+    )
+    assertEquals("t1", assertIs<TaskMatchOutput.ReplyMatched>(matched).taskId)
+  }
+
+  @Test fun liveStreamBroadcastIsIgnoredEvenFromMatchingSenderWithCodeOrTag() {
+    val task = delegatedTask(assignee = "น้องซี", code = "H7K2")
+    val withCode = TaskMessageMatcher.match(
+      TaskNotificationInput(
+        packageName = "com.google.android.apps.messaging",
+        appName = "Google Messages",
+        sender = "น้องซี",
+        body = "เจอกันในไลฟ์คืนนี้ #H7K2",
+        postedUtcMs = baseTime,
+      ),
+      listOf(task),
+    )
+    assertEquals(TaskMatchOutput.Ignored, withCode)
+
+    val withTag = TaskMessageMatcher.match(
+      TaskNotificationInput(
+        packageName = "com.google.android.apps.messaging",
+        appName = "Google Messages",
+        sender = "น้องซี",
+        body = "เจอกันในไลฟ์คืนนี้ #กาแฟ",
+        postedUtcMs = baseTime,
+      ),
+      listOf(task),
+    )
+    assertEquals(TaskMatchOutput.Ignored, withTag)
+  }
+
+  @Test fun ruleBMatchesGroupSuffixedSenderAndSharePackageAndRuleAMatchesPhoneOnlyTask() {
+    val shareTask = delegatedTask(
+      id = "t-share",
+      assignee = "น้องซี",
+      sentChannel = "LINE",
+      sentAppPackage = "share",
+    )
+    val groupReply = TaskMessageMatcher.match(
+      TaskNotificationInput(
+        packageName = "com.facebook.orca",
+        appName = "Messenger",
+        sender = "คุณน้องซี (ร้านป้าย)",
+        body = "รับทราบค่ะ",
+        postedUtcMs = baseTime,
+      ),
+      listOf(shareTask),
+    )
+    assertEquals("t-share", assertIs<TaskMatchOutput.ReplyMatched>(groupReply).taskId)
+
+    val phoneOnlyTask = TaskRecord(
+      id = "t-phone",
+      title = "ตามใบส่งของ",
+      dueUtcMs = null,
+      important = false,
+      createdUtcMs = baseTime - 5_000L,
+      status = TaskStatus.WAITING_REPLY,
+      assigneeName = null,
+      assigneePhone = "0812345678",
+      code = "H7K2",
+      sentChannel = "SMS/RCS",
+      sentAppPackage = "messages",
+      sentUtcMs = baseTime - 2_000L,
+    )
+    val phoneReply = TaskMessageMatcher.match(
+      TaskNotificationInput(
+        packageName = "com.google.android.apps.messaging",
+        appName = "Google Messages",
+        sender = "0812345678",
+        body = "ส่งแล้ว #H7K2",
+        postedUtcMs = baseTime,
+      ),
+      listOf(phoneOnlyTask),
+    )
+    assertEquals("t-phone", assertIs<TaskMatchOutput.ReplyMatched>(phoneReply).taskId)
+  }
+
+  @Test fun ruleCIgnoresUrlFragmentsFallsBackToTagTitleAndCapsSender() {
+    val urlFragment = TaskMessageMatcher.match(
+      TaskNotificationInput(
+        packageName = "com.google.android.apps.messaging",
+        appName = "Google Messages",
+        sender = "ขนส่ง",
+        body = "ดูพัสดุ https://example.com/track#abc12",
+        postedUtcMs = baseTime,
+      ),
+      emptyList(),
+    )
+    assertEquals(TaskMatchOutput.Ignored, urlFragment)
+
+    val longSender = "ผ".repeat(80)
+    val tagOnly = TaskMessageMatcher.match(
+      TaskNotificationInput(
+        packageName = "com.google.android.apps.messaging",
+        appName = "Google Messages",
+        sender = longSender,
+        body = "#กาแฟ",
+        postedUtcMs = baseTime,
+      ),
+      emptyList(),
+    )
+    val proposal = assertIs<TaskMatchOutput.NewTaskProposal>(tagOnly)
+    assertEquals("กาแฟ", proposal.tag)
+    assertEquals("กาแฟ", proposal.title)
+    assertEquals(TaskRules.MAX_ASSIGNEE_CHARS, proposal.sender.length)
+  }
 }
