@@ -30,10 +30,15 @@ class TasksPresenterTest {
   private class InMemoryTaskRepository : TaskRepository {
     private val items = linkedMapOf<String, TaskRecord>()
     private val storedProposals = linkedMapOf<String, TaskProposalRecord>()
+    var putCount: Int = 0
+      private set
 
     override fun all(): List<TaskRecord> = items.values.sortedWith(compareBy({ it.createdUtcMs }, { it.id }))
     override fun find(id: String): TaskRecord? = items[id]
-    override fun put(record: TaskRecord) { items[record.id] = record }
+    override fun put(record: TaskRecord) {
+      putCount++
+      items[record.id] = record
+    }
     override fun delete(id: String) { items.remove(id) }
     override fun deleteDoneBefore(cutoffUtcMs: Long): Int {
       val toRemove = items.values.filter { it.doneUtcMs != null && it.doneUtcMs < cutoffUtcMs }
@@ -48,8 +53,9 @@ class TasksPresenterTest {
       storedProposals.values.sortedByDescending { it.createdUtcMs }
     override fun findProposal(id: String): TaskProposalRecord? = storedProposals[id]
     override fun putProposal(record: TaskProposalRecord) {
-      storedProposals.values.removeAll { it.tag == record.tag }
-      storedProposals[record.id] = record
+      val cleanTag = record.tag.trim().uppercase()
+      storedProposals.values.removeAll { it.tag.equals(cleanTag, ignoreCase = true) }
+      storedProposals[record.id] = record.copy(tag = cleanTag)
     }
     override fun deleteProposal(id: String) { storedProposals.remove(id) }
   }
@@ -229,7 +235,7 @@ class TasksPresenterTest {
     )
     repo.put(initial)
 
-    val saved = presenter.save("task-keep", TaskDraft("New Clean Title", "2026-11-06", true, status = TaskStatus.DONE, isDone = true))
+    val saved = presenter.save("task-keep", TaskDraft("New Clean Title", "2026-11-06", true, status = TaskStatus.DONE))
     assertTrue(saved)
 
     val updated = repo.find("task-keep")
@@ -350,18 +356,18 @@ class TasksPresenterTest {
     // Saving a new task with status = DONE sets doneUtcMs = clock()
     val createdDone = presenter.saveAndGet(
       null,
-      TaskDraft("Finished on create", null, false, status = TaskStatus.DONE, isDone = false),
+      TaskDraft("Finished on create", null, false, status = TaskStatus.DONE),
     )
     assertNotNull(createdDone)
     assertEquals(TaskStatus.DONE, createdDone.status)
     assertEquals(fixedNow, createdDone.doneUtcMs)
 
-    // Unchecking done or picking each open status clears doneUtcMs = null
+    // Picking each open status clears doneUtcMs = null
     for (openStatus in listOf(TaskStatus.NOT_STARTED, TaskStatus.IN_PROGRESS, TaskStatus.WAITING_REPLY, TaskStatus.ACCEPTED)) {
       assertTrue(
         presenter.save(
           createdDone.id,
-          TaskDraft("Reopened", null, false, status = openStatus, isDone = false),
+          TaskDraft("Reopened", null, false, status = openStatus),
         ),
       )
       val reopened = repo.find(createdDone.id)!!
@@ -372,7 +378,7 @@ class TasksPresenterTest {
       assertTrue(
         presenter.save(
           createdDone.id,
-          TaskDraft("Done again", null, false, status = openStatus, isDone = true),
+          TaskDraft("Done again", null, false, status = TaskStatus.DONE),
         ),
       )
       assertEquals(TaskStatus.DONE, repo.find(createdDone.id)?.status)
@@ -493,5 +499,233 @@ class TasksPresenterTest {
     val state = presenter.load()
     assertEquals(2, state.hiddenDoneCount)
     assertEquals(listOf("o1", "d2", "d1"), state.allTableRows.map { it.id })
+  }
+
+  @Test fun saveAndGetReminderFlagsResetOnlyWhenChanged() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+    val dueNov6 = TaskRules.dueOfDay("2026-11-06", tzOffsetMinutes)
+    val customRem = fixedNow + 3_600_000L
+    repo.put(
+      TaskRecord(
+        id = "r1",
+        title = "Original",
+        dueUtcMs = dueNov6,
+        important = false,
+        createdUtcMs = 100L,
+        reminderUtcMs = customRem,
+        remindedBeforeDay = "2026-11-05",
+        remindedDueDay = "2026-11-06",
+        remindedCustomUtcMs = customRem,
+      ),
+    )
+
+    // Unchanged dueDay & reminderUtcMs -> preserve reminded flags
+    val unchanged = presenter.saveAndGet(
+      "r1",
+      TaskDraft("Updated title", "2026-11-06", true, reminderUtcMs = customRem),
+    )!!
+    assertEquals("2026-11-05", unchanged.remindedBeforeDay)
+    assertEquals("2026-11-06", unchanged.remindedDueDay)
+    assertEquals(customRem, unchanged.remindedCustomUtcMs)
+
+    // Changed dueDay & reminderUtcMs -> reset reminded flags
+    val changed = presenter.saveAndGet(
+      "r1",
+      TaskDraft("Rescheduled", "2026-11-08", true, reminderUtcMs = customRem + 7_200_000L),
+    )!!
+    assertNull(changed.remindedBeforeDay)
+    assertNull(changed.remindedDueDay)
+    assertNull(changed.remindedCustomUtcMs)
+  }
+
+  @Test fun saveAndGetClearsSentAndReplyOnUndelegateOrReassignAndRecordSentSinglePut() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+
+    val beforePuts = repo.putCount
+    val sent = presenter.recordSent(
+      id = null,
+      draft = TaskDraft("ส่งแบบ", "2026-11-06", false, assigneeName = "น้องซี", assigneePhone = "0812345678"),
+      channel = "SMS/RCS",
+      appPackage = "messages",
+    )!!
+    assertEquals(beforePuts + 1, repo.putCount, "recordSent must perform a single put")
+
+    // Receive reply, then re-send -> single put and clears old reply fields
+    presenter.onNotification(
+      TaskNotificationInput("com.google.android.apps.messaging", "Google Messages", "น้องซี", "ได้ค่ะ", fixedNow + 1_000L),
+    )
+    assertNotNull(repo.find(sent.id)?.replyText)
+
+    val putsBeforeResend = repo.putCount
+    val resent = presenter.recordSent(
+      id = sent.id,
+      draft = presenter.draftOf(sent.id)!!,
+      channel = "SMS/RCS",
+      appPackage = "messages",
+    )!!
+    assertEquals(putsBeforeResend + 1, repo.putCount, "re-send must perform a single put")
+    assertNull(resent.replyText)
+    assertNull(resent.replyUtcMs)
+    assertNull(resent.replyApp)
+
+    // Receive reply again, then reassign to another person -> clears sent*/reply* and generates fresh code
+    presenter.onNotification(
+      TaskNotificationInput("com.google.android.apps.messaging", "Google Messages", "น้องซี", "โอเค", fixedNow + 2_000L),
+    )
+    val oldCode = repo.find(sent.id)!!.code
+    val reassigned = presenter.saveAndGet(
+      sent.id,
+      presenter.draftOf(sent.id)!!.copy(assigneeName = "พี่เอก", assigneePhone = null),
+    )!!
+    assertNull(reassigned.sentChannel)
+    assertNull(reassigned.sentAppPackage)
+    assertNull(reassigned.sentUtcMs)
+    assertNull(reassigned.replyText)
+    assertNull(reassigned.replyUtcMs)
+    assertNull(reassigned.replyApp)
+    assertNotNull(reassigned.code)
+    assertTrue(reassigned.code != oldCode)
+
+    // Switch back to self ("ฉัน") -> clears sent*/reply*/code and resets WAITING_REPLY/ACCEPTED to NOT_STARTED
+    presenter.recordSent(reassigned.id, presenter.draftOf(reassigned.id)!!, "LINE", "share")
+    val backToSelf = presenter.saveAndGet(
+      reassigned.id,
+      presenter.draftOf(reassigned.id)!!.copy(assigneeName = "ฉัน", assigneePhone = null, code = null),
+    )!!
+    assertNull(backToSelf.assigneeName)
+    assertNull(backToSelf.sentChannel)
+    assertNull(backToSelf.sentAppPackage)
+    assertNull(backToSelf.sentUtcMs)
+    assertNull(backToSelf.replyText)
+    assertNull(backToSelf.code)
+    assertEquals(TaskStatus.NOT_STARTED, backToSelf.status)
+  }
+
+  @Test fun followBoardOverdueDonePhoneOnlyAndMultiReminderBanner() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+
+    val overdueSelf = TaskRecord("ov-self", "งานตัวเองเลยกำหนด", fixedNow - 10_000L, false, 10L)
+    val doneTask = TaskRecord("done-1", "งานเสร็จแล้ว", null, false, 20L, doneUtcMs = fixedNow - 5_000L)
+    val waitingPhoneOnly = TaskRecord(
+      id = "w-phone",
+      title = "ตามของกับร้าน",
+      dueUtcMs = TaskRules.dueOfDay("2026-11-05", tzOffsetMinutes),
+      important = false,
+      createdUtcMs = 30L,
+      status = TaskStatus.WAITING_REPLY,
+      assigneeName = null,
+      assigneePhone = "0812345678",
+      code = "P2Q3",
+      sentChannel = "SMS/RCS",
+      sentAppPackage = "messages",
+      sentUtcMs = fixedNow - 1_000L,
+    )
+    val waitingNamed = TaskRecord(
+      id = "w-named",
+      title = "ส่งเอกสาร",
+      dueUtcMs = TaskRules.dueOfDay("2026-11-06", tzOffsetMinutes),
+      important = true,
+      createdUtcMs = 40L,
+      status = TaskStatus.WAITING_REPLY,
+      assigneeName = "น้องซี",
+      code = "H7K2",
+      sentChannel = "LINE",
+      sentAppPackage = "share",
+      sentUtcMs = fixedNow - 1_000L,
+    )
+    listOf(overdueSelf, doneTask, waitingPhoneOnly, waitingNamed).forEach(repo::put)
+
+    val board = presenter.loadFollowBoard()
+    assertEquals(1, board.overdue.size)
+    assertEquals("ov-self", board.overdue.single().id)
+    assertEquals("", board.overdue.single().followUpBody)
+    assertEquals(1, board.doneCount)
+    assertEquals(listOf("done-1"), board.doneTasks.map { it.id })
+    assertEquals(listOf("w-phone", "w-named"), board.waiting.map { it.id })
+    assertEquals("0812345678", board.waiting.first().assigneeName)
+    assertEquals("มี 2 งานรอตอบที่ครบกำหนดวันนี้หรือพรุ่งนี้", board.reminderBanner)
+  }
+
+  @Test fun acceptProposalStoresCodePreventingDuplicateProposalAndDismissRemovesIt() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+
+    // Valid 4-char code tag -> preserved on created task
+    val sms1 = TaskNotificationInput("com.google.android.apps.messaging", "Google Messages", "พี่เอก", "ฝากส่งเอกสาร #M9P4", fixedNow)
+    assertIs<TaskMatchOutput.NewTaskProposal>(presenter.onNotification(sms1))
+    val propId1 = presenter.loadFollowBoard().proposals.single().id
+    val task1 = presenter.acceptProposal(propId1)
+    assertNotNull(task1)
+    assertEquals("M9P4", task1.code)
+    assertTrue(presenter.loadFollowBoard().proposals.isEmpty())
+
+    // Subsequent SMS with #M9P4 does not spawn a duplicate proposal (matches existing code)
+    val repeat = presenter.onNotification(sms1.copy(postedUtcMs = fixedNow + 60_000L))
+    assertFalse(repeat is TaskMatchOutput.NewTaskProposal)
+    assertTrue(presenter.loadFollowBoard().proposals.isEmpty())
+
+    // Non-code Thai tag -> generates valid 4-char code; dismissProposal removes another proposal
+    val sms2 = TaskNotificationInput("com.google.android.apps.messaging", "Google Messages", "พี่เอก", "ซื้อเมล็ดกาแฟ #กาแฟ", fixedNow + 120_000L)
+    assertIs<TaskMatchOutput.NewTaskProposal>(presenter.onNotification(sms2))
+    val propId2 = presenter.loadFollowBoard().proposals.single().id
+    val task2 = presenter.acceptProposal(propId2)
+    assertNotNull(task2)
+    assertTrue(TaskRules.isValidCode(task2.code))
+
+    val sms3 = TaskNotificationInput("com.google.android.apps.messaging", "Google Messages", "พี่เอก", "ตรวจสต็อก #สต็อก", fixedNow + 180_000L)
+    assertIs<TaskMatchOutput.NewTaskProposal>(presenter.onNotification(sms3))
+    val propId3 = presenter.loadFollowBoard().proposals.single().id
+    presenter.dismissProposal(propId3)
+    assertTrue(presenter.loadFollowBoard().proposals.isEmpty())
+  }
+
+  @Test fun draftOfRoundTripsAllFields() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+    val dueAt1430 = TaskRules.dueOfDayAndMinute("2026-11-06", 14 * 60 + 30, tzOffsetMinutes)
+    val reminderAt = fixedNow + 3_600_000L
+    repo.put(
+      TaskRecord(
+        id = "full-1",
+        title = "งานครบฟิลด์",
+        dueUtcMs = dueAt1430,
+        important = true,
+        createdUtcMs = fixedNow - 10_000L,
+        doneUtcMs = null,
+        status = TaskStatus.ACCEPTED,
+        hasDueTime = true,
+        reminderUtcMs = reminderAt,
+        assigneeName = "น้องซี",
+        assigneePhone = "+66812345678",
+        code = "H7K2",
+        sentChannel = "SMS/RCS",
+        sentAppPackage = "messages",
+        sentUtcMs = fixedNow - 5_000L,
+        replyText = "รับทราบค่ะ",
+        replyUtcMs = fixedNow - 2_000L,
+        replyApp = "Google Messages",
+      ),
+    )
+
+    val draft = presenter.draftOf("full-1")
+    assertNotNull(draft)
+    assertEquals("งานครบฟิลด์", draft.title)
+    assertEquals("2026-11-06", draft.dueDay)
+    assertTrue(draft.important)
+    assertEquals(TaskStatus.ACCEPTED, draft.status)
+    assertFalse(draft.isDone)
+    assertEquals(14 * 60 + 30, draft.dueMinuteOfDay)
+    assertEquals(reminderAt, draft.reminderUtcMs)
+    assertEquals("น้องซี", draft.assigneeName)
+    assertEquals("+66812345678", draft.assigneePhone)
+    assertEquals("H7K2", draft.code)
+    assertEquals("SMS/RCS", draft.sentChannel)
+    assertEquals(fixedNow - 5_000L, draft.sentUtcMs)
+    assertEquals("รับทราบค่ะ", draft.replyText)
+    assertEquals(fixedNow - 2_000L, draft.replyUtcMs)
+    assertEquals("Google Messages", draft.replyApp)
   }
 }

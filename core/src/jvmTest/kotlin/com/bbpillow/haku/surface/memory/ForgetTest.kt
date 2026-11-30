@@ -105,8 +105,9 @@ class ForgetTest {
   private val audit = com.bbpillow.haku.action.AuditStore(db)
   private val chats = com.bbpillow.haku.surface.chat.ChatHistoryStore(db)
   private val toolMemory = com.bbpillow.haku.skill.ToolMemoryStore(db)
-  private val forgetAll = ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chats, toolMemory)
-  private val presenter = TransparencyPresenter(memory, forgetAll, connections, tz, diary, places) { at }
+  private val tasks = com.bbpillow.haku.task.TaskStore(db)
+  private val forgetAll = ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chats, toolMemory, tasks = tasks)
+  private val presenter = TransparencyPresenter(memory, forgetAll, connections, tz, diary, places, tasks) { at }
 
   @AfterTest fun close() = db.close()
 

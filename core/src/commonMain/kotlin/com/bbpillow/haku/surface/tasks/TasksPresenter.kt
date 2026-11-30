@@ -62,7 +62,6 @@ data class TaskDraft(
   val dueDay: String?,
   val important: Boolean,
   val status: TaskStatus = TaskStatus.NOT_STARTED,
-  val isDone: Boolean = status == TaskStatus.DONE,
   val dueMinuteOfDay: Int? = null,
   val reminderUtcMs: Long? = null,
   val assigneeName: String? = null,
@@ -73,7 +72,9 @@ data class TaskDraft(
   val replyText: String? = null,
   val replyUtcMs: Long? = null,
   val replyApp: String? = null,
-)
+) {
+  val isDone: Boolean get() = status == TaskStatus.DONE
+}
 
 /** One delegated task card in the Follow Board (`NFollowBoard`). */
 data class FollowTaskCardUi(
@@ -147,6 +148,13 @@ private fun formatDueText(
 private fun initialOf(name: String): String =
   name.trim().firstOrNull()?.uppercase() ?: "ฉ"
 
+private fun displayAssigneeOf(task: TaskRecord): String = when {
+  !task.assigneeName.isNullOrBlank() -> task.assigneeName
+  !task.assigneePhone.isNullOrBlank() -> task.assigneePhone
+  task.isDelegated -> "ผู้รับ"
+  else -> "ฉัน"
+}
+
 private fun toFlatTaskRow(
   raw: TaskRecord,
   nowUtcMs: Long,
@@ -156,7 +164,7 @@ private fun toFlatTaskRow(
 ): FlatTaskRow {
   val task = raw.normalized()
   val isDone = task.doneUtcMs != null
-  val assigneeText = task.assigneeName?.takeIf { it.isNotBlank() } ?: "ฉัน"
+  val assigneeText = displayAssigneeOf(task)
   return FlatTaskRow(
     id = task.id,
     title = task.title,
@@ -277,7 +285,6 @@ class TasksPresenter(
       dueDay = record.dueUtcMs?.let { TaskRules.dayOf(it, tzOffsetMinutes) },
       important = record.important,
       status = record.status,
-      isDone = record.doneUtcMs != null,
       dueMinuteOfDay = if (record.hasDueTime && record.dueUtcMs != null) {
         TaskRules.minuteOfDay(record.dueUtcMs, tzOffsetMinutes)
       } else {
@@ -308,15 +315,17 @@ class TasksPresenter(
     }
     val assigneeName = TaskRules.cleanAssignee(draft.assigneeName)
     val assigneePhone = TaskRules.cleanPhone(draft.assigneePhone)
-    val isDone = draft.isDone || draft.status == TaskStatus.DONE
+    val hasDelegate = assigneeName != null || assigneePhone != null
+    val isDone = draft.status == TaskStatus.DONE
 
     if (id == null) {
       val openCodes = tasks.all()
+        .map { it.normalized() }
         .filter { it.doneUtcMs == null }
         .mapNotNull { it.code }
         .toSet()
       val cleanedCode = draft.code?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
-      val code = cleanedCode ?: if (assigneeName != null) TaskRules.generateCode(openCodes, now) else null
+      val code = cleanedCode ?: if (hasDelegate) TaskRules.generateCode(openCodes, now) else null
       val record = TaskRecord(
         id = newId(),
         title = cleanTitle,
@@ -335,42 +344,105 @@ class TasksPresenter(
         replyText = draft.replyText?.let { TaskRules.cleanReply(it) },
         replyUtcMs = draft.replyUtcMs,
         replyApp = draft.replyApp,
-      ).normalized(now)
+      ).normalized()
       tasks.put(record)
       return record
     }
 
-    val existing = tasks.find(id) ?: return null
+    val existing = tasks.find(id)?.normalized() ?: return null
     val openCodes = tasks.all()
+      .map { it.normalized() }
       .filter { it.doneUtcMs == null && it.id != existing.id }
       .mapNotNull { it.code }
       .toSet()
-    val cleanedCode = draft.code?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: existing.code
-    val code = cleanedCode ?: if (assigneeName != null) TaskRules.generateCode(openCodes, now) else null
+    val draftCode = draft.code?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+    val stillDelegatedToSamePerson =
+      hasDelegate &&
+        assigneeName == existing.assigneeName &&
+        (assigneeName != null || assigneePhone == existing.assigneePhone)
+
     val dueChanged = dueUtcMs != existing.dueUtcMs
     val reminderChanged = draft.reminderUtcMs != existing.reminderUtcMs
+
+    val effectiveStatus: TaskStatus
+    val effectiveDoneUtcMs: Long?
+    val effectiveCode: String?
+    val effectiveSentChannel: String?
+    val effectiveSentAppPackage: String?
+    val effectiveSentUtcMs: Long?
+    val effectiveReplyText: String?
+    val effectiveReplyUtcMs: Long?
+    val effectiveReplyApp: String?
+
+    if (stillDelegatedToSamePerson) {
+      effectiveStatus = if (isDone) TaskStatus.DONE else draft.status
+      effectiveDoneUtcMs = if (isDone) existing.doneUtcMs ?: now else null
+      effectiveCode = (draftCode ?: existing.code) ?: TaskRules.generateCode(openCodes, now)
+      effectiveSentChannel = draft.sentChannel ?: existing.sentChannel
+      effectiveSentAppPackage = existing.sentAppPackage
+      effectiveSentUtcMs = draft.sentUtcMs ?: existing.sentUtcMs
+      val cleanedReply = draft.replyText?.let { TaskRules.cleanReply(it) }
+      val replyCleared = cleanedReply == null && existing.replyText != null
+      effectiveReplyText = cleanedReply
+      effectiveReplyUtcMs = when {
+        cleanedReply != null -> draft.replyUtcMs
+        replyCleared -> null
+        else -> draft.replyUtcMs ?: existing.replyUtcMs
+      }
+      effectiveReplyApp = when {
+        cleanedReply != null -> draft.replyApp
+        replyCleared -> null
+        else -> draft.replyApp ?: existing.replyApp
+      }
+    } else {
+      effectiveSentChannel = null
+      effectiveSentAppPackage = null
+      effectiveSentUtcMs = null
+      effectiveReplyText = null
+      effectiveReplyUtcMs = null
+      effectiveReplyApp = null
+      if (!hasDelegate) {
+        effectiveCode = draftCode
+        val resetDelegatedStatus =
+          existing.isDelegated && (draft.status == TaskStatus.WAITING_REPLY || draft.status == TaskStatus.ACCEPTED)
+        effectiveStatus = when {
+          isDone -> TaskStatus.DONE
+          resetDelegatedStatus -> TaskStatus.NOT_STARTED
+          else -> draft.status
+        }
+        effectiveDoneUtcMs = if (isDone) existing.doneUtcMs ?: now else null
+      } else {
+        effectiveCode = if (draftCode == null || draftCode == existing.code) {
+          TaskRules.generateCode(openCodes + setOfNotNull(existing.code), now)
+        } else {
+          draftCode
+        }
+        effectiveStatus = if (isDone) TaskStatus.DONE else draft.status
+        effectiveDoneUtcMs = if (isDone) existing.doneUtcMs ?: now else null
+      }
+    }
 
     val updated = existing.copy(
       title = cleanTitle,
       dueUtcMs = dueUtcMs,
       important = draft.important,
-      doneUtcMs = if (isDone) existing.doneUtcMs ?: now else null,
-      status = if (isDone) TaskStatus.DONE else draft.status,
+      doneUtcMs = effectiveDoneUtcMs,
+      status = effectiveStatus,
       hasDueTime = hasDueTime,
       reminderUtcMs = draft.reminderUtcMs,
       assigneeName = assigneeName,
       assigneePhone = assigneePhone,
-      code = code,
-      sentChannel = draft.sentChannel ?: existing.sentChannel,
-      sentAppPackage = existing.sentAppPackage,
-      sentUtcMs = draft.sentUtcMs ?: existing.sentUtcMs,
-      replyText = draft.replyText?.let { TaskRules.cleanReply(it) } ?: existing.replyText,
-      replyUtcMs = draft.replyUtcMs ?: existing.replyUtcMs,
-      replyApp = draft.replyApp ?: existing.replyApp,
+      code = effectiveCode,
+      sentChannel = effectiveSentChannel,
+      sentAppPackage = effectiveSentAppPackage,
+      sentUtcMs = effectiveSentUtcMs,
+      replyText = effectiveReplyText,
+      replyUtcMs = effectiveReplyUtcMs,
+      replyApp = effectiveReplyApp,
       remindedBeforeDay = if (dueChanged) null else existing.remindedBeforeDay,
       remindedDueDay = if (dueChanged) null else existing.remindedDueDay,
       remindedCustomUtcMs = if (reminderChanged) null else existing.remindedCustomUtcMs,
-    ).normalized(now)
+    ).normalized()
     tasks.put(updated)
     return updated
   }
@@ -381,25 +453,53 @@ class TasksPresenter(
    */
   fun save(id: String?, draft: TaskDraft): Boolean = saveAndGet(id, draft) != null
 
-  /** Saves the task (creating when [id] is null), marks it sent/waiting reply, ensures `#code`, and returns it. */
+  /** Saves the task in a single write, marks it sent/waiting reply, clears prior reply, ensures `#code`, and returns it. */
   fun recordSent(id: String?, draft: TaskDraft, channel: String, appPackage: String?): TaskRecord? {
-    val saved = saveAndGet(id, draft.copy(status = TaskStatus.WAITING_REPLY, isDone = false)) ?: return null
+    val cleanTitle = TaskRules.cleanTitle(draft.title) ?: return null
+    val existing = if (id != null) tasks.find(id)?.normalized() ?: return null else null
     val now = clock()
+    val hasDueTime = draft.dueDay != null && draft.dueMinuteOfDay != null
+    val dueUtcMs = draft.dueDay?.let {
+      TaskRules.dueOfDayAndMinute(it, draft.dueMinuteOfDay, tzOffsetMinutes)
+    }
+    val assigneeName = TaskRules.cleanAssignee(draft.assigneeName)
+    val assigneePhone = TaskRules.cleanPhone(draft.assigneePhone)
     val openCodes = tasks.all()
-      .filter { it.doneUtcMs == null && it.id != saved.id }
+      .map { it.normalized() }
+      .filter { it.doneUtcMs == null && it.id != existing?.id }
       .mapNotNull { it.code }
       .toSet()
-    val code = saved.code ?: TaskRules.generateCode(openCodes, now)
-    val updated = saved.copy(
-      status = TaskStatus.WAITING_REPLY,
+    val code = existing?.code
+      ?: draft.code?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+      ?: TaskRules.generateCode(openCodes, now)
+    val dueChanged = existing != null && dueUtcMs != existing.dueUtcMs
+    val reminderChanged = existing != null && draft.reminderUtcMs != existing.reminderUtcMs
+
+    val record = TaskRecord(
+      id = existing?.id ?: newId(),
+      title = cleanTitle,
+      dueUtcMs = dueUtcMs,
+      important = draft.important,
+      createdUtcMs = existing?.createdUtcMs ?: now,
       doneUtcMs = null,
+      status = TaskStatus.WAITING_REPLY,
+      hasDueTime = hasDueTime,
+      reminderUtcMs = draft.reminderUtcMs,
+      assigneeName = assigneeName,
+      assigneePhone = assigneePhone,
       code = code,
       sentChannel = channel,
       sentAppPackage = appPackage,
       sentUtcMs = now,
+      replyText = null,
+      replyUtcMs = null,
+      replyApp = null,
+      remindedBeforeDay = if (dueChanged) null else existing?.remindedBeforeDay,
+      remindedDueDay = if (dueChanged) null else existing?.remindedDueDay,
+      remindedCustomUtcMs = if (reminderChanged) null else existing?.remindedCustomUtcMs,
     )
-    tasks.put(updated)
-    return updated
+    tasks.put(record)
+    return record
   }
 
   /** Manual "ตอบแล้ว" action: transitions task to [TaskStatus.ACCEPTED]. */
@@ -478,21 +578,33 @@ class TasksPresenter(
     return result
   }
 
-  /** Converts a stored [TaskProposalRecord] into an open task and deletes the proposal. */
+  /** Converts a stored [TaskProposalRecord] into an open task with a `#code` and deletes the proposal atomically. */
   fun acceptProposal(proposalId: String): TaskRecord? {
     val proposal = tasks.findProposal(proposalId) ?: return null
     val title = TaskRules.cleanTitle(proposal.title) ?: return null
+    val now = clock()
+    val openCodes = tasks.all()
+      .map { it.normalized() }
+      .filter { it.doneUtcMs == null }
+      .mapNotNull { it.code }
+      .toSet()
+    val tagUpper = proposal.tag.trim().uppercase()
+    val code = if (TaskRules.isValidCode(tagUpper) && tagUpper !in openCodes) {
+      tagUpper
+    } else {
+      TaskRules.generateCode(openCodes, now)
+    }
     val record = TaskRecord(
       id = newId(),
       title = title,
       dueUtcMs = null,
       important = false,
-      createdUtcMs = clock(),
+      createdUtcMs = now,
       doneUtcMs = null,
       status = TaskStatus.NOT_STARTED,
+      code = code,
     )
-    tasks.put(record)
-    tasks.deleteProposal(proposalId)
+    tasks.acceptProposal(proposalId, record)
     return record
   }
 
@@ -519,7 +631,7 @@ class TasksPresenter(
     }
 
     fun toFollowCard(task: TaskRecord): FollowTaskCardUi {
-      val assignee = task.assigneeName?.takeIf { it.isNotBlank() } ?: "ฉัน"
+      val assignee = displayAssigneeOf(task)
       val isOverdue = task.dueUtcMs != null && task.dueUtcMs < now
       val channel = task.replyApp ?: task.sentChannel
       val statusLine = when (task.status) {
@@ -530,6 +642,18 @@ class TasksPresenter(
         else -> task.status.thai
       }
       val code = task.code.orEmpty()
+      val followUpBody = if (task.isDelegated && code.isNotBlank()) {
+        TaskRules.composeSendBody(
+          code = code,
+          title = task.title,
+          dueUtcMs = task.dueUtcMs,
+          hasDueTime = task.hasDueTime,
+          tzOffsetMinutes = tzOffsetMinutes,
+          followUp = true,
+        )
+      } else {
+        ""
+      }
       return FollowTaskCardUi(
         id = task.id,
         title = task.title,
@@ -542,14 +666,7 @@ class TasksPresenter(
         replyQuote = task.replyText,
         code = code,
         assigneePhone = task.assigneePhone,
-        followUpBody = TaskRules.composeSendBody(
-          code = code,
-          title = task.title,
-          dueUtcMs = task.dueUtcMs,
-          hasDueTime = task.hasDueTime,
-          tzOffsetMinutes = tzOffsetMinutes,
-          followUp = true,
-        ),
+        followUpBody = followUpBody,
       )
     }
 

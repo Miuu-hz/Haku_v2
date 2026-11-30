@@ -118,9 +118,10 @@ class TaskStore(private val db: SQLiteConnection) : TaskRepository {
     ).firstOrNull()
 
   override fun putProposal(record: TaskProposalRecord) = inTransaction {
+    val cleanTag = record.tag.trim().uppercase()
     exec(
       "INSERT OR REPLACE INTO task_proposals(id, tag, title, sender, app_name, created_ms) VALUES(?, ?, ?, ?, ?, ?)",
-      listOf(record.id, record.tag, record.title, record.sender, record.appName, record.createdUtcMs),
+      listOf(record.id, cleanTag, record.title, record.sender, record.appName, record.createdUtcMs),
     )
     exec(
       "DELETE FROM task_proposals WHERE id NOT IN (" +
@@ -131,6 +132,11 @@ class TaskStore(private val db: SQLiteConnection) : TaskRepository {
 
   override fun deleteProposal(id: String) {
     exec("DELETE FROM task_proposals WHERE id = ?", listOf(id))
+  }
+
+  override fun acceptProposal(proposalId: String, task: TaskRecord) = inTransaction {
+    put(task)
+    deleteProposal(proposalId)
   }
 
   override fun clear() = inTransaction {

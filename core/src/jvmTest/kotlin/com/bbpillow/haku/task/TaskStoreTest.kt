@@ -259,4 +259,76 @@ class TaskStoreTest {
     assertNull(store.findProposal("p-25"))
     assertEquals(TaskStore.MAX_PROPOSALS - 1, store.proposals().size)
   }
+
+  @Test fun reopenTaskStoreIsIdempotentAndPreservesAllRows() {
+    val db = openDb()
+    val first = TaskStore(db)
+    val task = TaskRecord(
+      id = "idem-1",
+      title = "งานที่ต้องคงอยู่",
+      dueUtcMs = 1700100000000L,
+      important = true,
+      createdUtcMs = 1700000000000L,
+      status = TaskStatus.WAITING_REPLY,
+      assigneeName = "น้องซี",
+      code = "H7K2",
+    )
+    first.put(task)
+
+    val reopened = TaskStore(db)
+    assertEquals(task, reopened.find("idem-1"))
+    assertEquals(listOf(task), reopened.all())
+  }
+
+  @Test fun mapRowNormalizesOpenDoneAndUnknownStatuses() {
+    val db = openDb()
+    val store = TaskStore(db)
+    db.execSQL(
+      "INSERT INTO tasks(id, title, due_ms, important, created_ms, done_ms, status) " +
+        "VALUES('bad-done', 'Open with DONE status', NULL, 0, 1000, NULL, 'DONE')",
+    )
+    db.execSQL(
+      "INSERT INTO tasks(id, title, due_ms, important, created_ms, done_ms, status) " +
+        "VALUES('bad-unknown', 'Open with bogus status', NULL, 0, 2000, NULL, 'BOGUS_UNKNOWN')",
+    )
+
+    val row1 = store.find("bad-done")
+    val row2 = store.find("bad-unknown")
+    assertNotNull(row1)
+    assertNotNull(row2)
+    assertNull(row1.doneUtcMs)
+    assertEquals(TaskStatus.NOT_STARTED, row1.status)
+    assertNull(row2.doneUtcMs)
+    assertEquals(TaskStatus.NOT_STARTED, row2.status)
+  }
+
+  @Test fun putProposalNormalizesTagCaseForUniqueness() {
+    val store = TaskStore(openDb())
+    store.putProposal(TaskProposalRecord("p-lower", "h7k2", "งานแรก", "ผู้ส่ง 1", "Google Messages", 1000L))
+    store.putProposal(TaskProposalRecord("p-upper", "H7K2", "งานที่สอง", "ผู้ส่ง 2", "Google Messages", 2000L))
+
+    val proposals = store.proposals()
+    assertEquals(1, proposals.size)
+    assertEquals("p-upper", proposals.single().id)
+    assertEquals("H7K2", proposals.single().tag)
+    assertEquals("งานที่สอง", proposals.single().title)
+  }
+
+  @Test fun acceptProposalWritesTaskAndDeletesProposalAtomically() {
+    val store = TaskStore(openDb())
+    store.putProposal(TaskProposalRecord("p-acc", "M9P4", "ฝากส่งเอกสาร", "พี่เอก", "Google Messages", 1000L))
+    val task = TaskRecord(
+      id = "t-acc",
+      title = "ฝากส่งเอกสาร",
+      dueUtcMs = null,
+      important = false,
+      createdUtcMs = 2000L,
+      code = "M9P4",
+    )
+
+    store.acceptProposal("p-acc", task)
+    assertNull(store.findProposal("p-acc"))
+    assertTrue(store.proposals().isEmpty())
+    assertEquals(task, store.find("t-acc"))
+  }
 }

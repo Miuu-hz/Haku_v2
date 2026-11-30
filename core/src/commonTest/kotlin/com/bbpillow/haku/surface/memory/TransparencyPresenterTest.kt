@@ -32,11 +32,12 @@ class TransparencyPresenterTest {
   private val memory = MemoryStore(FakeFileSystem(), "/mem".toPath()) { "f${++n}" }
   private val sep23 = 1_790_121_600_000L // 2026-09-23 00:00 UTC
   private val connections = FakeConnections()
-  private val forget = ForgetEverything(FakeEvents(emptyList()), FakePlaces(emptyList()), FakeLedger(), FakeSummaries(), memory, ProfileStore(FakeFileSystem(), "/p.txt".toPath()), connections)
+  private val tasks = FakeTasksRepo()
+  private val forget = ForgetEverything(FakeEvents(emptyList()), FakePlaces(emptyList()), FakeLedger(), FakeSummaries(), memory, ProfileStore(FakeFileSystem(), "/p.txt".toPath()), connections, tasks = tasks)
   private val places = FakePlaces(listOf(PlaceRecord("p1", 1.0, 2.0, label = "ร้านกาแฟ", confirmed = true)))
   private val ledger = FakeLedger()
   private val diary = DiaryComposer(FakeEvents(emptyList()), places, memory, ledger)
-  private val presenter = TransparencyPresenter(memory, forget, connections, 420, diary, places) { sep23 }
+  private val presenter = TransparencyPresenter(memory, forget, connections, 420, diary, places, tasks) { sep23 }
 
   @Test fun categoriesAreThaiWithCountsAndProvenance() {
     memory.writeCoreFact(CoreFactInput(CoreCategories.YOU, "ชอบกาแฟไม่หวาน", Provenance.USER_TYPED, sep23))
@@ -54,7 +55,7 @@ class TransparencyPresenterTest {
     val fact = presenter.load().categories[1].facts.single()
     val after = presenter.forget(fact)
     assertEquals(0, after.categories[1].count)
-    assertTrue(TransparencyPresenter(memory, forget, connections, 420, diary, places) { sep23 }.load().categories.all { it.facts.isEmpty() })
+    assertTrue(TransparencyPresenter(memory, forget, connections, 420, diary, places, tasks) { sep23 }.load().categories.all { it.facts.isEmpty() })
   }
 
   @Test fun standingInstructionsAreListedAddedAndDeleted() {
@@ -163,6 +164,7 @@ class TransparencyPresenterTest {
         createdUtcMs = sep23,
         status = TaskStatus.ACCEPTED,
         assigneeName = "น้องซี",
+        assigneePhone = "+66812345678",
         code = "H7K2",
         replyText = "รับทราบ เดี๋ยวส่งพรุ่งนี้ค่ะ",
         replyUtcMs = sep23 + 60_000L,
@@ -197,9 +199,14 @@ class TransparencyPresenterTest {
     assertTrue("ส่งใบเสนอราคา" in exportedBefore)
     assertTrue("#H7K2" in exportedBefore)
     assertTrue("น้องซี" in exportedBefore)
+    assertTrue("+66812345678" in exportedBefore)
     assertTrue("รับทราบ เดี๋ยวส่งพรุ่งนี้ค่ะ" in exportedBefore)
     assertTrue("Google Messages" in exportedBefore)
     assertTrue("รับแล้ว" in exportedBefore)
+    assertTrue("## ข้อเสนองานจากข้อความ" in exportedBefore)
+    assertTrue("#กาแฟ" in exportedBefore)
+    assertTrue("เช็กสต็อกกาแฟ" in exportedBefore)
+    assertTrue("พี่เอก" in exportedBefore)
 
     presenterWithTasks.forgetEverything()
     assertTrue(taskRepo.all().isEmpty())
@@ -209,6 +216,8 @@ class TransparencyPresenterTest {
     assertFalse("ส่งใบเสนอราคา" in exportedAfter)
     assertFalse("รับทราบ เดี๋ยวส่งพรุ่งนี้ค่ะ" in exportedAfter)
     assertFalse("H7K2" in exportedAfter)
+    assertFalse("+66812345678" in exportedAfter)
+    assertFalse("เช็กสต็อกกาแฟ" in exportedAfter)
   }
 }
 

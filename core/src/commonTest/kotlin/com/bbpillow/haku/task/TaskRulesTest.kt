@@ -112,9 +112,9 @@ class TaskRulesTest {
       createdUtcMs = 1000L,
       doneUtcMs = null,
       status = TaskStatus.DONE,
-    ).normalized(fallbackDoneMs = 2000L)
-    assertEquals(TaskStatus.DONE, openWithDoneStatus.status)
-    assertEquals(2000L, openWithDoneStatus.doneUtcMs)
+    ).normalized()
+    assertEquals(TaskStatus.NOT_STARTED, openWithDoneStatus.status)
+    assertNull(openWithDoneStatus.doneUtcMs)
 
     val doneWithWaitingStatus = TaskRecord(
       id = "t2",
@@ -264,5 +264,42 @@ class TaskRulesTest {
     // Stops firing once ACCEPTED or DONE
     assertTrue(TaskRules.dueReminders(listOf(afterCustom.copy(status = TaskStatus.ACCEPTED)), nov20_0900, tz).isEmpty())
     assertTrue(TaskRules.dueReminders(listOf(afterCustom.copy(status = TaskStatus.DONE, doneUtcMs = nov19_0859)), nov20_0900, tz).isEmpty())
+  }
+
+  @Test fun dueRemindersDropsPastTwoHourLateCutoffAndNextWakePicksEarliestAcrossTasks() {
+    val tz = 420
+    val customAt = TaskRules.dueOfDayAndMinute("2026-11-18", 10 * 60, tz)
+    val customTask = TaskRecord(
+      id = "c1",
+      title = "โทรหาลูกค้า",
+      dueUtcMs = null,
+      important = false,
+      createdUtcMs = customAt - 3_600_000L,
+      reminderUtcMs = customAt,
+    )
+    // At exact 2-hour cutoff -> fires
+    assertEquals(1, TaskRules.dueReminders(listOf(customTask), customAt + TaskRules.REMINDER_LATE_LIMIT_MS, tz).size)
+    // 1 ms past 2-hour cutoff -> dropped
+    assertTrue(TaskRules.dueReminders(listOf(customTask), customAt + TaskRules.REMINDER_LATE_LIMIT_MS + 1L, tz).isEmpty())
+
+    val dueNov20 = TaskRules.dueOfDay("2026-11-20", tz)
+    val waitingTask = TaskRecord(
+      id = "w1",
+      title = "ตามงาน",
+      dueUtcMs = dueNov20,
+      important = false,
+      createdUtcMs = customAt - 3_600_000L,
+      status = TaskStatus.WAITING_REPLY,
+      assigneeName = "น้องซี",
+    )
+    val nov19_0900 = TaskRules.dueOfDayAndMinute("2026-11-19", 9 * 60, tz)
+    assertTrue(TaskRules.dueReminders(listOf(waitingTask), nov19_0900 + TaskRules.REMINDER_LATE_LIMIT_MS + 1L, tz).isEmpty())
+
+    val customLater = customTask.copy(id = "c2", reminderUtcMs = TaskRules.dueOfDayAndMinute("2026-11-19", 14 * 60, tz))
+    val now = TaskRules.dueOfDayAndMinute("2026-11-18", 8 * 60, tz)
+    // Earliest across customAt (Nov 18 10:00), waitingTask (Nov 19 09:00), and customLater (Nov 19 14:00)
+    assertEquals(customAt, TaskRules.nextReminderWakeUtcMs(listOf(waitingTask, customLater, customTask), now, tz))
+    // After customAt passes, waitingTask's Nov 19 09:00 beats customLater's Nov 19 14:00
+    assertEquals(nov19_0900, TaskRules.nextReminderWakeUtcMs(listOf(waitingTask, customLater, customTask), customAt, tz))
   }
 }
