@@ -64,7 +64,7 @@ private enum class TableFilter(val label: String) {
   ALL("ทั้งหมด"),
   URGENT("ด่วน"),
   IMPORTANT("สำคัญ"),
-  SOMEDAY("สักวันหนึ่ง"),
+  SOMEDAY("ปกติ"),
 }
 
 @Composable
