@@ -32,6 +32,29 @@ class StatsPresenterTest {
     assertTrue(s.comparisonLocked)
   }
 
+  @Test fun weekBoardHasSevenBarsAverageAndTiles() {
+    val s = presenter(Plan.FREE).load(PeriodKind.WEEK, now)
+    val board = assertNotNull(s.board)
+    assertEquals(7, board.days.size)
+    assertEquals(listOf("จ", "อ", "พ", "พฤ", "ศ", "ส", "อา"), board.days.map { it.label })
+    assertEquals(1, board.days.count { it.isToday })
+    val known = board.days.mapNotNull { it.hours }
+    assertTrue(known.isNotEmpty())
+    assertTrue(board.days.filter { it.hours == null }.all { it.valueText == "—" }) // unknown day = hatch, no invented number
+    assertEquals(oneDecimal(known.average()), board.avgText)
+    assertTrue(board.places > 0)
+  }
+
+  @Test fun monthBoardHasTilesButNoWeekBars() {
+    val board = assertNotNull(presenter(Plan.PLUS).load(PeriodKind.MONTH, now).board)
+    assertTrue(board.days.isEmpty())
+  }
+
+  @Test fun oneDecimalRoundsToTenths() {
+    assertEquals("6.5", oneDecimal(6.46))
+    assertEquals("0.0", oneDecimal(0.0))
+  }
+
   @Test fun freeMonthIsLockedAndReadsNothing() {
     val s = presenter(Plan.FREE).load(PeriodKind.MONTH, now)
     assertNull(s.lines)

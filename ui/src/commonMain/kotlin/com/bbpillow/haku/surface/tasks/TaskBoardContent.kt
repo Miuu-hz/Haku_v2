@@ -55,6 +55,7 @@ import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.HakuText
 import com.bbpillow.haku.surface.theme.SemanticTone
 import com.bbpillow.haku.task.TaskQuadrant
+import com.bbpillow.haku.task.TaskRules
 import com.bbpillow.haku.task.TaskStatus
 
 private val CheckboxShape = RoundedCornerShape(4.dp)
@@ -75,7 +76,7 @@ private enum class BoardTaskFilter(val label: String) {
   ALL("ทั้งหมด"),
   URGENT("ด่วน"),
   IMPORTANT("สำคัญ"),
-  NORMAL("สักวันหนึ่ง"),
+  NORMAL(TaskRules.label(TaskQuadrant.SOMEDAY)),
 }
 
 internal fun taskLeftBar(quadrant: TaskQuadrant, isOverdue: Boolean, isDone: Boolean = false): Color? {
@@ -157,7 +158,7 @@ internal fun TaskFlagsFlow(
     } else {
       if (isUrgent) ImportanceFlag("ด่วน", SemanticTone.RED)
       if (isImportant) ImportanceFlag("สำคัญ", SemanticTone.BLUE)
-      if (!isUrgent && !isImportant && showNormalChip) StatusChip("สักวันหนึ่ง", SemanticTone.GREY)
+      if (!isUrgent && !isImportant && showNormalChip) StatusChip(TaskRules.label(TaskQuadrant.SOMEDAY), SemanticTone.GREY)
       if (showOverdueChip && isOverdue) StatusChip("เลยกำหนด", SemanticTone.RED)
     }
     if (fromCalendar) {
@@ -546,7 +547,7 @@ private fun QuadrantBoardContent(
         segments = listOf(
           BarSegment("ด่วน", openUrgent.toFloat(), "$openUrgent", HakuColors.Red),
           BarSegment("สำคัญ", openImportant.toFloat(), "$openImportant", HakuColors.Blue),
-          BarSegment("สักวันหนึ่ง", openNormal.toFloat(), "$openNormal", HakuColors.Grey),
+          BarSegment(TaskRules.label(TaskQuadrant.SOMEDAY), openNormal.toFloat(), "$openNormal", HakuColors.Grey),
         ),
         totalLabel = "งานค้าง $openTotal",
       )

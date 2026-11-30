@@ -143,7 +143,7 @@ object TaskRules {
     TaskQuadrant.IMPORTANT_URGENT -> "สำคัญและเร่งด่วน"
     TaskQuadrant.IMPORTANT -> "สำคัญ"
     TaskQuadrant.URGENT -> "เร่งด่วน"
-    TaskQuadrant.SOMEDAY -> "สักวันหนึ่ง"
+    TaskQuadrant.SOMEDAY -> "ปกติ"
   }
 
   /** Counts open tasks only. */

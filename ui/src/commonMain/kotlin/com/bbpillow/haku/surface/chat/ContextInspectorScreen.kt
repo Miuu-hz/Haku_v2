@@ -90,7 +90,10 @@ fun ContextInspectorScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Text("โทเค็นที่ใช้", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
-            StatusChip("${context.usedTokens} / ${context.budgetTokens}", SemanticTone.BLUE)
+            StatusChip(
+              "${context.usedTokens} / ${context.budgetTokens}",
+              if (context.usedTokens > context.budgetTokens) SemanticTone.ORANGE else SemanticTone.GREY,
+            )
           }
           if (context.question.isNotBlank()) {
             Text(
@@ -182,7 +185,7 @@ private fun InspectorItemRow(item: ContextItem, divider: Boolean) {
     ) {
       StatusChip("${item.tokens} tok", SemanticTone.GREY)
       item.tiers.forEach { tier ->
-        StatusChip(tierLabel(tier), tierTone(tier))
+        StatusChip(tierLabel(tier), SemanticTone.GREY)
       }
     }
     Text(item.reason, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
@@ -229,13 +232,4 @@ private fun tierLabel(tier: RetrievalTier): String = when (tier) {
   RetrievalTier.SEMANTIC -> "SEMANTIC"
   RetrievalTier.LINK -> "LINK"
   RetrievalTier.CATEGORY -> "CATEGORY"
-}
-
-private fun tierTone(tier: RetrievalTier): SemanticTone = when (tier) {
-  RetrievalTier.ALWAYS -> SemanticTone.GREY
-  RetrievalTier.STRUCTURAL -> SemanticTone.BLUE
-  RetrievalTier.WORDS -> SemanticTone.GREEN
-  RetrievalTier.SEMANTIC -> SemanticTone.VIOLET
-  RetrievalTier.LINK -> SemanticTone.ORANGE
-  RetrievalTier.CATEGORY -> SemanticTone.BLUE
 }

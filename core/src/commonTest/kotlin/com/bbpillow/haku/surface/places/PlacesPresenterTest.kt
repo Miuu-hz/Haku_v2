@@ -2,6 +2,7 @@ package com.bbpillow.haku.surface.places
 
 import com.bbpillow.haku.capture.CaptureQueryInput
 import com.bbpillow.haku.capture.PlaceCategory
+import com.bbpillow.haku.capture.PlaceLifeArea
 import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.capture.PlaceRepository
 import com.bbpillow.haku.capture.SyntheticWeek
@@ -25,6 +26,10 @@ private class NamedPlaces : PlaceRepository {
   override fun addNew(places: List<PlaceRecord>) = places.count { rows.putIfAbsent(it.id, it) == null }
   override fun confirm(id: String, label: String, category: PlaceCategory): Boolean {
     rows[id] = rows[id]?.copy(label = label, category = category, confirmed = true) ?: return false
+    return true
+  }
+  override fun setLifeArea(id: String, area: PlaceLifeArea?): Boolean {
+    rows[id] = rows[id]?.copy(lifeArea = area) ?: return false
     return true
   }
   override fun deleteAll() = rows.clear()
@@ -59,6 +64,15 @@ class PlacesPresenterTest {
     assertTrue(row.confirmed)
     assertNull(row.guess)
     assertTrue(diary.readDay(day, tz).any { "บ้าน อารีย์" in it.text })
+  }
+
+  @Test fun lifeAreaIsSavedAndShownOnTheRow() {
+    diary.compose(DiaryComposeInput(day, tz))
+    val id = presenter.load(now).rows.first().id
+    assertNull(presenter.load(now).rows.first { it.id == id }.lifeArea)
+    assertTrue(presenter.setLifeArea(id, PlaceLifeArea.FAMILY))
+    assertEquals(PlaceLifeArea.FAMILY, presenter.load(now).rows.first { it.id == id }.lifeArea)
+    assertFalse(presenter.setLifeArea("nope", PlaceLifeArea.NONE))
   }
 
   @Test fun blankNameOrUnknownPlaceChangesNothing() {

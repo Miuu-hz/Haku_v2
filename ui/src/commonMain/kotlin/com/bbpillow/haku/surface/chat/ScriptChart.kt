@@ -29,7 +29,7 @@ import kotlin.math.max
 
 /**
  * Horizontal bar chart for completed `script.run` turns following DESIGN.md ("สมุดงานเรียบ สีมีความหมาย"):
- * flat paper card, single axis, primary bar in [HakuColors.Blue] and remaining bars in [HakuColors.Grey],
+ * flat paper card, single axis, blue only for the bar the answer is about (unknown = all [HakuColors.Grey]),
  * with every bar's label and numeric value rendered as text (never colour alone).
  */
 @Composable
@@ -38,6 +38,8 @@ fun ScriptChart(
   modifier: Modifier = Modifier,
 ) {
   val summary = remember(chart) { chartAsText(chart) }
+  // ponytail: the chart payload does not say which bar the answer is about, so every bar stays grey (-1 = unknown).
+  val highlight = -1
   val maxValue = remember(chart.bars) {
     chart.bars.maxOfOrNull { max(0.0, it.value) }?.takeIf { it > 0.0 } ?: 1.0
   }
@@ -56,7 +58,7 @@ fun ScriptChart(
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         chart.bars.forEachIndexed { index, bar ->
           val fraction = (bar.value.coerceAtLeast(0.0) / maxValue).toFloat().coerceIn(0f, 1f)
-          val fillColor = if (index == 0) HakuColors.Blue else HakuColors.Grey
+          val fillColor = if (index == highlight) HakuColors.Blue else HakuColors.Grey
           Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
               modifier = Modifier.fillMaxWidth(),

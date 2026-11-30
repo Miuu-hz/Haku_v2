@@ -22,7 +22,10 @@ data class TimelineLine(
   val provenance: Provenance,
   /** The stop's number on the day's mini map, null when the row is not a stay (or there is no map). */
   val mapNumber: Int? = null,
-)
+) {
+  /** "ที่ฉันเขียน" = the user typed or edited it; everything else (location, calendar, notifications, system) is "จดให้แล้ว". */
+  val isUserWritten: Boolean get() = provenance == Provenance.USER_TYPED
+}
 
 /** Everything the Timeline screen draws. [header] is Buddhist Era, display only. */
 data class TimelineUiState(
