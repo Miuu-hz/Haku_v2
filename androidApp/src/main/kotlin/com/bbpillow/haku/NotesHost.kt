@@ -28,6 +28,7 @@ import com.bbpillow.haku.surface.intent.IntentListUiState
 import com.bbpillow.haku.surface.memory.TransparencyScreen
 import com.bbpillow.haku.surface.memory.TransparencyUiState
 import com.bbpillow.haku.surface.node.HomeNodeScreen
+import com.bbpillow.haku.surface.note.NoteSearchHit
 import com.bbpillow.haku.surface.note.NotesScreen
 import com.bbpillow.haku.surface.note.NotesUiState
 import com.bbpillow.haku.surface.note.QuickNote
@@ -54,6 +55,10 @@ internal fun NotesTab(
   onForgotEverything: () -> Unit,
   contentPadding: PaddingValues,
   draft: MutableState<String>,
+  /** Opens the tasks list; MainShell wires it, default does nothing. */
+  onOpenTasks: () -> Unit = {},
+  /** Opens the Plan calendar; MainShell wires it, default does nothing. */
+  onOpenPlan: () -> Unit = {},
 ) {
   BackHandler(enabled = sub != null) { onCloseSub() }
   val context = LocalContext.current
@@ -68,6 +73,8 @@ internal fun NotesTab(
   var state by remember { mutableStateOf<NotesUiState?>(null) }
   var savingNote by remember { mutableStateOf(false) }
   var noteMessage by remember { mutableStateOf<String?>(null) }
+  var query by rememberSaveable { mutableStateOf("") }
+  var hits by remember { mutableStateOf<List<NoteSearchHit>>(emptyList()) }
 
   LaunchedEffect(resumes, reload, sub) {
     if (sub != null) return@LaunchedEffect
@@ -77,6 +84,10 @@ internal fun NotesTab(
       compose(graph.today(now))
       notes.load(now)
     } ?: state
+  }
+
+  LaunchedEffect(query, reload) {
+    hits = if (query.isBlank()) emptyList() else graph.safeIo { notes.search(query, System.currentTimeMillis()) }.orEmpty()
   }
 
   when (sub) {
@@ -155,6 +166,11 @@ internal fun NotesTab(
     savingNote = savingNote,
     noteMessage = noteMessage,
     contentPadding = contentPadding,
+    query = query,
+    onQueryChange = { query = it },
+    hits = hits,
+    onOpenTasks = onOpenTasks,
+    onOpenPlan = onOpenPlan,
   )
 }
 
