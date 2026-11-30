@@ -81,6 +81,8 @@ class TimelinePresenterTest {
     val after = presenter.edit(before, line, "  ถึงออฟฟิศ ประชุมเช้า  ")
     val edited = after.lines.single { it.text == "ถึงออฟฟิศ ประชุมเช้า" }
     assertEquals(Provenance.USER_TYPED, edited.provenance)
+    assertTrue(edited.isUserWritten)
+    assertTrue(after.lines.count { it.isUserWritten } == 1) // the rest stay "จดให้แล้ว"
     assertEquals(line.time, edited.time)
     assertEquals(8, after.lines.size)
 

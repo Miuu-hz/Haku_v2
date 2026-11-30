@@ -21,7 +21,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
@@ -38,8 +37,6 @@ data class BarSegment(
 )
 
 private val SwatchRadius = RoundedCornerShape(3.dp)
-private val StripeLight = Color(0xFFFFFFFF)
-private val StripeBase = Color(0xFFE3E3DF)
 
 /** Horizontal stacked bar with 2dp segment gaps, optional diagonal hatched segment, and wrapping legend. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -78,21 +75,7 @@ fun StackedBar(
       active.forEachIndexed { index, seg ->
         val w = usableWidth * (seg.value / total)
         if (seg.hatched) {
-          drawRect(StripeBase, topLeft = Offset(x, 0f), size = Size(w, size.height))
-          clipRect(left = x, top = 0f, right = x + w, bottom = size.height) {
-            val step = 6.dp.toPx()
-            val stroke = 2.dp.toPx()
-            var sx = x - size.height
-            while (sx < x + w + size.height) {
-              drawLine(
-                color = StripeLight,
-                start = Offset(sx, size.height),
-                end = Offset(sx + size.height, 0f),
-                strokeWidth = stroke,
-              )
-              sx += step
-            }
-          }
+          drawHatch(left = x, width = w)
         } else {
           drawRect(seg.color, topLeft = Offset(x, 0f), size = Size(w, size.height))
         }
@@ -113,15 +96,7 @@ fun StackedBar(
           horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
           if (seg.hatched) {
-            Canvas(Modifier.size(12.dp).clip(SwatchRadius)) {
-              drawRect(StripeBase)
-              val step = 5.dp.toPx()
-              var sx = -size.height
-              while (sx < size.width + size.height) {
-                drawLine(StripeLight, Offset(sx, size.height), Offset(sx + size.height, 0f), strokeWidth = 1.5.dp.toPx())
-                sx += step
-              }
-            }
+            Canvas(Modifier.size(12.dp).clip(SwatchRadius)) { drawHatch(step = 5.dp, stroke = 1.5.dp) }
           } else {
             Box(Modifier.size(12.dp).background(seg.color, SwatchRadius))
           }

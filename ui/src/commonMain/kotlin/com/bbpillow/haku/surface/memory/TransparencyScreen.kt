@@ -91,6 +91,10 @@ fun TransparencyScreen(
   var forgettingCategory by remember { mutableStateOf<MemoryCategoryItem?>(null) }
   var forgettingAll by remember { mutableStateOf(false) }
   var typed by remember { mutableStateOf("") }
+  var query by rememberSaveable { mutableStateOf("") }
+  var expanded by rememberSaveable { mutableStateOf(emptySet<String>()) }
+  val shown = remember(state.categories, query) { filterCategories(state.categories, query) }
+  val searching = query.isNotBlank()
 
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
     item {
@@ -121,16 +125,27 @@ fun TransparencyScreen(
       }
     }
     item { EgressCounter(state.egressToday) }
-    items(state.categories, key = { it.slug }) { c ->
+    item {
+      OutlinedTextField(
+        value = query,
+        onValueChange = { query = it },
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text("ค้นบันทึก คน สถานที่…", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted) },
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = HakuColors.Ink),
+        singleLine = true,
+      )
+    }
+    if (searching && shown.isEmpty()) {
+      item { Text("ไม่พบที่ตรงกับ \"${query.trim()}\"", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(start = 4.dp)) }
+    }
+    items(shown, key = { it.slug }) { c ->
+      val open = searching || c.slug in expanded
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        CategoryHeader(c, onForgetCategory = { forgettingCategory = c })
-        SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 2.dp)) {
-          if (c.facts.isEmpty()) {
-            Text("ยังไม่มีข้อมูล", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(vertical = 12.dp))
-          }
-          c.facts.forEachIndexed { i, f ->
-            MemoryRow(f.text, f.date, f.provenance.badge(), onForget = { forgetting = f }, divider = i < c.facts.lastIndex)
-          }
+        if (open) {
+          CategoryHeader(c, onForgetCategory = { forgettingCategory = c }, onCollapse = if (searching) null else { { expanded = expanded - c.slug } })
+          FactsCard(c, onForget = { forgetting = it })
+        } else {
+          CountRow(c) { expanded = expanded + c.slug }
         }
       }
     }
@@ -143,7 +158,7 @@ fun TransparencyScreen(
     if (state.stoppedLines.isNotEmpty()) {
       item {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          SectionHeader("บรรทัดที่ Haku หยุดจด", Modifier.padding(top = 8.dp), trailing = "เพราะคุณลบ 3 ครั้ง")
+          SectionHeader("บรรทัดที่ Haku หยุดจด", Modifier.padding(top = 8.dp), trailing = "${state.stoppedLines.size} บรรทัด")
           SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 2.dp)) {
             state.stoppedLines.forEachIndexed { i, line ->
               TextActionRow(line.text, "จดต่อ", { onResumeLine(line) }, divider = i < state.stoppedLines.lastIndex)
@@ -168,7 +183,6 @@ fun TransparencyScreen(
     item {
       SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 2.dp)) {
         ActionRow("ความตั้งใจค้างไว้", onOpenIntentions)
-        ActionRow("เครื่องที่บ้าน", onOpenHomeNode, chip = "เร็ว ๆ นี้")
         ActionRow("Haku Plus", onOpenPlus)
         ActionRow("ส่งออกความจำทั้งหมดเป็นไฟล์", onExport)
         ActionRow("ลืมทุกอย่าง", { typed = ""; forgettingAll = true }, danger = true, divider = false)
@@ -274,10 +288,10 @@ private fun TextActionRow(text: String, action: String, onAction: () -> Unit, di
 
 /** .sec-lbl group label with its count and a quiet overflow holding "forget this whole category". */
 @Composable
-private fun CategoryHeader(c: MemoryCategoryItem, onForgetCategory: () -> Unit) {
+private fun CategoryHeader(c: MemoryCategoryItem, onForgetCategory: () -> Unit, onCollapse: (() -> Unit)? = null) {
   var menu by remember { mutableStateOf(false) }
   Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f)) {
+    Column(Modifier.weight(1f).then(if (onCollapse != null) Modifier.clickable(role = Role.Button, onClickLabel = "ย่อหมวด ${c.title}", onClick = onCollapse) else Modifier)) {
       SectionHeader(c.title, trailing = "${c.count} ข้อ")
       Text(c.description, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
     }
@@ -296,6 +310,33 @@ private fun CategoryHeader(c: MemoryCategoryItem, onForgetCategory: () -> Unit) 
       }
     } else {
       Spacer(Modifier.width(12.dp))
+    }
+  }
+}
+
+/** The facts of one open category. */
+@Composable
+private fun FactsCard(c: MemoryCategoryItem, onForget: (MemoryFact) -> Unit) {
+  SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 2.dp)) {
+    if (c.facts.isEmpty()) {
+      Text("ยังไม่มีข้อมูล", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(vertical = 12.dp))
+    }
+    c.facts.forEachIndexed { i, f ->
+      MemoryRow(f.text, f.date, f.provenance.badge(), onForget = { onForget(f) }, divider = i < c.facts.lastIndex)
+    }
+  }
+}
+
+/** A collapsed category: "{หมวด} · {N} ข้อ", tap to open. */
+@Composable
+private fun CountRow(c: MemoryCategoryItem, onOpen: () -> Unit) {
+  SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 2.dp)) {
+    Row(
+      Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).clickable(role = Role.Button, onClickLabel = "เปิดหมวด ${c.title}", onClick = onOpen).padding(vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text("${c.title} · ${c.count} ข้อ", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink, modifier = Modifier.weight(1f))
+      Icon(HakuIcons.Chevron, null, tint = HakuColors.Muted, modifier = Modifier.size(18.dp))
     }
   }
 }

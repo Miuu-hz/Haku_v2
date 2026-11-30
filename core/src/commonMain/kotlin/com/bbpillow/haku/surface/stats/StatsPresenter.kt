@@ -2,6 +2,7 @@ package com.bbpillow.haku.surface.stats
 
 import com.bbpillow.haku.capture.diary.DiaryStyle
 import com.bbpillow.haku.capture.stats.PeriodKind
+import com.bbpillow.haku.capture.stats.PeriodStats
 import com.bbpillow.haku.capture.stats.StatsDataInput
 import com.bbpillow.haku.capture.stats.StatsFeature
 import com.bbpillow.haku.capture.stats.StatsPeriods
@@ -15,6 +16,22 @@ import com.bbpillow.haku.memory.MemoryFormat
 /** One period tab. [locked] = the plan does not include it (FREE: month and year); tapping it shows the Plus upsell. */
 data class StatsTab(val kind: PeriodKind, val label: String, val locked: Boolean)
 
+/** One bar of the week chart: [hours] null = unknown (hatch), [valueText] is the number printed on the bar ("6.5"). */
+data class StatsDay(val label: String, val hours: Double?, val valueText: String, val isToday: Boolean)
+
+/** The measured board above the lines. [days] only for a week; [avgHours] null when no day is known; tiles are counts from the same stats. */
+data class StatsBoard(val days: List<StatsDay>, val avgHours: Double?, val places: Int, val appointments: Int) {
+  val avgText: String? get() = avgHours?.let { oneDecimal(it) }
+}
+
+internal fun oneDecimal(v: Double): String {
+  val tenths = kotlin.math.round(v * 10).toLong()
+  return "${tenths / 10}.${tenths % 10}"
+}
+
+private val WEEKDAY_SHORT = listOf("จ", "อ", "พ", "พฤ", "ศ", "ส", "อา")
+private const val HOUR_MS = 3_600_000.0
+
 /**
  * The stats screen (P2.8). [lines] = the selected period's measured lines, null when the tab is locked (nothing is
  * computed, nothing deleted). [comparison] = lines against the previous period of the same kind, null when not shown
@@ -26,6 +43,7 @@ data class StatsUiState(
   val lines: List<String>?,
   val comparison: List<String>? = null,
   val comparisonLocked: Boolean = false,
+  val board: StatsBoard? = null,
 ) {
   val previousLabel: String get() = StatsTemplates.lastPeriod(selected)
 }
@@ -50,7 +68,20 @@ class StatsPresenter(
       val claims = summary.comparisonLines.ifEmpty { listOf(style.particle.appendTo(StatsTemplates.noComparison(kind, summary.current, previous))) }
       listOfNotNull(prevCoverage?.let(style.particle::appendTo)) + claims
     }
-    return StatsUiState(tabs, kind, summary.lines - summary.comparisonLines.toSet(), comparison, comparisonLocked)
+    return StatsUiState(tabs, kind, summary.lines - summary.comparisonLines.toSet(), comparison, comparisonLocked, board(summary.current, nowUtcMs))
+  }
+
+  private fun board(s: PeriodStats, nowUtcMs: Long): StatsBoard? {
+    if (s.coveredDays == 0) return null
+    val first = StatsPeriods.localDay(s.period.fromUtcMs, tzOffsetMinutes)
+    val todayIndex = (StatsPeriods.localDay(nowUtcMs, tzOffsetMinutes) - first).toInt()
+    val days = if (s.period.kind != PeriodKind.WEEK) emptyList() else s.dailyAwayMs.mapIndexed { i, ms ->
+      val hours = ms?.let { it / HOUR_MS }
+      StatsDay(WEEKDAY_SHORT[StatsPeriods.weekdayOf(first + i)], hours, hours?.let(::oneDecimal) ?: "—", i == todayIndex)
+    }
+    val known = s.dailyAwayMs.filterNotNull()
+    val avg = known.takeIf { it.isNotEmpty() }?.let { it.sum() / HOUR_MS / it.size }
+    return StatsBoard(days, avg, s.distinctPlaces, s.appointments)
   }
 
   /** The summarizer's result for the period of [kind] holding now; history reaches back before the previous period. */

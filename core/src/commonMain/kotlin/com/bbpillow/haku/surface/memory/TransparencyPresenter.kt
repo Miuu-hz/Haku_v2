@@ -42,6 +42,23 @@ data class MemoryCategoryItem(
   val facts: List<MemoryFact>,
 )
 
+/**
+ * The categories whose facts (or title) match [query] (case-insensitive), keeping only the matching facts; a blank query
+ * returns [categories] unchanged. [MemoryCategoryItem.count] is the number shown, so it follows the filtered facts.
+ */
+fun filterCategories(categories: List<MemoryCategoryItem>, query: String): List<MemoryCategoryItem> {
+  val q = query.trim()
+  if (q.isEmpty()) return categories
+  return categories.mapNotNull { c ->
+    val facts = c.facts.filter { it.text.contains(q, ignoreCase = true) }
+    when {
+      facts.isNotEmpty() -> c.copy(facts = facts, count = facts.size)
+      c.title.contains(q, ignoreCase = true) -> c
+      else -> null
+    }
+  }
+}
+
 /** One "always do this" line the user wrote; the chat reads all of them before every answer. */
 data class StandingItem(val id: String, val text: String)
 

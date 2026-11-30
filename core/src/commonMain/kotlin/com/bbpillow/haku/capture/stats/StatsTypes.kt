@@ -66,6 +66,8 @@ data class PeriodStats(
   val appointments: Int,
   /** Monday = index 0. */
   val weekdays: List<WeekdayUse>,
+  /** Time away from home for each day of the period from [StatsPeriod.startDay]; null = unknown (no stays that day, or no confirmed home). */
+  val dailyAwayMs: List<Long?> = emptyList(),
 ) {
   val awayFromHomeMs: Long? get() = homeMs?.let { recordedMs - it }
 

@@ -77,8 +77,8 @@ fun ModelManagerScreen(
     )
 
     state.message?.let { msg ->
-      SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Orange) {
-        StatusChip("แจ้งเตือน", SemanticTone.ORANGE)
+      SurfaceCard(Modifier.fillMaxWidth()) {
+        StatusChip("หมายเหตุ", SemanticTone.GREY)
         Text(msg, style = MaterialTheme.typography.bodySmall, color = HakuColors.Ink, modifier = Modifier.padding(top = 6.dp))
       }
     }
