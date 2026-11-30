@@ -646,7 +646,7 @@ class TasksPresenterTest {
     assertEquals(listOf("done-1"), board.doneTasks.map { it.id })
     assertEquals(listOf("w-phone", "w-named"), board.waiting.map { it.id })
     assertEquals("0812345678", board.waiting.first().assigneeName)
-    assertEquals("มี 2 งานรอตอบที่ครบกำหนดวันนี้หรือพรุ่งนี้", board.reminderBanner)
+    assertEquals("พรุ่งนี้ครบกำหนด 2 งาน · Haku จะเตือนคุณ 09:00 และเตือนอีกครั้งวันครบกำหนด", board.reminderBanner)
   }
 
   @Test fun acceptProposalStoresCodePreventingDuplicateProposalAndDismissRemovesIt() {
@@ -727,5 +727,104 @@ class TasksPresenterTest {
     assertEquals("รับทราบค่ะ", draft.replyText)
     assertEquals(fixedNow - 2_000L, draft.replyUtcMs)
     assertEquals("Google Messages", draft.replyApp)
+  }
+
+  @Test fun rejectReplyClearsReplyAndRevertsToWaitingReplyAndLoadFollowBoardFormatsDetails() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+
+    // fixedNow is 2026-11-05 10:00 UTC+7
+    val sent = presenter.recordSent(
+      id = null,
+      draft = TaskDraft(
+        title = "ทำสื่อโปรโมต",
+        dueDay = "2026-11-06",
+        important = true,
+        dueMinuteOfDay = 17 * 60,
+        assigneeName = "บี",
+        code = "H7K2",
+      ),
+      channel = "LINE",
+      appPackage = "share",
+    )!!
+
+    val replyAt = fixedNow + 15 * 60_000L // 10:15
+    presenter.onNotification(
+      TaskNotificationInput(
+        packageName = "jp.naver.line.android",
+        appName = "LINE",
+        sender = "บี",
+        body = "ได้เลย เดี๋ยวส่งให้",
+        postedUtcMs = replyAt,
+      ),
+    )
+
+    val boardWithReply = presenter.loadFollowBoard()
+    val acceptedCard = boardWithReply.accepted.single()
+    assertEquals("10:15 “ได้เลย เดี๋ยวส่งให้” · แตะเพื่อดู", acceptedCard.statusLine)
+    assertEquals("จากแจ้งเตือน LINE · 10:15", acceptedCard.replyHeaderText)
+    assertEquals(
+      listOf(
+        "สั่งงาน 5 พ.ย. ทาง LINE",
+        "บีตอบ 5 พ.ย.",
+      ),
+      acceptedCard.historyLines,
+    )
+    assertEquals(
+      "คุณบีครับ ขออนุญาตตามงานทำสื่อโปรโมต ส่งภายใน ศ 6 พ.ย. 17:00 นะครับ ถ้าติดอะไรบอกได้เลย #H7K2",
+      acceptedCard.followUpBody,
+    )
+
+    // Reject reply ("ไม่ใช่") -> reverts status to WAITING_REPLY and clears reply fields
+    assertTrue(presenter.rejectReply(sent.id))
+    assertFalse(presenter.rejectReply("missing-id"))
+    val reverted = repo.find(sent.id)!!
+    assertEquals(TaskStatus.WAITING_REPLY, reverted.status)
+    assertNull(reverted.doneUtcMs)
+    assertNull(reverted.replyText)
+    assertNull(reverted.replyUtcMs)
+    assertNull(reverted.replyApp)
+
+    // Waiting card & overdue card statusLine formatting
+    repo.put(
+      TaskRecord(
+        id = "ov-2days",
+        title = "งานเลยกำหนด 2 วัน",
+        dueUtcMs = TaskRules.dueOfDay("2026-11-03", tzOffsetMinutes),
+        important = false,
+        createdUtcMs = fixedNow - 5 * 86_400_000L,
+      ),
+    )
+    repo.put(
+      TaskRecord(
+        id = "wait-yesterday",
+        title = "งานรอตอบเมื่อวาน",
+        dueUtcMs = TaskRules.dueOfDay("2026-11-05", tzOffsetMinutes),
+        important = false,
+        createdUtcMs = fixedNow - 2 * 86_400_000L,
+        status = TaskStatus.WAITING_REPLY,
+        assigneeName = "น้องซี",
+        code = "C2D3",
+        sentChannel = "SMS/RCS",
+        sentAppPackage = "messages",
+        sentUtcMs = fixedNow - 86_400_000L, // 2026-11-04 10:00
+      ),
+    )
+
+    val boardAfter = presenter.loadFollowBoard()
+    val waitTodayCard = boardAfter.waiting.first { it.id == sent.id }
+    val waitYesterdayCard = boardAfter.waiting.first { it.id == "wait-yesterday" }
+    val overdueCard = boardAfter.overdue.single()
+    assertEquals("ส่ง 10:00 · ยังไม่ตอบ", waitTodayCard.statusLine)
+    assertEquals(
+      listOf(
+        "สั่งงาน 5 พ.ย. ทาง LINE",
+        "เตือนครั้งถัดไป ศ 6 พ.ย.",
+      ),
+      waitTodayCard.historyLines,
+    )
+    assertEquals("ส่งเมื่อวาน 10:00 · ยังไม่ตอบ", waitYesterdayCard.statusLine)
+    assertEquals("เลยมา 2 วัน", overdueCard.statusLine)
+    assertEquals("พรุ่งนี้ครบกำหนด 2 งาน · Haku จะเตือนคุณ 09:00 และเตือนอีกครั้งวันครบกำหนด", boardAfter.reminderBanner)
   }
 }

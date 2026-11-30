@@ -302,4 +302,27 @@ class TaskRulesTest {
     // After customAt passes, waitingTask's Nov 19 09:00 beats customLater's Nov 19 14:00
     assertEquals(nov19_0900, TaskRules.nextReminderWakeUtcMs(listOf(waitingTask, customLater, customTask), customAt, tz))
   }
+
+  @Test fun composeNaturalDraftAndEnsureCodeInMessage() {
+    val tz = 420
+    val dueAt1700 = TaskRules.dueOfDayAndMinute("2026-11-20", 17 * 60, tz)
+
+    assertEquals(
+      "คุณบีครับ รบกวนทำสื่อโปรโมตสินค้าใหม่ ส่งภายใน ศ 20 พ.ย. 17:00 นะครับ ถ้าติดอะไรบอกได้เลย #H7K2",
+      TaskRules.composeNaturalDraft("บี", "ทำสื่อโปรโมตสินค้าใหม่", dueAt1700, hasDueTime = true, tzOffsetMinutes = tz, code = "H7K2"),
+    )
+    assertEquals(
+      "น้องซีครับ ขออนุญาตตามงานส่งใบเสนอราคา ส่งภายใน ศ 20 พ.ย. นะครับ ถ้าติดอะไรบอกได้เลย #H7K2",
+      TaskRules.composeNaturalDraft("น้องซี", "ส่งใบเสนอราคา", dueAt1700, hasDueTime = false, tzOffsetMinutes = tz, code = "H7K2", followUp = true),
+    )
+    assertEquals(
+      "รบกวนตรวจเอกสาร นะครับ ถ้าติดอะไรบอกได้เลย #M9P4",
+      TaskRules.composeNaturalDraft(null, "ตรวจเอกสาร", dueUtcMs = null, hasDueTime = false, tzOffsetMinutes = tz, code = "M9P4"),
+    )
+
+    // ensureCodeInMessage re-appends #CODE if removed and avoids duplicating when present
+    assertEquals("ข้อความแก้ไข #H7K2", TaskRules.ensureCodeInMessage("ข้อความแก้ไข", "h7k2"))
+    assertEquals("ข้อความมี #h7k2 อยู่แล้ว", TaskRules.ensureCodeInMessage("ข้อความมี #h7k2 อยู่แล้ว", "H7K2"))
+    assertEquals("#H7K2", TaskRules.ensureCodeInMessage("   ", "H7K2"))
+  }
 }

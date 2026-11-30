@@ -255,6 +255,45 @@ object TaskRules {
     return "#$code $prefix$title$duePart — Haku"
   }
 
+  /**
+   * Natural Thai message for FollowSend.dc.html, e.g.
+   * "คุณบีครับ รบกวนทำสื่อโปรโมตสินค้าใหม่ ส่งภายใน ศ 20 พ.ย. 17:00 นะครับ ถ้าติดอะไรบอกได้เลย #H7K2"
+   */
+  fun composeNaturalDraft(
+    assigneeName: String?,
+    title: String,
+    dueUtcMs: Long?,
+    hasDueTime: Boolean,
+    tzOffsetMinutes: Int,
+    code: String,
+    followUp: Boolean = false,
+  ): String {
+    val cleanName = cleanAssignee(assigneeName)
+    val greet = when {
+      cleanName == null -> ""
+      cleanName.startsWith("คุณ") || cleanName.startsWith("พี่") || cleanName.startsWith("น้อง") -> "${cleanName}ครับ "
+      else -> "คุณ${cleanName}ครับ "
+    }
+    val verb = if (followUp) "ขออนุญาตตามงาน" else "รบกวน"
+    val duePart = if (dueUtcMs == null) {
+      ""
+    } else {
+      val day = dayOf(dueUtcMs, tzOffsetMinutes)
+      val timePart = if (hasDueTime) " ${formatHhMm(minuteOfDay(dueUtcMs, tzOffsetMinutes))}" else ""
+      " ส่งภายใน ${ThaiDateFormat.shortWeekday(day)} ${ThaiDateFormat.shortDate(day)}$timePart"
+    }
+    return ensureCodeInMessage("${greet}${verb}$title$duePart นะครับ ถ้าติดอะไรบอกได้เลย", code)
+  }
+
+  /** Re-appends `#[code]` at the end if the user deleted it while editing the draft message. */
+  fun ensureCodeInMessage(text: String, code: String): String {
+    val trimmed = text.trim()
+    val cleanCode = code.trim().uppercase()
+    if (cleanCode.isEmpty()) return trimmed
+    val hasCode = Regex("""(?:^|\s)#${Regex.escape(cleanCode)}(?=\s|$)""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)
+    return if (hasCode) trimmed else if (trimmed.isEmpty()) "#$cleanCode" else "$trimmed #$cleanCode"
+  }
+
   /** Computes all task reminders that should fire at [nowUtcMs]. */
   fun dueReminders(
     tasks: List<TaskRecord>,

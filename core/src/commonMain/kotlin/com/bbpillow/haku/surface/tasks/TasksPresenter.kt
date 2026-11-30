@@ -90,6 +90,8 @@ data class FollowTaskCardUi(
   val code: String,
   val assigneePhone: String?,
   val followUpBody: String,
+  val replyHeaderText: String? = null,
+  val historyLines: List<String> = emptyList(),
 )
 
 /** Incoming unmatched `#tag` proposal shown at the top of the Follow Board. */
@@ -123,6 +125,11 @@ private val OPEN_TASK_ORDER = Comparator<TaskRecord> { a, b ->
 
 private const val MIN_PER_DAY = 24 * 60
 
+private fun formatHhMm(minuteOfDay: Int): String {
+  val m = minuteOfDay.coerceIn(0, MIN_PER_DAY - 1)
+  return "${(m / 60).toString().padStart(2, '0')}:${(m % 60).toString().padStart(2, '0')}"
+}
+
 private fun formatDueText(
   dueUtcMs: Long?,
   hasDueTime: Boolean,
@@ -139,9 +146,7 @@ private fun formatDueText(
   if (!hasDueTime) {
     dayPart
   } else {
-    val m = TaskRules.minuteOfDay(dueMs, tzOffsetMinutes).coerceIn(0, MIN_PER_DAY - 1)
-    val hhmm = "${(m / 60).toString().padStart(2, '0')}:${(m % 60).toString().padStart(2, '0')}"
-    "$dayPart $hhmm"
+    "$dayPart ${formatHhMm(TaskRules.minuteOfDay(dueMs, tzOffsetMinutes))}"
   }
 }
 
@@ -529,6 +534,21 @@ class TasksPresenter(
     return true
   }
 
+  /** "ไม่ใช่" on FollowReplyScreen: clears the matched reply and puts status back to [TaskStatus.WAITING_REPLY]. */
+  fun rejectReply(id: String): Boolean {
+    val existing = tasks.find(id) ?: return false
+    tasks.put(
+      existing.copy(
+        status = TaskStatus.WAITING_REPLY,
+        doneUtcMs = null,
+        replyText = null,
+        replyUtcMs = null,
+        replyApp = null,
+      ),
+    )
+    return true
+  }
+
   /** Open becomes done now; done becomes open ([TaskStatus.NOT_STARTED]). Unknown id does nothing. */
   fun toggleDone(id: String) {
     val existing = tasks.find(id) ?: return
@@ -617,6 +637,7 @@ class TasksPresenter(
     val now = clock()
     val todayDay = TaskRules.dayOf(now, tzOffsetMinutes)
     val tomorrowDay = TaskRules.dayOf(TaskRules.dueOfDay(todayDay, tzOffsetMinutes) + 1L, tzOffsetMinutes)
+    val yesterdayDay = TaskRules.dayOf(TaskRules.dueOfDayAndMinute(todayDay, 0, tzOffsetMinutes) - DAY_MS, tzOffsetMinutes)
     val allTasks = tasks.all().map { it.normalized() }
 
     val openTasks = allTasks.filter { it.doneUtcMs == null }.sortedWith(OPEN_TASK_ORDER)
@@ -630,29 +651,72 @@ class TasksPresenter(
       it.status == TaskStatus.ACCEPTED || it.status == TaskStatus.IN_PROGRESS
     }
 
+    fun localMidnightUtc(day: String): Long = TaskRules.dueOfDayAndMinute(day, 0, tzOffsetMinutes)
+
     fun toFollowCard(task: TaskRecord): FollowTaskCardUi {
       val assignee = displayAssigneeOf(task)
-      val isOverdue = task.dueUtcMs != null && task.dueUtcMs < now
+      val dueMs = task.dueUtcMs
+      val isOverdue = dueMs != null && dueMs < now
       val channel = task.replyApp ?: task.sentChannel
-      val statusLine = when (task.status) {
-        TaskStatus.WAITING_REPLY ->
-          if (task.sentChannel != null) "รอตอบ · ส่งทาง ${task.sentChannel}" else "รอตอบ"
-        TaskStatus.ACCEPTED ->
-          if (task.replyApp != null) "รับแล้ว · ตอบทาง ${task.replyApp}" else "รับแล้ว"
+      val statusLine = when {
+        dueMs != null && isOverdue -> {
+          val dueDay = TaskRules.dayOf(dueMs, tzOffsetMinutes)
+          val overdueDays = ((localMidnightUtc(todayDay) - localMidnightUtc(dueDay)) / DAY_MS).toInt()
+          if (overdueDays >= 1) "เลยมา $overdueDays วัน" else "เลยกำหนดวันนี้"
+        }
+        task.status == TaskStatus.WAITING_REPLY -> {
+          if (task.sentUtcMs != null) {
+            val sentDay = TaskRules.dayOf(task.sentUtcMs, tzOffsetMinutes)
+            val sentHhMm = formatHhMm(TaskRules.minuteOfDay(task.sentUtcMs, tzOffsetMinutes))
+            when (sentDay) {
+              todayDay -> "ส่ง $sentHhMm · ยังไม่ตอบ"
+              yesterdayDay -> "ส่งเมื่อวาน $sentHhMm · ยังไม่ตอบ"
+              else -> "ส่ง ${ThaiDateFormat.shortDate(sentDay)} $sentHhMm · ยังไม่ตอบ"
+            }
+          } else {
+            "รอตอบ"
+          }
+        }
+        task.status == TaskStatus.ACCEPTED -> {
+          if (task.replyText != null) {
+            val replyHhMm = task.replyUtcMs?.let { "${formatHhMm(TaskRules.minuteOfDay(it, tzOffsetMinutes))} " }.orEmpty()
+            "${replyHhMm}“${task.replyText}” · แตะเพื่อดู"
+          } else {
+            "รับงานแล้ว"
+          }
+        }
         else -> task.status.thai
       }
       val code = task.code.orEmpty()
-      val followUpBody = if (task.isDelegated && code.isNotBlank()) {
-        TaskRules.composeSendBody(
-          code = code,
+      val followUpBody = if (task.isDelegated && code.isNotEmpty()) {
+        TaskRules.composeNaturalDraft(
+          assigneeName = task.assigneeName,
           title = task.title,
           dueUtcMs = task.dueUtcMs,
           hasDueTime = task.hasDueTime,
           tzOffsetMinutes = tzOffsetMinutes,
+          code = code,
           followUp = true,
         )
       } else {
         ""
+      }
+      val replyHeaderText = "จากแจ้งเตือน ${task.replyApp ?: task.sentChannel ?: "แชท"}" +
+        task.replyUtcMs?.let { " · ${formatHhMm(TaskRules.minuteOfDay(it, tzOffsetMinutes))}" }.orEmpty()
+      val historyLines = buildList {
+        if (task.sentUtcMs != null) {
+          val sentDay = TaskRules.dayOf(task.sentUtcMs, tzOffsetMinutes)
+          add("สั่งงาน ${ThaiDateFormat.shortDate(sentDay)}${task.sentChannel?.let { " ทาง $it" }.orEmpty()}")
+        }
+        if (task.replyUtcMs != null) {
+          val replyDay = TaskRules.dayOf(task.replyUtcMs, tzOffsetMinutes)
+          add("${assignee}ตอบ ${ThaiDateFormat.shortDate(replyDay)}")
+        }
+        val nextRem = TaskRules.nextReminderWakeUtcMs(listOf(task), now, tzOffsetMinutes)
+        if (nextRem != null) {
+          val remDay = TaskRules.dayOf(nextRem, tzOffsetMinutes)
+          add("เตือนครั้งถัดไป ${ThaiDateFormat.shortWeekday(remDay)} ${ThaiDateFormat.shortDate(remDay)}")
+        }
       }
       return FollowTaskCardUi(
         id = task.id,
@@ -667,6 +731,8 @@ class TasksPresenter(
         code = code,
         assigneePhone = task.assigneePhone,
         followUpBody = followUpBody,
+        replyHeaderText = replyHeaderText,
+        historyLines = historyLines,
       )
     }
 
@@ -675,18 +741,19 @@ class TasksPresenter(
       .sortedByDescending { it.doneUtcMs }
       .map { toFlatTaskRow(it, now, todayDay, tomorrowDay, tzOffsetMinutes) }
 
-    val dueSoonWaiting = waitingTasks.filter { t ->
-      val dueDay = t.dueUtcMs?.let { TaskRules.dayOf(it, tzOffsetMinutes) }
-      dueDay == todayDay || dueDay == tomorrowDay
+    val dueTodayCount = waitingTasks.count { t ->
+      t.dueUtcMs?.let { TaskRules.dayOf(it, tzOffsetMinutes) } == todayDay
     }
+    val dueTomorrowCount = waitingTasks.count { t ->
+      t.dueUtcMs?.let { TaskRules.dayOf(it, tzOffsetMinutes) } == tomorrowDay
+    }
+    val dueSoonCount = dueTodayCount + dueTomorrowCount
     val reminderBanner = when {
-      dueSoonWaiting.isEmpty() -> null
-      dueSoonWaiting.size == 1 -> {
-        val t = dueSoonWaiting.first()
-        val dueWord = if (TaskRules.dayOf(t.dueUtcMs!!, tzOffsetMinutes) == todayDay) "วันนี้" else "พรุ่งนี้"
-        "มีงานรอตอบครบกำหนด$dueWord: ${t.title}"
-      }
-      else -> "มี ${dueSoonWaiting.size} งานรอตอบที่ครบกำหนดวันนี้หรือพรุ่งนี้"
+      dueSoonCount == 0 -> null
+      dueTomorrowCount > 0 ->
+        "พรุ่งนี้ครบกำหนด $dueSoonCount งาน · Haku จะเตือนคุณ 09:00 และเตือนอีกครั้งวันครบกำหนด"
+      else ->
+        "วันนี้ครบกำหนด $dueSoonCount งาน · Haku เตือนคุณตอน 09:00"
     }
 
     val proposals = tasks.proposals().map { p ->
