@@ -129,7 +129,9 @@ import com.bbpillow.haku.surface.settings.ModelManagerUiState
 import com.bbpillow.haku.surface.settings.ModelStatus
 import com.bbpillow.haku.surface.settings.LicensesScreen
 import com.bbpillow.haku.surface.settings.PrivacyNoticeScreen
+import com.bbpillow.haku.surface.settings.BriefSettingsScreen
 import com.bbpillow.haku.surface.settings.SettingsScreen
+import com.bbpillow.haku.surface.settings.StyleSettingsScreen
 import com.bbpillow.haku.surface.settings.SettingsUiState
 import com.bbpillow.haku.surface.stats.StatsScreen
 import com.bbpillow.haku.surface.stats.StatsUiState
@@ -301,6 +303,8 @@ fun MainShell(
           onProfileChanged,
           onLlmBack = { if (llmFromChat) closeSettings() else settingsPage.value = SettingsPage.MAIN },
           onClose = closeSettings,
+          onOpenMyData = { closeSettings(); switchTab(TAB_NOTES); notesSub = NotesSub.MEMORY },
+          onOpenPlus = { plusOpen = true },
         )
         a2aOpen -> A2aIntroScreen(
           onBack = { a2aOpen = false },
@@ -313,21 +317,6 @@ fun MainShell(
           id = editingTaskId!!,
           onClosed = { editingTaskId = null; tasksVersion++ },
           onBack = { editingTaskId = null },
-        )
-        chatOpen -> ChatTab(
-          graph = graph,
-          scope = shellScope,
-          turns = chatTurns,
-          onTurns = { chatTurns = it },
-          session = chatSession,
-          onSession = { chatSession = it },
-          chatStop = chatStop,
-          onOpenDay = openDay,
-          onOpenLlmSettings = { llmFromChat = true; settingsPage.value = SettingsPage.LLM; settingsOpen = true },
-          mode = chatMode,
-          // A2A has nowhere to send work until a PC is paired, so it explains itself and the chat keeps its mode
-          onSelectMode = { if (it == ChatMode.A2A) { pairingNotice = null; a2aOpen = true } else chatMode = it },
-          onBack = { chatOpen = false },
         )
         else -> {
           tabStateHolder.SaveableStateProvider(tab) {
@@ -399,6 +388,27 @@ fun MainShell(
           }
         }
       }
+      // the sheet floats over the tab; another full-screen page (settings from the model chip, A2A, plus) takes over from it
+      if (chatOpen && !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null) {
+        AskHakuSheet(onClose = { chatOpen = false }) {
+          ChatTab(
+            graph = graph,
+            scope = shellScope,
+            turns = chatTurns,
+            onTurns = { chatTurns = it },
+            session = chatSession,
+            onSession = { chatSession = it },
+            chatStop = chatStop,
+            onOpenDay = openDay,
+            onOpenLlmSettings = { llmFromChat = true; settingsPage.value = SettingsPage.LLM; settingsOpen = true },
+            mode = chatMode,
+            // A2A has nowhere to send work until a PC is paired, so it explains itself and the chat keeps its mode
+            onSelectMode = { if (it == ChatMode.A2A) { pairingNotice = null; a2aOpen = true } else chatMode = it },
+            contextLabel = NavItems[tab].label,
+            onBack = { chatOpen = false },
+          )
+        }
+      }
     }
   }
 }
@@ -426,6 +436,8 @@ private fun SettingsTab(
   onProfileChanged: (ProfileRecord) -> Unit,
   onLlmBack: () -> Unit,
   onClose: () -> Unit,
+  onOpenMyData: () -> Unit,
+  onOpenPlus: () -> Unit,
 ) {
   val scope = rememberCoroutineScope()
   var state by remember { mutableStateOf<SettingsUiState?>(null) }
@@ -503,10 +515,48 @@ private fun SettingsTab(
       contentPadding = FullScreenPadding,
     )
     SettingsPage.NOTIFICATION_APPS -> return NotificationAppsHost(graph, activity, notifOn) { page = SettingsPage.MAIN }
-    SettingsPage.MAIN -> Unit
+    SettingsPage.MAIN, SettingsPage.STYLE, SettingsPage.BRIEF -> Unit
   }
 
   val s = state ?: return
+  val onNickname = { n: String ->
+    val nextStyle = s.style.copy(nickname = n.take(ProfileStore.MAX_NICKNAME))
+    state = s.copy(style = nextStyle, stylePreview = OnboardingPresenter.preview(nextStyle))
+    scope.launch {
+      graph.safeIo {
+        modelManager.setNickname(n, emptyList())
+        profile.load()
+      }?.let(onProfileChanged)
+    }
+    Unit
+  }
+  val onToggleBrief = { kind: com.bbpillow.haku.surface.settings.BriefKind, on: Boolean ->
+    if (on && !NotifyAccess.granted(activity)) {
+      askingBrief = kind
+      notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    } else {
+      update(syncBriefs) { setBrief(kind, on, it) }
+    }
+  }
+  val onPickBriefTime = { kind: com.bbpillow.haku.surface.settings.BriefKind ->
+    val current = com.bbpillow.haku.surface.settings.DailyBrief.parseMinute(
+      if (kind == com.bbpillow.haku.surface.settings.BriefKind.MORNING) s.morningBriefTime else s.eveningBriefTime,
+    ) ?: 0
+    android.app.TimePickerDialog(activity, { _, h, m -> update(syncBriefs) { setBriefTime(kind, h * 60 + m, it) } }, current / 60, current % 60, true).show()
+  }
+  val backToMain = { page = SettingsPage.MAIN }
+  when (page) {
+    SettingsPage.STYLE -> return StyleSettingsScreen(
+      s, backToMain,
+      onParticle = { p -> update { setParticle(p, it) } },
+      onAddress = { a -> update { setAddress(a, it) } },
+      onNickname = onNickname,
+      contentPadding = FullScreenPadding,
+    )
+    SettingsPage.BRIEF -> return BriefSettingsScreen(s, backToMain, onToggleBrief, onPickBriefTime, contentPadding = FullScreenPadding)
+    else -> Unit
+  }
+  val entitlements by graph.billing.entitlements.collectAsState()
   SettingsScreen(
     state = s,
     notificationAccessOn = notifOn,
@@ -518,20 +568,13 @@ private fun SettingsTab(
     onOpenHealth = { page = SettingsPage.HEALTH },
     onOpenPrivacyNotice = { page = SettingsPage.PRIVACY },
     onOpenLicenses = { page = SettingsPage.LICENSES },
+    onOpenStyle = { page = SettingsPage.STYLE },
+    onOpenBrief = { page = SettingsPage.BRIEF },
+    onOpenMyData = onOpenMyData,
+    onOpenPlus = onOpenPlus,
+    planLabel = if (entitlements.plan == com.bbpillow.haku.capture.stats.Plan.PLUS) "Plus" else "ระดับฟรี",
     onBack = onClose,
     onOpenLlmSettings = { page = SettingsPage.LLM },
-    onParticle = { p -> update { setParticle(p, it) } },
-    onAddress = { a -> update { setAddress(a, it) } },
-    onNickname = { n ->
-      val nextStyle = s.style.copy(nickname = n.take(ProfileStore.MAX_NICKNAME))
-      state = s.copy(style = nextStyle, stylePreview = OnboardingPresenter.preview(nextStyle))
-      scope.launch {
-        graph.safeIo {
-          modelManager.setNickname(n, emptyList())
-          profile.load()
-        }?.let(onProfileChanged)
-      }
-    },
     onToggleLock = { enabled ->
       if (enabled) {
         if (!BiometricLock.available(activity)) {
@@ -542,20 +585,6 @@ private fun SettingsTab(
       } else {
         update { setLock(false, it) }
       }
-    },
-    onToggleBrief = { kind, on ->
-      if (on && !NotifyAccess.granted(activity)) {
-        askingBrief = kind
-        notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-      } else {
-        update(syncBriefs) { setBrief(kind, on, it) }
-      }
-    },
-    onPickBriefTime = { kind ->
-      val current = com.bbpillow.haku.surface.settings.DailyBrief.parseMinute(
-        if (kind == com.bbpillow.haku.surface.settings.BriefKind.MORNING) s.morningBriefTime else s.eveningBriefTime,
-      ) ?: 0
-      android.app.TimePickerDialog(activity, { _, h, m -> update(syncBriefs) { setBriefTime(kind, h * 60 + m, it) } }, current / 60, current % 60, true).show()
     },
     captureOn = capturing,
     onToggleCapture = { on ->
@@ -571,7 +600,7 @@ private fun SettingsTab(
 
 private val CAPTURE_KINDS = listOf(PermissionKind.LOCATION, PermissionKind.ACTIVITY, PermissionKind.CALENDAR)
 
-private enum class SettingsPage { MAIN, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS }
+private enum class SettingsPage { MAIN, STYLE, BRIEF, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS }
 
 /** P5.8: one switch per chat app, each saved at once. The listener reads the same store. */
 @Composable
@@ -1179,6 +1208,7 @@ private fun ChatTab(
   onOpenLlmSettings: () -> Unit,
   mode: ChatMode,
   onSelectMode: (ChatMode) -> Unit,
+  contextLabel: String,
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -1418,6 +1448,7 @@ private fun ChatTab(
     nowUtcMs = System::currentTimeMillis,
     mentionSkills = mentionSkills,
     mentionServiceNames = mentionServiceNames,
+    contextLabel = contextLabel,
     contentPadding = FullScreenPadding,
     onBack = onBack,
   )

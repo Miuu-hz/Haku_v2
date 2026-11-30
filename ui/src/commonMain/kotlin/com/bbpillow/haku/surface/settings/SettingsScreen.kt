@@ -1,10 +1,7 @@
 package com.bbpillow.haku.surface.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,7 +26,6 @@ import com.bbpillow.haku.capture.diary.AddressForm
 import com.bbpillow.haku.capture.diary.EndingParticle
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.FilterChip
-import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.HakuSwitch
 import com.bbpillow.haku.surface.components.SectionLabel
@@ -39,22 +34,18 @@ import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 
 /**
- * Settings screen ("ตั้งค่า") opened from the notes tab and the memory page.
- * Sections: (a) AI ในเครื่อง, (b) คำลงท้าย, (c) สรุปประจำวัน (P5.2, both off by default), (d) ล็อกแอป,
- * (e) ความสามารถเสริม, (f) ความเป็นส่วนตัว (capture on/off, P5.8 notification access, P4.1 audit, PDPA notice). State-hoisted.
+ * Settings screen ("ตั้งค่า"): short summary rows grouped as in Settings.dc.html. Forms live in one-level sub-screens
+ * ([StyleSettingsScreen], [BriefSettingsScreen]); the two switches (capture, app lock) stay inline. State-hoisted.
  */
 @Composable
 fun SettingsScreen(
   state: SettingsUiState,
   onBack: () -> Unit,
   onOpenLlmSettings: () -> Unit,
-  onParticle: (EndingParticle) -> Unit,
-  onAddress: (AddressForm) -> Unit,
-  onNickname: (String) -> Unit,
+  onOpenStyle: () -> Unit,
+  onOpenBrief: () -> Unit,
   onToggleLock: (Boolean) -> Unit,
   modifier: Modifier = Modifier,
-  onToggleBrief: (BriefKind, Boolean) -> Unit = { _, _ -> },
-  onPickBriefTime: (BriefKind) -> Unit = {},
   onOpenExtensions: () -> Unit = {},
   notificationAccessOn: Boolean = false,
   onOpenNotificationAccess: () -> Unit = {},
@@ -64,110 +55,32 @@ fun SettingsScreen(
   onOpenHealth: () -> Unit = {},
   onOpenPrivacyNotice: () -> Unit = {},
   onOpenLicenses: () -> Unit = {},
+  onOpenMyData: () -> Unit = {},
+  onOpenPlus: () -> Unit = {},
+  planLabel: String = "ระดับฟรี",
   captureOn: Boolean = false,
   onToggleCapture: (Boolean) -> Unit = {},
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
   Column(
-    modifier
-      .fillMaxSize()
-      .verticalScroll(rememberScrollState())
-      .padding(contentPadding),
+    modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     BackTitle("ตั้งค่า", onBack)
 
-    SectionLabel("AI ในเครื่อง")
+    SectionLabel("AI และเอเจนต์")
     NavRow(HakuIcons.Box, "AI ในเครื่อง", state.activeModelLabel, onOpenLlmSettings)
-
-    SectionLabel("คำลงท้าย", Modifier.padding(top = 4.dp))
-    SurfaceCard(Modifier.fillMaxWidth()) {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("คำลงท้าย", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-        StyleSegmented(
-          options = listOf(EndingParticle.KRAP to "ครับ", EndingParticle.KA to "ค่ะ", EndingParticle.NONE to "ไม่ใช้"),
-          selected = state.style.particle,
-          onSelect = onParticle,
-        )
-        Text("เรียกคุณว่า", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-        StyleSegmented(
-          options = listOf(AddressForm.KHUN to "คุณ", AddressForm.NICKNAME to "ชื่อเล่น", AddressForm.NONE to "ไม่เรียก"),
-          selected = state.style.address,
-          onSelect = onAddress,
-        )
-        if (state.style.address == AddressForm.NICKNAME) {
-          OutlinedTextField(
-            value = state.style.nickname,
-            onValueChange = onNickname,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("ชื่อเล่นของคุณ") },
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyMedium,
-          )
-        }
-      }
-    }
-    HakuCallout(Modifier.fillMaxWidth(), label = "Haku") {
-      Text("ตัวอย่าง", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-      Text(state.stylePreview, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
-    }
-
-    SectionLabel("สรุปประจำวัน", Modifier.padding(top = 4.dp))
-    SurfaceCard(Modifier.fillMaxWidth()) {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        BriefRow("สรุปเช้า", "เมื่อวานเป็นยังไง และนัดของวันนี้", state.morningBriefOn, state.morningBriefTime,
-          { onToggleBrief(BriefKind.MORNING, it) }, { onPickBriefTime(BriefKind.MORNING) })
-        BriefRow("สรุปเย็น", "วันนี้เป็นยังไง ชวนเล่าเพิ่มถ้าอยาก", state.eveningBriefOn, state.eveningBriefTime,
-          { onToggleBrief(BriefKind.EVENING, it) }, { onPickBriefTime(BriefKind.EVENING) })
-        Text(
-          "แจ้งเตือนวันละไม่เกินหนึ่งครั้งต่อแบบ ไม่มีอะไรจะเล่าก็ไม่แจ้ง หน้าจอล็อกไม่แสดงเนื้อหา สร้างในเครื่องนี้ทั้งหมด",
-          style = MaterialTheme.typography.bodySmall,
-          color = HakuColors.Muted,
-        )
-      }
-    }
-
-    SectionLabel("ล็อกแอป", Modifier.padding(top = 4.dp))
-    SurfaceCard(Modifier.fillMaxWidth()) {
-      Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Icon(HakuIcons.Lock, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
-        Column(Modifier.weight(1f)) {
-          Text("ล็อกแอป", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
-          Text("ต้องสแกนนิ้วก่อนเปิดแอป", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-        }
-        HakuSwitch(
-          checked = state.lockEnabled,
-          onCheckedChange = onToggleLock,
-        )
-      }
-    }
-
-    SectionLabel("ความสามารถเสริม", Modifier.padding(top = 4.dp))
     NavRow(HakuIcons.Spark, "ความสามารถเสริม", "ทักษะในเครื่องและบริการภายนอก (MCP)", onOpenExtensions)
+    NavRow(HakuIcons.Spark, "AI ภายนอก (กุญแจของคุณเอง)", "ส่งเฉพาะข้อความที่คุณกดยืนยันทีละครั้ง", onOpenExternalAi)
+    NavRow(HakuIcons.Grid, "ประวัติการทำงาน", "ทุกคำสั่งที่ Haku ทำแทนคุณ และปุ่มหยุดทั้งหมด", onOpenAudit)
+    NavRow(HakuIcons.Spark, "ตรวจบริบทล่าสุด", "สิ่งที่ส่งให้โมเดลในคำถามล่าสุด", onOpenInspector)
 
-    SectionLabel("ความเป็นส่วนตัว", Modifier.padding(top = 4.dp))
-    SurfaceCard(Modifier.fillMaxWidth()) {
-      Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Icon(HakuIcons.Route, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
-        Column(Modifier.weight(1f)) {
-          Text("บันทึกการเดินทางและนัดอัตโนมัติ", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
-          Text(
-            if (captureOn) "เปิดอยู่ · ปิดแล้วจะหยุดจดตำแหน่งและนัดทันที บันทึกเดิมยังอยู่" else "ปิดอยู่ · Haku ไม่จดตำแหน่งและนัดเอง",
-            style = MaterialTheme.typography.bodySmall,
-            color = HakuColors.Muted,
-          )
-        }
-        HakuSwitch(checked = captureOn, onCheckedChange = onToggleCapture)
-      }
-    }
+    SectionLabel("การจับข้อมูล", Modifier.padding(top = 4.dp))
+    SwitchRow(
+      HakuIcons.Route, "บันทึกการเดินทางและนัดอัตโนมัติ",
+      if (captureOn) "เปิดอยู่ · ปิดแล้วจะหยุดจดตำแหน่งและนัดทันที บันทึกเดิมยังอยู่" else "ปิดอยู่ · Haku ไม่จดตำแหน่งและนัดเอง",
+      captureOn, onToggleCapture,
+    )
     // P5.8: the reason is on screen before the system page opens (Play prominent disclosure, PDPA s.23)
     NavRow(
       HakuIcons.File, "อ่านนัดจากแจ้งเตือนแชท",
@@ -175,20 +88,62 @@ fun SettingsScreen(
         "เลือกได้ทีละแอป อ่านเฉพาะข้อความที่ดูเหมือนนัด กรองในเครื่อง ไม่เก็บข้อความแชท · งานที่มอบหมายเก็บเฉพาะคำตอบที่มี #งาน หรือชื่อผู้รับ",
       onOpenNotificationAccess,
     )
-    NavRow(HakuIcons.Grid, "ประวัติการทำงาน", "ทุกคำสั่งที่ Haku ทำแทนคุณ และปุ่มหยุดทั้งหมด", onOpenAudit)
-    NavRow(HakuIcons.Spark, "AI ภายนอก (กุญแจของคุณเอง)", "ส่งเฉพาะข้อความที่คุณกดยืนยันทีละครั้ง", onOpenExternalAi)
     NavRow(HakuIcons.Spark, "ความพร้อม (Health Connect)", "ปิดไว้ทั้งหมดจนกว่าคุณจะเปิดทีละชนิด", onOpenHealth)
-    NavRow(HakuIcons.Spark, "ตรวจบริบทล่าสุด", "สิ่งที่ส่งให้โมเดลในคำถามล่าสุด", onOpenInspector)
+
+    SectionLabel("งานและการทัก", Modifier.padding(top = 4.dp))
+    NavRow(HakuIcons.Sun, "การทักและสรุป", "เช้า ${state.morningBriefTime} · เย็น ${state.eveningBriefTime}", onOpenBrief)
+
+    SectionLabel("Haku กับคุณ", Modifier.padding(top = 4.dp))
+    NavRow(HakuIcons.Chat, "คำลงท้ายและชื่อเรียก", styleSummary(state), onOpenStyle)
+
+    SectionLabel("ล็อกแอป", Modifier.padding(top = 4.dp))
+    SwitchRow(
+      HakuIcons.Lock, "ล็อกแอป",
+      (if (state.lockEnabled) "เปิดอยู่" else "ปิดอยู่") + " · ต้องสแกนนิ้วก่อนเปิดแอป",
+      state.lockEnabled, onToggleLock,
+    )
+
+    SectionLabel("ข้อมูลของฉัน", Modifier.padding(top = 4.dp))
+    NavRow(HakuIcons.File, "ข้อมูลของฉัน", "ส่งออก สำรอง ลืมทุกอย่าง", onOpenMyData)
+
+    SectionLabel("Haku Plus", Modifier.padding(top = 4.dp))
+    NavRow(HakuIcons.Spark, "Haku Plus", planLabel, onOpenPlus)
+
+    SectionLabel("เกี่ยวกับ", Modifier.padding(top = 4.dp))
     NavRow(HakuIcons.Lock, "ประกาศความเป็นส่วนตัว", "เก็บอะไร ไว้ที่ไหน นานเท่าไร และสิทธิ์ของคุณ", onOpenPrivacyNotice)
-    NavRow(HakuIcons.Grid, "สัญญาอนุญาตโอเพนซอร์ส", "ไลบรารีและข้อมูลแผนที่ที่ Haku ใช้", onOpenLicenses)
+    NavRow(HakuIcons.Grid, "สัญญาอนุญาต", "ไลบรารีและข้อมูลแผนที่ที่ Haku ใช้", onOpenLicenses)
 
     state.message?.let { msg ->
-      Text(
-        msg,
-        style = MaterialTheme.typography.bodySmall,
-        color = HakuColors.OrangeInk,
-        modifier = Modifier.padding(horizontal = 4.dp),
-      )
+      Text(msg, style = MaterialTheme.typography.bodySmall, color = HakuColors.OrangeInk, modifier = Modifier.padding(horizontal = 4.dp))
+    }
+  }
+}
+
+/** "ค่ะ · เรียกชื่อเล่น": the saved particle and address form, in the words of the form itself. */
+private fun styleSummary(state: SettingsUiState): String {
+  val particle = when (state.style.particle) {
+    EndingParticle.KRAP -> "ครับ"
+    EndingParticle.KA -> "ค่ะ"
+    EndingParticle.NONE -> "ไม่ใช้คำลงท้าย"
+  }
+  val address = when (state.style.address) {
+    AddressForm.KHUN -> "เรียกคุณ"
+    AddressForm.NICKNAME -> "เรียกชื่อเล่น"
+    AddressForm.NONE -> "ไม่เรียกชื่อ"
+  }
+  return "$particle · $address"
+}
+
+@Composable
+private fun SwitchRow(icon: ImageVector, title: String, detail: String, on: Boolean, onToggle: (Boolean) -> Unit) {
+  SurfaceCard(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      Icon(icon, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
+      Column(Modifier.weight(1f)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+      }
+      HakuSwitch(checked = on, onCheckedChange = onToggle)
     }
   }
 }
@@ -210,43 +165,6 @@ private fun NavRow(icon: ImageVector, title: String, detail: String, onClick: ()
       }
       Icon(HakuIcons.Chevron, contentDescription = null, tint = HakuColors.Muted, modifier = Modifier.size(18.dp))
     }
-  }
-}
-
-@Composable
-private fun BriefRow(
-  title: String,
-  detail: String,
-  on: Boolean,
-  time: String,
-  onToggle: (Boolean) -> Unit,
-  onPickTime: () -> Unit,
-) {
-  Row(
-    Modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    Column(Modifier.weight(1f)) {
-      Text(title, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
-      Text(detail, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-    }
-    Box(
-      modifier = Modifier
-        .defaultMinSize(minHeight = 44.dp)
-        .clip(HakuRadius.Button)
-        .background(HakuColors.Surface, HakuRadius.Button)
-        .border(1.dp, HakuColors.LineStrong, HakuRadius.Button)
-        .clickable(role = Role.Button, onClickLabel = "เปลี่ยนเวลา$title", onClick = onPickTime)
-        .padding(horizontal = 12.dp, vertical = 8.dp),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text(time, style = MaterialTheme.typography.labelLarge, color = HakuColors.Ink)
-    }
-    HakuSwitch(
-      checked = on,
-      onCheckedChange = onToggle,
-    )
   }
 }
 
