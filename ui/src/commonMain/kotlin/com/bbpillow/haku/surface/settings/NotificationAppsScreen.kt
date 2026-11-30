@@ -63,7 +63,7 @@ fun NotificationAppsScreen(
       ) {
         Icon(HakuIcons.Lock, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
         Text(
-          text = "Haku อ่านเฉพาะแอปที่เปิดไว้ เพื่อเสนอนัดให้คุณกดเพิ่มเอง ข้อความไม่ออกนอกเครื่องและไม่ถูกเก็บ · ข้ามแจ้งเตือนไลฟ์เสมอ",
+          text = "Haku อ่านเฉพาะแอปที่เปิดไว้ เพื่อเสนอนัดให้คุณกดเพิ่มเอง และอ่านคำตอบของงานที่คุณมอบหมาย (เฉพาะข้อความที่มีรหัส #งาน หรือจากชื่อผู้รับงาน เก็บไม่เกิน 200 ตัวอักษรในเครื่อง และลบเมื่อลบงาน) ข้อความอื่นไม่ถูกเก็บ · ข้ามแจ้งเตือนไลฟ์เสมอ",
           style = MaterialTheme.typography.bodySmall,
           color = HakuColors.Ink,
           modifier = Modifier.weight(1f),
