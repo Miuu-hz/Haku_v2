@@ -46,6 +46,8 @@ data class FlatTaskRow(
   val important: Boolean = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.IMPORTANT,
   val isUrgent: Boolean = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.URGENT,
   val code: String? = null,
+  /** Delegated but never sent: the table shows "ร่าง" instead of the status. */
+  val isDraft: Boolean = false,
 )
 
 /** Always the four boxes, in [TaskQuadrant] order, even when empty. */
@@ -186,6 +188,7 @@ private fun toFlatTaskRow(
     important = task.important,
     isUrgent = TaskRules.isUrgent(task, nowUtcMs),
     code = task.code,
+    isDraft = task.isDelegated && task.sentUtcMs == null && !isDone,
   )
 }
 
