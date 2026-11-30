@@ -135,8 +135,10 @@ import com.bbpillow.haku.surface.stats.StatsScreen
 import com.bbpillow.haku.surface.stats.StatsUiState
 import com.bbpillow.haku.surface.tasks.TaskDraft
 import com.bbpillow.haku.surface.tasks.TaskEditScreen
+import com.bbpillow.haku.surface.tasks.TaskReplyState
 import com.bbpillow.haku.platform.notify.TaskReminderWorker
 import com.bbpillow.haku.task.TaskRecord
+import com.bbpillow.haku.task.TaskRules
 import com.bbpillow.haku.thinking.GenerateEvent
 import com.bbpillow.haku.thinking.GenerateInput
 import com.bbpillow.haku.thinking.GenerateOutput
@@ -1043,12 +1045,20 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
   val isNew = id == NEW_TASK
   var initial by remember(id) { mutableStateOf<TaskDraft?>(null) }
   var ready by remember(id) { mutableStateOf(isNew) }
+  var reply by remember(id) { mutableStateOf(TaskReplyState()) }
   val offersVersion by graph.offersVersion.collectAsState()
+  suspend fun reloadReply() {
+    reply = TaskReplyState.of(graph.safeIo { tasksPresenter.draftOf(id) })
+  }
   LaunchedEffect(id, offersVersion) {
     if (!isNew) {
-      val fresh = graph.safeIo { tasksPresenter.draftOf(id) }
-      // a reply that arrives while the page is open shows live; other changes must not wipe what the user is typing
-      if (!ready || fresh?.replyUtcMs != initial?.replyUtcMs) initial = fresh
+      // the form is read once; a reply arriving later only refreshes the reply part, so typing is never wiped
+      if (!ready) {
+        initial = graph.safeIo { tasksPresenter.draftOf(id) }
+        reply = TaskReplyState.of(initial)
+      } else {
+        reloadReply()
+      }
       ready = true
     }
   }
@@ -1072,6 +1082,8 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
   }
   TaskEditScreen(
     initial = initial,
+    reply = reply,
+    nowUtcMs = now,
     todayDay = graph.today(now),
     tomorrowDay = graph.today(now + DAY_MS),
     onSave = { draft ->
@@ -1080,7 +1092,13 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
       }
     },
     onDelete = if (isNew) null else ({
-      scope.launch { if (graph.safeIo { tasksPresenter.delete(id) } != null) { syncReminders(); onClosed() } else context.toastNotSaved() }
+      scope.launch {
+        if (graph.safeIo { tasksPresenter.delete(id) } != null) {
+          TaskReminderWorker.cancelFor(context, id)
+          syncReminders()
+          onClosed()
+        } else context.toastNotSaved()
+      }
     }),
     onBack = onBack,
     tzOffsetMinutes = graph.tzOffsetMinutes,
@@ -1094,30 +1112,30 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
       scope.launch {
         val channel = draft.sentChannel?.takeIf { it == "RCS" || it == "SMS" } ?: "SMS"
         val saved = graph.safeIo { tasksPresenter.recordSent(taskId, draft, channel = channel, appPackage = "messages") }
-        sentOk(saved) { launchSmsOrRcs(context, saved?.assigneePhone ?: draft.assigneePhone.orEmpty(), body) }
+        val sentBody = TaskRules.withStoredCode(body, draft.code, saved?.code)
+        sentOk(saved) { launchSmsOrRcs(context, saved?.assigneePhone ?: draft.assigneePhone.orEmpty(), sentBody) }
       }
     },
     onShareText = { draft, body ->
       scope.launch {
         val saved = graph.safeIo { tasksPresenter.recordSent(taskId, draft, channel = "LINE", appPackage = "share") }
-        sentOk(saved) { launchShareText(context, body) }
+        sentOk(saved) { launchShareText(context, TaskRules.withStoredCode(body, draft.code, saved?.code)) }
       }
+    },
+    // a reply to the assignee's reply only opens the composer: the task (reply, status) is left as it is
+    onSendReply = { channel, phone, body ->
+      if (channel == "LINE") launchShareText(context, body) else launchSmsOrRcs(context, phone.orEmpty(), body)
     },
     onClearReply = if (isNew) null else ({
       scope.launch {
-        if (graph.safeIo { tasksPresenter.clearReply(id) } == true) initial = graph.safeIo { tasksPresenter.draftOf(id) } else context.toastNotSaved()
-      }
-    }),
-    onApplyReplyProposal = if (isNew) null else ({ applyStatus, newDueDay ->
-      scope.launch {
-        if (graph.safeIo { tasksPresenter.applyReplyProposal(id, applyStatus, newDueDay) } == true) { syncReminders(); onClosed() } else context.toastNotSaved()
+        if (graph.safeIo { tasksPresenter.clearReply(id) } == true) reloadReply() else context.toastNotSaved()
       }
     }),
     onRejectReply = if (isNew) null else ({
       scope.launch {
         if (graph.safeIo { tasksPresenter.rejectReply(id) } == true) {
           syncReminders()
-          initial = graph.safeIo { tasksPresenter.draftOf(id) }
+          reloadReply()
         } else context.toastNotSaved()
       }
     }),

@@ -268,12 +268,7 @@ object TaskRules {
     code: String,
     followUp: Boolean = false,
   ): String {
-    val cleanName = cleanAssignee(assigneeName)
-    val greet = when {
-      cleanName == null -> ""
-      cleanName.startsWith("คุณ") || cleanName.startsWith("พี่") || cleanName.startsWith("น้อง") -> "${cleanName}ครับ "
-      else -> "คุณ${cleanName}ครับ "
-    }
+    val greet = greeting(assigneeName)
     val verb = if (followUp) "ขออนุญาตตามงาน" else "รบกวน"
     val duePart = if (dueUtcMs == null) {
       ""
@@ -283,6 +278,28 @@ object TaskRules {
       " ส่งภายใน ${ThaiDateFormat.shortWeekday(day)} ${ThaiDateFormat.shortDate(day)}$timePart"
     }
     return ensureCodeInMessage("${greet}${verb}$title$duePart นะครับ ถ้าติดอะไรบอกได้เลย", code)
+  }
+
+  private fun greeting(assigneeName: String?): String {
+    val cleanName = cleanAssignee(assigneeName)
+    return when {
+      cleanName == null -> ""
+      cleanName.startsWith("คุณ") || cleanName.startsWith("พี่") || cleanName.startsWith("น้อง") -> "${cleanName}ครับ "
+      else -> "คุณ${cleanName}ครับ "
+    }
+  }
+
+  /** Short acknowledgement of a reply the assignee sent, ending with `#[code]`. Sending it never changes the task. */
+  fun composeReplyAck(assigneeName: String?, code: String): String =
+    ensureCodeInMessage("${greeting(assigneeName)}ได้ครับ ขอบคุณครับ", code)
+
+  /** [body] drafted with [draftCode] but the task stored [storedCode]: swap so the message carries the stored one. */
+  fun withStoredCode(body: String, draftCode: String?, storedCode: String?): String {
+    val stored = storedCode ?: return body
+    val draft = draftCode?.trim()?.uppercase().orEmpty()
+    if (draft.isEmpty() || draft == stored.trim().uppercase()) return ensureCodeInMessage(body, stored)
+    val token = Regex("""#${Regex.escape(draft)}(?=\s|$)""", RegexOption.IGNORE_CASE)
+    return ensureCodeInMessage(body.replace(token, "").replace(Regex("[ \t]{2,}"), " "), stored)
   }
 
   /** Re-appends `#[code]` at the end if the user deleted it while editing the draft message. */
@@ -434,14 +451,18 @@ object TaskRules {
     return out
   }
 
-  /** Next strictly-future UTC wake-up instant across all open tasks, or null if none scheduled. */
+  /**
+   * Next UTC wake-up instant across all open tasks, or null if none scheduled. An unfired reminder that is
+   * at most [REMINDER_LATE_LIMIT_MS] in the past counts as due now (now + 1) so it still fires.
+   */
   fun nextReminderWakeUtcMs(
     tasks: List<TaskRecord>,
     nowUtcMs: Long,
     tzOffsetMinutes: Int,
   ): Long? {
     var earliest: Long? = null
-    fun consider(ts: Long) {
+    fun consider(raw: Long) {
+      val ts = if (raw <= nowUtcMs && nowUtcMs - raw <= REMINDER_LATE_LIMIT_MS) nowUtcMs + 1L else raw
       if (ts > nowUtcMs && (earliest == null || ts < earliest!!)) {
         earliest = ts
       }

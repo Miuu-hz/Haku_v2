@@ -125,6 +125,7 @@ import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import com.bbpillow.haku.surface.chat.RouteEmbedOutput
 import com.bbpillow.haku.surface.chat.RouteExampleRecord
 import com.bbpillow.haku.surface.chat.RouteExampleStore
+import com.bbpillow.haku.platform.notify.TaskReminderWorker
 import com.bbpillow.haku.surface.memory.ForgetEverything
 import com.bbpillow.haku.surface.memory.TransparencyPresenter
 import com.bbpillow.haku.surface.note.NotesPresenter
@@ -524,7 +525,8 @@ class AppGraph(val app: Application) {
     actionGate.clear()
     lastContext.clear()
     clearRouteCache(all = false)
-    NotificationManagerCompat.from(app).cancelAll()
+    NotificationManagerCompat.from(app).cancelAll() // includes the "task-reminders" channel
+    TaskReminderWorker.sync(app) // tasks are gone: cancels the pending reminder run
     offersVersion.update { it + 1 }
     HakuWidget.refresh(app)
     return state

@@ -427,4 +427,33 @@ class TaskMessageMatcherTest {
     assertEquals("กาแฟ", proposal.title)
     assertEquals(TaskRules.MAX_ASSIGNEE_CHARS, proposal.sender.length)
   }
+
+  private fun smsFrom(sender: String, body: String) = TaskNotificationInput(
+    packageName = "com.google.android.apps.messaging",
+    appName = "Google Messages",
+    sender = sender,
+    body = body,
+    postedUtcMs = baseTime,
+  )
+
+  @Test fun ruleBSecondMessageFromSameSenderDoesNotReplaceStoredReply() {
+    val answered = delegatedTask(status = TaskStatus.ACCEPTED).copy(replyText = "ได้ค่ะ", replyUtcMs = baseTime - 1_000L)
+    assertIs<TaskMatchOutput.Ignored>(TaskMessageMatcher.match(smsFrom("น้องซี", "ขอบคุณค่ะ"), listOf(answered)))
+  }
+
+  @Test fun ruleBIgnoresTaskWhoseStatusTheUserSetAwayFromWaitingReply() {
+    val inProgress = delegatedTask(status = TaskStatus.IN_PROGRESS)
+    assertIs<TaskMatchOutput.Ignored>(TaskMessageMatcher.match(smsFrom("น้องซี", "ทำอยู่ค่ะ"), listOf(inProgress)))
+  }
+
+  @Test fun ruleBMayMatchAgainOnlyWhenWaitingReplyAndNoReplyLikeAfterRejectReply() {
+    val afterReject = delegatedTask(status = TaskStatus.WAITING_REPLY)
+    assertIs<TaskMatchOutput.ReplyMatched>(TaskMessageMatcher.match(smsFrom("น้องซี", "เรื่องอื่นค่ะ"), listOf(afterReject)))
+  }
+
+  @Test fun ruleAHashCodeStillUpdatesAnAlreadyAnsweredOpenTask() {
+    val answered = delegatedTask(status = TaskStatus.ACCEPTED).copy(replyText = "ได้ค่ะ")
+    val out = TaskMessageMatcher.match(smsFrom("ใครก็ได้", "เลื่อนเป็นวันศุกร์ #H7K2"), listOf(answered))
+    assertIs<TaskMatchOutput.ReplyMatched>(out)
+  }
 }
