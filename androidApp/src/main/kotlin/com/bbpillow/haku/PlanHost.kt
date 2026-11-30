@@ -16,7 +16,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.bbpillow.haku.surface.plan.PlanCalendarMode
+import com.bbpillow.haku.surface.plan.PlanMonthUiState
 import com.bbpillow.haku.surface.plan.PlanScreen
+import com.bbpillow.haku.surface.plan.PlanWeekPresenter
 import com.bbpillow.haku.surface.plan.PlanWeekUiState
 import com.bbpillow.haku.surface.tasks.TasksUiState
 import kotlinx.coroutines.launch
@@ -30,9 +33,14 @@ internal fun PlanTab(
   onTasksChanged: () -> Unit,
   contentPadding: PaddingValues,
 ) {
+  var calendarModeName by rememberSaveable { mutableStateOf(PlanCalendarMode.WEEK.name) }
+  val calendarMode = PlanCalendarMode.entries.firstOrNull { it.name == calendarModeName } ?: PlanCalendarMode.WEEK
   var weekOffset by rememberSaveable { mutableIntStateOf(0) }
+  var monthOffset by rememberSaveable { mutableIntStateOf(0) }
+  var focusedDay by rememberSaveable { mutableStateOf<String?>(null) }
   var tasksState by remember { mutableStateOf<TasksUiState?>(null) }
   var weekState by remember { mutableStateOf<PlanWeekUiState?>(null) }
+  var monthState by remember { mutableStateOf<PlanMonthUiState?>(null) }
   val offersVersion by graph.offersVersion.collectAsState()
   var resumes by remember { mutableIntStateOf(0) }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -44,21 +52,28 @@ internal fun PlanTab(
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
 
-  LaunchedEffect(tasksVersion, weekOffset, offersVersion, resumes) {
+  LaunchedEffect(tasksVersion, weekOffset, monthOffset, calendarMode, offersVersion, resumes) {
     val now = System.currentTimeMillis()
     val loaded = graph.safeIo {
       syncCalendar(now)
-      tasksPresenter.load() to planWeek.load(now, weekOffset)
+      Triple(
+        tasksPresenter.load(),
+        planWeek.load(now, weekOffset),
+        if (calendarMode == PlanCalendarMode.MONTH || monthState == null) planWeek.loadMonth(now, monthOffset) else monthState,
+      )
     } ?: return@LaunchedEffect
     tasksState = loaded.first
     weekState = loaded.second
+    monthState = loaded.third
   }
 
   val ts = tasksState ?: return
   val ws = weekState ?: return
+  val ms = monthState ?: return
   PlanScreen(
     tasksState = ts,
     weekState = ws,
+    monthState = ms,
     onToggleDone = { id ->
       scope.launch {
         if (graph.safeIo { tasksPresenter.toggleDone(id) } != null) onTasksChanged() else context.toastNotSaved()
@@ -66,7 +81,25 @@ internal fun PlanTab(
     },
     onOpenTask = onOpenTask,
     onAddTask = onAddTask,
-    onChangeWeek = { weekOffset = it },
+    onChangeWeek = { next ->
+      focusedDay = null
+      weekOffset = next
+    },
+    calendarMode = calendarMode,
+    focusedDay = focusedDay,
+    onChangeCalendarMode = { next ->
+      if (next == PlanCalendarMode.MONTH && calendarMode == PlanCalendarMode.WEEK) {
+        val midDay = ws.days.getOrNull(3)?.day ?: ws.days.first().day
+        monthOffset = PlanWeekPresenter.monthOffsetForDay(System.currentTimeMillis(), graph.tzOffsetMinutes, midDay)
+      }
+      calendarModeName = next.name
+    },
+    onChangeMonth = { next -> monthOffset = next },
+    onSelectMonthDay = { day ->
+      weekOffset = PlanWeekPresenter.weekOffsetForDay(System.currentTimeMillis(), graph.tzOffsetMinutes, day)
+      focusedDay = day
+      calendarModeName = PlanCalendarMode.WEEK.name
+    },
     contentPadding = contentPadding,
   )
 }
