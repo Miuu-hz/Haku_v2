@@ -50,7 +50,7 @@ internal class FakeLedger : DiaryLedgerRepository {
   override fun find(lineId: String) = rows[lineId]
   override fun findByRecord(memoryDay: String, recordId: String) =
     rows.values.firstOrNull { it.memoryDay == memoryDay && it.memoryRecordId == recordId }
-  override fun recordWritten(lineId: String, memoryDay: String, memoryRecordId: String, typeKey: String) {
+  override fun recordWritten(lineId: String, memoryDay: String, memoryRecordId: String, typeKey: String, sourceKind: DiarySourceKind) {
     if (rows[lineId] != null) return
     rows[lineId] = DiaryLedgerEntry(lineId, memoryDay, memoryRecordId, false)
     typeOf[lineId] = typeKey

@@ -77,6 +77,9 @@ import android.app.ActivityManager
 import android.app.Application
 import com.bbpillow.haku.capture.CaptureEventStore
 import com.bbpillow.haku.capture.CaptureQueryInput
+import com.bbpillow.haku.capture.EventMarkStore
+import com.bbpillow.haku.goal.GoalStore
+import com.bbpillow.haku.surface.widget.WidgetConfigStore
 import com.bbpillow.haku.capture.PlaceGuessOutput
 import com.bbpillow.haku.capture.PlaceRecognitionInput
 import com.bbpillow.haku.capture.PlaceRecognizer
@@ -342,6 +345,12 @@ class AppGraph(val app: Application) {
     val routingStats = RoutingStatsStore(db)
     val routeExamples = RouteExampleStore(db)
     val expenses = ExpenseStore(db)
+    /** Goals, life areas and minimums (the user's own answers): gone with forget-everything. */
+    val goals = GoalStore(db)
+    /** "Done" ticks on calendar activities, kept 30 days. */
+    val eventMarks = EventMarkStore(db)
+    /** Home-screen widget settings: no personal data, reset by forget-everything. */
+    val widgetConfigs = WidgetConfigStore(db)
     val tasksPresenter = TasksPresenter(tasks, tz, System::currentTimeMillis, { UUID.randomUUID().toString() }, events)
 
     /** The enabled-or-not tool a call names, from the servers as stored now. */
@@ -372,8 +381,8 @@ class AppGraph(val app: Application) {
     /** P3.5 widget / lock-screen / notification-reply notes (write-only). */
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
-      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples), connections, tz,
-      diary, places, chatHistory, routeExamples, System::currentTimeMillis,
+      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs), connections, tz,
+      diary, places, chatHistory, routeExamples, goals, System::currentTimeMillis,
     )
     val onboarding = OnboardingPresenter(profile, places)
     val modelManager = ModelManagerPresenter(profile)

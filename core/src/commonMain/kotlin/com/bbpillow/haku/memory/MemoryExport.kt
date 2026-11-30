@@ -1,5 +1,11 @@
 package com.bbpillow.haku.memory
 
+import com.bbpillow.haku.capture.ArrivalNudge
+import com.bbpillow.haku.capture.PlaceLifeArea
+import com.bbpillow.haku.goal.GoalKind
+import com.bbpillow.haku.goal.GoalStatus
+import com.bbpillow.haku.goal.LifeRate
+
 /** One message inside an exported chat conversation (PDPA s.30 right of access). */
 data class ExportChatMessageRecord(val role: String, val text: String, val atEpochMs: Long)
 
@@ -14,16 +20,40 @@ data class ExportChatConversationRecord(
 /** One saved routing example exported under PDPA s.30. */
 data class ExportRouteExampleRecord(val question: String, val route: String, val atEpochMs: Long)
 
+/** One goal with its steps, for the export. */
+data class ExportGoalRecord(
+  val title: String,
+  val kind: GoalKind,
+  val seasonKey: String,
+  val startsDay: String,
+  val endsDay: String,
+  val status: GoalStatus,
+  val steps: List<ExportGoalStepRecord>,
+)
+
+data class ExportGoalStepRecord(val title: String, val done: Boolean)
+
+/** One life area with the user's own rating (null = not answered) and its minimums. */
+data class ExportLifeAreaRecord(val name: String, val rate: LifeRate?, val minimums: List<ExportMinimumRecord>)
+
+/** [hitDays] are the local days the minimum was kept. */
+data class ExportMinimumRecord(val rule: String, val perWeek: Int, val hitDays: List<String>)
+
+data class ExportPlaceRecord(val name: String, val lifeArea: PlaceLifeArea?, val arrivalNudge: ArrivalNudge)
+
 /**
  * P3.4 export: every personal-data record as one readable Markdown document (standing, intentions, core by category,
- * daily log, dream reports, chat conversations, and saved router examples). Text is written verbatim so nothing is cut.
- * User-initiated and handed to the OS file picker by the caller: it is not network egress.
+ * daily log, dream reports, goals, life areas, places, chat conversations, and saved router examples). Text is written
+ * verbatim so nothing is cut. User-initiated and handed to the OS file picker by the caller: it is not network egress.
  */
 object MemoryExport {
   fun markdown(
     memory: MemoryRepository,
     chats: List<ExportChatConversationRecord> = emptyList(),
     routeExamples: List<ExportRouteExampleRecord> = emptyList(),
+    goals: List<ExportGoalRecord> = emptyList(),
+    lifeAreas: List<ExportLifeAreaRecord> = emptyList(),
+    places: List<ExportPlaceRecord> = emptyList(),
   ): String = buildString {
     appendLine("# Haku: ความจำทั้งหมดของคุณ")
     section("คำสั่งถาวร", memory.readStanding())
@@ -31,8 +61,38 @@ object MemoryExport {
     for (c in memory.listCategories()) section("หมวด ${c.slug}", memory.readCategory(c.slug))
     for (day in memory.listDays()) section("บันทึกประจำวัน $day", memory.readDay(day))
     for (day in memory.listDreamDays()) memory.readDreamReport(day)?.let { appendLine("\n## รายงานการย่อยความจำ $day\n\n$it") }
+    goalsSection(goals)
+    lifeAreasSection(lifeAreas)
+    placesSection(places)
     for (chat in chats) chatSection(chat)
     routeExamplesSection(routeExamples)
+  }
+
+  private fun StringBuilder.goalsSection(goals: List<ExportGoalRecord>) {
+    if (goals.isEmpty()) return
+    appendLine("\n## เป้าหมาย")
+    for (g in goals) {
+      appendLine("\n### ${g.title}\n\nประเภท: ${g.kind.thai()} · ช่วง ${g.seasonKey} (${g.startsDay} ถึง ${g.endsDay}) · สถานะ: ${g.status.thai()}")
+      for (s in g.steps) appendLine("- [${if (s.done) "x" else " "}] ${s.title}")
+    }
+  }
+
+  private fun StringBuilder.lifeAreasSection(areas: List<ExportLifeAreaRecord>) {
+    if (areas.isEmpty()) return
+    appendLine("\n## ด้านชีวิตและขั้นต่ำ")
+    for (a in areas) {
+      appendLine("\n### ${a.name} (ระดับ: ${a.rate?.thai() ?: "ยังไม่ได้ตอบ"})")
+      for (m in a.minimums) {
+        val hits = if (m.hitDays.isEmpty()) "ยังไม่มี" else m.hitDays.joinToString(", ")
+        appendLine("- ${m.rule} (ต่อสัปดาห์ ${m.perWeek} ครั้ง) ทำแล้ว: $hits")
+      }
+    }
+  }
+
+  private fun StringBuilder.placesSection(places: List<ExportPlaceRecord>) {
+    if (places.isEmpty()) return
+    appendLine("\n## สถานที่ (ด้านชีวิตและการทัก)")
+    for (p in places) appendLine("- ${p.name}: ด้าน ${p.lifeArea?.thai() ?: "ยังไม่ระบุ"} · ${p.arrivalNudge.thai()}")
   }
 
   private fun StringBuilder.section(title: String, records: List<MemoryRecord>) {
@@ -54,4 +114,34 @@ object MemoryExport {
     appendLine("\n## ตัวอย่างการเลือกเส้นทางคำถาม")
     for (e in examples) appendLine("\n### ${MemoryFormat.formatUtc(e.atEpochMs)} (${e.route})\n\n${e.question}")
   }
+}
+
+private fun GoalKind.thai(): String = when (this) {
+  GoalKind.WORK -> "งาน"
+  GoalKind.LIFE -> "ชีวิต"
+}
+
+private fun GoalStatus.thai(): String = when (this) {
+  GoalStatus.ACTIVE -> "กำลังทำ"
+  GoalStatus.PARKED -> "เก็บไว้รอบหน้า"
+  GoalStatus.DONE -> "เสร็จแล้ว"
+}
+
+private fun LifeRate.thai(): String = when (this) {
+  LifeRate.GOOD -> "ไปได้ดี"
+  LifeRate.OK -> "พอไหว"
+  LifeRate.CHECK -> "ต้องดู"
+}
+
+private fun PlaceLifeArea.thai(): String = when (this) {
+  PlaceLifeArea.HEALTH -> "สุขภาพ"
+  PlaceLifeArea.FAMILY -> "ครอบครัว"
+  PlaceLifeArea.WORK -> "งาน"
+  PlaceLifeArea.FRIENDS -> "เพื่อน"
+  PlaceLifeArea.NONE -> "ไม่นับ"
+}
+
+private fun ArrivalNudge.thai(): String = when (this) {
+  ArrivalNudge.OFF -> "ไม่ทักเมื่อถึง"
+  ArrivalNudge.URGENT_TODAY -> "ทักเมื่อถึงถ้ามีงานด่วนวันนี้"
 }

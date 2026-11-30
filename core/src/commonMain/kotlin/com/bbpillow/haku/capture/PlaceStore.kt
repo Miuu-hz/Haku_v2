@@ -12,10 +12,16 @@ class PlaceStore(private val db: SQLiteConnection) : PlaceRepository {
         "label TEXT, category TEXT NOT NULL, confirmed INTEGER NOT NULL, auto_name TEXT)",
     )
     if (!hasColumn("auto_name")) db.execSQL("ALTER TABLE places ADD COLUMN auto_name TEXT")
+    if (!hasColumn("life_area")) {
+      db.execSQL("ALTER TABLE places ADD COLUMN life_area TEXT CHECK(life_area IN ('HEALTH','FAMILY','WORK','FRIENDS','NONE'))")
+    }
+    if (!hasColumn("arrival_nudge")) {
+      db.execSQL("ALTER TABLE places ADD COLUMN arrival_nudge TEXT NOT NULL DEFAULT 'OFF' CHECK(arrival_nudge IN ('OFF','URGENT_TODAY'))")
+    }
   }
 
   override fun list(): List<PlaceRecord> =
-    db.prepare("SELECT id, lat, lon, label, category, confirmed, auto_name FROM places ORDER BY id").use { st ->
+    db.prepare("SELECT id, lat, lon, label, category, confirmed, auto_name, life_area, arrival_nudge FROM places ORDER BY id").use { st ->
       buildList {
         while (st.step()) {
           add(
@@ -24,6 +30,8 @@ class PlaceStore(private val db: SQLiteConnection) : PlaceRepository {
               if (st.isNull(3)) null else st.getText(3),
               PlaceCategory.valueOf(st.getText(4)), st.getLong(5) == 1L,
               if (st.isNull(6)) null else st.getText(6),
+              if (st.isNull(7)) null else PlaceLifeArea.valueOf(st.getText(7)),
+              ArrivalNudge.valueOf(st.getText(8)),
             ),
           )
         }
@@ -33,7 +41,7 @@ class PlaceStore(private val db: SQLiteConnection) : PlaceRepository {
   override fun addNew(places: List<PlaceRecord>): Int = inTransaction {
     places.count { p ->
       run(
-        "INSERT OR IGNORE INTO places(id, lat, lon, label, category, confirmed) VALUES(?,?,?,?,?,?)",
+        "INSERT OR IGNORE INTO places(id, lat, lon, label, category, confirmed, life_area, arrival_nudge) VALUES(?,?,?,?,?,?,?,?)",
       ) {
         it.bindText(1, p.id)
         it.bindDouble(2, p.lat)
@@ -41,6 +49,8 @@ class PlaceStore(private val db: SQLiteConnection) : PlaceRepository {
         if (p.label == null) it.bindNull(4) else it.bindText(4, p.label)
         it.bindText(5, p.category.name)
         it.bindLong(6, if (p.confirmed) 1 else 0)
+        if (p.lifeArea == null) it.bindNull(7) else it.bindText(7, p.lifeArea.name)
+        it.bindText(8, p.arrivalNudge.name)
       }
       changes() > 0
     }
@@ -58,6 +68,22 @@ class PlaceStore(private val db: SQLiteConnection) : PlaceRepository {
   override fun setAutoName(id: String, name: String, replace: Boolean): Boolean = inTransaction {
     run("UPDATE places SET auto_name = ? WHERE id = ? AND confirmed = 0" + if (replace) "" else " AND auto_name IS NULL") {
       it.bindText(1, name)
+      it.bindText(2, id)
+    }
+    changes() > 0
+  }
+
+  override fun setLifeArea(id: String, area: PlaceLifeArea?): Boolean = inTransaction {
+    run("UPDATE places SET life_area = ? WHERE id = ?") {
+      if (area == null) it.bindNull(1) else it.bindText(1, area.name)
+      it.bindText(2, id)
+    }
+    changes() > 0
+  }
+
+  override fun setArrivalNudge(id: String, nudge: ArrivalNudge): Boolean = inTransaction {
+    run("UPDATE places SET arrival_nudge = ? WHERE id = ?") {
+      it.bindText(1, nudge.name)
       it.bindText(2, id)
     }
     changes() > 0

@@ -1,12 +1,19 @@
 package com.bbpillow.haku.surface.memory
 
+import com.bbpillow.haku.capture.ArrivalNudge
 import com.bbpillow.haku.capture.PlaceRepository
 import com.bbpillow.haku.capture.diary.DiaryComposer
 import com.bbpillow.haku.capture.diary.DiaryLineKind
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.CoreCategories
 import com.bbpillow.haku.memory.ExportChatConversationRecord
+import com.bbpillow.haku.goal.GoalRepository
 import com.bbpillow.haku.memory.ExportChatMessageRecord
+import com.bbpillow.haku.memory.ExportGoalRecord
+import com.bbpillow.haku.memory.ExportGoalStepRecord
+import com.bbpillow.haku.memory.ExportLifeAreaRecord
+import com.bbpillow.haku.memory.ExportMinimumRecord
+import com.bbpillow.haku.memory.ExportPlaceRecord
 import com.bbpillow.haku.memory.ExportRouteExampleRecord
 import com.bbpillow.haku.memory.MemoryExport
 import com.bbpillow.haku.memory.MemoryFormat
@@ -70,6 +77,8 @@ class TransparencyPresenter(
   private val places: PlaceRepository,
   private val chats: ChatHistoryStore? = null,
   private val routeExamples: RouteExampleRepository? = null,
+  /** Goals and life areas for the export; null only in older tests. */
+  private val goals: GoalRepository? = null,
   private val nowMs: () -> Long,
 ) {
   fun load(): TransparencyUiState {
@@ -168,7 +177,41 @@ class TransparencyPresenter(
     routeExamples = routeExamples?.list().orEmpty().map { e ->
       ExportRouteExampleRecord(e.question, routeLabel(e.route), e.atEpochMs)
     },
+    goals = exportGoals(),
+    lifeAreas = exportLifeAreas(),
+    // only places the user set a life area or nudge for: untouched places are location data the export does not list
+    places = places.list().filter { it.lifeArea != null || it.arrivalNudge != ArrivalNudge.OFF }.map { p ->
+      ExportPlaceRecord(p.label ?: p.autoName ?: UNNAMED_PLACE, p.lifeArea, p.arrivalNudge)
+    },
   )
+
+  private fun exportGoals(): List<ExportGoalRecord> {
+    val store = goals ?: return emptyList()
+    return store.goals().map { g ->
+      ExportGoalRecord(
+        title = g.title,
+        kind = g.kind,
+        seasonKey = g.seasonKey,
+        startsDay = g.startsDay,
+        endsDay = g.endsDay,
+        status = g.status,
+        steps = store.steps(g.id).map { ExportGoalStepRecord(it.title, it.doneUtcMs != null) },
+      )
+    }
+  }
+
+  private fun exportLifeAreas(): List<ExportLifeAreaRecord> {
+    val store = goals ?: return emptyList()
+    return store.areas().map { a ->
+      ExportLifeAreaRecord(
+        name = a.name,
+        rate = a.rate,
+        minimums = store.minimums(a.id).map { m ->
+          ExportMinimumRecord(m.rule, m.perWeek, store.hits(m.id).map { it.day })
+        },
+      )
+    }
+  }
 
   private fun exportChats(): List<ExportChatConversationRecord> {
     val chatStore = chats ?: return emptyList()

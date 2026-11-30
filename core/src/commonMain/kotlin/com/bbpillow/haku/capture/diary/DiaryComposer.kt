@@ -193,9 +193,13 @@ class DiaryComposer(
       it.atEpochMs == line.timeUtcMs && it.text == line.text && it.provenance == Provenance.INFERRED_FROM_USER_DATA
     }
     val record = twin ?: memory.appendDaily(DailyEventInput(line.text, line.provenance, line.timeUtcMs))
-    ledger.recordWritten(line.id, memoryDay, record.id, line.typeKey)
+    ledger.recordWritten(line.id, memoryDay, record.id, line.typeKey, sourceOf(line.kind))
     return twin == null
   }
+
+  /** Departures and arrivals come from place dwells; calendar lines from the calendar. */
+  private fun sourceOf(kind: DiaryLineKind): DiarySourceKind =
+    if (kind == DiaryLineKind.CALENDAR) DiarySourceKind.CALENDAR else DiarySourceKind.LOCATION
 
   private fun window(day: String, tzOffsetMinutes: Int): Pair<Long, Long> {
     val utcMidnight = requireNotNull(MemoryFormat.parseUtc("${day}T00:00:00.000Z")) { "bad day: $day" }
