@@ -277,4 +277,99 @@ class PlanWeekPresenterTest {
     assertEquals(PlanItemTone.URGENT, thuItem.tone)
     assertFalse(thuItem.isImportant)
   }
+
+  @Test fun mondayStartWhenNowIsMondayAndWhenNowIsSunday() {
+    val p = presenter()
+    val monStart = p.load(utc("2026-11-15T17:00:00.000Z")) // Mon 2026-11-16 00:00 +07
+    val sunEnd = p.load(utc("2026-11-22T16:59:00.000Z"))   // Sun 2026-11-22 23:59 +07
+
+    assertEquals("16–22 พ.ย.", monStart.rangeLabel)
+    assertEquals("16–22 พ.ย.", sunEnd.rangeLabel)
+    assertEquals(listOf("2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"), monStart.days.map { it.day })
+    assertEquals(monStart.days.map { it.day }, sunEnd.days.map { it.day })
+  }
+
+  @Test fun weekAcrossYearAndLeapYearBoundaries() {
+    val p = presenter()
+
+    val dec2026 = p.load(utc("2026-12-30T05:00:00.000Z"))
+    assertEquals("28 ธ.ค. – 3 ม.ค.", dec2026.rangeLabel)
+    assertEquals(listOf("2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03"), dec2026.days.map { it.day })
+
+    val dec2025 = p.load(utc("2025-12-31T05:00:00.000Z"))
+    assertEquals("29 ธ.ค. – 4 ม.ค.", dec2025.rangeLabel)
+
+    val leap2028 = p.load(utc("2028-02-29T05:00:00.000Z"))
+    assertEquals("28 ก.พ. – 5 มี.ค.", leap2028.rangeLabel)
+    assertEquals(listOf("2028-02-28", "2028-02-29", "2028-03-01", "2028-03-02", "2028-03-03", "2028-03-04", "2028-03-05"), leap2028.days.map { it.day })
+  }
+
+  @Test fun timedItemsComputeMinuteBoundsAndUntimedRemainNull() {
+    val p = presenter(
+      events = listOf(
+        appt("stored-no-end", "2026-11-18T02:00:00.000Z", "เช้า"), // 09:00 +07, no live match -> 60m
+        appt("stored-enriched", "2026-11-18T07:00:00.000Z", "บ่าย"), // 14:00 +07, enriched by live row -> 105m
+      ),
+      calendar = listOf(
+        row(1, "2026-11-18T07:00:00.000Z", "2026-11-18T08:45:00.000Z", "บ่าย"),
+        row(2, "2026-11-19T16:30:00.000Z", "2026-11-19T18:00:00.000Z", "ดึกข้ามคืน"), // 23:30..01:00 -> clamped to 1440
+        row(3, "2026-11-20T00:00:00.000Z", "2026-11-21T00:00:00.000Z", "ทั้งวัน", allDay = true),
+      ),
+      tasks = listOf(
+        TaskRecord("t1", "งานไม่มีเวลา", TaskRules.dueOfDay("2026-11-20", tz), important = true, createdUtcMs = 1L),
+      ),
+      offers = listOf(
+        offer("o-timed", "ข้อเสนอมีเวลา", utc("2026-11-21T03:00:00.000Z"), expiresUtcMs = Long.MAX_VALUE),
+        offer("o-allday", "ข้อเสนอทั้งวัน", utc("2026-11-22T00:00:00.000Z"), expiresUtcMs = Long.MAX_VALUE, allDay = true),
+      ),
+    )
+
+    val state = p.load(wednesdayNoon)
+
+    val wedItems = state.days[2].items
+    assertEquals(listOf("stored-no-end", "stored-enriched"), wedItems.map { it.id })
+    assertEquals(540 to 600, wedItems[0].startMinuteOfDay to wedItems[0].endMinuteOfDay)
+    assertEquals(840 to 945, wedItems[1].startMinuteOfDay to wedItems[1].endMinuteOfDay)
+
+    val thuItem = state.days[3].items.single()
+    assertEquals(1410 to 1440, thuItem.startMinuteOfDay to thuItem.endMinuteOfDay)
+
+    val friItems = state.days[4].items
+    assertTrue(friItems.all { it.startMinuteOfDay == null && it.endMinuteOfDay == null })
+
+    val satOffer = state.days[5].items.single()
+    assertEquals(600 to 660, satOffer.startMinuteOfDay to satOffer.endMinuteOfDay)
+
+    val sunOffer = state.days[6].items.single()
+    assertNull(sunOffer.startMinuteOfDay)
+    assertNull(sunOffer.endMinuteOfDay)
+  }
+
+  @Test fun negativeTimezoneBucketsIntoCorrectLocalDayAndMinutes() {
+    val utcMinus5 = -300
+    val p = PlanWeekPresenter(
+      FakeEvents(listOf(appt("e1", "2026-11-19T02:00:00.000Z", "ค่ำ"))), // 2026-11-18 21:00 UTC-5
+      FakePlanTasks(),
+      FakePlanOffers(),
+      utcMinus5,
+    )
+    val state = p.load(utc("2026-11-18T17:00:00.000Z")) // 2026-11-18 12:00 UTC-5
+    val wedItem = state.days[2].items.single()
+    assertEquals("2026-11-18", state.days[2].day)
+    assertEquals("21:00", wedItem.timeText)
+    assertEquals(1260 to 1320, wedItem.startMinuteOfDay to wedItem.endMinuteOfDay)
+  }
+
+  @Test fun weekAndMonthOffsetForDayCalculations() {
+    assertEquals(0, PlanWeekPresenter.weekOffsetForDay(wednesdayNoon, tz, "2026-11-16"))
+    assertEquals(0, PlanWeekPresenter.weekOffsetForDay(wednesdayNoon, tz, "2026-11-22"))
+    assertEquals(-1, PlanWeekPresenter.weekOffsetForDay(wednesdayNoon, tz, "2026-11-15"))
+    assertEquals(1, PlanWeekPresenter.weekOffsetForDay(wednesdayNoon, tz, "2026-11-23"))
+    assertEquals(6, PlanWeekPresenter.weekOffsetForDay(wednesdayNoon, tz, "2027-01-01"))
+
+    assertEquals(0, PlanWeekPresenter.monthOffsetForDay(wednesdayNoon, tz, "2026-11-01"))
+    assertEquals(-1, PlanWeekPresenter.monthOffsetForDay(wednesdayNoon, tz, "2026-10-31"))
+    assertEquals(1, PlanWeekPresenter.monthOffsetForDay(wednesdayNoon, tz, "2026-12-01"))
+    assertEquals(2, PlanWeekPresenter.monthOffsetForDay(wednesdayNoon, tz, "2027-01-15"))
+  }
 }

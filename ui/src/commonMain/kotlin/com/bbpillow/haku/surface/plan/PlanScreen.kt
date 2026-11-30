@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,8 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,26 +34,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.AccentRow
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
-import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
-import com.bbpillow.haku.surface.components.ImportanceFlag
 import com.bbpillow.haku.surface.components.ScreenTitle
-import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.tasks.FlatTaskRow
 import com.bbpillow.haku.surface.tasks.TaskBoardContent
@@ -65,11 +54,11 @@ import com.bbpillow.haku.surface.tasks.TasksUiState
 import com.bbpillow.haku.surface.tasks.taskLeftBar
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
-import com.bbpillow.haku.surface.theme.HakuText
-import com.bbpillow.haku.surface.theme.SemanticTone
 import com.bbpillow.haku.task.TaskQuadrant
 
 enum class PlanView(val label: String) { TABLE("ตาราง"), BOARD("บอร์ด"), CALENDAR("ปฏิทิน") }
+
+enum class PlanCalendarMode(val label: String) { WEEK("สัปดาห์"), MONTH("เดือน") }
 
 private enum class TableFilter(val label: String) {
   ALL("ทั้งหมด"),
@@ -78,18 +67,22 @@ private enum class TableFilter(val label: String) {
   SOMEDAY("สักวันหนึ่ง"),
 }
 
-private val SwatchRadius = RoundedCornerShape(3.dp)
-
 @Composable
 fun PlanScreen(
   tasksState: TasksUiState,
   weekState: PlanWeekUiState,
+  monthState: PlanMonthUiState,
   onToggleDone: (String) -> Unit,
   onOpenTask: (String) -> Unit,
   onAddTask: () -> Unit,
   onChangeWeek: (Int) -> Unit,
   modifier: Modifier = Modifier,
   initialView: PlanView = PlanView.TABLE,
+  calendarMode: PlanCalendarMode = PlanCalendarMode.WEEK,
+  focusedDay: String? = null,
+  onChangeCalendarMode: (PlanCalendarMode) -> Unit = {},
+  onChangeMonth: (Int) -> Unit = {},
+  onSelectMonthDay: (String) -> Unit = {},
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
   var viewName by rememberSaveable { mutableStateOf(initialView.name) }
@@ -129,8 +122,14 @@ fun PlanScreen(
       )
       PlanView.CALENDAR -> PlanCalendarContent(
         weekState = weekState,
+        monthState = monthState,
+        calendarMode = calendarMode,
+        focusedDay = focusedDay,
         onOpenTask = onOpenTask,
+        onChangeCalendarMode = onChangeCalendarMode,
         onChangeWeek = onChangeWeek,
+        onChangeMonth = onChangeMonth,
+        onSelectMonthDay = onSelectMonthDay,
       )
     }
   }
@@ -366,275 +365,63 @@ private fun PlanTableRow(
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlanCalendarContent(
   weekState: PlanWeekUiState,
+  monthState: PlanMonthUiState,
+  calendarMode: PlanCalendarMode,
+  focusedDay: String?,
   onOpenTask: (String) -> Unit,
+  onChangeCalendarMode: (PlanCalendarMode) -> Unit,
   onChangeWeek: (Int) -> Unit,
+  onChangeMonth: (Int) -> Unit,
+  onSelectMonthDay: (String) -> Unit,
 ) {
+  val showTodayButton = (calendarMode == PlanCalendarMode.WEEK && weekState.weekOffset != 0) ||
+    (calendarMode == PlanCalendarMode.MONTH && monthState.monthOffset != 0)
+
   Row(
     modifier = Modifier.fillMaxWidth(),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Box(
-      modifier = Modifier
-        .size(44.dp)
-        .clip(HakuRadius.Button)
-        .clickable(role = Role.Button, onClickLabel = "สัปดาห์ก่อน") { onChangeWeek(weekState.weekOffset - 1) },
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(HakuIcons.Back, contentDescription = "สัปดาห์ก่อน", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
-    }
-    Column(
-      modifier = Modifier.weight(1f),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      Text(weekState.rangeLabel, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
-      if (weekState.weekOffset != 0) {
-        Box(
-          modifier = Modifier
-            .defaultMinSize(minHeight = 44.dp)
-            .clip(HakuRadius.Button)
-            .clickable(role = Role.Button) { onChangeWeek(0) }
-            .padding(horizontal = 10.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text("สัปดาห์นี้", style = MaterialTheme.typography.labelLarge, color = HakuColors.Muted)
-        }
-      }
-    }
-    Box(
-      modifier = Modifier
-        .size(44.dp)
-        .clip(HakuRadius.Button)
-        .clickable(role = Role.Button, onClickLabel = "สัปดาห์ถัดไป") { onChangeWeek(weekState.weekOffset + 1) },
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(HakuIcons.Chevron, contentDescription = "สัปดาห์ถัดไป", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
-    }
-  }
-
-  SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
-    weekState.days.forEachIndexed { index, day ->
-      PlanDayAgendaRow(day = day, onOpenTask = onOpenTask)
-      if (index < weekState.days.lastIndex) {
-        HorizontalDivider(
-          color = HakuColors.Line,
-          modifier = Modifier.padding(vertical = 10.dp),
-        )
-      }
-    }
-  }
-
-  val counts = weekState.counts
-  FlowRow(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-    verticalArrangement = Arrangement.spacedBy(6.dp),
-  ) {
-    LegendItem(color = HakuColors.Red, label = "ด่วน ${counts.urgent}")
-    LegendItem(color = HakuColors.Blue, label = "สำคัญ ${counts.important}")
-    LegendItem(color = HakuColors.Grey, label = "นัดและงานอื่น ${counts.normal}")
-    DashedOfferLegendItem(label = "Haku เสนอ ${counts.offered}")
-  }
-
-  if (counts.offered > 0) {
-    Text(
-      text = "ข้อเสนอของ Haku ยืนยันหรือปฏิเสธได้ที่หน้า วันนี้ หรือ ตามงาน",
-      style = MaterialTheme.typography.bodySmall,
-      color = HakuColors.Muted,
-      modifier = Modifier.padding(horizontal = 4.dp),
-    )
-  }
-}
-
-@Composable
-private fun PlanDayAgendaRow(
-  day: PlanDayUi,
-  onOpenTask: (String) -> Unit,
-) {
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-    verticalAlignment = Alignment.Top,
-  ) {
-    Column(
-      modifier = Modifier.width(40.dp).padding(top = 2.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      Text(
-        text = day.weekday,
-        style = HakuText.micro,
-        color = if (day.isToday) HakuColors.Ink else HakuColors.Muted,
+    PlanCalendarMode.entries.forEach { mode ->
+      FilterChip(
+        text = mode.label,
+        selected = calendarMode == mode,
+        onClick = { onChangeCalendarMode(mode) },
       )
-      Box(
-        modifier = Modifier
-          .size(28.dp)
-          .clip(CircleShape)
-          .background(if (day.isToday) HakuColors.Ink else Color.Transparent, CircleShape),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = "${day.dayOfMonth}",
-          style = HakuText.micro,
-          color = if (day.isToday) HakuColors.Surface else HakuColors.Ink,
-        )
-      }
     }
-
-    Column(
-      modifier = Modifier.weight(1f),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      if (day.items.isEmpty()) {
-        Text(
-          text = "ว่าง",
-          style = MaterialTheme.typography.bodySmall,
-          color = HakuColors.Muted,
-          modifier = Modifier.padding(top = 6.dp),
-        )
-      } else {
-        day.items.forEach { item ->
-          PlanCalendarItemBlock(item = item, onOpenTask = onOpenTask)
-        }
-      }
-    }
-  }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PlanCalendarItemBlock(
-  item: PlanCalendarItem,
-  onOpenTask: (String) -> Unit,
-) {
-  when (item.kind) {
-    PlanItemKind.APPOINTMENT -> {
-      LeftBarBlock(
-        bg = HakuColors.GreySoft,
-        bar = HakuColors.Grey,
-      ) {
-        item.timeText?.let {
-          Text(it, style = HakuText.micro, color = HakuColors.GreyInk)
-        }
-        Text(item.title, style = MaterialTheme.typography.bodyMedium, color = HakuColors.GreyInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
-      }
-    }
-    PlanItemKind.TASK -> {
-      val tone = when (item.tone) {
-        PlanItemTone.URGENT -> SemanticTone.RED
-        PlanItemTone.IMPORTANT -> SemanticTone.BLUE
-        PlanItemTone.NORMAL, PlanItemTone.OFFERED -> SemanticTone.GREY
-      }
-      val isUrgent = item.tone == PlanItemTone.URGENT
-      val isImportant = item.isImportant || item.tone == PlanItemTone.IMPORTANT
-      LeftBarBlock(
-        bg = tone.soft,
-        bar = tone.strong,
-        modifier = Modifier
-          .defaultMinSize(minHeight = 44.dp)
-          .clickable(role = Role.Button) { onOpenTask(item.id) },
-      ) {
-        Text(item.title, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
-        if (item.timeText != null || item.isOverdue || isUrgent || isImportant) {
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            item.timeText?.let {
-              Text(
-                text = it,
-                style = HakuText.micro,
-                color = tone.ink,
-                modifier = Modifier.align(Alignment.CenterVertically),
-              )
-            }
-            if (isUrgent) ImportanceFlag("ด่วน", SemanticTone.RED)
-            if (isImportant) ImportanceFlag("สำคัญ", SemanticTone.BLUE)
-            if (item.isOverdue) StatusChip("เลยกำหนด", SemanticTone.RED)
+    Spacer(Modifier.weight(1f))
+    if (showTodayButton) {
+      CapsuleButton(
+        text = "วันนี้",
+        onClick = {
+          when (calendarMode) {
+            PlanCalendarMode.WEEK -> onChangeWeek(0)
+            PlanCalendarMode.MONTH -> onChangeMonth(0)
           }
-        }
-      }
-    }
-    PlanItemKind.OFFER -> {
-      HakuCallout(
-        modifier = Modifier.fillMaxWidth(),
-        label = "Haku เสนอ",
-        dashed = true,
-      ) {
-        item.timeText?.let {
-          Text(it, style = HakuText.micro, color = HakuColors.VioletInk)
-        }
-        Text(item.title, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
-      }
-    }
-  }
-}
-
-@Composable
-private fun LeftBarBlock(
-  bg: Color,
-  bar: Color,
-  modifier: Modifier = Modifier,
-  content: @Composable () -> Unit,
-) {
-  Column(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(HakuRadius.Bar)
-      .background(bg, HakuRadius.Bar)
-      .then(modifier)
-      .drawBehind {
-        drawRect(bar, topLeft = Offset.Zero, size = Size(4.dp.toPx(), size.height))
-      }
-      .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-    verticalArrangement = Arrangement.spacedBy(2.dp),
-  ) {
-    content()
-  }
-}
-
-@Composable
-private fun LegendItem(color: Color, label: String) {
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(5.dp),
-  ) {
-    Box(Modifier.size(12.dp).background(color, SwatchRadius))
-    Text(label, style = MaterialTheme.typography.bodySmall, color = HakuColors.Body)
-  }
-}
-
-@Composable
-private fun DashedOfferLegendItem(label: String) {
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(5.dp),
-  ) {
-    Box(
-      modifier = Modifier
-        .size(12.dp)
-        .clip(SwatchRadius)
-        .background(HakuColors.VioletSoft, SwatchRadius)
-        .drawBehind {
-          val strokePx = 1.3.dp.toPx()
-          val half = strokePx / 2f
-          val r = 3.dp.toPx()
-          drawRoundRect(
-            color = HakuColors.Violet,
-            topLeft = Offset(half, half),
-            size = Size(size.width - strokePx, size.height - strokePx),
-            cornerRadius = CornerRadius(r, r),
-            style = Stroke(
-              width = strokePx,
-              pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx())),
-            ),
-          )
         },
-    )
-    Text(label, style = MaterialTheme.typography.bodySmall, color = HakuColors.Body)
+        outline = true,
+      )
+    }
   }
+
+  when (calendarMode) {
+    PlanCalendarMode.WEEK -> PlanCalendarWeekSection(
+      weekState = weekState,
+      focusedDay = focusedDay,
+      onOpenTask = onOpenTask,
+      onChangeWeek = onChangeWeek,
+    )
+    PlanCalendarMode.MONTH -> PlanCalendarMonthSection(
+      monthState = monthState,
+      onChangeMonth = onChangeMonth,
+      onSelectDay = onSelectMonthDay,
+    )
+  }
+
+  PlanCalendarLegend(
+    counts = if (calendarMode == PlanCalendarMode.WEEK) weekState.counts else monthState.counts,
+  )
 }
