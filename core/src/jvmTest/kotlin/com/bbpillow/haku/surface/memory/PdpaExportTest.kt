@@ -24,6 +24,7 @@ import com.bbpillow.haku.surface.chat.ChatRoute
 import com.bbpillow.haku.surface.chat.RouteExampleRecord
 import com.bbpillow.haku.surface.chat.RouteExampleStore
 import com.bbpillow.haku.surface.onboarding.ProfileStore
+import com.bbpillow.haku.task.TaskStore
 import com.bbpillow.haku.thinking.summary.EveningSummaryStore
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -69,6 +70,7 @@ class PdpaExportTest {
     tzOffsetMinutes = tz,
     diary = diary,
     places = places,
+    tasks = TaskStore(db),
     chats = chats,
     routeExamples = routeExamples,
   ) { at }

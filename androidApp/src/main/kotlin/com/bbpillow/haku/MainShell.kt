@@ -135,6 +135,10 @@ import com.bbpillow.haku.surface.stats.StatsScreen
 import com.bbpillow.haku.surface.stats.StatsUiState
 import com.bbpillow.haku.surface.tasks.TaskDraft
 import com.bbpillow.haku.surface.tasks.TaskEditScreen
+import com.bbpillow.haku.surface.tasks.TaskReplyState
+import com.bbpillow.haku.platform.notify.TaskReminderWorker
+import com.bbpillow.haku.task.TaskRecord
+import com.bbpillow.haku.task.TaskRules
 import com.bbpillow.haku.thinking.GenerateEvent
 import com.bbpillow.haku.thinking.GenerateInput
 import com.bbpillow.haku.thinking.GenerateOutput
@@ -1041,25 +1045,100 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
   val isNew = id == NEW_TASK
   var initial by remember(id) { mutableStateOf<TaskDraft?>(null) }
   var ready by remember(id) { mutableStateOf(isNew) }
-  LaunchedEffect(id) {
+  var reply by remember(id) { mutableStateOf(TaskReplyState()) }
+  val offersVersion by graph.offersVersion.collectAsState()
+  suspend fun reloadReply() {
+    reply = TaskReplyState.of(graph.safeIo { tasksPresenter.draftOf(id) })
+  }
+  LaunchedEffect(id, offersVersion) {
     if (!isNew) {
-      initial = graph.safeIo { tasksPresenter.draftOf(id) }
+      // the form is read once; a reply arriving later only refreshes the reply part, so typing is never wiped
+      if (!ready) {
+        initial = graph.safeIo { tasksPresenter.draftOf(id) }
+        reply = TaskReplyState.of(initial)
+      } else {
+        reloadReply()
+      }
       ready = true
     }
   }
-  if (!ready) return
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
+  var pickedContact by remember { mutableStateOf<Pair<String, String?>?>(null) }
+  val contactPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    pickedContact = readPickedContact(context, result.data?.data)
+  }
+  if (!ready) return
   val now = System.currentTimeMillis()
+  val taskId = id.takeUnless { isNew }
+  val syncReminders = { TaskReminderWorker.sync(context) }
+  val sentOk: (TaskRecord?, () -> Unit) -> Unit = { saved, launchSend ->
+    if (saved != null) {
+      syncReminders()
+      graph.needNotifications.value = true
+      launchSend()
+      onClosed()
+    } else context.toastNotSaved()
+  }
   TaskEditScreen(
     initial = initial,
+    reply = reply,
+    nowUtcMs = now,
     todayDay = graph.today(now),
     tomorrowDay = graph.today(now + DAY_MS),
     onSave = { draft ->
-      scope.launch { if (graph.safeIo { tasksPresenter.save(id.takeUnless { isNew }, draft) } == true) onClosed() else context.toastNotSaved() }
+      scope.launch {
+        if (graph.safeIo { tasksPresenter.save(taskId, draft) } == true) { syncReminders(); onClosed() } else context.toastNotSaved()
+      }
     },
-    onDelete = if (isNew) null else ({ scope.launch { if (graph.safeIo { tasksPresenter.delete(id) } != null) onClosed() else context.toastNotSaved() } }),
+    onDelete = if (isNew) null else ({
+      scope.launch {
+        if (graph.safeIo { tasksPresenter.delete(id) } != null) {
+          TaskReminderWorker.cancelFor(context, id)
+          syncReminders()
+          onClosed()
+        } else context.toastNotSaved()
+      }
+    }),
     onBack = onBack,
+    tzOffsetMinutes = graph.tzOffsetMinutes,
+    pickedContact = pickedContact,
+    onConsumePickedContact = { pickedContact = null },
+    onPickContact = {
+      runCatching { contactPicker.launch(pickContactIntent()) }
+        .onFailure { Toast.makeText(context, "ไม่พบแอปรายชื่อ", Toast.LENGTH_SHORT).show() }
+    },
+    onSendSms = { draft, body ->
+      scope.launch {
+        val channel = draft.sentChannel?.takeIf { it == "RCS" || it == "SMS" } ?: "SMS"
+        val saved = graph.safeIo { tasksPresenter.recordSent(taskId, draft, channel = channel, appPackage = "messages") }
+        val sentBody = TaskRules.withStoredCode(body, draft.code, saved?.code)
+        sentOk(saved) { launchSmsOrRcs(context, saved?.assigneePhone ?: draft.assigneePhone.orEmpty(), sentBody) }
+      }
+    },
+    onShareText = { draft, body ->
+      scope.launch {
+        val saved = graph.safeIo { tasksPresenter.recordSent(taskId, draft, channel = "LINE", appPackage = "share") }
+        sentOk(saved) { launchShareText(context, TaskRules.withStoredCode(body, draft.code, saved?.code)) }
+      }
+    },
+    // a reply to the assignee's reply only opens the composer: the task (reply, status) is left as it is
+    onSendReply = { channel, phone, body ->
+      if (channel == "LINE") launchShareText(context, body) else launchSmsOrRcs(context, phone.orEmpty(), body)
+    },
+    onClearReply = if (isNew) null else ({
+      scope.launch {
+        if (graph.safeIo { tasksPresenter.clearReply(id) } == true) reloadReply() else context.toastNotSaved()
+      }
+    }),
+    onRejectReply = if (isNew) null else ({
+      scope.launch {
+        if (graph.safeIo { tasksPresenter.rejectReply(id) } == true) {
+          syncReminders()
+          reloadReply()
+        } else context.toastNotSaved()
+      }
+    }),
     contentPadding = FullScreenPadding,
   )
 }

@@ -20,6 +20,7 @@ import com.bbpillow.haku.surface.chat.ChatRoute
 import com.bbpillow.haku.surface.chat.RouteExampleRepository
 import com.bbpillow.haku.surface.note.QuickNote
 import com.bbpillow.haku.surface.settings.ModelManagerPresenter
+import com.bbpillow.haku.task.TaskRepository
 
 /** One remembered fact. [date] is the local short Thai date it was recorded (`23 ก.ย.`). */
 data class MemoryFact(val category: String, val id: String, val text: String, val date: String, val provenance: Provenance)
@@ -68,6 +69,7 @@ class TransparencyPresenter(
   private val tzOffsetMinutes: Int,
   private val diary: DiaryComposer,
   private val places: PlaceRepository,
+  private val tasks: TaskRepository,
   private val chats: ChatHistoryStore? = null,
   private val routeExamples: RouteExampleRepository? = null,
   private val nowMs: () -> Long,
@@ -164,6 +166,8 @@ class TransparencyPresenter(
   /** All memory as one readable Markdown text. The Android side writes it where the user picks (SAF). User-initiated, not egress. */
   fun exportMarkdown(): String = MemoryExport.markdown(
     memory = memory,
+    tasks = tasks.all(),
+    proposals = tasks.proposals(),
     chats = exportChats(),
     routeExamples = routeExamples?.list().orEmpty().map { e ->
       ExportRouteExampleRecord(e.question, routeLabel(e.route), e.atEpochMs)

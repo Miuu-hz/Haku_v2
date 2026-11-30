@@ -9,14 +9,20 @@ import com.bbpillow.haku.capture.notification.NotificationApps
 import com.bbpillow.haku.capture.notification.NotificationTextEvent
 import com.bbpillow.haku.platform.NotificationAppsPrefs
 import com.bbpillow.haku.platform.notify.AppointmentOfferHooks
+import com.bbpillow.haku.platform.notify.TaskNotificationHooks
+import com.bbpillow.haku.task.TaskNotificationInput
 import java.util.TimeZone
 
 /**
  * P5.8: reads chat notifications only of the apps the user turned on one by one, looks for an appointment, and hands any
  * offer to [AppointmentOfferHooks.onOffer]. Notification access is off until the user enables it in system settings (PDPA ม.19).
  *
- * Reads just EXTRA_TITLE + the last message (or EXTRA_TEXT). Nothing is stored and nothing is logged: no text, titles
- * or package names, in any build type.
+ * Besides appointment offers it matches incoming messages against open delegated tasks (`#code` or the assignee within
+ * 14 days; at most 200 chars of the reply are kept, encrypted in haku.db) and unmatched `#tag` SMS proposals via
+ * [TaskNotificationHooks]. Nothing else is stored and nothing is logged: no text, titles, names, numbers or package
+ * names, in any build type.
+ *
+ * Reads just EXTRA_TITLE + the last message (or EXTRA_TEXT).
  */
 class HakuNotificationListener : NotificationListenerService() {
   private val apps by lazy { NotificationAppsPrefs(this) }
@@ -36,6 +42,7 @@ class HakuNotificationListener : NotificationListenerService() {
     val event = NotificationTextEvent(sbn.packageName, postedUtcMs, "$title\n$body") // first line = sender, see the rule
     val tzOffsetMinutes = TimeZone.getDefault().getOffset(postedUtcMs) / 60_000
     val appName = NotificationApps.ALL.firstOrNull { it.packageName == sbn.packageName }?.name
+    TaskNotificationHooks.onNotification?.invoke(TaskNotificationInput(sbn.packageName, appName ?: sbn.packageName, title, body, postedUtcMs))
     rule.offer(event, tzOffsetMinutes)?.let { AppointmentOfferHooks.onOffer?.invoke(it, appName) }
   }
 

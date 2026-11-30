@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,8 +16,12 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.AccentRow
 import com.bbpillow.haku.surface.components.BarSegment
@@ -46,10 +52,24 @@ import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
+import com.bbpillow.haku.surface.theme.HakuText
 import com.bbpillow.haku.surface.theme.SemanticTone
 import com.bbpillow.haku.task.TaskQuadrant
+import com.bbpillow.haku.task.TaskStatus
 
 private val CheckboxShape = RoundedCornerShape(4.dp)
+private val SwatchShape = RoundedCornerShape(3.dp)
+
+private enum class TaskBoardViewMode(val label: String) {
+  TABLE("ตาราง"),
+  QUADRANT("บอร์ด 4 ช่อง"),
+}
+
+private enum class TableTaskFilter(val label: String) {
+  ALL("ทั้งหมด"),
+  IMPORTANT("สำคัญ"),
+  MINE("ของฉัน"),
+}
 
 private enum class BoardTaskFilter(val label: String) {
   ALL("ทั้งหมด"),
@@ -66,6 +86,21 @@ internal fun taskLeftBar(quadrant: TaskQuadrant, isOverdue: Boolean, isDone: Boo
     isUrgent || isOverdue -> HakuColors.Red
     isImportant -> HakuColors.Blue
     else -> null
+  }
+}
+
+@Composable
+fun TaskStatusBadge(status: TaskStatus, isOverdue: Boolean) {
+  when {
+    status == TaskStatus.DONE -> StatusChip("เสร็จ", SemanticTone.GREY, showCheck = true)
+    isOverdue -> StatusChip("เลยกำหนด", SemanticTone.RED)
+    else -> when (status) {
+      TaskStatus.NOT_STARTED -> StatusChip("ยังไม่เริ่ม", SemanticTone.GREY)
+      TaskStatus.IN_PROGRESS -> StatusChip("กำลังทำ", SemanticTone.GREEN)
+      TaskStatus.WAITING_REPLY -> StatusChip("รอตอบ", SemanticTone.ORANGE)
+      TaskStatus.ACCEPTED -> StatusChip("รับแล้ว", SemanticTone.GREEN)
+      TaskStatus.DONE -> StatusChip("เสร็จ", SemanticTone.GREY, showCheck = true)
+    }
   }
 }
 
@@ -152,13 +187,336 @@ internal fun TaskDueText(
   )
 }
 
-/** Reusable four-quadrant task board content without its own scroll container or screen title. */
+/** Reusable task board content supporting the 5-column task database table (`NTaskDb`) and 4-quadrant view. */
 @Composable
 fun TaskBoardContent(
   state: TasksUiState,
   onToggleDone: (String) -> Unit,
   onOpenTask: (String) -> Unit,
   modifier: Modifier = Modifier,
+) {
+  var viewMode by remember { mutableStateOf(TaskBoardViewMode.TABLE) }
+
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      TaskBoardViewMode.entries.forEach { mode ->
+        FilterChip(
+          text = mode.label,
+          selected = viewMode == mode,
+          onClick = { viewMode = mode },
+        )
+      }
+    }
+
+    when (viewMode) {
+      TaskBoardViewMode.TABLE -> TaskDatabaseTable(
+        state = state,
+        onToggleDone = onToggleDone,
+        onOpenTask = onOpenTask,
+      )
+      TaskBoardViewMode.QUADRANT -> QuadrantBoardContent(
+        state = state,
+        onToggleDone = onToggleDone,
+        onOpenTask = onOpenTask,
+      )
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TaskDatabaseTable(
+  state: TasksUiState,
+  onToggleDone: (String) -> Unit,
+  onOpenTask: (String) -> Unit,
+) {
+  var tableFilter by remember { mutableStateOf(TableTaskFilter.ALL) }
+  var sortByDue by remember { mutableStateOf(true) }
+  var showDone by remember { mutableStateOf(false) }
+
+  val sourceRows = state.allTableRows.ifEmpty { state.flatRows }
+  val filteredRows = sourceRows.filter { row ->
+    when (tableFilter) {
+      TableTaskFilter.ALL -> true
+      TableTaskFilter.IMPORTANT -> row.important
+      TableTaskFilter.MINE -> row.isMine
+    }
+  }
+  val openFiltered = filteredRows.filter { !it.isDone }
+  val doneFiltered = filteredRows.filter { it.isDone }
+
+  val orderedOpen = if (sortByDue) {
+    openFiltered
+  } else {
+    openFiltered.sortedWith(
+      compareByDescending<FlatTaskRow> { it.isUrgent }
+        .thenByDescending { it.important },
+    )
+  }
+  val visibleRows = if (showDone) orderedOpen + doneFiltered else orderedOpen
+
+  FlowRow(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    FilterChip(
+      text = TableTaskFilter.ALL.label,
+      selected = tableFilter == TableTaskFilter.ALL,
+      onClick = { tableFilter = TableTaskFilter.ALL },
+    )
+    ImportantFilterChip(
+      selected = tableFilter == TableTaskFilter.IMPORTANT,
+      onClick = { tableFilter = TableTaskFilter.IMPORTANT },
+    )
+    FilterChip(
+      text = TableTaskFilter.MINE.label,
+      selected = tableFilter == TableTaskFilter.MINE,
+      onClick = { tableFilter = TableTaskFilter.MINE },
+    )
+    FilterChip(
+      text = "เรียง: กำหนด",
+      selected = sortByDue,
+      onClick = { sortByDue = !sortByDue },
+      role = Role.Button,
+    )
+  }
+
+  SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+      val tableWidth = maxOf(maxWidth, 520.dp)
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+      ) {
+        Column(Modifier.width(tableWidth)) {
+          TableHeaderRow()
+          HorizontalDivider(color = HakuColors.Line)
+          if (visibleRows.isEmpty()) {
+            Text(
+              text = "ยังไม่มีงานในหมวดนี้",
+              style = MaterialTheme.typography.bodySmall,
+              color = HakuColors.Muted,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            )
+          } else {
+            visibleRows.forEachIndexed { index, row ->
+              TableTaskRow(
+                row = row,
+                divider = index < visibleRows.lastIndex,
+                onToggleDone = { onToggleDone(row.id) },
+                onOpen = { onOpenTask(row.id) },
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  FlowRow(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Row(
+      modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      LegendSwatch(HakuColors.Red, "ด่วน")
+      LegendSwatch(HakuColors.Blue, "สำคัญไม่ด่วน")
+      LegendSwatch(HakuColors.Grey, "ปกติ")
+    }
+
+    val toggleText = if (showDone) {
+      "แสดงที่เสร็จ ${state.hiddenDoneCount}"
+    } else {
+      "แสดง ${orderedOpen.size} · ซ่อนที่เสร็จ ${state.hiddenDoneCount}"
+    }
+    Box(
+      modifier = Modifier
+        .defaultMinSize(minHeight = 44.dp)
+        .clip(HakuRadius.Button)
+        .background(if (showDone) HakuColors.SurfaceSelected else HakuColors.SurfaceSubtle, HakuRadius.Button)
+        .border(1.dp, HakuColors.Line, HakuRadius.Button)
+        .clickable(role = Role.Button) { showDone = !showDone }
+        .padding(horizontal = 12.dp, vertical = 8.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = toggleText,
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Body,
+      )
+    }
+  }
+}
+
+@Composable
+private fun ImportantFilterChip(selected: Boolean, onClick: () -> Unit) {
+  val shape = HakuRadius.Button
+  val bg = if (selected) HakuColors.Ink else HakuColors.Surface
+  val textColor = if (selected) HakuColors.Surface else HakuColors.Ink
+  Row(
+    modifier = Modifier
+      .defaultMinSize(minHeight = 44.dp)
+      .clip(shape)
+      .background(bg, shape)
+      .then(if (!selected) Modifier.border(1.dp, HakuColors.LineStrong, shape) else Modifier)
+      .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+      .padding(horizontal = 10.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Icon(
+      imageVector = HakuIcons.Flag,
+      contentDescription = null,
+      tint = if (selected) HakuColors.Surface else HakuColors.Blue,
+      modifier = Modifier.size(13.dp),
+    )
+    Text(
+      text = "สำคัญ",
+      style = MaterialTheme.typography.labelLarge,
+      color = textColor,
+      maxLines = 1,
+      softWrap = false,
+    )
+  }
+}
+
+@Composable
+private fun TableHeaderRow() {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text("ชื่องาน", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.weight(1f))
+    Text("สถานะ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(86.dp))
+    Text("ผู้รับ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(88.dp))
+    Text("กำหนด", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(84.dp))
+    Text("ความสำคัญ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(78.dp))
+  }
+}
+
+@Composable
+private fun TableTaskRow(
+  row: FlatTaskRow,
+  divider: Boolean,
+  onToggleDone: () -> Unit,
+  onOpen: () -> Unit,
+) {
+  val desc = if (row.isDone) "ยกเลิกเสร็จ ${row.title}" else "ทำเสร็จ ${row.title}"
+  AccentRow(leftBar = taskLeftBar(row.quadrant, row.isOverdue, row.isDone), divider = divider) {
+    Row(
+      modifier = Modifier.weight(1f),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      TaskCheckbox(
+        checked = row.isDone,
+        description = desc,
+        onToggle = onToggleDone,
+      )
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .defaultMinSize(minHeight = 44.dp)
+          .clip(HakuRadius.Small)
+          .clickable(role = Role.Button, onClick = onOpen)
+          .padding(horizontal = 4.dp, vertical = 6.dp),
+        contentAlignment = Alignment.CenterStart,
+      ) {
+        Text(
+          text = row.title,
+          style = MaterialTheme.typography.bodyMedium.copy(
+            textDecoration = if (row.isDone) TextDecoration.LineThrough else TextDecoration.None,
+          ),
+          color = if (row.isDone) HakuColors.Muted else HakuColors.Ink,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+
+    Box(Modifier.width(86.dp), contentAlignment = Alignment.CenterStart) {
+      TaskStatusBadge(status = row.status, isOverdue = row.isOverdue)
+    }
+
+    Row(
+      modifier = Modifier.width(88.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Box(
+        modifier = Modifier
+          .size(22.dp)
+          .clip(CircleShape)
+          .background(HakuColors.GreySoft, CircleShape),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = row.assigneeInitial,
+          style = HakuText.micro,
+          color = HakuColors.GreyInk,
+        )
+      }
+      Text(
+        text = row.assigneeText,
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Body,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+
+    TaskDueText(
+      dueText = row.dueText,
+      isOverdue = row.isOverdue,
+      quadrant = row.quadrant,
+      isDone = row.isDone,
+      modifier = Modifier.width(84.dp),
+      emptyPlaceholder = "—",
+    )
+
+    Box(Modifier.width(78.dp), contentAlignment = Alignment.CenterStart) {
+      when {
+        row.isUrgent -> ImportanceFlag("ด่วน", SemanticTone.RED)
+        row.important -> ImportanceFlag("สำคัญ", SemanticTone.BLUE)
+        else -> StatusChip("ปกติ", SemanticTone.GREY)
+      }
+    }
+  }
+}
+
+@Composable
+private fun LegendSwatch(color: Color, label: String) {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
+  ) {
+    Box(Modifier.size(12.dp).background(color, SwatchShape))
+    Text(label, style = MaterialTheme.typography.bodySmall, color = HakuColors.Body)
+  }
+}
+
+@Composable
+private fun QuadrantBoardContent(
+  state: TasksUiState,
+  onToggleDone: (String) -> Unit,
+  onOpenTask: (String) -> Unit,
 ) {
   var filter by remember { mutableStateOf(BoardTaskFilter.ALL) }
 
@@ -182,72 +540,67 @@ fun TaskBoardContent(
     }
   }
 
-  Column(
-    modifier = modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+  if (openTotal > 0) {
+    SurfaceCard(Modifier.fillMaxWidth()) {
+      StackedBar(
+        segments = listOf(
+          BarSegment("ด่วน", openUrgent.toFloat(), "$openUrgent", HakuColors.Red),
+          BarSegment("สำคัญ", openImportant.toFloat(), "$openImportant", HakuColors.Blue),
+          BarSegment("สักวันหนึ่ง", openNormal.toFloat(), "$openNormal", HakuColors.Grey),
+        ),
+        totalLabel = "งานค้าง $openTotal",
+      )
+    }
+  }
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .horizontalScroll(rememberScrollState()),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    if (openTotal > 0) {
-      SurfaceCard(Modifier.fillMaxWidth()) {
-        StackedBar(
-          segments = listOf(
-            BarSegment("ด่วน", openUrgent.toFloat(), "$openUrgent", HakuColors.Red),
-            BarSegment("สำคัญ", openImportant.toFloat(), "$openImportant", HakuColors.Blue),
-            BarSegment("สักวันหนึ่ง", openNormal.toFloat(), "$openNormal", HakuColors.Grey),
-          ),
-          totalLabel = "งานค้าง $openTotal",
-        )
-      }
+    BoardTaskFilter.entries.forEach { item ->
+      FilterChip(
+        text = item.label,
+        selected = filter == item,
+        onClick = { filter = item },
+      )
     }
+  }
 
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .horizontalScroll(rememberScrollState()),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+  visibleQuadrants.forEach { quadrantUi ->
+    SectionHeader(quadrantUi.label, trailing = "${quadrantUi.rows.size}")
+    SurfaceCard(
+      modifier = Modifier.fillMaxWidth(),
+      padding = PaddingValues(0.dp),
     ) {
-      BoardTaskFilter.entries.forEach { item ->
-        FilterChip(
-          text = item.label,
-          selected = filter == item,
-          onClick = { filter = item },
+      if (quadrantUi.rows.isEmpty()) {
+        Text(
+          text = "ว่าง",
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.Muted,
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
         )
-      }
-    }
-
-    visibleQuadrants.forEach { quadrantUi ->
-      SectionHeader(quadrantUi.label, trailing = "${quadrantUi.rows.size}")
-      SurfaceCard(
-        modifier = Modifier.fillMaxWidth(),
-        padding = PaddingValues(0.dp),
-      ) {
-        if (quadrantUi.rows.isEmpty()) {
-          Text(
-            text = "ว่าง",
-            style = MaterialTheme.typography.bodySmall,
-            color = HakuColors.Muted,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+      } else {
+        quadrantUi.rows.forEachIndexed { index, row ->
+          TaskRowItem(
+            row = row,
+            quadrant = quadrantUi.quadrant,
+            divider = index < quadrantUi.rows.lastIndex,
+            onToggleDone = onToggleDone,
+            onOpenTask = onOpenTask,
           )
-        } else {
-          quadrantUi.rows.forEachIndexed { index, row ->
-            TaskRowItem(
-              row = row,
-              quadrant = quadrantUi.quadrant,
-              divider = index < quadrantUi.rows.lastIndex,
-              onToggleDone = onToggleDone,
-              onOpenTask = onOpenTask,
-            )
-          }
         }
       }
     }
-
-    Text(
-      text = "เร่งด่วน = กำหนดส่งใน 48 ชม. หรือเลยแล้ว · นัดวันนี้มาจากปฏิทิน แก้ในปฏิทิน · ความสำคัญแตะเปลี่ยนได้ในงาน",
-      style = MaterialTheme.typography.bodySmall,
-      color = HakuColors.Muted,
-      modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-    )
   }
+
+  Text(
+    text = "เร่งด่วน = กำหนดส่งใน 48 ชม. หรือเลยแล้ว · นัดวันนี้มาจากปฏิทิน แก้ในปฏิทิน · ความสำคัญแตะเปลี่ยนได้ในงาน",
+    style = MaterialTheme.typography.bodySmall,
+    color = HakuColors.Muted,
+    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+  )
 }
 
 @Composable

@@ -19,6 +19,7 @@ import com.bbpillow.haku.memory.index.SearchRepository
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.task.TaskRules
+import com.bbpillow.haku.task.normalized
 import com.bbpillow.haku.thinking.context.TimeRange
 import com.bbpillow.haku.thinking.context.TimeWords
 import com.bbpillow.haku.thinking.intent.IntentionText
@@ -370,6 +371,7 @@ class FollowUpListActionHandler(
     val tz = arguments["tzOffsetMinutes"]?.toIntOrNull() ?: tzOffsetMinutes
 
     val openTasks = tasks.all()
+      .map { it.normalized() }
       .filter { it.doneUtcMs == null }
       .sortedWith(compareBy<TaskRecord> { it.dueUtcMs ?: Long.MAX_VALUE }.thenBy { it.createdUtcMs })
 
@@ -392,9 +394,10 @@ class FollowUpListActionHandler(
       if (openTasks.isNotEmpty()) {
         appendLine("งานค้าง (${openTasks.size}):")
         openTasks.forEach { t ->
+          val assignee = (t.assigneeName ?: t.assigneePhone)?.let { " · @$it" }.orEmpty()
           val due = t.dueUtcMs?.let { " · ${ThaiDateFormat.shortDate(TaskRules.dayOf(it, tz))}" }.orEmpty()
           val imp = if (t.important) " [สำคัญ]" else ""
-          appendLine("- ${t.title}$due$imp")
+          appendLine("- ${t.title} [${t.status.thai}]$assignee$due$imp")
         }
       }
       if (activeOffers.isNotEmpty()) {
