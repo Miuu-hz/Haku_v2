@@ -356,7 +356,7 @@ fun MainShell(
           onOpenTaskEditor = { editingTaskId = it },
           onAskAboutPage = { id ->
             shellScope.launch {
-              val ask = graph.safeIo { HakuBlocks.askContext(pages, id) }
+              val ask = graph.safeIo { HakuBlocks.askContext(pages, id, tasks = tasks, tzOffsetMinutes = graph.tzOffsetMinutes) }
               if (ask != null) {
                 chatTurns = emptyList()
                 chatSession = ChatSessionState(System.currentTimeMillis())
@@ -1411,7 +1411,8 @@ private fun ChatTab(
         ) ?: ChatAnswerOutput(q, "ค้นบันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
         if (chatStop.discarded) return@launch // forget-everything ran meanwhile: this answer must not bring the chat back
         val at = System.currentTimeMillis()
-        graph.safeIo { chatHistory.append(fitted.id, at, answer) }
+        // a page-pinned chat is thrown away on close; saved, it would come back as "ต่อเรื่องเมื่อกี้" without its page
+        if (pinnedPage == null) graph.safeIo { chatHistory.append(fitted.id, at, answer) }
         onSession(fitted.after(answer).copy(lastAtMs = at))
         show(ChatTurn(q, answer))
       }
@@ -1566,6 +1567,7 @@ private suspend fun askPinned(graph: AppGraph, question: String, pinned: PageAsk
       stop?.attach(client)
       val streamed = StringBuilder()
       var finished = ""
+      if (BuildConfig.DEBUG) Log.d("HakuPageAsk", pinned.text)
       client.generate(GenerateInput(HakuBlocks.askPrompt(pinned, question))).collect { event ->
         when (event) {
           is GenerateEvent.Token -> { streamed.append(event.text); onPartial(streamed.toString()) }

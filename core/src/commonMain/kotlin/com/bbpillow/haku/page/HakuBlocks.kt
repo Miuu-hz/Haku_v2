@@ -4,6 +4,7 @@ import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.language.TokenEstimator
 import com.bbpillow.haku.page.editor.PageEditorState
 import com.bbpillow.haku.surface.chat.ChatPresenter
+import com.bbpillow.haku.task.TaskRepository
 
 /** The task a HAKU_PROPOSAL block offers. Lives only in the block's `props` until the user accepts. */
 data class ProposalDraft(val title: String, val assignee: String?, val dueUtcMs: Long?, val hasDueTime: Boolean)
@@ -66,12 +67,25 @@ object HakuBlocks {
     pageId: String,
     toExternal: Boolean = false,
     budgetTokens: Int = ChatPresenter.DEFAULT_BUDGET_TOKENS,
+    /** Linked TODOs keep only `taskId`; with [tasks] their line carries the task's done state, assignee, due and status. */
+    tasks: TaskRepository? = null,
+    tzOffsetMinutes: Int = 0,
   ): PageAsk? {
     val page = pages.page(pageId) ?: return null
     val full = if (toExternal) {
       PageContextSource(pages).forExternal(listOf(pageId)).pages.firstOrNull()?.content ?: return null
     } else {
-      PageEditorState(pageId = pageId, title = page.title, blocks = pages.blocks(pageId)).toMarkdown(includeTitle = true).trim()
+      val blocks = pages.blocks(pageId).map { block ->
+        val task = block.taskId?.let { tasks?.find(it) } ?: return@map block
+        // spelled-out labels: the small on-device model did not read "@ชื่อ" as the assignee
+        val facts = listOfNotNull(
+          task.assigneeName?.let { "ผู้รับ: $it" },
+          TaskPageBridge.dueLabel(task, tzOffsetMinutes)?.let { "กำหนด: $it" },
+          "สถานะ: ${task.status.thai}",
+        )
+        block.copy(checked = task.doneUtcMs != null, text = "${block.text} (${facts.joinToString(" · ")})")
+      }
+      PageEditorState(pageId = pageId, title = page.title, blocks = blocks).toMarkdown(includeTitle = true).trim()
     }
     return PageAsk(pageId, page.title, trimToTokens(full, budgetTokens))
   }

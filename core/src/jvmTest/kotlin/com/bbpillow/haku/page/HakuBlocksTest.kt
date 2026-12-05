@@ -66,6 +66,17 @@ class HakuBlocksTest {
     assertEquals(0, tasks.all().size)
   }
 
+  @Test fun askContextCarriesLinkedTaskFactsTheBlockDoesNotStore() {
+    pages.putPage(PageRecord("p1", title = "งานร้าน", createdUtcMs = now, updatedUtcMs = now))
+    val accepted = assertNotNull(bridge.acceptProposal(proposal("โทรหาผู้ค้า @บี พรุ่งนี้")))
+    pages.putBlocks("p1", listOf(BlockWriteOp.Upsert(accepted.block)))
+    bridge.setDone(accepted.task.id, true)
+    val bare = assertNotNull(HakuBlocks.askContext(pages, "p1")).text
+    assertTrue("@บี" !in bare) // the block keeps only taskId
+    val text = assertNotNull(HakuBlocks.askContext(pages, "p1", tasks = tasks, tzOffsetMinutes = tz)).text
+    assertTrue("- [x] โทรหาผู้ค้า" in text && "ผู้รับ: บี" in text && "สถานะ: เสร็จ" in text, text)
+  }
+
   @Test fun askContextHasThePageTextAndIsCutToTheBudget() {
     pages.putPage(PageRecord("p1", title = "แผนร้าน", aiExternal = false, createdUtcMs = now, updatedUtcMs = now))
     val long = "สั่งของเข้าร้านสาขาใหม่ ".repeat(150)
