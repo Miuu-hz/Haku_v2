@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.page.DeletedPageHolder
 import com.bbpillow.haku.page.DeletedPageSnapshot
+import com.bbpillow.haku.page.HakuBlocks
 import com.bbpillow.haku.surface.note.UndoBar
 import com.bbpillow.haku.memory.MemoryLevel
 import com.bbpillow.haku.memory.index.SearchQueryInput
@@ -209,10 +210,13 @@ internal fun NotesTab(
     query = query,
     onQueryChange = { query = it },
     contentMatchIds = contentMatchIds,
+    // today = the JOURNAL page (one per day, made on first open); the diary timeline stays under "บันทึกประจำวัน"
     onOpenTodayTimeline = {
-      returnToDiaryDays = false
-      onTimelineDay(null)
-      onOpenSub(NotesSub.TIMELINE)
+      scope.launch {
+        val now = System.currentTimeMillis()
+        val id = graph.safeIo { HakuBlocks.openJournal(pages, graph.today(now), now) { java.util.UUID.randomUUID().toString() }.id }
+        if (id == null) context.toastNotSaved() else onOpenPage(id)
+      }
     },
     onOpenDiaryList = { onOpenSub(NotesSub.DIARY_DAYS) },
     onOpenPage = onOpenPage,
