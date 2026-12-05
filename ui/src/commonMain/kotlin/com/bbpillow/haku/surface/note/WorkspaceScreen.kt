@@ -585,6 +585,7 @@ private fun RecentPageSmallCard(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
+      PageLockChip(aiExternal = page.aiExternal, modifier = Modifier.padding(top = 4.dp))
     }
   }
 }

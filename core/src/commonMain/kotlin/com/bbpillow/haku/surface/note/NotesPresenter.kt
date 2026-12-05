@@ -16,9 +16,6 @@ data class NoteDayRow(
   val preview: String?,
 )
 
-/** One diary line that matched a search, with the day it belongs to. */
-data class NoteSearchHit(val day: String, val dateLabel: String, val line: String)
-
 /**
  * State for the Note hub screen, newest day first. [todayLineCount] = today's real diary lines.
  * [openTaskCount] / [importantNotUrgentCount] = open tasks, and those in the important-not-urgent box.
@@ -68,26 +65,6 @@ class NotesPresenter(
     )
   }
 
-  /**
-   * Diary lines of the last [SEARCH_DAYS] days containing [query] (case-insensitive), newest first, at most [MAX_HITS].
-   * ponytail: re-reads each day's file per keystroke batch; add an index if the window grows.
-   */
-  fun search(query: String, nowUtcMs: Long): List<NoteSearchHit> {
-    val q = query.trim()
-    if (q.isEmpty()) return emptyList()
-    val today = MemoryFormat.dayOf(nowUtcMs + tzOffsetMinutes * MIN_MS)
-    return (0 until SEARCH_DAYS).asSequence()
-      .map { plusDays(today, -it) }
-      .flatMap { day ->
-        val label = "${ThaiDateFormat.shortWeekday(day)} ${ThaiDateFormat.shortDate(day)}"
-        diary.readDay(day, tzOffsetMinutes).asSequence()
-          .filter { it.text.contains(q, ignoreCase = true) }
-          .map { NoteSearchHit(day, label, it.text) }
-      }
-      .take(MAX_HITS)
-      .toList()
-  }
-
   /** Appointments from Monday to Sunday of the week holding [today]. */
   private fun weekAppointments(today: String): Int {
     val repo = events ?: return 0
@@ -103,8 +80,6 @@ class NotesPresenter(
 
   companion object {
     const val RECENT_DAYS = 7
-    const val SEARCH_DAYS = 30
-    const val MAX_HITS = 20
     private const val MIN_MS = 60_000L
     private const val DAY_MS = 86_400_000L
   }
