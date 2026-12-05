@@ -142,6 +142,8 @@ import com.bbpillow.haku.surface.tasks.TaskReplyState
 import com.bbpillow.haku.platform.notify.TaskReminderWorker
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRules
+import com.bbpillow.haku.page.HakuBlocks
+import com.bbpillow.haku.page.PageAsk
 import com.bbpillow.haku.thinking.GenerateEvent
 import com.bbpillow.haku.thinking.GenerateInput
 import com.bbpillow.haku.thinking.GenerateOutput
@@ -229,6 +231,15 @@ fun MainShell(
   // the conversation lives as long as the shell, so opening/closing chat or switching tabs keeps it
   var chatTurns by remember { mutableStateOf(listOf<ChatTurn>()) }
   var chatSession by remember { mutableStateOf(ChatSessionState(System.currentTimeMillis())) }
+  // "ถามเกี่ยวกับหน้านี้": the page the sheet is pinned to (null = the ordinary chat)
+  var askPage by remember { mutableStateOf<PageAsk?>(null) }
+  LaunchedEffect(chatOpen) {
+    if (!chatOpen && askPage != null) {
+      askPage = null
+      chatTurns = emptyList()
+      chatSession = ChatSessionState(System.currentTimeMillis())
+    }
+  }
   val chatStop = remember { ChatStop() }
   val shellScope = rememberCoroutineScope() // an answer still lands if the user closes chat while it is being written
   val dl by graph.downloader.state.collectAsState()
@@ -343,6 +354,17 @@ fun MainShell(
           pageId = openPageId!!,
           isNew = openPageIsNew,
           onOpenTaskEditor = { editingTaskId = it },
+          onAskAboutPage = { id ->
+            shellScope.launch {
+              val ask = graph.safeIo { HakuBlocks.askContext(pages, id) }
+              if (ask != null) {
+                chatTurns = emptyList()
+                chatSession = ChatSessionState(System.currentTimeMillis())
+                askPage = ask
+                chatOpen = true
+              }
+            }
+          },
           onBack = { openPageId = null; openPageIsNew = false; pagesVersion++; tasksVersion++ },
         )
         else -> {
@@ -432,7 +454,7 @@ fun MainShell(
         }
       }
       // the sheet floats over the tab; another full-screen page (settings from the model chip, A2A, plus) takes over from it
-      if (chatOpen && showTabs) {
+      if (chatOpen && (showTabs || askPage != null)) {
         AskHakuSheet(onClose = { chatOpen = false }) {
           ChatTab(
             graph = graph,
@@ -447,7 +469,8 @@ fun MainShell(
             mode = chatMode,
             // A2A has nowhere to send work until a PC is paired, so it explains itself and the chat keeps its mode
             onSelectMode = { if (it == ChatMode.A2A) { pairingNotice = null; a2aOpen = true } else chatMode = it },
-            contextLabel = NavItems[tab].label,
+            contextLabel = askPage?.title?.ifBlank { "หน้าไม่มีชื่อ" } ?: NavItems[tab].label,
+            pinnedPage = askPage,
             onBack = { chatOpen = false },
           )
         }
@@ -1247,6 +1270,7 @@ private fun ChatTab(
   mode: ChatMode,
   onSelectMode: (ChatMode) -> Unit,
   contextLabel: String,
+  pinnedPage: PageAsk? = null,
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -1401,7 +1425,7 @@ private fun ChatTab(
   ChatScreen(
     turns,
     engineLabel = modelLabel,
-    onAsk = { q -> submit(q) { fitted, progress, partial -> askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial) } },
+    onAsk = { q -> submit(q) { fitted, progress, partial -> askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage) } },
     onSwitchRoute = { q, target ->
       submit(q) { fitted, progress, partial ->
         graph.saveRouteExample(q, target)
@@ -1516,15 +1540,49 @@ internal suspend fun askHaku(
   session: ChatSessionState? = null,
   stop: ChatStop? = null,
   forcedRoute: ChatRoute? = null,
+  /** "ถามเกี่ยวกับหน้านี้": answer from this page only, on the on-device model (an external provider is never used here). */
+  pinned: PageAsk? = null,
   onProgress: (String) -> Unit = {},
   onPartial: (String) -> Unit = {},
 ): ChatAnswerOutput? {
+  if (pinned != null) return askPinned(graph, question, pinned, stop, onPartial)
   val skills = availableSkills(graph)
   val mention = MentionParser.parse(question, skills)
   if (forcedRoute == null) {
     answerWithoutModel(graph, question, mention)?.let { graph.safeIo { routingStats.increment(RoutingLayer.RULE) }; return it }
   }
   return graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, forcedRoute, onProgress, onPartial) }
+}
+
+/** [askHaku] pinned to one page: only that page's text goes in the prompt, and only to the on-device model. */
+private suspend fun askPinned(graph: AppGraph, question: String, pinned: PageAsk, stop: ChatStop?, onPartial: (String) -> Unit): ChatAnswerOutput? {
+  val config = modelConfigOrNull(graph)
+    ?: return ChatAnswerOutput(question, "ยังไม่มีโมเดลในเครื่อง ต้องมีโมเดลก่อนถึงจะถามเกี่ยวกับหน้านี้ได้", emptyList(), ChatAnswerSource.RETRIEVAL)
+  return graph.warmth.use {
+    val model = LiteRtLocalModel()
+    try {
+      val client = LocalModelClient(model, onFinished = graph::recordAnswerMetrics)
+      client.load(config)
+      stop?.attach(client)
+      val streamed = StringBuilder()
+      var finished = ""
+      client.generate(GenerateInput(HakuBlocks.askPrompt(pinned, question))).collect { event ->
+        when (event) {
+          is GenerateEvent.Token -> { streamed.append(event.text); onPartial(streamed.toString()) }
+          is GenerateEvent.Finished -> finished = event.output.text
+        }
+      }
+      val text = finished.trim().ifBlank { streamed.toString().trim() }.ifBlank { "ตอบไม่ได้ ลองถามใหม่อีกครั้ง" }
+      ChatAnswerOutput(question, text, emptyList(), ChatAnswerSource.MODEL)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      logFailure("HakuShell", "page ask failed", e)
+      ChatAnswerOutput(question, "ตอบไม่ได้ ลองถามใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
+    } finally {
+      withContext(NonCancellable) { runCatching { model.unload() } }
+    }
+  }
 }
 
 /** Past 60% of the context: the older part of [session] as a summary, or forgotten when there is no model to write one. */

@@ -48,6 +48,7 @@ import com.bbpillow.haku.page.editor.BlockInputInterpreter
 import com.bbpillow.haku.page.editor.BlockInputInterpreter.Action
 import com.bbpillow.haku.page.editor.ToggleProps
 import com.bbpillow.haku.surface.components.HakuIcons
+import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
@@ -75,6 +76,8 @@ internal fun BlockRow(
   onToggleExpanded: (blockId: String) -> Unit,
   /** Assignee/due chips of a linked task, read from the task (empty when not linked). */
   chips: List<String> = emptyList(),
+  onAcceptProposal: (blockId: String) -> Unit = {},
+  onRejectProposal: (blockId: String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val topPadding = when (block.type) {
@@ -85,6 +88,17 @@ internal fun BlockRow(
   val indentStart = if (block.parentId != null) 28.dp else 0.dp
   val textStyle = blockTextStyle(block)
   val placeholder = blockPlaceholder(block.type, showEmptyHint)
+
+  if (block.type == BlockType.HAKU_PROPOSAL) {
+    ProposalCard(
+      title = block.text,
+      chips = chips,
+      onAccept = { onAcceptProposal(block.id) },
+      onReject = { onRejectProposal(block.id) },
+      modifier = modifier.padding(start = indentStart, top = 6.dp, bottom = 6.dp),
+    )
+    return
+  }
 
   Row(
     modifier = modifier
@@ -336,5 +350,32 @@ private fun TaskChips(chips: List<String>) {
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     chips.forEach { StatusChip(text = it, tone = SemanticTone.GREY) }
+  }
+}
+
+/** "มอบงาน" card: Haku's draft of a task. Nothing is a task until ยอมรับ; ไม่เอา just removes the block. */
+@Composable
+private fun ProposalCard(
+  title: String,
+  chips: List<String>,
+  onAccept: () -> Unit,
+  onReject: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .background(HakuColors.SurfaceSubtle, HakuRadius.Card)
+      .border(1.dp, HakuColors.Line, HakuRadius.Card)
+      .padding(12.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text("Haku ร่างงานให้", style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted)
+    Text(title, style = MaterialTheme.typography.bodyLarge, color = HakuColors.Ink)
+    if (chips.isNotEmpty()) TaskChips(chips)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      CapsuleButton(text = "ยอมรับ", onClick = onAccept)
+      CapsuleButton(text = "ไม่เอา", onClick = onReject, outline = true)
+    }
   }
 }

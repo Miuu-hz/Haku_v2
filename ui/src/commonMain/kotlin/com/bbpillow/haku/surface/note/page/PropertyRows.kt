@@ -403,3 +403,16 @@ private fun FlowRowOfStatuses(status: TaskStatus, onChange: (TaskStatus) -> Unit
     }
   }
 }
+
+/** JOURNAL page header: Haku's diary lines for the day (read only, the diary file is never written here), then the user's own section. */
+@Composable
+fun JournalHeaderRows(hakuLines: List<String>, modifier: Modifier = Modifier) {
+  Column(modifier = modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text("Haku จดให้", style = MaterialTheme.typography.labelLarge, color = HakuColors.Muted)
+    if (hakuLines.isEmpty()) {
+      Text("ยังไม่มีบรรทัดจาก Haku วันนี้", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
+    }
+    hakuLines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body) }
+    Text("ที่ฉันเขียน", style = MaterialTheme.typography.labelLarge, color = HakuColors.Muted, modifier = Modifier.padding(top = 10.dp))
+  }
+}

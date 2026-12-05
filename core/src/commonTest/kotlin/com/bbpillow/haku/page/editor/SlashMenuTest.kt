@@ -29,11 +29,11 @@ class SlashMenuTest {
   @Test fun comingSoonItemsAreFlaggedAndHaveNoBlockType() {
     val soon = SlashMenu.items.filter { it.comingSoon }.map { it.label }
     assertEquals(
-      listOf("มอบงานแล้วตามให้", "ถามเกี่ยวกับหน้านี้", "สรุปประชุมจากเสียง", "ใส่ลงตารางเวลา", "ฐานข้อมูลแบบตาราง"),
+      listOf("สรุปประชุมจากเสียง", "ใส่ลงตารางเวลา", "ฐานข้อมูลแบบตาราง"),
       soon,
     )
     assertTrue(SlashMenu.items.filter { !it.comingSoon }.all { it.blockType != null || it.isAction })
-    assertEquals(6, SlashMenu.items.count { !it.comingSoon })
+    assertEquals(8, SlashMenu.items.count { !it.comingSoon })
   }
 
   @Test fun queryOfStripsOnlyTheLeadingSlash() {

@@ -48,6 +48,8 @@ import com.bbpillow.haku.page.CategoryRecord
 import com.bbpillow.haku.page.PageProperties
 import com.bbpillow.haku.page.PageProps
 import com.bbpillow.haku.page.PageRules
+import com.bbpillow.haku.page.HakuBlocks
+import com.bbpillow.haku.page.ProposalDraft
 import com.bbpillow.haku.page.editor.BlockTreeRules
 import com.bbpillow.haku.page.editor.PageEditorState
 import com.bbpillow.haku.page.editor.SlashMenu
@@ -92,9 +94,14 @@ fun PageScreen(
   /** Tasks behind linked TODO blocks (by task id); checked/due/assignee are read from them, never from the block. */
   linkedTasks: Map<String, TaskRecord> = emptyMap(),
   chipsOf: (TaskRecord) -> List<String> = { emptyList() },
+  chipsOfDraft: (ProposalDraft) -> List<String> = { emptyList() },
   onLinkTask: (blockId: String) -> Unit = {},
-  /** TASK page only: rows shown under the page properties. */
-  taskRows: (@Composable () -> Unit)? = null,
+  onProposeTask: (blockId: String) -> Unit = {},
+  onAcceptProposal: (blockId: String) -> Unit = {},
+  onRejectProposal: (blockId: String) -> Unit = {},
+  onAskPage: (blockId: String) -> Unit = {},
+  /** TASK and JOURNAL pages: rows shown under the page properties. */
+  extraRows: (@Composable () -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val listState = rememberLazyListState()
@@ -117,7 +124,7 @@ fun PageScreen(
     val focusedId = state.focusedBlockId ?: return@LaunchedEffect
     val idx = visibleBlocks.indexOfFirst { it.id == focusedId }
     if (idx >= 0) {
-      val itemIndex = idx + 2 + (if (taskRows != null) 1 else 0) // items before blocks: __title__, __props__, optional __task_rows__
+      val itemIndex = idx + 2 + (if (extraRows != null) 1 else 0) // items before blocks: __title__, __props__, optional __extra_rows__
       if (listState.layoutInfo.visibleItemsInfo.none { it.index == itemIndex }) {
         listState.animateScrollToItem(itemIndex)
       }
@@ -207,7 +214,7 @@ fun PageScreen(
         )
       }
 
-      if (taskRows != null) item(key = "__task_rows__") { taskRows() }
+      if (extraRows != null) item(key = "__extra_rows__") { extraRows() }
 
       items(items = visibleBlocks, key = { it.id }) { block ->
         val isFocused = block.id == state.focusedBlockId
@@ -216,7 +223,11 @@ fun PageScreen(
         BlockRow(
           // a linked TODO shows the task's done state; the block itself never stores it
           block = if (linked != null) block.copy(checked = linked.doneUtcMs != null) else block,
-          chips = if (linked != null) chipsOf(linked) else emptyList(),
+          chips = when {
+            linked != null -> chipsOf(linked)
+            block.type == BlockType.HAKU_PROPOSAL -> HakuBlocks.decodeDraft(block.props)?.let(chipsOfDraft).orEmpty()
+            else -> emptyList()
+          },
           isFocused = isFocused,
           cursorOffset = if (isFocused) state.cursorOffset else 0,
           syncRevision = syncRevision,
@@ -230,6 +241,8 @@ fun PageScreen(
           onMergeWithPrevious = onMergeBlockWithPrevious,
           onToggleChecked = onToggleChecked,
           onToggleExpanded = onToggleExpanded,
+          onAcceptProposal = onAcceptProposal,
+          onRejectProposal = onRejectProposal,
         )
       }
 
@@ -262,9 +275,13 @@ fun PageScreen(
         items = slashItems,
         onPick = { item ->
           val type = item.blockType
-          if (focusedBlock != null && item.key == "totask") {
+          if (focusedBlock != null && item.isAction) {
             slashBlockId = null
-            onLinkTask(focusedBlock.id)
+            when (item.key) {
+              "totask" -> onLinkTask(focusedBlock.id)
+              "assign" -> onProposeTask(focusedBlock.id)
+              "ask" -> onAskPage(focusedBlock.id)
+            }
           } else if (type != null && focusedBlock != null) {
             slashBlockId = null
             onSlashPick(focusedBlock.id, type)

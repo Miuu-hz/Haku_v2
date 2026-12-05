@@ -33,6 +33,7 @@ import com.bbpillow.haku.page.PageKind
 import com.bbpillow.haku.page.PageProps
 import com.bbpillow.haku.page.PageRecord
 import com.bbpillow.haku.page.PageRules
+import com.bbpillow.haku.page.HakuBlocks
 import com.bbpillow.haku.page.TaskPageBridge
 import com.bbpillow.haku.page.editor.BlockOp
 import com.bbpillow.haku.page.editor.BlockTreeRules
@@ -43,6 +44,7 @@ import com.bbpillow.haku.page.editor.ToggleProps
 import com.bbpillow.haku.page.editor.applySlashPick
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.note.page.PageScreen
+import com.bbpillow.haku.surface.note.page.JournalHeaderRows
 import com.bbpillow.haku.surface.note.page.TaskPropertyRows
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRules
@@ -78,10 +80,13 @@ internal fun PageHost(
   isNew: Boolean,
   onBack: () -> Unit,
   onOpenTaskEditor: (taskId: String) -> Unit = {},
+  onAskAboutPage: (pageId: String) -> Unit = {},
 ) {
   // tasks behind linked TODO blocks and this TASK page; the single source for checked/due/assignee/status
   var linkedTasks by remember(pageId) { mutableStateOf<Map<String, TaskRecord>>(emptyMap()) }
   var pageTaskId by remember(pageId) { mutableStateOf<String?>(null) }
+  // JOURNAL only: the diary lines of its day, read once and never written back
+  var hakuLines by remember(pageId) { mutableStateOf<List<String>?>(null) }
   var state by remember(pageId) { mutableStateOf<PageEditorState?>(null) }
   var props by remember(pageId) { mutableStateOf<PageProps?>(null) }
   var categories by remember(pageId) { mutableStateOf<List<CategoryRecord>>(emptyList()) }
@@ -266,6 +271,7 @@ internal fun PageHost(
     ref.savedPage = page
     ref.savedBlocks = blocks
     pageTaskId = page.taskId
+    hakuLines = page.day?.takeIf { page.kind == PageKind.JOURNAL }?.let { day -> graph.safeIo { diary.readDay(day, graph.tzOffsetMinutes).map { it.text } }.orEmpty() }
     val taskIds = (blocks.mapNotNull { it.taskId } + listOfNotNull(page.taskId)).distinct()
     linkedTasks = graph.safeIo { taskIds.mapNotNull { tasks.find(it) }.associateBy { it.id } }.orEmpty()
     updateProps(PageProps.of(page))
@@ -313,6 +319,8 @@ internal fun PageHost(
 
   val editorState = state ?: return
   val liveProps = props ?: return
+
+  val journalRows: (@Composable () -> Unit)? = hakuLines?.let { lines -> @Composable { JournalHeaderRows(lines) } }
 
   PageScreen(
     state = editorState,
@@ -394,6 +402,7 @@ internal fun PageHost(
     },
     linkedTasks = linkedTasks,
     chipsOf = { TaskPageBridge.chips(it, graph.tzOffsetMinutes) },
+    chipsOfDraft = { TaskPageBridge.chips(it, graph.tzOffsetMinutes) },
     onLinkTask = { blockId ->
       val cur = ref.editor ?: return@PageScreen
       val block = cur.blocks.firstOrNull { it.id == blockId } ?: return@PageScreen
@@ -409,7 +418,51 @@ internal fun PageHost(
         updateState(latest.copy(blocks = latest.blocks.map { if (it.id == blockId) linked.block else it }), bumpSync = true)
       }
     },
-    taskRows = pageTaskId?.let { taskId ->
+    onProposeTask = { blockId ->
+      val cur = ref.editor ?: return@PageScreen
+      val block = cur.blocks.firstOrNull { it.id == blockId } ?: return@PageScreen
+      val text = SlashMenu.textAfterPick(block.text)
+      graph.scope.launch {
+        val draft = graph.safeIo { taskPages.parseDraft(text) }
+        val latest = ref.editor
+        if (draft == null || latest == null) {
+          saveError = "พิมพ์งานที่จะมอบก่อน เช่น ส่งใบเสนอราคา @น้องซี พรุ่งนี้"
+          return@launch
+        }
+        val card = HakuBlocks.proposalBlock(block, draft, System.currentTimeMillis())
+        updateState(latest.copy(blocks = latest.blocks.map { if (it.id == blockId) card else it }, focusedBlockId = null), bumpSync = true)
+      }
+    },
+    onAcceptProposal = { blockId ->
+      val block = ref.editor?.blocks?.firstOrNull { it.id == blockId } ?: return@PageScreen
+      graph.scope.launch {
+        val linked = graph.safeIo { taskPages.acceptProposal(block) }
+        val latest = ref.editor
+        if (linked == null || latest == null) {
+          saveError = NOT_SAVED
+          return@launch
+        }
+        linkedTasks = linkedTasks + (linked.task.id to linked.task)
+        updateState(latest.copy(blocks = latest.blocks.map { if (it.id == blockId) linked.block else it }), bumpSync = true)
+      }
+    },
+    onRejectProposal = { blockId ->
+      val cur = ref.editor ?: return@PageScreen
+      updateState(cur.apply(BlockOp.Delete(blockId), System.currentTimeMillis()), bumpSync = true)
+    },
+    onAskPage = { blockId ->
+      val cur = ref.editor ?: return@PageScreen
+      val block = cur.blocks.firstOrNull { it.id == blockId }
+      // a "/ถาม" typed to open the menu is not page content
+      if (block != null && block.text.startsWith("/")) {
+        updateState(cur.apply(BlockOp.SetText(blockId, "", 0), System.currentTimeMillis()), bumpSync = true)
+      }
+      graph.scope.launch {
+        flushNow()
+        withContext(Dispatchers.Main) { onAskAboutPage(pageId) }
+      }
+    },
+    extraRows = journalRows ?: pageTaskId?.let { taskId ->
       linkedTasks[taskId]?.let { task ->
         {
           TaskPropertyRows(
