@@ -16,6 +16,8 @@ import com.bbpillow.haku.action.NotesSearchActionHandler
 import com.bbpillow.haku.surface.plan.PlanView
 import com.bbpillow.haku.action.ExpenseAddActionHandler
 import com.bbpillow.haku.surface.chat.ChatRoute
+import com.bbpillow.haku.surface.chat.ChatSuggestions
+import com.bbpillow.haku.surface.chat.PageChatSuggestions
 import com.bbpillow.haku.surface.chat.ContextInspectorScreen
 import com.bbpillow.haku.surface.onboarding.PermissionKind
 import com.bbpillow.haku.surface.onboarding.AppStart
@@ -1512,6 +1514,7 @@ private fun ChatTab(
     mentionSkills = mentionSkills,
     mentionServiceNames = mentionServiceNames,
     contextLabel = contextLabel,
+    suggestions = if (pinnedPage != null) PageChatSuggestions else ChatSuggestions,
     contentPadding = FullScreenPadding,
     onBack = onBack,
   )

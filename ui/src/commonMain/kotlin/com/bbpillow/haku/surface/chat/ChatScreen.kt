@@ -96,6 +96,9 @@ data class ChatTurn(val question: String, val answer: ChatAnswerOutput?, val par
 /** Questions offered on an empty chat: each one is answerable from the diary alone. */
 val ChatSuggestions = listOf("ครั้งล่าสุดที่ไปร้านกาแฟคือเมื่อไร", "เมื่อวานไปไหนมา", "อาทิตย์ที่แล้วไปไหนบ้าง")
 
+/** "ลองถาม" for a chat pinned to one page: questions about the page, not the diary. */
+val PageChatSuggestions = listOf("สรุปหน้านี้", "มีงานอะไรค้างบ้าง", "ใครต้องทำอะไร")
+
 /**
  * Screen 3 of haku-mockup.html: black question bubbles, white answer cards whose source lines carry a date chip
  * (tap = open that day's timeline), and a pill input. [engineLabel] shows the active model's short name or
@@ -133,6 +136,7 @@ fun ChatScreen(
   nowUtcMs: () -> Long = { 0L },
   /** Name of the tab the sheet floats over ("โน้ต", "วันนี้"…); shown as "หน้านี้: …". */
   contextLabel: String? = null,
+  suggestions: List<String> = ChatSuggestions,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
   onBack: () -> Unit,
@@ -141,7 +145,9 @@ fun ChatScreen(
   // TextFieldValue, not String: a picked mention must leave the cursor after it
   var draft by remember { mutableStateOf(TextFieldValue("")) }
   val busy = turns.lastOrNull()?.answer == null && turns.isNotEmpty()
-  val send = { if (draft.text.isNotBlank() && !busy) { onAsk(draft.text.trim()); draft = TextFieldValue("") } }
+  val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+  // keyboard closes on send: with it open the turn list is squeezed to nothing and the answer would stay hidden
+  val send = { if (draft.text.isNotBlank() && !busy) { keyboard?.hide(); onAsk(draft.text.trim()); draft = TextFieldValue("") } }
   val mentions = remember(draft.text, mentionSkills, mentionServiceNames) { MentionParser.options(draft.text, mentionSkills, mentionServiceNames) }
   val list = rememberLazyListState()
   // Follow the answer until the user scrolls away; reaching the end again, or asking again, resumes it. A long answer is
@@ -209,7 +215,7 @@ fun ChatScreen(
               }
             }
           }
-          item { Suggestions { if (!busy) onAsk(it) } }
+          item { Suggestions(suggestions) { if (!busy) onAsk(it) } }
           if (hasHistory) {
             item {
               Box(
@@ -395,10 +401,10 @@ private val MentionHighlight = VisualTransformation { t ->
 private val LEADING_MENTION = Regex("""^\s*[@/]\S+""")
 
 @Composable
-private fun Suggestions(onAsk: (String) -> Unit) {
+private fun Suggestions(items: List<String>, onAsk: (String) -> Unit) {
   Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
     Text("ลองถาม", style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted, modifier = Modifier.padding(start = 4.dp))
-    ChatSuggestions.forEach { q ->
+    items.forEach { q ->
       SurfaceCard(
         Modifier.fillMaxWidth().clip(HakuRadius.Card).clickable(role = Role.Button) { onAsk(q) },
         padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
