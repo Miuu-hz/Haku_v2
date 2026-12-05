@@ -1155,7 +1155,7 @@ private fun ReminderEditor(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DueDatePickerDialog(
+internal fun DueDatePickerDialog(
   initialDay: String?,
   onSelectDay: (String) -> Unit,
   onDismiss: () -> Unit,

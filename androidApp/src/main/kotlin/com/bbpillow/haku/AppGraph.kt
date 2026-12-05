@@ -149,6 +149,7 @@ import com.bbpillow.haku.surface.timeline.TimelinePresenter
 import com.bbpillow.haku.page.PageContextSource
 import com.bbpillow.haku.page.PageIndexer
 import com.bbpillow.haku.page.PageStore
+import com.bbpillow.haku.page.TaskPageBridge
 import com.bbpillow.haku.task.TaskStore
 import com.bbpillow.haku.thinking.LlmDefaults
 import com.bbpillow.haku.thinking.LlmSettings
@@ -266,7 +267,7 @@ class AppGraph(val app: Application) {
     OnDataThread(ExpenseAddActionHandler.ACTION, PermissionLevel.CONFIRM) {
       ExpenseAddActionHandler(expenses, memory, System::currentTimeMillis, { UUID.randomUUID().toString() }, tz)
     },
-    OnDataThread(NotesSearchActionHandler.ACTION, PermissionLevel.AUTO) { NotesSearchActionHandler(memory, searchIndex, System::currentTimeMillis, tz) },
+    OnDataThread(NotesSearchActionHandler.ACTION, PermissionLevel.AUTO) { NotesSearchActionHandler(memory, searchIndex, System::currentTimeMillis, tz, pageContext) },
     OnDataThread(FollowUpListActionHandler.ACTION, PermissionLevel.AUTO) { FollowUpListActionHandler(tasks, pendingOffers, memory, System::currentTimeMillis, tz) },
     SummarizeTextActionHandler(summarizer = { text -> summarizeShared(this, text) }),
     WikipediaActionHandler(wikipedia),
@@ -347,6 +348,7 @@ class AppGraph(val app: Application) {
     val pages = PageStore(db)
     val pageIndexer = PageIndexer(pages, index, vectors)
     val pageContext = PageContextSource(pages)
+    val taskPages = TaskPageBridge(tasks, pages, tz, System::currentTimeMillis) { UUID.randomUUID().toString() }
     val dailySteps = DailyStepStore(db)
     /** Category totals only; stays empty until the user gives usage access, which the release manifest does not ask for yet. */
     val screenTime = ScreenTimeStore(db)

@@ -342,7 +342,8 @@ fun MainShell(
           graph = graph,
           pageId = openPageId!!,
           isNew = openPageIsNew,
-          onBack = { openPageId = null; openPageIsNew = false; pagesVersion++ },
+          onOpenTaskEditor = { editingTaskId = it },
+          onBack = { openPageId = null; openPageIsNew = false; pagesVersion++; tasksVersion++ },
         )
         else -> {
           tabStateHolder.SaveableStateProvider(tab) {
@@ -391,7 +392,13 @@ fun MainShell(
                 initialView = PlanView.valueOf(planView),
                 graph = graph,
                 tasksVersion = tasksVersion,
-                onOpenTask = { editingTaskId = it },
+                // the list opens the task as a page (created on first open); the full editor stays one tap away on that page
+                onOpenTask = { taskId ->
+                  shellScope.launch {
+                    val pageId = graph.safeIo { taskPages.openTaskPage(taskId)?.id }
+                    if (pageId != null) { openPageIsNew = false; openPageId = pageId } else editingTaskId = taskId
+                  }
+                },
                 onAddTask = { editingTaskId = NEW_TASK },
                 onTasksChanged = { tasksVersion++ },
                 contentPadding = TabPadding,

@@ -53,6 +53,7 @@ import com.bbpillow.haku.page.editor.PageEditorState
 import com.bbpillow.haku.page.editor.SlashMenu
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
+import com.bbpillow.haku.task.TaskRecord
 
 /**
  * State-hoisted Notion-style block page editor screen.
@@ -88,6 +89,12 @@ fun PageScreen(
   onAiExternalChange: (Boolean) -> Unit,
   onDeletePage: () -> Unit,
   onTapEmptyArea: () -> Unit,
+  /** Tasks behind linked TODO blocks (by task id); checked/due/assignee are read from them, never from the block. */
+  linkedTasks: Map<String, TaskRecord> = emptyMap(),
+  chipsOf: (TaskRecord) -> List<String> = { emptyList() },
+  onLinkTask: (blockId: String) -> Unit = {},
+  /** TASK page only: rows shown under the page properties. */
+  taskRows: (@Composable () -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val listState = rememberLazyListState()
@@ -110,7 +117,7 @@ fun PageScreen(
     val focusedId = state.focusedBlockId ?: return@LaunchedEffect
     val idx = visibleBlocks.indexOfFirst { it.id == focusedId }
     if (idx >= 0) {
-      val itemIndex = idx + 2 // items 0 and 1 are __title__ and __props__
+      val itemIndex = idx + 2 + (if (taskRows != null) 1 else 0) // items before blocks: __title__, __props__, optional __task_rows__
       if (listState.layoutInfo.visibleItemsInfo.none { it.index == itemIndex }) {
         listState.animateScrollToItem(itemIndex)
       }
@@ -200,11 +207,16 @@ fun PageScreen(
         )
       }
 
+      if (taskRows != null) item(key = "__task_rows__") { taskRows() }
+
       items(items = visibleBlocks, key = { it.id }) { block ->
         val isFocused = block.id == state.focusedBlockId
         val showEmptyHint = isFocused || visibleBlocks.size == 1
+        val linked = block.taskId?.let { linkedTasks[it] }
         BlockRow(
-          block = block,
+          // a linked TODO shows the task's done state; the block itself never stores it
+          block = if (linked != null) block.copy(checked = linked.doneUtcMs != null) else block,
+          chips = if (linked != null) chipsOf(linked) else emptyList(),
           isFocused = isFocused,
           cursorOffset = if (isFocused) state.cursorOffset else 0,
           syncRevision = syncRevision,
@@ -250,7 +262,10 @@ fun PageScreen(
         items = slashItems,
         onPick = { item ->
           val type = item.blockType
-          if (type != null && focusedBlock != null) {
+          if (focusedBlock != null && item.key == "totask") {
+            slashBlockId = null
+            onLinkTask(focusedBlock.id)
+          } else if (type != null && focusedBlock != null) {
             slashBlockId = null
             onSlashPick(focusedBlock.id, type)
           }

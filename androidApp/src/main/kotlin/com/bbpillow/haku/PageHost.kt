@@ -33,6 +33,7 @@ import com.bbpillow.haku.page.PageKind
 import com.bbpillow.haku.page.PageProps
 import com.bbpillow.haku.page.PageRecord
 import com.bbpillow.haku.page.PageRules
+import com.bbpillow.haku.page.TaskPageBridge
 import com.bbpillow.haku.page.editor.BlockOp
 import com.bbpillow.haku.page.editor.BlockTreeRules
 import com.bbpillow.haku.page.editor.PageEditorState
@@ -42,6 +43,9 @@ import com.bbpillow.haku.page.editor.ToggleProps
 import com.bbpillow.haku.page.editor.applySlashPick
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.note.page.PageScreen
+import com.bbpillow.haku.surface.note.page.TaskPropertyRows
+import com.bbpillow.haku.task.TaskRecord
+import com.bbpillow.haku.task.TaskRules
 import com.bbpillow.haku.surface.theme.HakuColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -73,7 +77,11 @@ internal fun PageHost(
   pageId: String,
   isNew: Boolean,
   onBack: () -> Unit,
+  onOpenTaskEditor: (taskId: String) -> Unit = {},
 ) {
+  // tasks behind linked TODO blocks and this TASK page; the single source for checked/due/assignee/status
+  var linkedTasks by remember(pageId) { mutableStateOf<Map<String, TaskRecord>>(emptyMap()) }
+  var pageTaskId by remember(pageId) { mutableStateOf<String?>(null) }
   var state by remember(pageId) { mutableStateOf<PageEditorState?>(null) }
   var props by remember(pageId) { mutableStateOf<PageProps?>(null) }
   var categories by remember(pageId) { mutableStateOf<List<CategoryRecord>>(emptyList()) }
@@ -94,6 +102,14 @@ internal fun PageHost(
   fun updateProps(next: PageProps) {
     ref.props = next
     props = next
+  }
+
+  /** Writes a change to the linked task (never to the page) and shows the result. */
+  fun editTask(change: TaskPageBridge.() -> TaskRecord?) {
+    graph.scope.launch {
+      val updated = graph.safeIo { taskPages.change() }
+      if (updated != null) linkedTasks = linkedTasks + (updated.id to updated) else saveError = NOT_SAVED
+    }
   }
 
   suspend fun flushNow(): Boolean = saveMutex.withLock {
@@ -124,6 +140,12 @@ internal fun PageHost(
       }
       ref.savedBlocks = current.blocks
       saveError = null
+      // renaming a TASK page renames its task
+      val taskId = lastPage.taskId
+      val newTitle = plan.pageToPut?.title
+      if (taskId != null && !newTitle.isNullOrBlank() && newTitle != linkedTasks[taskId]?.title) {
+        graph.safeIo { taskPages.setTitle(taskId, newTitle) }?.let { linkedTasks = linkedTasks + (it.id to it) }
+      }
       graph.schedulePageReindex(pageId)
     } else {
       saveError = NOT_SAVED
@@ -243,6 +265,9 @@ internal fun PageHost(
     val (page, blocks) = loaded
     ref.savedPage = page
     ref.savedBlocks = blocks
+    pageTaskId = page.taskId
+    val taskIds = (blocks.mapNotNull { it.taskId } + listOfNotNull(page.taskId)).distinct()
+    linkedTasks = graph.safeIo { taskIds.mapNotNull { tasks.find(it) }.associateBy { it.id } }.orEmpty()
     updateProps(PageProps.of(page))
     categories = graph.safeIo { pages.categories() }.orEmpty()
     val initial = PageEditorState(
@@ -359,7 +384,48 @@ internal fun PageHost(
     },
     onToggleChecked = { blockId ->
       val cur = ref.editor ?: return@PageScreen
-      updateState(cur.apply(BlockOp.ToggleChecked(blockId), System.currentTimeMillis()), bumpSync = true)
+      val taskId = cur.blocks.firstOrNull { it.id == blockId }?.taskId
+      val linked = taskId?.let { linkedTasks[it] }
+      if (taskId != null && linked != null) {
+        editTask { setDone(taskId, linked.doneUtcMs == null) }
+      } else {
+        updateState(cur.apply(BlockOp.ToggleChecked(blockId), System.currentTimeMillis()), bumpSync = true)
+      }
+    },
+    linkedTasks = linkedTasks,
+    chipsOf = { TaskPageBridge.chips(it, graph.tzOffsetMinutes) },
+    onLinkTask = { blockId ->
+      val cur = ref.editor ?: return@PageScreen
+      val block = cur.blocks.firstOrNull { it.id == blockId } ?: return@PageScreen
+      val toLink = block.copy(text = SlashMenu.textAfterPick(block.text))
+      graph.scope.launch {
+        val linked = graph.safeIo { taskPages.linkTodo(toLink) }
+        val latest = ref.editor
+        if (linked == null || latest == null) {
+          saveError = "สร้างงานไม่ได้ ลองพิมพ์ข้อความของรายการก่อน"
+          return@launch
+        }
+        linkedTasks = linkedTasks + (linked.task.id to linked.task)
+        updateState(latest.copy(blocks = latest.blocks.map { if (it.id == blockId) linked.block else it }), bumpSync = true)
+      }
+    },
+    taskRows = pageTaskId?.let { taskId ->
+      linkedTasks[taskId]?.let { task ->
+        {
+          TaskPropertyRows(
+            dueDay = task.dueUtcMs?.let { TaskRules.dayOf(it, graph.tzOffsetMinutes) },
+            dueLabel = TaskPageBridge.dueLabel(task, graph.tzOffsetMinutes),
+            assignee = task.assigneeName,
+            status = task.status,
+            onDueDayChange = { day ->
+              editTask { setDue(taskId, day?.let { TaskRules.dueOfDay(it, graph.tzOffsetMinutes) }, hasDueTime = false) }
+            },
+            onAssigneeChange = { name -> editTask { setAssignee(taskId, name) } },
+            onStatusChange = { status -> editTask { setStatus(taskId, status) } },
+            onOpenFullEditor = { onOpenTaskEditor(taskId) },
+          )
+        }
+      }
     },
     onToggleExpanded = { blockId ->
       val cur = ref.editor ?: return@PageScreen
