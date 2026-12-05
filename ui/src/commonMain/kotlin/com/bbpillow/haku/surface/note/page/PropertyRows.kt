@@ -342,6 +342,12 @@ fun TaskPropertyRows(
     Box(Modifier.padding(vertical = 4.dp)) {
       CapsuleButton(text = "ตามงาน / แก้รายละเอียดเต็ม", onClick = onOpenFullEditor, outline = true)
     }
+    Text(
+      text = "งานแยกจากหน้า: ล็อก AI ภายนอกของหน้าไม่คุมชื่อ ผู้รับ และกำหนดของงานนี้",
+      style = MaterialTheme.typography.labelSmall,
+      color = HakuColors.Muted,
+      modifier = Modifier.padding(top = 2.dp),
+    )
   }
   if (datePickerOpen) {
     DueDatePickerDialog(initialDay = dueDay, onSelectDay = onDueDayChange, onDismiss = { datePickerOpen = false })

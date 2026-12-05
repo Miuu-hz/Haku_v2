@@ -102,6 +102,7 @@ fun PageScreen(
   onAskPage: (blockId: String) -> Unit = {},
   /** TASK and JOURNAL pages: rows shown under the page properties. */
   extraRows: (@Composable () -> Unit)? = null,
+  breadcrumbOverride: String? = null,
   modifier: Modifier = Modifier,
 ) {
   val listState = rememberLazyListState()
@@ -167,7 +168,7 @@ fun PageScreen(
       },
   ) {
     PageTopBar(
-      breadcrumb = PageProperties.breadcrumb(props.categoryId, categories),
+      breadcrumb = breadcrumbOverride ?: PageProperties.breadcrumb(props.categoryId, categories),
       aiExternal = props.aiExternal,
       onBack = onBack,
       onDeletePage = onDeletePage,

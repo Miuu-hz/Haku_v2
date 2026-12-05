@@ -99,9 +99,11 @@ class WorkspacePresenter(
     val allCategories = pages.categories().sortedWith(compareBy<CategoryRecord>({ it.sort }, { it.id }))
     val categoryById = allCategories.associateBy { it.id }
 
+    // TASK/JOURNAL pages live under งาน / บันทึกประจำวัน, not in the category tree (recent cards and search keep them)
     val pageRows = allPages.map { toPageRowUi(it, categoryById) }
-    val pageRowsByCategory = pageRows.filter { it.categoryId != null && it.categoryId in categoryById }.groupBy { it.categoryId!! }
-    val uncategorized = pageRows.filter { it.categoryId == null || it.categoryId !in categoryById }
+    val treeRows = allPages.filter { it.kind == PageKind.NOTE || it.kind == PageKind.MEETING }.map { toPageRowUi(it, categoryById) }
+    val pageRowsByCategory = treeRows.filter { it.categoryId != null && it.categoryId in categoryById }.groupBy { it.categoryId!! }
+    val uncategorized = treeRows.filter { it.categoryId == null || it.categoryId !in categoryById }
 
     val childrenByParent = allCategories.groupBy { it.parentId }
     val tree = childrenByParent[null].orEmpty().map { root ->

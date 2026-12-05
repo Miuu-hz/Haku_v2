@@ -137,4 +137,16 @@ class TaskPageBridgeTest {
     assertFalse("สุดยอด" in withLock.message, withLock.message)
     assertTrue("เปิดเผย" in withLock.message, withLock.message)
   }
+
+  @Test fun linkedTodoShowsTaskTitleAndEditsRenameTask() {
+    val task = com.bbpillow.haku.task.TaskRecord("t1", "โทรหาร้าน", null, false, 0L)
+    val linked = BlockRecord("b1", "p", sort = 1.0, type = BlockType.TODO, text = "ข้อความเก่า", taskId = "t1", updatedUtcMs = 0L)
+    val plain = BlockRecord("b2", "p", sort = 2.0, type = BlockType.TODO, text = "ไม่ผูก", updatedUtcMs = 0L)
+    val tasks = mapOf("t1" to task)
+
+    assertEquals(listOf("โทรหาร้าน", "ไม่ผูก"), TaskPageBridge.withTaskTitles(listOf(linked, plain), tasks).map { it.text })
+    assertTrue(TaskPageBridge.titleEdits(TaskPageBridge.withTaskTitles(listOf(linked, plain), tasks), tasks).isEmpty())
+    assertEquals(mapOf("t1" to "โทรหาร้านใหม่"), TaskPageBridge.titleEdits(listOf(linked.copy(text = "  โทรหาร้านใหม่ "), plain), tasks))
+    assertTrue(TaskPageBridge.titleEdits(listOf(linked.copy(text = "  ")), tasks).isEmpty())
+  }
 }

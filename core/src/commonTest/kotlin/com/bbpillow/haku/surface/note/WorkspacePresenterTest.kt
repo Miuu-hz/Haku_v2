@@ -275,6 +275,17 @@ class WorkspacePresenterTest {
     assertEquals(1, state.categories.single().pageCount)
   }
 
+  @Test fun taskAndJournalPagesStayOutOfTheCategoryTree() {
+    val now = utc("2026-11-18T09:00:00.000Z")
+    repo.putPage(PageRecord("p-note", PageKind.NOTE, title = "โน้ต", createdUtcMs = now, updatedUtcMs = now))
+    repo.putPage(PageRecord("p-task", PageKind.TASK, title = "โทรหาร้าน", taskId = "t1", createdUtcMs = now, updatedUtcMs = now))
+    repo.putPage(PageRecord("p-day", PageKind.JOURNAL, title = "วันนี้", day = "2026-11-18", createdUtcMs = now, updatedUtcMs = now))
+
+    val state = presenter().load(now)
+    assertEquals(listOf("p-note"), state.uncategorizedPages.map { it.id })
+    assertTrue(state.recentPages.map { it.id }.containsAll(listOf("p-task", "p-day")))
+  }
+
   @Test fun searchesByThaiTitleAndCategoryNameCaseInsensitively() {
     val now = utc("2026-11-18T09:00:00.000Z")
     repo.putCategory(CategoryRecord("c1", name = "งานประจำ", sort = 100.0, createdUtcMs = now))

@@ -151,6 +151,10 @@ internal fun PageHost(
       if (taskId != null && !newTitle.isNullOrBlank() && newTitle != linkedTasks[taskId]?.title) {
         graph.safeIo { taskPages.setTitle(taskId, newTitle) }?.let { linkedTasks = linkedTasks + (it.id to it) }
       }
+      // editing a linked TODO's text renames its task
+      TaskPageBridge.titleEdits(current.blocks, linkedTasks).forEach { (id, title) ->
+        graph.safeIo { taskPages.setTitle(id, title) }?.let { linkedTasks = linkedTasks + (it.id to it) }
+      }
       graph.schedulePageReindex(pageId)
     } else {
       saveError = NOT_SAVED
@@ -278,8 +282,8 @@ internal fun PageHost(
     categories = graph.safeIo { pages.categories() }.orEmpty()
     val initial = PageEditorState(
       pageId = pageId,
-      title = page.title,
-      blocks = blocks,
+      title = page.taskId?.let { linkedTasks[it]?.title } ?: page.title,
+      blocks = TaskPageBridge.withTaskTitles(blocks, linkedTasks),
       focusedBlockId = null,
       cursorOffset = 0,
     )
@@ -462,6 +466,7 @@ internal fun PageHost(
         withContext(Dispatchers.Main) { onAskAboutPage(pageId) }
       }
     },
+    breadcrumbOverride = if (hakuLines != null) "บันทึกประจำวัน" else if (pageTaskId != null) "งาน" else null,
     extraRows = journalRows ?: pageTaskId?.let { taskId ->
       linkedTasks[taskId]?.let { task ->
         {

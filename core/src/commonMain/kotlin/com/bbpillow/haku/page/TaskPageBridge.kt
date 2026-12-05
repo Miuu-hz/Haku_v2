@@ -149,6 +149,24 @@ class TaskPageBridge(
     fun chips(task: TaskRecord, tzOffsetMinutes: Int): List<String> =
       listOfNotNull(task.assigneeName?.let { "@$it" }, dueLabel(task, tzOffsetMinutes))
 
+    /** Linked TODO blocks show their task's title: the task is the source of truth for the text. */
+    fun withTaskTitles(blocks: List<BlockRecord>, tasks: Map<String, TaskRecord>): List<BlockRecord> =
+      blocks.map { b ->
+        val task = linkedTask(b, tasks)
+        if (task != null && b.text != task.title) b.copy(text = task.title) else b
+      }
+
+    /** Linked TODO blocks whose text was edited away from the task title: task id to the new (cleaned) title. */
+    fun titleEdits(blocks: List<BlockRecord>, tasks: Map<String, TaskRecord>): Map<String, String> =
+      blocks.mapNotNull { b ->
+        val task = linkedTask(b, tasks) ?: return@mapNotNull null
+        val clean = TaskRules.cleanTitle(b.text)
+        if (clean != null && clean != task.title) task.id to clean else null
+      }.toMap()
+
+    private fun linkedTask(b: BlockRecord, tasks: Map<String, TaskRecord>): TaskRecord? =
+      if (b.type == BlockType.TODO) b.taskId?.let(tasks::get) else null
+
     /** Same chips for a proposal card. */
     fun chips(draft: ProposalDraft, tzOffsetMinutes: Int): List<String> =
       listOfNotNull(draft.assignee?.let { "@$it" }, dueLabel(draft.dueUtcMs, draft.hasDueTime, tzOffsetMinutes))
