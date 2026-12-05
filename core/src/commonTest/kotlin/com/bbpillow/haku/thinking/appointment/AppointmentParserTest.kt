@@ -425,4 +425,173 @@ class AppointmentParserTest {
     assertEquals("หาหมอ", AppointmentParser.parse("ต้องไปหาหมอ 10:00 พรุ่งนี้", now, TZ)!!.title)
     assertEquals("ไปหาหมอ", AppointmentParser.parse("ไปหาหมอ 10:00 พรุ่งนี้", now, TZ)!!.title)
   }
+
+  // --- Bug fixes & regressions (anchored 2026-12-01 10:00 Bangkok = Tuesday) ---
+
+  private val decNow = MemoryFormat.parseUtc("2026-12-01T03:00:00.000Z")!!
+
+  @Test fun `explicit date beats weekday even when weekday disagrees`() {
+    val draft = AppointmentParser.parse(
+      "เรียนเชิญคณะกรรมการทุกท่านเข้าร่วมประชุม วันอังคารที่ 2 ธันวาคม 2569 เวลา 13.30 น. ขอบคุณค่ะ",
+      decNow,
+      TZ,
+    )
+    assertNotNull(draft)
+    assertFalse(draft.allDay)
+    assertEquals("2026-12-02T06:30:00.000Z", iso(draft.startUtcMs))
+    assertEquals("2026-12-02T07:30:00.000Z", iso(draft.endUtcMs))
+    assertEquals("เรียนเชิญคณะกรรมการทุกท่านเข้าร่วมประชุม", draft.title)
+    assertFalse("ที่ 2" in draft.title)
+    assertFalse("ธันวาคม" in draft.title)
+  }
+
+  @Test fun `slash date beats weekday word`() {
+    val draft = AppointmentParser.parse(
+      "ประชุมคณะกรรมการ วันอังคารที่ 2/12/2569 เวลา 13.30 น.",
+      decNow,
+      TZ,
+    )
+    assertNotNull(draft)
+    assertEquals("2026-12-02T06:30:00.000Z", iso(draft.startUtcMs))
+    assertEquals("2026-12-02T07:30:00.000Z", iso(draft.endUtcMs))
+    assertEquals("ประชุมคณะกรรมการ", draft.title)
+  }
+
+  @Test fun `two-digit BE year and dot time range`() {
+    val draft = AppointmentParser.parse(
+      "เรียนเชิญ คณะกรรมการเข้าร่วมประชุมในวันที่ 2 ธ.ค. 69 เวลา 09.00-12.00 น.",
+      decNow,
+      TZ,
+    )
+    assertNotNull(draft)
+    assertFalse(draft.allDay)
+    assertEquals("2026-12-02T02:00:00.000Z", iso(draft.startUtcMs))
+    assertEquals("2026-12-02T05:00:00.000Z", iso(draft.endUtcMs))
+    assertEquals("เรียนเชิญ คณะกรรมการเข้าร่วมประชุม", draft.title)
+  }
+
+  @Test fun `time range before explicit date`() {
+    val draft = AppointmentParser.parse(
+      "ประชุม 13.30-15.00 น. วันที่ 5 ธันวาคม 2569",
+      decNow,
+      TZ,
+    )
+    assertNotNull(draft)
+    assertFalse(draft.allDay)
+    assertEquals("2026-12-05T06:30:00.000Z", iso(draft.startUtcMs))
+    assertEquals("2026-12-05T08:00:00.000Z", iso(draft.endUtcMs))
+    assertEquals("ประชุม", draft.title)
+  }
+
+  @Test fun `time range colon en-dash thueng and invalid end fallback`() {
+    val colon = AppointmentParser.parse("ประชุม 09:00–12:00 วันที่ 2 ธ.ค. 69", decNow, TZ)
+    assertNotNull(colon)
+    assertEquals("2026-12-02T02:00:00.000Z", iso(colon.startUtcMs))
+    assertEquals("2026-12-02T05:00:00.000Z", iso(colon.endUtcMs))
+    assertEquals("ประชุม", colon.title)
+
+    val thueng = AppointmentParser.parse("ประชุม 09.00 ถึง 12.00 น. วันที่ 2 ธ.ค. 69", decNow, TZ)
+    assertNotNull(thueng)
+    assertEquals("2026-12-02T02:00:00.000Z", iso(thueng.startUtcMs))
+    assertEquals("2026-12-02T05:00:00.000Z", iso(thueng.endUtcMs))
+    assertEquals("ประชุม", thueng.title)
+
+    val invalidEnd = AppointmentParser.parse("ประชุม 14.00-12.00 น. วันที่ 2 ธ.ค. 69", decNow, TZ)
+    assertNotNull(invalidEnd)
+    assertEquals("2026-12-02T07:00:00.000Z", iso(invalidEnd.startUtcMs))
+    assertEquals("2026-12-02T08:00:00.000Z", iso(invalidEnd.endUtcMs))
+    assertEquals("ประชุม", invalidEnd.title)
+  }
+
+  @Test fun `two-digit year CE fallback era prefix and out-of-range ignored`() {
+    val ce = AppointmentParser.parse("ประชุมวันที่ 2 ธ.ค. 26 เวลา 10:00", decNow, TZ)
+    assertNotNull(ce)
+    assertEquals("2026-12-02T03:00:00.000Z", iso(ce.startUtcMs))
+    assertEquals("ประชุม", ce.title)
+
+    val beEra = AppointmentParser.parse("ประชุมวันที่ 2 ธ.ค. พ.ศ. 70 เวลา 10:00", decNow, TZ)
+    assertNotNull(beEra)
+    assertEquals("2027-12-02T03:00:00.000Z", iso(beEra.startUtcMs))
+    assertEquals("ประชุม", beEra.title)
+
+    val ceEra = AppointmentParser.parse("ประชุมวันที่ 2 ธ.ค. ค.ศ. 27 เวลา 10:00", decNow, TZ)
+    assertNotNull(ceEra)
+    assertEquals("2027-12-02T03:00:00.000Z", iso(ceEra.startUtcMs))
+    assertEquals("ประชุม", ceEra.title)
+
+    val outOfRange = AppointmentParser.parse("ประชุมวันที่ 2 ธ.ค. 40 คน เวลา 10:00", decNow, TZ)
+    assertNotNull(outOfRange)
+    assertEquals("2026-12-02T03:00:00.000Z", iso(outOfRange.startUtcMs))
+    assertEquals("ประชุม 40 คน", outOfRange.title)
+  }
+
+  @Test fun `explicit date allows question and past words except time questions`() {
+    val q = AppointmentParser.parse(
+      "เรียนเชิญ คณะกรรมการเข้าร่วมประชุมในวันที่ 2 ธันวาคม 2569 สะดวกไหมคะ",
+      decNow,
+      TZ,
+    )
+    assertNotNull(q)
+    assertTrue(q.allDay)
+    assertEquals("2026-12-01T17:00:00.000Z", iso(q.startUtcMs))
+    assertEquals("2026-12-02T17:00:00.000Z", iso(q.endUtcMs))
+    assertTrue(q.title.startsWith("เรียนเชิญ คณะกรรมการเข้าร่วมประชุม"), q.title)
+
+    val past = AppointmentParser.parse(
+      "เรียนเชิญ คณะกรรมการเข้าร่วมประชุมในวันที่ 2 ธันวาคม 2569 แจ้งผลการประชุมครั้งที่แล้ว",
+      decNow,
+      TZ,
+    )
+    assertNotNull(past)
+    assertTrue(past.allDay)
+    assertEquals("2026-12-01T17:00:00.000Z", iso(past.startUtcMs))
+    assertEquals("2026-12-02T17:00:00.000Z", iso(past.endUtcMs))
+    assertTrue(past.title.startsWith("เรียนเชิญ คณะกรรมการเข้าร่วมประชุม"), past.title)
+  }
+
+  @Test fun `time questions and non-explicit-date questions or past words still return null`() {
+    assertNull(AppointmentParser.parse("พรุ่งนี้ประชุมกี่โมง", decNow, TZ))
+    assertNull(AppointmentParser.parse("ประชุมวันที่ 2 ธันวาคม กี่โมง", decNow, TZ))
+    assertNull(AppointmentParser.parse("ประชุมวันที่ 2 ธันวาคม เมื่อไหร่", decNow, TZ))
+    assertNull(AppointmentParser.parse("ประชุมวันที่ 2 ธันวาคม เมื่อไร", decNow, TZ))
+    assertNull(AppointmentParser.parse("เมื่อวานไปประชุมมา 10 โมง", decNow, TZ))
+    assertNull(AppointmentParser.parse("พรุ่งนี้ว่างไหม ประชุม 10 โมง", decNow, TZ))
+  }
+
+  @Test fun `regression committee invitations all-day and timed with venue`() {
+    val allDay = AppointmentParser.parse(
+      "เรียนเชิญ คณะกรรมการเข้าร่วมประชุมในวันที่ 2 ธันวาคม 2569",
+      decNow,
+      TZ,
+    )
+    assertNotNull(allDay)
+    assertTrue(allDay.allDay)
+    assertEquals("2026-12-01T17:00:00.000Z", iso(allDay.startUtcMs))
+    assertEquals("2026-12-02T17:00:00.000Z", iso(allDay.endUtcMs))
+    assertEquals("เรียนเชิญ คณะกรรมการเข้าร่วมประชุม", allDay.title)
+
+    val timed = AppointmentParser.parse(
+      "เรียนเชิญ คณะกรรมการเข้าร่วมประชุมในวันที่ 2 ธันวาคม 2569 เวลา 13.30 น. ณ ห้องประชุม 1",
+      decNow,
+      TZ,
+    )
+    assertNotNull(timed)
+    assertFalse(timed.allDay)
+    assertEquals("2026-12-02T06:30:00.000Z", iso(timed.startUtcMs))
+    assertEquals("2026-12-02T07:30:00.000Z", iso(timed.endUtcMs))
+    assertEquals("เรียนเชิญ คณะกรรมการเข้าร่วมประชุม ณ ห้องประชุม 1", timed.title)
+  }
+
+  // seen on the Fold5 2026-12-04: a LINE message about the 30 Nov meeting was offered as Tue 30 Nov 2027
+  @Test fun `recent past day-month date is a reference not next year`() {
+    val dec4 = MemoryFormat.parseUtc("2026-12-04T02:00:00.000Z")!!
+    assertNull(AppointmentParser.parse("ตอบแบบตอบรับประชุมเมื่อ 30 พ.ย. ให้หน่อย", dec4, TZ))
+    assertNull(AppointmentParser.parse("ประชุม 30/11 10:00", dec4, TZ))
+    val jan = AppointmentParser.parse("ประชุม 5 ม.ค. 10:00", dec4, TZ)
+    assertNotNull(jan)
+    assertEquals("2027-01-05T03:00:00.000Z", iso(jan.startUtcMs))
+    val dec2 = AppointmentParser.parse("ประชุม 2 ธ.ค. 10:00", MemoryFormat.parseUtc("2026-03-01T02:00:00.000Z")!!, TZ)
+    assertNotNull(dec2)
+    assertEquals("2026-12-02T03:00:00.000Z", iso(dec2.startUtcMs))
+  }
 }

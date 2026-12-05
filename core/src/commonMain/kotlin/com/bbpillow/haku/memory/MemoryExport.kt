@@ -8,6 +8,8 @@ import com.bbpillow.haku.capture.PlaceLifeArea
 import com.bbpillow.haku.goal.GoalKind
 import com.bbpillow.haku.goal.GoalStatus
 import com.bbpillow.haku.goal.LifeRate
+import com.bbpillow.haku.page.BlockRecord
+import com.bbpillow.haku.page.editor.PageEditorState
 
 /** One message inside an exported chat conversation (PDPA s.30 right of access). */
 data class ExportChatMessageRecord(val role: String, val text: String, val atEpochMs: Long)
@@ -49,9 +51,18 @@ data class ExportMinimumRecord(val rule: String, val perWeek: Int, val hitDays: 
 
 data class ExportPlaceRecord(val name: String, val lifeArea: PlaceLifeArea?, val arrivalNudge: ArrivalNudge)
 
+/** One block page exported under PDPA s.30. */
+data class ExportPageRecord(
+  val title: String,
+  val categoryPath: List<String> = emptyList(),
+  val tags: List<String> = emptyList(),
+  val aiExternal: Boolean = false,
+  val blocks: List<BlockRecord> = emptyList(),
+)
+
 /**
  * P3.4 export: every personal-data record as one readable Markdown document (standing, intentions, core by category,
- * daily log, dream reports, goals, life areas, places, chat conversations, saved router examples, tasks/replies and task proposals). Text is written
+ * daily log, dream reports, goals, life areas, places, pages, chat conversations, saved router examples, tasks/replies and task proposals). Text is written
  * verbatim so nothing is cut. User-initiated and handed to the OS file picker by the caller: it is not network egress.
  */
 object MemoryExport {
@@ -65,6 +76,7 @@ object MemoryExport {
     lifeAreas: List<ExportLifeAreaRecord> = emptyList(),
     places: List<ExportPlaceRecord> = emptyList(),
     reviews: List<ExportWeeklyReviewRecord> = emptyList(),
+    pages: List<ExportPageRecord> = emptyList(),
   ): String = buildString {
     appendLine("# Haku: ความจำทั้งหมดของคุณ")
     section("คำสั่งถาวร", memory.readStanding())
@@ -76,6 +88,7 @@ object MemoryExport {
     reviewsSection(reviews)
     lifeAreasSection(lifeAreas)
     placesSection(places)
+    pagesSection(pages)
     for (chat in chats) chatSection(chat)
     routeExamplesSection(routeExamples)
     if (tasks.isNotEmpty()) {
@@ -145,6 +158,29 @@ object MemoryExport {
     if (places.isEmpty()) return
     appendLine("\n## สถานที่ (ด้านชีวิตและการทัก)")
     for (p in places) appendLine("- ${p.name}: ด้าน ${p.lifeArea?.thai() ?: "ยังไม่ระบุ"} · ${p.arrivalNudge.thai()}")
+  }
+
+  private fun StringBuilder.pagesSection(pages: List<ExportPageRecord>) {
+    if (pages.isEmpty()) return
+    appendLine("\n## หน้า")
+    for (p in pages) {
+      val heading = p.title.ifBlank { "ไม่มีชื่อ" }
+      appendLine("\n### $heading")
+      val meta = buildList {
+        if (p.categoryPath.isNotEmpty()) add("หมวด: ${p.categoryPath.joinToString(" / ")}")
+        val cleanTags = p.tags.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleanTags.isNotEmpty()) add("แท็ก: ${cleanTags.joinToString(", ")}")
+        add("AI ภายนอก: ${if (p.aiExternal) "เปิดให้ Claude" else "ในเครื่องเท่านั้น"}")
+      }
+      appendLine("- ${meta.joinToString(" · ")}")
+      if (p.blocks.isNotEmpty()) {
+        val body = PageEditorState(pageId = "", title = "", blocks = p.blocks).toMarkdown(includeTitle = false).trim()
+        if (body.isNotEmpty()) {
+          appendLine()
+          appendLine(body)
+        }
+      }
+    }
   }
 
   private fun StringBuilder.section(title: String, records: List<MemoryRecord>) {

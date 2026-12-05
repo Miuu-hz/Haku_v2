@@ -7,10 +7,21 @@ data class AppointmentDraft(val title: String, val startUtcMs: Long, val endUtcM
 object AppointmentParser {
   private const val HOUR_MS = 3_600_000L
   private const val DAY_MS = 86_400_000L
+  /** A day-month date at most this many days behind today is a past reference ("ประชุมเมื่อ 30 พ.ย."), not next year's. */
+  private const val RECENT_PAST_DAYS = 60
 
   private val CUES = listOf("มีนัด", "นัด", "ประชุม", "เจอ", "ไปหา", "คอล", "สัมภาษณ์", "ส่งแบบฟอร์ม", "สัมมนา", "อบรม") // no bare "งาน": "ทำงานทั้งวัน" is not an appointment
   private val PAST = listOf("เมื่อวาน", "เมื่อเช้า", "เมื่อกี้", "เมื่อคืน", "ที่แล้ว")
   private val QUESTIONS = listOf("ไหม", "มั้ย", "อะไร", "เมื่อไหร่", "เมื่อไร", "กี่โมง", "ที่ไหน", "บ้าง", "หรือเปล่า", "?")
+  private val TIME_QUESTIONS = listOf("กี่โมง", "เมื่อไหร่", "เมื่อไร")
+
+  private const val WEEKDAY_PAT = "พฤหัสบดี|พฤหัส|อาทิตย์|จันทร์|อังคาร|พุธ|ศุกร์|เสาร์"
+  private const val DATE_PREFIX_PAT = """(?:(?:ใน)?วัน(?:$WEEKDAY_PAT)(?:\s*ที่)?|(?:$WEEKDAY_PAT)\s*ที่|ในวันที่|ในวัน|วันที่|วัน)"""
+
+  private val DIGITAL_RANGE = Regex("""(?:(?:เวลา|ตอน|ช่วง)\s*)?(?<!\d)([01]?\d|2[0-3])[:.]([0-5]\d)(?:\s*น(?:\.|(?=\s|$)))?\s*(?:[-–—]|ถึง)\s*([01]?\d|2[0-3])[:.]([0-5]\d)(?:\s*น(?:\.|(?=\s|$)))?""")
+  private val DIGITAL_SINGLE = Regex("""(?:(?:เวลา|ตอน|ช่วง)\s*)?(?<!\d)(?:([01]?\d|2[0-3])[:.]([0-5]\d)(?:\s*น(?:\.|(?=\s|$)))?|([01]?\d|2[0-3])\s*น\.)""")
+  private val THAI_MONTH_DATE = Regex("""(?:$DATE_PREFIX_PAT\s*)?(?<!\d)(\d{1,2})(?:\s*(?:[-–—]|ถึง)\s*(\d{1,2}))?\s*(ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม)(?:\s*(?:(พ\.ศ\.|ค\.ศ\.)\s*)?(\d{4}|\d{2})(?!\d|[:.]\d|\s*(?:น\.|โมง|ทุ่ม|นาที)))?(?:\s*นี้)?""")
+  private val SLASH_DATE = Regex("""(?:$DATE_PREFIX_PAT\s*)?(?<!\d)(\d{1,2})(?:\s*[-–—]\s*(\d{1,2}))?/(\d{1,2})(?:/(\d{4}))?""")
 
   private val THAI_NUMS = mapOf(
     "หนึ่ง" to 1, "นึง" to 1, "สอง" to 2, "สาม" to 3, "สี่" to 4, "ห้า" to 5,
@@ -32,12 +43,18 @@ object AppointmentParser {
   )
 
   private data class DateMatch(val startEpochDay: Long, val endEpochDay: Long, val range: IntRange?)
+  private data class TimeMatch(
+    val hour: Int,
+    val minute: Int,
+    val range: IntRange,
+    val endHour: Int? = null,
+    val endMinute: Int? = null,
+  )
 
   fun parse(text: String, nowUtcMs: Long, tzOffsetMinutes: Int): AppointmentDraft? {
     val norm = thaiDigits(text)
     if (norm.trim().startsWith("ถ้า") || "ทุกครั้งที่" in norm || "ให้เตือน" in norm) return null
-    if (QUESTIONS.any { it in norm }) return null
-    if (PAST.any { it in norm }) return null // "เมื่อวานไปประชุมมา 10 โมง" is a diary line, not a plan
+    if (TIME_QUESTIONS.any { it in norm }) return null
     if (CUES.none { it in norm }) return null
 
     val offsetMs = tzOffsetMinutes * 60_000L
@@ -53,32 +70,41 @@ object AppointmentParser {
     val curMinute = iso.substring(14, 16).toInt()
 
     val timeHit = findTime(norm)
+    val isTimeAhead = if (timeHit != null) (timeHit.hour * 60 + timeHit.minute) > (curHour * 60 + curMinute) else true
+    val explicitDate = findExplicitDate(norm, curYear, curMonth, curDay, isTimeAhead)
+    if (explicitDate == null) {
+      if (QUESTIONS.any { it in norm }) return null
+      if (PAST.any { it in norm }) return null // "เมื่อวานไปประชุมมา 10 โมง" is a diary line, not a plan
+    }
+
     if (timeHit == null) {
       val allDayRange = Regex("""(?:ทั้งวัน|ตลอดวัน)""").find(norm)?.range
       val date = if (allDayRange != null) {
-        findDate(norm, nowLocalDay, todayWd, curYear, curMonth, curDay, isTimeAhead = true).takeIf { it.range != null }
+        (explicitDate ?: findDate(norm, nowLocalDay, todayWd, curYear, curMonth, curDay, isTimeAhead = true))
+          .takeIf { it.range != null }
       } else {
-        parseThaiMonthDate(norm, curYear, curMonth, curDay, isTimeAhead = true)
-          ?: parseSlashDate(norm, curYear, curMonth, curDay, isTimeAhead = true)
-          ?: parseBareDayDate(norm, curYear, curMonth, curDay, isTimeAhead = true)
+        explicitDate ?: parseBareDayDate(norm, curYear, curMonth, curDay, isTimeAhead = true)
       } ?: return null
+      if (date.endEpochDay < nowLocalDay) return null // a past date is a reference, not a plan
       val startUtcMs = date.startEpochDay * DAY_MS - offsetMs
       val endUtcMs = (date.endEpochDay + 1L) * DAY_MS - offsetMs
       val title = cleanTitle(text, allDayRange, date.range)
       return AppointmentDraft(title, startUtcMs, endUtcMs, allDay = true)
     }
 
-    val (time, timeRange) = timeHit
-    val (hour, minute) = time
-    val isTimeAhead = (hour * 60 + minute) > (curHour * 60 + curMinute)
-    val date = findDate(norm, nowLocalDay, todayWd, curYear, curMonth, curDay, isTimeAhead)
+    val date = explicitDate ?: findDate(norm, nowLocalDay, todayWd, curYear, curMonth, curDay, isTimeAhead)
+    if (date.endEpochDay < nowLocalDay) return null // a past date is a reference, not a plan
 
-    val startLocalMs = date.startEpochDay * DAY_MS + hour * HOUR_MS + minute * 60_000L
-    val endLocalMs = date.endEpochDay * DAY_MS + hour * HOUR_MS + minute * 60_000L + HOUR_MS // ponytail: brief specifies end = start + 1 hour
+    val startLocalMs = date.startEpochDay * DAY_MS + timeHit.hour * HOUR_MS + timeHit.minute * 60_000L
+    val endLocalMs = if (timeHit.endHour != null && timeHit.endMinute != null) {
+      date.endEpochDay * DAY_MS + timeHit.endHour * HOUR_MS + timeHit.endMinute * 60_000L
+    } else {
+      date.endEpochDay * DAY_MS + timeHit.hour * HOUR_MS + timeHit.minute * 60_000L + HOUR_MS // ponytail: brief specifies end = start + 1 hour
+    }
     val startUtcMs = startLocalMs - offsetMs
     val endUtcMs = endLocalMs - offsetMs
 
-    val title = cleanTitle(text, timeRange, date.range)
+    val title = cleanTitle(text, timeHit.range, date.range)
     return AppointmentDraft(title, startUtcMs, endUtcMs)
   }
 
@@ -92,9 +118,10 @@ object AppointmentParser {
     return digits?.toIntOrNull() ?: 0
   }
 
-  private fun findTime(text: String): Pair<Pair<Int, Int>, IntRange>? =
-    parseNoon(text) ?: parseBai(text) ?: parseEvening(text) ?: parseThum(text) ?:
-    parseDtee(text) ?: parseMong(text) ?: parseDigital(text)
+  private fun findTime(text: String): TimeMatch? =
+    (parseNoon(text) ?: parseBai(text) ?: parseEvening(text) ?: parseThum(text) ?:
+      parseDtee(text) ?: parseMong(text))?.let { (hm, r) -> TimeMatch(hm.first, hm.second, r) }
+      ?: parseDigital(text)
 
   private fun parseNoon(text: String): Pair<Pair<Int, Int>, IntRange>? {
     val m = Regex("""(?:เวลา|ตอน|ช่วง)?\s*(เที่ยงคืน|เที่ยง(?:วัน)?)(?:\s*(ครึ่ง|ตรง|(\d{1,2})\s*นาที|(\d{1,2})(?!\d|\s*/|\s*(?:[ก-ฮ]{1,2}\.|มกรา|กุมภา|มีนา|เมษา|พฤษภา|มิถุนา|กรกฎา|สิงหา|กันยา|ตุลา|พฤศจิกา|ธันวา))))?""").find(text) ?: return null
@@ -137,20 +164,33 @@ object AppointmentParser {
     return (n to parseMinute(m.groupValues[2], m.groupValues[3], m.groupValues[4])) to m.range
   }
 
-  private fun parseDigital(text: String): Pair<Pair<Int, Int>, IntRange>? {
-    val m = Regex("""(?:เวลา|ตอน|ช่วง)?\s*(?:([01]?\d|2[0-3])[:.]([0-5]\d)(?:\s*น\.?)?|([01]?\d|2[0-3])\s*น\.)""").find(text) ?: return null
+  private fun parseDigital(text: String): TimeMatch? {
+    DIGITAL_RANGE.find(text)?.let { m ->
+      val sh = m.groupValues[1].toInt()
+      val sm = m.groupValues[2].toInt()
+      val eh = m.groupValues[3].toInt()
+      val em = m.groupValues[4].toInt()
+      val endAfter = (eh * 60 + em) > (sh * 60 + sm)
+      return TimeMatch(sh, sm, m.range, if (endAfter) eh else null, if (endAfter) em else null)
+    }
+    val m = DIGITAL_SINGLE.find(text) ?: return null
     val hour = (m.groupValues[1].takeIf { it.isNotEmpty() } ?: m.groupValues[3]).toInt()
     val minute = m.groupValues[2].takeIf { it.isNotEmpty() }?.toInt() ?: 0
-    return (hour to minute) to m.range
+    return TimeMatch(hour, minute, m.range)
   }
+
+  private fun findExplicitDate(
+    text: String, curYear: Int, curMonth: Int, curDay: Int, isTimeAhead: Boolean,
+  ): DateMatch? =
+    parseThaiMonthDate(text, curYear, curMonth, curDay, isTimeAhead)
+      ?: parseSlashDate(text, curYear, curMonth, curDay, isTimeAhead)
 
   private fun findDate(
     text: String, nowLocalDay: Long, todayWd: Int, curYear: Int, curMonth: Int, curDay: Int, isTimeAhead: Boolean,
   ): DateMatch {
+    findExplicitDate(text, curYear, curMonth, curDay, isTimeAhead)?.let { return it }
     parseRelativeDate(text, nowLocalDay)?.let { return DateMatch(it.first, it.first, it.second) }
     parseWeekdayDate(text, nowLocalDay, todayWd, isTimeAhead)?.let { return DateMatch(it.first, it.first, it.second) }
-    parseThaiMonthDate(text, curYear, curMonth, curDay, isTimeAhead)?.let { return it }
-    parseSlashDate(text, curYear, curMonth, curDay, isTimeAhead)?.let { return it }
     parseBareDayDate(text, curYear, curMonth, curDay, isTimeAhead)?.let { return it }
     val targetDay = if (isTimeAhead) nowLocalDay else nowLocalDay + 1L
     return DateMatch(targetDay, targetDay, null)
@@ -182,29 +222,56 @@ object AppointmentParser {
     return (nowLocalDay + diff) to m.range
   }
 
+  private fun resolveTwoDigitYear(yy: Int, era: String, curYear: Int): Int? {
+    val window = (curYear - 1)..(curYear + 2)
+    val be = 2500 + yy - 543
+    val ce = 2000 + yy
+    return when (era) {
+      "พ.ศ." -> be.takeIf { it in window }
+      "ค.ศ." -> ce.takeIf { it in window }
+      else -> be.takeIf { it in window } ?: ce.takeIf { it in window }
+    }
+  }
+
   private fun parseThaiMonthDate(
     text: String, curYear: Int, curMonth: Int, curDay: Int, isTimeAhead: Boolean,
   ): DateMatch? {
-    val m = Regex("""(?:ในวันที่|ในวัน|วันที่|วัน)?\s*(\d{1,2})(?:\s*(?:[-–—]|ถึง)\s*(\d{1,2}))?\s*(ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม)(?:\s*(?:พ\.ศ\.|ค\.ศ\.)?\s*(\d{4}))?(?:\s*นี้)?""").find(text) ?: return null
+    val m = THAI_MONTH_DATE.find(text) ?: return null
     val d1 = m.groupValues[1].toInt()
     val d2 = m.groupValues[2].takeIf { it.isNotEmpty() }?.toInt() ?: d1
     if (d1 !in 1..31 || d2 !in d1..31) return null
     val mo = MONTHS[m.groupValues[3]] ?: return null
-    val yrStr = m.groupValues[4]
-    val yr = if (yrStr.isNotEmpty()) {
-      val y = yrStr.toInt()
-      if (y > 2400) y - 543 else y
-    } else {
+    val era = m.groupValues[4]
+    val yrStr = m.groupValues[5]
+    fun inferredYear(): Int {
       val passed = mo < curMonth || (mo == curMonth && (d1 < curDay || (d1 == curDay && !isTimeAhead)))
-      if (passed) curYear + 1 else curYear
+      return rollYear(passed, curYear, curMonth, curDay, mo, d1)
     }
-    return DateMatch(dateToEpochDay(yr, mo, d1), dateToEpochDay(yr, mo, d2), m.range)
+    var range = m.range
+    val yr = when (yrStr.length) {
+      4 -> {
+        val y = yrStr.toInt()
+        if (y > 2400) y - 543 else y
+      }
+      2 -> {
+        val resolved = resolveTwoDigitYear(yrStr.toInt(), era, curYear)
+        if (resolved != null) {
+          resolved
+        } else {
+          // ponytail: out-of-window 2-digit number is not a year; keep it in the title
+          range = m.range.first..m.groups[3]!!.range.last
+          inferredYear()
+        }
+      }
+      else -> inferredYear()
+    }
+    return DateMatch(dateToEpochDay(yr, mo, d1), dateToEpochDay(yr, mo, d2), range)
   }
 
   private fun parseSlashDate(
     text: String, curYear: Int, curMonth: Int, curDay: Int, isTimeAhead: Boolean,
   ): DateMatch? {
-    val m = Regex("""(?:ในวันที่|ในวัน|วันที่|วัน)?\s*(\d{1,2})(?:\s*[-–—]\s*(\d{1,2}))?/(\d{1,2})(?:/(\d{4}))?""").find(text) ?: return null
+    val m = SLASH_DATE.find(text) ?: return null
     val d1 = m.groupValues[1].toInt()
     val d2 = m.groupValues[2].takeIf { it.isNotEmpty() }?.toInt() ?: d1
     val mo = m.groupValues[3].toInt()
@@ -215,7 +282,7 @@ object AppointmentParser {
       if (y > 2400) y - 543 else y
     } else {
       val passed = mo < curMonth || (mo == curMonth && (d1 < curDay || (d1 == curDay && !isTimeAhead)))
-      if (passed) curYear + 1 else curYear
+      rollYear(passed, curYear, curMonth, curDay, mo, d1)
     }
     return DateMatch(dateToEpochDay(yr, mo, d1), dateToEpochDay(yr, mo, d2), m.range)
   }
@@ -234,6 +301,12 @@ object AppointmentParser {
       curYear to curMonth
     }
     return DateMatch(dateToEpochDay(yr, mo, d1), dateToEpochDay(yr, mo, d2), m.range)
+  }
+
+  private fun rollYear(passed: Boolean, curYear: Int, curMonth: Int, curDay: Int, mo: Int, d: Int): Int {
+    if (!passed) return curYear
+    val ago = dateToEpochDay(curYear, curMonth, curDay) - dateToEpochDay(curYear, mo, d)
+    return if (ago <= RECENT_PAST_DAYS) curYear else curYear + 1
   }
 
   private fun dateToEpochDay(y: Int, m: Int, d: Int): Long {
@@ -257,6 +330,7 @@ object AppointmentParser {
     s = s.replace(Regex("""(?:ครับผม|นะครับ|นะคะ|ครับ|ค่ะ|คะ|นะ|จ้า|คับ)+$"""), "")
     s = s.replace(Regex("""[.,\-—–_!?:;\"'()\[\]{}]+"""), " ")
     s = s.replace(Regex("""\s+"""), " ").trim()
+    s = s.replace(Regex("""\s+ขอบคุณ(?:มาก)?$"""), "")
     return if (s.isBlank()) "นัด" else s
   }
 }

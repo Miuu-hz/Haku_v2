@@ -21,14 +21,16 @@ import com.bbpillow.haku.capture.stats.PeriodKind
 import com.bbpillow.haku.capture.stats.StatsDataInput
 import com.bbpillow.haku.capture.stats.StatsResult
 import com.bbpillow.haku.capture.stats.StatsSummarizer
+import com.bbpillow.haku.goal.GoalRepository
+import com.bbpillow.haku.goal.GoalStatus
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.surface.stats.StatsPresenter
 import com.bbpillow.haku.surface.tasks.FlatTaskRow
 import com.bbpillow.haku.surface.tasks.buildFlatTaskRows
 import com.bbpillow.haku.task.TaskCounts
+import com.bbpillow.haku.task.TaskQuadrant
 import com.bbpillow.haku.task.TaskRepository
-import com.bbpillow.haku.task.TaskRules
 import com.bbpillow.haku.task.TaskStatus
 import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 
@@ -84,12 +86,18 @@ data class HomeBriefUiState(
   val appointments: TodayAppointments? = null,
   /** Offers waiting for the user's tap, soonest first. The card is hidden when empty. */
   val decisions: List<HomeDecisionRow> = emptyList(),
-  /** Open tasks per box, plus today's appointments still ahead under urgent. All zero still draws the card. */
+  /** Open tasks per quadrant, from the same open-tasks source as [topTasks] (no appointments). */
   val taskCounts: TaskCounts = TaskCounts(),
   val todayLabel: String = "",
   val topTasks: List<FlatTaskRow> = emptyList(),
   /** Open delegated tasks still waiting for the assignee's reply ("รอตอบ N คน"). */
   val waitingReplyCount: Int = 0,
+  /** Active season goals for the "เป้าฤดูนี้" property row (hidden when empty). */
+  val activeGoals: List<String> = emptyList(),
+  /** Local day (`YYYY-MM-DD`) and diary lines Haku captured yesterday (for "Haku จดให้เมื่อวาน"). */
+  val yesterdayDay: String = "",
+  val yesterdayLines: List<String> = emptyList(),
+  val yesterdayLineCount: Int = 0,
 )
 
 /**
@@ -107,15 +115,19 @@ class HomeBriefPresenter(
   private val offers: PendingOfferRepository? = null,
   /** Null only in tests that predate it. */
   private val tasks: TaskRepository? = null,
+  /** Null only in tests that predate it. */
+  private val goals: GoalRepository? = null,
 ) {
   fun load(nowUtcMs: Long, style: DiaryStyle = DiaryStyle()): HomeBriefUiState {
     val localMs = nowUtcMs + tzOffsetMinutes * MIN_MS
     val today = MemoryFormat.dayOf(localMs)
+    val yesterday = plusDays(today, -1)
     val hour = ((localMs % DAY_MS) / HOUR_MS).toInt()
     val period = periodOf(hour)
     // before dawn the evening brief still talks about the day that just ended
-    val storyDay = if (period == BriefPeriod.MORNING || hour < MORNING_START_HOUR) plusDays(today, -1) else today
+    val storyDay = if (period == BriefPeriod.MORNING || hour < MORNING_START_HOUR) yesterday else today
     val lines = diary.readDay(storyDay, tzOffsetMinutes)
+    val yesterdayRecords = if (storyDay == yesterday) lines else diary.readDay(yesterday, tzOffsetMinutes)
     val storyStart = dayStartUtc(storyDay)
     val storyEnd = minOf(storyStart + DAY_MS, nowUtcMs)
     val known = places.list()
@@ -129,12 +141,22 @@ class HomeBriefPresenter(
 
     val decisions = loadDecisions(nowUtcMs)
     val allTasks = tasks?.all().orEmpty()
-    // an appointment still ahead today is work due today: urgent by the task rule, and the user has not marked it important
-    val taskCounts = TaskRules.counts(allTasks, nowUtcMs).let { it.copy(urgent = it.urgent + left) }
-    val topTasks = buildFlatTaskRows(allTasks, nowUtcMs, tzOffsetMinutes, includeDoneToday = false).take(TOP_TASKS)
-    val isDayOne = lines.isEmpty() && stats == null && diary.readDay(today, tzOffsetMinutes).isEmpty() &&
+    val openTasks = buildFlatTaskRows(allTasks, nowUtcMs, tzOffsetMinutes, includeDoneToday = false)
+    val taskCounts = openTasks.groupingBy { it.quadrant }.eachCount().let { byBox ->
+      TaskCounts(
+        importantUrgent = byBox[TaskQuadrant.IMPORTANT_URGENT] ?: 0,
+        important = byBox[TaskQuadrant.IMPORTANT] ?: 0,
+        urgent = byBox[TaskQuadrant.URGENT] ?: 0,
+        someday = byBox[TaskQuadrant.SOMEDAY] ?: 0,
+      )
+    }
+    val topTasks = openTasks.take(TOP_TASKS)
+    val activeGoals = goals?.goals().orEmpty().filter { it.status == GoalStatus.ACTIVE }.map { it.title }
+    val isDayOne = lines.isEmpty() && yesterdayRecords.isEmpty() && stats == null &&
+      diary.readDay(today, tzOffsetMinutes).isEmpty() &&
       events.query(CaptureQueryInput(dayStartUtc(today) - DAY_MS, nowUtcMs)).isEmpty() &&
-      decisions.isEmpty() && taskCounts.total == 0
+      todayEvents.isEmpty() &&
+      decisions.isEmpty() && taskCounts.total == 0 && activeGoals.isEmpty()
 
     val headline = when {
       isDayOne -> "Haku กำลังเรียนรู้วันของคุณ"
@@ -176,6 +198,10 @@ class HomeBriefPresenter(
       todayLabel = "วันนี้ · ${ThaiDateFormat.weekdayShortDate(today)}",
       topTasks = topTasks,
       waitingReplyCount = allTasks.count { it.isDelegated && it.doneUtcMs == null && it.status == TaskStatus.WAITING_REPLY },
+      activeGoals = activeGoals,
+      yesterdayDay = yesterday,
+      yesterdayLines = yesterdayRecords.take(STORY_LINES).map { it.text.trimEnd().removeSuffix("ค่ะ").trimEnd() },
+      yesterdayLineCount = yesterdayRecords.size,
     )
   }
 

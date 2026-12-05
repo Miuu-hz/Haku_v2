@@ -133,6 +133,7 @@ import com.bbpillow.haku.surface.memory.ForgetEverything
 import com.bbpillow.haku.surface.memory.TransparencyPresenter
 import com.bbpillow.haku.surface.note.NotesPresenter
 import com.bbpillow.haku.surface.note.QuickNote
+import com.bbpillow.haku.surface.note.WorkspacePresenter
 import com.bbpillow.haku.surface.plan.PlanWeekPresenter
 import com.bbpillow.haku.surface.onboarding.ActiveModel
 import com.bbpillow.haku.surface.onboarding.ModelChoice
@@ -145,6 +146,9 @@ import com.bbpillow.haku.surface.settings.LlmSettingsPresenter
 import com.bbpillow.haku.surface.settings.ModelManagerPresenter
 import com.bbpillow.haku.surface.tasks.TasksPresenter
 import com.bbpillow.haku.surface.timeline.TimelinePresenter
+import com.bbpillow.haku.page.PageContextSource
+import com.bbpillow.haku.page.PageIndexer
+import com.bbpillow.haku.page.PageStore
 import com.bbpillow.haku.task.TaskStore
 import com.bbpillow.haku.thinking.LlmDefaults
 import com.bbpillow.haku.thinking.LlmSettings
@@ -165,7 +169,9 @@ import android.os.SystemClock
 import android.util.Log
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -206,7 +212,7 @@ class AppGraph(val app: Application) {
 
   private val modelsDir by lazy { requireNotNull(app.getExternalFilesDir("models")) { "no app-specific storage" } }
   /** Every connection it opens goes into the E3 connection log (Transparency screen). */
-  val downloader by lazy { ModelDownloader(modelsDir, scope) { record -> io { connections.add(record) } } }
+  val downloader by lazy { ModelDownloader(modelsDir, scope, { isMeteredNetwork(app) }) { record -> io { connections.add(record) } } }
   val importer by lazy { ModelImporter(app, modelsDir, scope) }
   val mcpClient by lazy { KtorMcpClient { record -> io { connections.add(record) } } }
 
@@ -338,6 +344,9 @@ class AppGraph(val app: Application) {
     val pendingOffers = PendingOfferStore(db)
     /** P3.7 the user's tasks: done ones go after 30 days, all of them with forget-everything. */
     val tasks = TaskStore(db)
+    val pages = PageStore(db)
+    val pageIndexer = PageIndexer(pages, index, vectors)
+    val pageContext = PageContextSource(pages)
     val dailySteps = DailyStepStore(db)
     /** Category totals only; stays empty until the user gives usage access, which the release manifest does not ask for yet. */
     val screenTime = ScreenTimeStore(db)
@@ -361,8 +370,9 @@ class AppGraph(val app: Application) {
     val diary = DiaryComposer(events, places, memory, ledger)
     /** P2.7 evening summaries, one file per local day (written by NightlyWorker, read by Home). */
     val summaries = EveningSummaryStore(DataKeys.files, app.filesDir.resolve("summaries").path.toPath())
-    val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks)
+    val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks, goals)
     val notes = NotesPresenter(diary, tz, tasks, events)
+    val workspace = WorkspacePresenter(pages, diary, tz, tasks, events, goals, newId = { UUID.randomUUID().toString() })
     val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz) { from, to ->
       if (CaptureController.isEnabled(app)) runCatching { CalendarReader.read(app, from, to) }.getOrDefault(emptyList()) else emptyList()
     }
@@ -382,8 +392,10 @@ class AppGraph(val app: Application) {
     /** P3.5 widget / lock-screen / notification-reply notes (write-only). */
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
-      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs), connections, tz,
-      diary, places, tasks, chatHistory, routeExamples, goals, System::currentTimeMillis,
+      memory,
+      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, pages),
+      connections, tz,
+      diary, places, tasks, chatHistory, routeExamples, goals, pages, System::currentTimeMillis,
     )
     val onboarding = OnboardingPresenter(profile, places)
     val modelManager = ModelManagerPresenter(profile)
@@ -435,8 +447,13 @@ class AppGraph(val app: Application) {
      * haku.db recreated (cleared, restored) while `filesDir/memory` survived: the FTS index would stay empty forever.
      * Null when nothing to do. ponytail: only the empty-index case; a partial desync needs a file-vs-index diff.
      */
-    fun rebuildIndexIfEmpty(): RebuildReport? =
-      if (index.count() == 0 && (memory.listDays().isNotEmpty() || memory.listCategories().isNotEmpty())) MemoryIndexer(memory, index).rebuild() else null
+    fun rebuildIndexIfEmpty(): RebuildReport? {
+      if (index.count() != 0) return null
+      val hasMemory = memory.listDays().isNotEmpty() || memory.listCategories().isNotEmpty()
+      val report = if (hasMemory) MemoryIndexer(memory, index).rebuild() else null
+      if (pages.pages(null).isNotEmpty()) pageIndexer.reindexAll()
+      return report
+    }
 
     /**
      * A fresh engine per run on purpose: it caches Dream's ledger at construction, and forget-everything must not be
@@ -525,11 +542,46 @@ class AppGraph(val app: Application) {
     record
   }
 
+  /** The page the user just deleted, in RAM for 10 s so "ยกเลิก" works; never persisted (PDPA). */
+  val deletedPages = com.bbpillow.haku.page.DeletedPageHolder()
+
+  private val pageReindexLock = Any()
+  private val pageReindexJobs = mutableMapOf<String, Job>()
+
+  /** Debounces reindexing of [pageId] on the DB thread so typing bursts do not hammer FTS5. */
+  fun schedulePageReindex(pageId: String) {
+    synchronized(pageReindexLock) {
+      pageReindexJobs.remove(pageId)?.cancel()
+      pageReindexJobs[pageId] = scope.launch {
+        try {
+          delay(PAGE_REINDEX_DEBOUNCE_MS)
+          safeIo { pageIndexer.reindex(pageId) }
+        } finally {
+          val self = coroutineContext[Job]
+          synchronized(pageReindexLock) {
+            if (pageReindexJobs[pageId] === self) pageReindexJobs.remove(pageId)
+          }
+        }
+      }
+    }
+  }
+
+  /** Drops [pageId] from the page search index and vector store on page deletion. */
+  suspend fun removePageIndex(pageId: String) {
+    synchronized(pageReindexLock) { pageReindexJobs.remove(pageId)?.cancel() }
+    safeIo { pageIndexer.remove(pageId) }
+  }
+
   /**
    * Forget everything, beyond the stores: cards in RAM, notifications still on screen and the widget show the same data.
    * Null = it did not finish; asking again goes on from there.
    */
   suspend fun forgetEverything(): TransparencyUiState? {
+    synchronized(pageReindexLock) {
+      pageReindexJobs.values.forEach { it.cancel() }
+      pageReindexJobs.clear()
+    }
+    deletedPages.clear() // an undo must not bring a page back after "forget everything"
     val state = safeIo { transparency.forgetEverything() } ?: return null
     actionGate.clear()
     lastContext.clear()
@@ -884,6 +936,7 @@ class AppGraph(val app: Application) {
       NotesSearchActionHandler.ACTION to setOf("query"),
     )
     const val HEALTH_DAYS = 30
+    const val PAGE_REINDEX_DEBOUNCE_MS = 2_000L
     const val SEMANTIC_CHAT = true
     const val RELOADING_NOTICE = "กำลังโหลดโมเดลใหม่"
     const val LOAD_FAILED_NOTICE = "โหลดโมเดลไม่สำเร็จ ลองเปลี่ยนตัวประมวลผลหรือโมเดล"

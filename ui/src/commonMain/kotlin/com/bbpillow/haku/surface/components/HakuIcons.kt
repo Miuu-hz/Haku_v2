@@ -52,6 +52,10 @@ object HakuIcons {
   val Board = icon("Board", rect(3f, 4f, 7f, 16f, 1.5f), rect(14f, 4f, 7f, 10f, 1.5f))
   val Table = icon("Table", rect(4f, 4f, 16f, 16f, 2f), "M4 10h16M10 10v10")
   val Check = icon("Check", "M5 12l5 5L19 7")
+  val Search = icon("Search", circle(11f, 11f, 6.5f), "M16 16l4.5 4.5")
+  val Plus = icon("Plus", "M12 5v14M5 12h14")
+  val Target = icon("Target", circle(12f, 12f, 8.5f), circle(12f, 12f, 4.5f), circle(12f, 12f, 0.8f))
+  val Unlock = icon("Unlock", rect(5f, 10.5f, 14f, 9.5f, 2.5f), "M8.5 10.5V8a3.5 3.5 0 0 1 6.6-1.7", "M12 14.5v2")
   val Flag: ImageVector = ImageVector.Builder("Flag", 24.dp, 24.dp, 24f, 24f).apply {
     addPath(
       pathData = addPathNodes("M6 21V4h12l-3 4 3 4H6"),

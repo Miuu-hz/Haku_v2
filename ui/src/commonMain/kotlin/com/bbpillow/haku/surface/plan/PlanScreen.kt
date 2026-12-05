@@ -6,11 +6,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
@@ -35,9 +39,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.AccentRow
 import com.bbpillow.haku.surface.components.CapsuleButton
@@ -59,6 +65,8 @@ import com.bbpillow.haku.task.TaskQuadrant
 enum class PlanView(val label: String) { TABLE("ตาราง"), BOARD("บอร์ด"), CALENDAR("ปฏิทิน") }
 
 enum class PlanCalendarMode(val label: String) { WEEK("สัปดาห์"), MONTH("เดือน") }
+
+private val WideHeaderBreakpoint = 600.dp
 
 private enum class TableFilter(val label: String) {
   ALL("ทั้งหมด"),
@@ -87,50 +95,101 @@ fun PlanScreen(
 ) {
   var viewName by rememberSaveable { mutableStateOf(initialView.name) }
   val view = PlanView.entries.firstOrNull { it.name == viewName } ?: initialView
+  val isWeekCalendar = view == PlanView.CALENDAR && calendarMode == PlanCalendarMode.WEEK
+  val pageScroll = rememberScrollState()
+  val layoutDirection = LocalLayoutDirection.current
 
-  Column(
-    modifier = modifier
-      .fillMaxSize()
-      .verticalScroll(rememberScrollState())
-      .padding(contentPadding),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      ScreenTitle("แผน", Modifier.weight(1f))
-      CapsuleButton("+ เพิ่มงาน", onAddTask)
+  BoxWithConstraints(modifier.fillMaxSize()) {
+    val isWideHeader = maxWidth >= WideHeaderBreakpoint
+    val horizontalStart = contentPadding.calculateStartPadding(layoutDirection)
+    val horizontalEnd = contentPadding.calculateEndPadding(layoutDirection)
+    val contentWidth = (maxWidth - horizontalStart - horizontalEnd).coerceAtLeast(0.dp)
+    val topPadding = if (isWideHeader) {
+      (contentPadding.calculateTopPadding() - 8.dp).coerceAtLeast(8.dp)
+    } else {
+      contentPadding.calculateTopPadding()
+    }
+    val pageModifier = if (isWeekCalendar) {
+      Modifier
+        .fillMaxSize()
+        .padding(start = horizontalStart, end = horizontalEnd, top = topPadding)
+    } else {
+      Modifier
+        .fillMaxSize()
+        .verticalScroll(pageScroll)
+        .padding(
+          start = horizontalStart,
+          end = horizontalEnd,
+          top = topPadding,
+          bottom = contentPadding.calculateBottomPadding(),
+        )
     }
 
-    PlanViewTabBar(
-      selected = view,
-      onSelect = { viewName = it.name },
-    )
+    Column(
+      modifier = pageModifier,
+      verticalArrangement = Arrangement.spacedBy(if (isWideHeader) 8.dp else 12.dp),
+    ) {
+      if (isWideHeader) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          ScreenTitle("แผน")
+          Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center,
+          ) {
+            PlanViewTabBar(
+              selected = view,
+              onSelect = { viewName = it.name },
+              modifier = Modifier.widthIn(max = 360.dp),
+            )
+          }
+          CapsuleButton("+ เพิ่มงาน", onAddTask)
+        }
+      } else {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          ScreenTitle("แผน", Modifier.weight(1f))
+          CapsuleButton("+ เพิ่มงาน", onAddTask)
+        }
 
-    when (view) {
-      PlanView.TABLE -> PlanTableContent(
-        flatRows = tasksState.flatRows,
-        onToggleDone = onToggleDone,
-        onOpenTask = onOpenTask,
-      )
-      PlanView.BOARD -> TaskBoardContent(
-        state = tasksState,
-        onToggleDone = onToggleDone,
-        onOpenTask = onOpenTask,
-      )
-      PlanView.CALENDAR -> PlanCalendarContent(
-        weekState = weekState,
-        monthState = monthState,
-        calendarMode = calendarMode,
-        focusedDay = focusedDay,
-        onOpenTask = onOpenTask,
-        onChangeCalendarMode = onChangeCalendarMode,
-        onChangeWeek = onChangeWeek,
-        onChangeMonth = onChangeMonth,
-        onSelectMonthDay = onSelectMonthDay,
-      )
+        PlanViewTabBar(
+          selected = view,
+          onSelect = { viewName = it.name },
+        )
+      }
+
+      when (view) {
+        PlanView.TABLE -> PlanTableContent(
+          flatRows = tasksState.flatRows,
+          onToggleDone = onToggleDone,
+          onOpenTask = onOpenTask,
+        )
+        PlanView.BOARD -> TaskBoardContent(
+          state = tasksState,
+          onToggleDone = onToggleDone,
+          onOpenTask = onOpenTask,
+        )
+        PlanView.CALENDAR -> PlanCalendarContent(
+          weekState = weekState,
+          monthState = monthState,
+          calendarMode = calendarMode,
+          focusedDay = focusedDay,
+          isWideHeader = isWideHeader,
+          contentWidth = contentWidth,
+          bottomScrollPadding = contentPadding.calculateBottomPadding(),
+          onOpenTask = onOpenTask,
+          onChangeCalendarMode = onChangeCalendarMode,
+          onChangeWeek = onChangeWeek,
+          onChangeMonth = onChangeMonth,
+          onSelectMonthDay = onSelectMonthDay,
+        )
+      }
     }
   }
 }
@@ -139,8 +198,9 @@ fun PlanScreen(
 private fun PlanViewTabBar(
   selected: PlanView,
   onSelect: (PlanView) -> Unit,
+  modifier: Modifier = Modifier,
 ) {
-  Column(Modifier.fillMaxWidth()) {
+  Column(modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth()) {
       PlanView.entries.forEach { item ->
         val on = item == selected
@@ -366,11 +426,14 @@ private fun PlanTableRow(
 }
 
 @Composable
-private fun PlanCalendarContent(
+private fun ColumnScope.PlanCalendarContent(
   weekState: PlanWeekUiState,
   monthState: PlanMonthUiState,
   calendarMode: PlanCalendarMode,
   focusedDay: String?,
+  isWideHeader: Boolean,
+  contentWidth: Dp,
+  bottomScrollPadding: Dp,
   onOpenTask: (String) -> Unit,
   onChangeCalendarMode: (PlanCalendarMode) -> Unit,
   onChangeWeek: (Int) -> Unit,
@@ -379,31 +442,99 @@ private fun PlanCalendarContent(
 ) {
   val showTodayButton = (calendarMode == PlanCalendarMode.WEEK && weekState.weekOffset != 0) ||
     (calendarMode == PlanCalendarMode.MONTH && monthState.monthOffset != 0)
+  val counts = if (calendarMode == PlanCalendarMode.WEEK) weekState.counts else monthState.counts
 
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    PlanCalendarMode.entries.forEach { mode ->
-      FilterChip(
-        text = mode.label,
-        selected = calendarMode == mode,
-        onClick = { onChangeCalendarMode(mode) },
+  if (isWideHeader) {
+    val singleLineLegendMinWidth = if (showTodayButton) 780.dp else 720.dp
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        PlanCalendarMode.entries.forEach { mode ->
+          FilterChip(
+            text = mode.label,
+            selected = calendarMode == mode,
+            onClick = { onChangeCalendarMode(mode) },
+          )
+        }
+        if (showTodayButton) {
+          CapsuleButton(
+            text = "วันนี้",
+            onClick = {
+              when (calendarMode) {
+                PlanCalendarMode.WEEK -> onChangeWeek(0)
+                PlanCalendarMode.MONTH -> onChangeMonth(0)
+              }
+            },
+            outline = true,
+          )
+        }
+      }
+
+      when (calendarMode) {
+        PlanCalendarMode.WEEK -> PlanCalendarNavBar(
+          label = "สัปดาห์ ${weekState.rangeLabel}",
+          prevLabel = "สัปดาห์ก่อน",
+          nextLabel = "สัปดาห์ถัดไป",
+          onPrev = { onChangeWeek(weekState.weekOffset - 1) },
+          onNext = { onChangeWeek(weekState.weekOffset + 1) },
+          compact = true,
+          modifier = Modifier.weight(1f),
+        )
+        PlanCalendarMode.MONTH -> PlanCalendarNavBar(
+          label = monthState.monthLabel,
+          prevLabel = "เดือนก่อน",
+          nextLabel = "เดือนถัดไป",
+          onPrev = { onChangeMonth(monthState.monthOffset - 1) },
+          onNext = { onChangeMonth(monthState.monthOffset + 1) },
+          compact = true,
+          modifier = Modifier.weight(1f),
+        )
+      }
+
+      PlanCalendarLegendItems(
+        counts = counts,
+        horizontalAlignment = Alignment.End,
+        horizontalSpacing = 10.dp,
+        verticalSpacing = 2.dp,
+        modifier = if (contentWidth < singleLineLegendMinWidth) Modifier.widthIn(max = 172.dp) else Modifier,
       )
     }
-    Spacer(Modifier.weight(1f))
-    if (showTodayButton) {
-      CapsuleButton(
-        text = "วันนี้",
-        onClick = {
-          when (calendarMode) {
-            PlanCalendarMode.WEEK -> onChangeWeek(0)
-            PlanCalendarMode.MONTH -> onChangeMonth(0)
-          }
-        },
-        outline = true,
-      )
+
+    if (counts.offered > 0) {
+      PlanCalendarOfferHint()
+    }
+  } else {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      PlanCalendarMode.entries.forEach { mode ->
+        FilterChip(
+          text = mode.label,
+          selected = calendarMode == mode,
+          onClick = { onChangeCalendarMode(mode) },
+        )
+      }
+      Spacer(Modifier.weight(1f))
+      if (showTodayButton) {
+        CapsuleButton(
+          text = "วันนี้",
+          onClick = {
+            when (calendarMode) {
+              PlanCalendarMode.WEEK -> onChangeWeek(0)
+              PlanCalendarMode.MONTH -> onChangeMonth(0)
+            }
+          },
+          outline = true,
+        )
+      }
     }
   }
 
@@ -413,15 +544,20 @@ private fun PlanCalendarContent(
       focusedDay = focusedDay,
       onOpenTask = onOpenTask,
       onChangeWeek = onChangeWeek,
+      bottomScrollPadding = bottomScrollPadding,
+      showHeader = !isWideHeader,
+      modifier = Modifier.weight(1f).fillMaxWidth(),
     )
-    PlanCalendarMode.MONTH -> PlanCalendarMonthSection(
-      monthState = monthState,
-      onChangeMonth = onChangeMonth,
-      onSelectDay = onSelectMonthDay,
-    )
+    PlanCalendarMode.MONTH -> {
+      PlanCalendarMonthSection(
+        monthState = monthState,
+        onChangeMonth = onChangeMonth,
+        onSelectDay = onSelectMonthDay,
+        showNavigation = !isWideHeader,
+      )
+      if (!isWideHeader) {
+        PlanCalendarLegend(counts = monthState.counts)
+      }
+    }
   }
-
-  PlanCalendarLegend(
-    counts = if (calendarMode == PlanCalendarMode.WEEK) weekState.counts else monthState.counts,
-  )
 }

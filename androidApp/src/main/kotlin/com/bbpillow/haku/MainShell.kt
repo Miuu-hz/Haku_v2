@@ -13,6 +13,7 @@ import com.bbpillow.haku.action.WikipediaActionHandler
 import com.bbpillow.haku.action.SummarizeTextActionHandler
 import com.bbpillow.haku.action.FollowUpListActionHandler
 import com.bbpillow.haku.action.NotesSearchActionHandler
+import com.bbpillow.haku.surface.plan.PlanView
 import com.bbpillow.haku.action.ExpenseAddActionHandler
 import com.bbpillow.haku.surface.chat.ChatRoute
 import com.bbpillow.haku.surface.chat.ContextInspectorScreen
@@ -159,6 +160,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import kotlin.coroutines.resume
 
 private val NavItems = listOf(
@@ -201,10 +203,15 @@ fun MainShell(
 ) {
   val tabStateHolder = rememberSaveableStateHolder()
   val noteDraft = rememberSaveable { mutableStateOf("") }
-  var tab by rememberSaveable { mutableIntStateOf(TAB_TODAY) }
+  var tab by rememberSaveable { mutableIntStateOf(TAB_NOTES) }
+  // which Plan view the next entry into the Plan tab opens on (calendar from นัด/ปฏิทิน, table from งาน)
+  var planView by rememberSaveable { mutableStateOf(PlanView.TABLE.name) }
   var chatOpen by rememberSaveable { mutableStateOf(false) }
   var editingTaskId by rememberSaveable { mutableStateOf<String?>(null) }
   var tasksVersion by rememberSaveable { mutableIntStateOf(0) }
+  var openPageId by rememberSaveable { mutableStateOf<String?>(null) }
+  var openPageIsNew by rememberSaveable { mutableStateOf(false) }
+  var pagesVersion by rememberSaveable { mutableIntStateOf(0) }
   var notesSub by rememberSaveable { mutableStateOf<NotesSub?>(null) }
   var timelineDay by rememberSaveable { mutableStateOf<String?>(null) }
   var homeStatsOpen by rememberSaveable { mutableStateOf(false) }
@@ -242,8 +249,8 @@ fun MainShell(
   BackHandler(enabled = !plusOpen && !modelsOpen && settingsOpen) { closeSettings() }
   BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && a2aOpen) { a2aOpen = false }
   BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId != null) { editingTaskId = null }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && chatOpen) { chatOpen = false }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && !chatOpen && tab == TAB_TODAY && homeStatsOpen) { homeStatsOpen = false }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && chatOpen) { chatOpen = false }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && !chatOpen && tab == TAB_TODAY && homeStatsOpen) { homeStatsOpen = false }
 
   val switchTab = { next: Int ->
     if (next != tab) tabStateHolder.removeState(tab)
@@ -251,6 +258,8 @@ fun MainShell(
     notesSub = null
     homeStatsOpen = false
     editingTaskId = null
+    openPageId = null
+    openPageIsNew = false
   }
   val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     if (!granted) Toast.makeText(activity, "Haku จะเตือนไม่ได้จนกว่าจะอนุญาตการแจ้งเตือน เปิดได้ในการตั้งค่าเครื่อง", Toast.LENGTH_LONG).show()
@@ -280,18 +289,29 @@ fun MainShell(
     closeSettings()
     a2aOpen = false
     editingTaskId = null // as a notification tap does
+    openPageId = null
+    openPageIsNew = false
     chatOpen = true // the chat takes it from there
   }
   val openDay = { d: String ->
     if (tab != TAB_NOTES) tabStateHolder.removeState(tab)
+    openPageId = null
+    openPageIsNew = false
     chatOpen = false
     timelineDay = d
     notesSub = NotesSub.TIMELINE
     tab = TAB_NOTES
   }
 
+  val showTabs = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null
+  val contentModifier = if (showTabs && tab == TAB_PLAN) {
+    Modifier.fillMaxSize()
+  } else {
+    Modifier.widthIn(max = 640.dp).fillMaxSize()
+  }
+
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    Box(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
+    Box(contentModifier) {
       when {
         plusOpen -> PlusTab(graph, activity) { plusOpen = false }
         modelsOpen -> ModelManagerTab(graph, activity, onProfileChanged) { modelsOpen = false }
@@ -318,6 +338,12 @@ fun MainShell(
           onClosed = { editingTaskId = null; tasksVersion++ },
           onBack = { editingTaskId = null },
         )
+        openPageId != null -> PageHost(
+          graph = graph,
+          pageId = openPageId!!,
+          isNew = openPageIsNew,
+          onBack = { openPageId = null; openPageIsNew = false; pagesVersion++ },
+        )
         else -> {
           tabStateHolder.SaveableStateProvider(tab) {
             when (tab) {
@@ -339,9 +365,11 @@ fun MainShell(
                 },
                 contentPadding = TabPadding,
                 draft = noteDraft,
-                // ponytail: both land on the Plan tab's default view; pass the view in when the calendar should open directly
-                onOpenTasks = { switchTab(TAB_PLAN) },
-                onOpenPlan = { switchTab(TAB_PLAN) },
+                onOpenTasks = { planView = PlanView.TABLE.name; switchTab(TAB_PLAN) },
+                onOpenPlan = { planView = PlanView.CALENDAR.name; switchTab(TAB_PLAN) },
+                pagesVersion = pagesVersion,
+                onNewPage = { openPageIsNew = true; openPageId = UUID.randomUUID().toString() },
+                onOpenPage = { openPageIsNew = false; openPageId = it },
               )
               TAB_TODAY -> if (homeStatsOpen) {
                 StatsTab(graph, { plusOpen = true }, onBack = { homeStatsOpen = false }, contentPadding = TabPadding)
@@ -353,11 +381,14 @@ fun MainShell(
                   onOpenDay = openDay,
                   onOpenPlus = { plusOpen = true },
                   onOpenStats = { homeStatsOpen = true },
-                  onOpenTasks = { switchTab(TAB_PLAN) },
+                  onOpenTasks = { planView = PlanView.TABLE.name; switchTab(TAB_PLAN) },
+                  onOpenBoard = { switchTab(TAB_FOLLOW) },
+                  onOpenCalendar = { planView = PlanView.CALENDAR.name; switchTab(TAB_PLAN) },
                   onOpenTask = { editingTaskId = it },
                 )
               }
               TAB_PLAN -> PlanTab(
+                initialView = PlanView.valueOf(planView),
                 graph = graph,
                 tasksVersion = tasksVersion,
                 onOpenTask = { editingTaskId = it },
@@ -376,23 +407,25 @@ fun MainShell(
           }
           val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
           if (!imeVisible) {
-            AskHakuFab(
-              onClick = { chatOpen = true },
-              modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = NavMargin + FloatingNavHeight + 12.dp),
-            )
-            FloatingNav(
-              NavItems,
-              tab,
-              switchTab,
-              Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = NavMargin),
-            )
+            Box(Modifier.widthIn(max = 640.dp).fillMaxSize().align(Alignment.TopCenter)) {
+              AskHakuFab(
+                onClick = { chatOpen = true },
+                modifier = Modifier
+                  .align(Alignment.BottomEnd)
+                  .padding(end = 20.dp, bottom = NavMargin + FloatingNavHeight + 12.dp),
+              )
+              FloatingNav(
+                NavItems,
+                tab,
+                { next -> if (next == TAB_PLAN) planView = PlanView.TABLE.name; switchTab(next) },
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = NavMargin),
+              )
+            }
           }
         }
       }
       // the sheet floats over the tab; another full-screen page (settings from the model chip, A2A, plus) takes over from it
-      if (chatOpen && !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null) {
+      if (chatOpen && showTabs) {
         AskHakuSheet(onClose = { chatOpen = false }) {
           ChatTab(
             graph = graph,
@@ -864,6 +897,7 @@ private fun ModelManagerTab(
   val imp by graph.importer.state.collectAsState()
   var state by remember { mutableStateOf<ModelManagerUiState?>(null) }
   var message by remember { mutableStateOf<String?>(null) }
+  var ask by remember { mutableStateOf<DownloadAsk?>(null) }
 
   suspend fun refresh(activateChoice: ModelChoice? = null, activateImport: String? = null) {
     val ram = graph.ramGb()
@@ -945,29 +979,26 @@ private fun ModelManagerTab(
   }
 
   val s = state ?: return
+  fun startDownload(choice: ModelChoice, allowMetered: Boolean) {
+    clearErrors()
+    if (!graph.downloader.start(choice, allowMetered)) {
+      message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT
+      state = s.copy(message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT)
+      Toast.makeText(activity, ModelManagerPresenter.BUSY_DOWNLOAD_TEXT, Toast.LENGTH_SHORT).show()
+    } else {
+      scope.launch { refresh() }
+    }
+  }
+  DownloadConfirmDialog(ask, onConfirm = { choice, allowMetered -> ask = null; startDownload(choice, allowMetered) }, onDismiss = { ask = null })
   ModelManagerScreen(
     state = s,
     onBack = onClose,
-    onDownload = { choice ->
-      clearErrors()
-      if (!graph.downloader.start(choice)) {
-        message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT
-        state = s.copy(message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT)
-        Toast.makeText(activity, ModelManagerPresenter.BUSY_DOWNLOAD_TEXT, Toast.LENGTH_SHORT).show()
-      } else {
-        scope.launch { refresh() }
-      }
-    },
+    onDownload = { choice -> ask = DownloadAsk(choice, isMeteredNetwork(activity)) },
     onPauseResume = { choice, pause ->
-      if (pause) {
-        graph.downloader.pause()
-      } else {
-        clearErrors()
-        if (!graph.downloader.start(choice)) {
-          message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT
-          state = s.copy(message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT)
-          Toast.makeText(activity, ModelManagerPresenter.BUSY_DOWNLOAD_TEXT, Toast.LENGTH_SHORT).show()
-        }
+      when {
+        pause -> graph.downloader.pause()
+        isMeteredNetwork(activity) -> ask = DownloadAsk(choice, metered = true)
+        else -> startDownload(choice, allowMetered = false)
       }
     },
     onSetActive = { target ->
@@ -1024,17 +1055,13 @@ private fun HomeTab(
   onOpenPlus: () -> Unit,
   onOpenStats: () -> Unit,
   onOpenTasks: () -> Unit,
+  onOpenBoard: () -> Unit,
+  onOpenCalendar: () -> Unit,
   onOpenTask: (String) -> Unit,
 ) {
   var state by remember { mutableStateOf<HomeBriefUiState?>(null) }
-  var modelLine by remember { mutableStateOf<String?>(null) }
   val offersVersion by graph.offersVersion.collectAsState()
   val decisionsHandler = rememberOfferDecisionHandler(graph)
-  LaunchedEffect(Unit) {
-    val installed = withContext(Dispatchers.IO) { graph.installedModels() }
-    val label = graph.safeIo { modelManager.activeModelLabel(installed) } ?: ModelManagerPresenter.NO_MODEL_LABEL
-    modelLine = (if (label == ModelManagerPresenter.NO_MODEL_LABEL) label else "$label พร้อม") + " · ย่อยความจำคืนนี้ตอนชาร์จ"
-  }
   // back in the foreground: the greeting, the next appointment and the counts all follow the clock
   var resumes by remember { mutableIntStateOf(0) }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -1063,8 +1090,9 @@ private fun HomeTab(
     contentPadding = TabPadding,
     onOpenPlus = onOpenPlus,
     onOpenStats = onOpenStats,
-    modelLine = modelLine,
     onOpenTasks = onOpenTasks,
+    onOpenBoard = onOpenBoard,
+    onOpenCalendar = onOpenCalendar,
     onOpenTask = onOpenTask,
     onConfirmDecision = decisionsHandler.onConfirm,
     onDismissDecision = decisionsHandler.onDismiss,

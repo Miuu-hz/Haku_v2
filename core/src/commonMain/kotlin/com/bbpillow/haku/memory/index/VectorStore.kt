@@ -48,7 +48,7 @@ class VectorStore(private val db: SQLiteConnection) : VectorRepository {
         it.bindText(2, ref.level.name)
         it.bindText(3, ref.group)
         it.bindText(4, ref.id)
-        it.bindText(5, r.memory.provenance.key)
+        it.bindText(5, r.memory.encodedProvenance())
         it.bindLong(6, r.memory.atEpochMs)
         it.bindText(7, r.model)
         it.bindBlob(8, toBlob(r.vector))
@@ -61,8 +61,17 @@ class VectorStore(private val db: SQLiteConnection) : VectorRepository {
 
   override fun all(model: String): List<VectorRecord> =
     query("SELECT level, grp, mid, provenance, at_ms, model, vec FROM vectors WHERE model = ?", listOf(model)) { st ->
-      val prov = Provenance.fromKey(st.getText(3)) ?: Provenance.EXTERNAL // unknown stamp = least trusted
-      VectorRecord(IndexedMemory(MemoryRef(MemoryLevel.valueOf(st.getText(0)), st.getText(1), st.getText(2)), prov, st.getLong(4)), st.getText(5), fromBlob(st.getBlob(6)))
+      val (prov, aiExternal) = decodeProvenanceFlag(st.getText(3))
+      VectorRecord(
+        IndexedMemory(
+          MemoryRef(MemoryLevel.valueOf(st.getText(0)), st.getText(1), st.getText(2)),
+          prov,
+          st.getLong(4),
+          aiExternal = aiExternal,
+        ),
+        st.getText(5),
+        fromBlob(st.getBlob(6)),
+      )
     }
 
   override fun remove(id: String): Boolean = change("DELETE FROM vectors WHERE id = ?", listOf(id)) > 0
