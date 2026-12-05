@@ -19,6 +19,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.bbpillow.haku.surface.plan.PlanCalendarMode
 import com.bbpillow.haku.surface.plan.PlanMonthUiState
 import com.bbpillow.haku.surface.plan.PlanScreen
+import com.bbpillow.haku.surface.plan.PlanView
 import com.bbpillow.haku.surface.plan.PlanWeekPresenter
 import com.bbpillow.haku.surface.plan.PlanWeekUiState
 import com.bbpillow.haku.surface.tasks.TasksUiState
@@ -32,6 +33,7 @@ internal fun PlanTab(
   onAddTask: () -> Unit,
   onTasksChanged: () -> Unit,
   contentPadding: PaddingValues,
+  initialView: PlanView = PlanView.TABLE,
 ) {
   var calendarModeName by rememberSaveable { mutableStateOf(PlanCalendarMode.WEEK.name) }
   val calendarMode = PlanCalendarMode.entries.firstOrNull { it.name == calendarModeName } ?: PlanCalendarMode.WEEK
@@ -71,6 +73,7 @@ internal fun PlanTab(
   val ws = weekState ?: return
   val ms = monthState ?: return
   PlanScreen(
+    initialView = initialView,
     tasksState = ts,
     weekState = ws,
     monthState = ms,

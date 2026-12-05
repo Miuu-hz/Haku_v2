@@ -6,7 +6,10 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -18,20 +21,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.page.DeletedPageHolder
+import com.bbpillow.haku.page.DeletedPageSnapshot
+import com.bbpillow.haku.surface.note.UndoBar
+import com.bbpillow.haku.memory.MemoryLevel
+import com.bbpillow.haku.memory.index.SearchQueryInput
+import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.bbpillow.haku.platform.widget.HakuWidget
 import com.bbpillow.haku.surface.intent.IntentListScreen
 import com.bbpillow.haku.surface.intent.IntentListUiState
 import com.bbpillow.haku.surface.memory.TransparencyScreen
 import com.bbpillow.haku.surface.memory.TransparencyUiState
 import com.bbpillow.haku.surface.node.HomeNodeScreen
-import com.bbpillow.haku.surface.note.NoteSearchHit
-import com.bbpillow.haku.surface.note.NotesScreen
+import com.bbpillow.haku.surface.note.DiaryDaysScreen
 import com.bbpillow.haku.surface.note.NotesUiState
-import com.bbpillow.haku.surface.note.QuickNote
+import com.bbpillow.haku.surface.note.WorkspaceScreen
+import com.bbpillow.haku.surface.note.WorkspaceUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,7 +51,7 @@ private const val DAY_MS = 86_400_000L
 private const val NOT_FORGOTTEN = "ลบไม่สำเร็จ ข้อมูลยังอยู่ ลองอีกครั้ง"
 private const val NOT_ALL_FORGOTTEN = "ลบได้ไม่ครบ กดลืมทุกอย่างอีกครั้งเพื่อลบส่วนที่เหลือ"
 
-enum class NotesSub { TIMELINE, MEMORY, PLACES, STATS }
+enum class NotesSub { DIARY_DAYS, TIMELINE, MEMORY, PLACES, STATS }
 
 @Composable
 internal fun NotesTab(
@@ -59,9 +70,28 @@ internal fun NotesTab(
   onOpenTasks: () -> Unit = {},
   /** Opens the Plan calendar; MainShell wires it, default does nothing. */
   onOpenPlan: () -> Unit = {},
+  pagesVersion: Int = 0,
+  onNewPage: () -> Unit = {},
+  onOpenPage: (String) -> Unit = {},
 ) {
-  BackHandler(enabled = sub != null) { onCloseSub() }
+  var returnToDiaryDays by rememberSaveable { mutableStateOf(false) }
+  LaunchedEffect(sub) {
+    if (sub == null) returnToDiaryDays = false
+  }
+  val closeTimeline: () -> Unit = {
+    if (returnToDiaryDays) {
+      returnToDiaryDays = false
+      onTimelineDay(null)
+      onOpenSub(NotesSub.DIARY_DAYS)
+    } else {
+      onCloseSub()
+    }
+  }
+  BackHandler(enabled = sub != null) {
+    if (sub == NotesSub.TIMELINE) closeTimeline() else onCloseSub()
+  }
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   var resumes by remember { mutableIntStateOf(0) }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   DisposableEffect(lifecycle) {
@@ -70,34 +100,66 @@ internal fun NotesTab(
     onDispose { lifecycle.removeObserver(observer) }
   }
   var reload by remember { mutableIntStateOf(0) }
-  var state by remember { mutableStateOf<NotesUiState?>(null) }
-  var savingNote by remember { mutableStateOf(false) }
-  var noteMessage by remember { mutableStateOf<String?>(null) }
+  var state by remember { mutableStateOf<WorkspaceUiState?>(null) }
+  var diaryDaysState by remember { mutableStateOf<NotesUiState?>(null) }
   var query by rememberSaveable { mutableStateOf("") }
-  var hits by remember { mutableStateOf<List<NoteSearchHit>>(emptyList()) }
-
-  LaunchedEffect(resumes, reload, sub) {
-    if (sub != null) return@LaunchedEffect
-    val now = System.currentTimeMillis()
-    state = graph.safeIo {
-      compose(graph.today(now - DAY_MS))
-      compose(graph.today(now))
-      notes.load(now)
-    } ?: state
+  var contentMatchIds by remember { mutableStateOf(emptySet<String>()) }
+  LaunchedEffect(query) {
+    val q = query.trim()
+    if (q.isEmpty()) { contentMatchIds = emptySet(); return@LaunchedEffect }
+    delay(250)
+    // body text and tags live only in the PAGE index (B3), not in the page list
+    contentMatchIds = graph.safeIo {
+      searchIndex.search(SearchQueryInput(text = q, limit = 50, levels = setOf(MemoryLevel.PAGE)))
+        .mapNotNull { it.memory?.ref?.group }
+        .toSet()
+    } ?: emptySet()
   }
 
-  LaunchedEffect(query, reload) {
-    hits = if (query.isBlank()) emptyList() else graph.safeIo { notes.search(query, System.currentTimeMillis()) }.orEmpty()
+  LaunchedEffect(resumes, reload, sub, pagesVersion) {
+    val now = System.currentTimeMillis()
+    when (sub) {
+      null -> {
+        state = graph.safeIo {
+          compose(graph.today(now - DAY_MS))
+          compose(graph.today(now))
+          workspace.load(now)
+        }
+      }
+      NotesSub.DIARY_DAYS -> {
+        diaryDaysState = graph.safeIo {
+          compose(graph.today(now - DAY_MS))
+          compose(graph.today(now))
+          notes.load(now)
+        }
+      }
+      else -> Unit
+    }
   }
 
   when (sub) {
+    NotesSub.DIARY_DAYS -> {
+      val ds = diaryDaysState ?: return
+      DiaryDaysScreen(
+        days = ds.days,
+        onOpenDay = { day ->
+          returnToDiaryDays = true
+          onTimelineDay(day)
+          onOpenSub(NotesSub.TIMELINE)
+        },
+        onBack = onCloseSub,
+        contentPadding = contentPadding,
+      )
+      return
+    }
     NotesSub.TIMELINE -> {
       TimelineTab(
         graph = graph,
         selected = timelineDay,
         onSelectDay = { onTimelineDay(it) },
-        onBack = onCloseSub,
+        onBack = closeTimeline,
         contentPadding = contentPadding,
+        draft = draft,
       )
       return
     }
@@ -129,49 +191,94 @@ internal fun NotesTab(
   }
 
   val s = state ?: return
-  NotesScreen(
+
+  // the page just deleted in the editor stays undoable for 10 s (kept in RAM only, see AppGraph.deletedPages)
+  var undoSnapshot by remember { mutableStateOf<DeletedPageSnapshot?>(null) }
+  LaunchedEffect(pagesVersion) {
+    val snap = graph.deletedPages.peekFresh(System.currentTimeMillis())
+    undoSnapshot = snap
+    if (snap != null) {
+      delay((snap.deletedAtUtcMs + DeletedPageHolder.WINDOW_MS - System.currentTimeMillis()).coerceAtLeast(0L))
+      graph.deletedPages.expire(snap.page.id)
+      undoSnapshot = null
+    }
+  }
+  Box(Modifier.fillMaxSize()) {
+  WorkspaceScreen(
     state = s,
-    draft = draft.value,
-    onDraftChange = { draft.value = it },
-    onSaveQuickNote = {
-      val submitted = draft.value
-      if (!savingNote && QuickNote.clean(submitted) != null) {
-        savingNote = true
-        noteMessage = null
-        graph.scope.launch {
-          val ok = HakuWidget.saveNote(context, submitted)
-          withContext(Dispatchers.Main) {
-            savingNote = false
-            noteMessage = if (ok) "จดแล้ว" else "จดไม่สำเร็จ ลองอีกครั้ง"
-            if (ok) {
-              if (draft.value == submitted) draft.value = ""
-              reload++
-            }
-          }
-        }
-      }
-    },
+    query = query,
+    onQueryChange = { query = it },
+    contentMatchIds = contentMatchIds,
     onOpenTodayTimeline = {
+      returnToDiaryDays = false
       onTimelineDay(null)
       onOpenSub(NotesSub.TIMELINE)
     },
+    onOpenDiaryList = { onOpenSub(NotesSub.DIARY_DAYS) },
+    onOpenPage = onOpenPage,
+    onNewPage = onNewPage,
+    onNewPageInCategory = { categoryId ->
+      scope.launch {
+        val created = graph.safeIo { workspace.createPageInCategory(categoryId, System.currentTimeMillis()) }
+        if (created == null) context.toastNotSaved() else onOpenPage(created.id)
+      }
+    },
+    onCreateCategory = { name ->
+      scope.launch {
+        val created = graph.safeIo { workspace.createCategory(name, System.currentTimeMillis()) }
+        if (created == null) context.toastNotSaved() else reload++
+      }
+    },
+    onRenameCategory = { categoryId, newName ->
+      scope.launch {
+        // the index text of every page below the category holds its name, so those pages are reindexed
+        val affected = graph.safeIo { if (workspace.renameCategory(categoryId, newName)) workspace.pageIdsUnderCategory(categoryId) else null }
+        if (affected == null) context.toastNotSaved() else {
+          affected.forEach(graph::schedulePageReindex)
+          reload++
+        }
+      }
+    },
+    onDeleteCategory = { categoryId ->
+      scope.launch {
+        val ok = graph.safeIo { workspace.deleteCategory(categoryId) } == true
+        if (!ok) context.toastNotSaved() else reload++
+      }
+    },
+    onOpenTasks = onOpenTasks,
+    onOpenPlan = onOpenPlan,
     onOpenMemory = { onOpenSub(NotesSub.MEMORY) },
     onOpenPlaces = { onOpenSub(NotesSub.PLACES) },
     onOpenStats = { onOpenSub(NotesSub.STATS) },
     onOpenSettings = onOpenSettings,
-    onOpenDay = { day ->
-      onTimelineDay(day)
-      onOpenSub(NotesSub.TIMELINE)
-    },
-    savingNote = savingNote,
-    noteMessage = noteMessage,
     contentPadding = contentPadding,
-    query = query,
-    onQueryChange = { query = it },
-    hits = hits,
-    onOpenTasks = onOpenTasks,
-    onOpenPlan = onOpenPlan,
   )
+  undoSnapshot?.let {
+    UndoBar(
+      message = "ลบหน้าแล้ว",
+      actionLabel = "ยกเลิก",
+      onAction = {
+        scope.launch {
+          val taken = graph.deletedPages.take(System.currentTimeMillis())
+          undoSnapshot = null
+          if (taken != null) {
+            val ok = graph.safeIo { graph.deletedPages.restore(taken, pages); true } == true
+            if (ok) {
+              graph.schedulePageReindex(taken.page.id)
+              reload++
+            } else {
+              graph.deletedPages.hold(taken)
+              context.toastNotSaved()
+            }
+          }
+        }
+      },
+      modifier = Modifier
+        .align(Alignment.BottomCenter)
+        .padding(bottom = contentPadding.calculateBottomPadding() + 8.dp, start = 20.dp, end = 20.dp),
+    )
+  }
+  }
 }
 
 @Composable

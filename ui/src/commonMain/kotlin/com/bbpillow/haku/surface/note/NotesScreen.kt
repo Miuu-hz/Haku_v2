@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.page.PageRecord
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.SectionLabel
@@ -59,6 +60,9 @@ fun NotesScreen(
   hits: List<NoteSearchHit> = emptyList(),
   onOpenTasks: () -> Unit = {},
   onOpenPlan: () -> Unit = {},
+  recentPages: List<PageRecord> = emptyList(),
+  onNewPage: () -> Unit = {},
+  onOpenPage: (String) -> Unit = {},
 ) {
   val canSave = !savingNote && QuickNote.clean(draft) != null
   val submit = {
@@ -72,12 +76,14 @@ fun NotesScreen(
     contentPadding = contentPadding,
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    item { WorkspaceHeader() }
+    item { WorkspaceHeader(onNewPage) }
     item { SearchField(query, onQueryChange) }
     if (query.isNotBlank()) {
       item { SearchResults(hits, onOpenDay) }
       return@LazyColumn
     }
+    item { SectionLabel("หน้าล่าสุด") }
+    item { RecentPagesCard(recentPages, onOpenPage) }
     item { TodayCard(state, onOpenDay) }
 
     item {
@@ -119,7 +125,7 @@ fun NotesScreen(
       }
     }
 
-    item { SectionLabel("หน้าล่าสุด") }
+    item { SectionLabel("บันทึกล่าสุด") }
     item {
       SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
         state.days.forEachIndexed { index, row ->
@@ -230,7 +236,7 @@ private fun DaySummaryRow(
 }
 
 @Composable
-private fun WorkspaceHeader() {
+private fun WorkspaceHeader(onNewPage: () -> Unit) {
   Row(
     modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -239,7 +245,49 @@ private fun WorkspaceHeader() {
     Box(Modifier.size(32.dp).background(HakuColors.GreySoft, CircleShape), contentAlignment = Alignment.Center) {
       Text("ฉ", style = MaterialTheme.typography.titleSmall, color = HakuColors.GreyInk)
     }
-    Text("พื้นที่ของฉัน", style = MaterialTheme.typography.headlineMedium, color = HakuColors.Ink)
+    Text("พื้นที่ของฉัน", style = MaterialTheme.typography.headlineMedium, color = HakuColors.Ink, modifier = Modifier.weight(1f))
+    CapsuleButton(text = "+ หน้าใหม่", onClick = onNewPage)
+  }
+}
+
+@Composable
+private fun RecentPagesCard(pages: List<PageRecord>, onOpenPage: (String) -> Unit) {
+  SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
+    if (pages.isEmpty()) {
+      Text(
+        text = "ยังไม่มีหน้า กด + หน้าใหม่ เพื่อเริ่มเขียน",
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Muted,
+        modifier = Modifier.padding(vertical = 14.dp),
+      )
+      return@SurfaceCard
+    }
+    pages.forEachIndexed { index, page ->
+      Column(Modifier.fillMaxWidth()) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(HakuRadius.Small)
+            .clickable(role = Role.Button) { onOpenPage(page.id) }
+            .padding(vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Icon(HakuIcons.File, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
+          Text(
+            text = page.title.ifBlank { "ไม่มีชื่อ" },
+            style = MaterialTheme.typography.titleSmall,
+            color = if (page.title.isBlank()) HakuColors.Muted else HakuColors.Ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          Icon(HakuIcons.Chevron, contentDescription = null, tint = HakuColors.Muted, modifier = Modifier.size(18.dp))
+        }
+        if (index < pages.lastIndex) HorizontalDivider(color = HakuColors.Line)
+      }
+    }
   }
 }
 

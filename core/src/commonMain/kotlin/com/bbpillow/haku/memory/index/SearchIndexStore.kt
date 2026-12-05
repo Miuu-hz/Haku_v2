@@ -79,8 +79,13 @@ class SearchIndexStore(
 
   private fun hit(st: SQLiteStatement, score: Double, kind: MatchKind): SearchHitOutput {
     val memory = if (st.isNull(3)) null else {
-      val prov = Provenance.fromKey(st.getText(6)) ?: Provenance.EXTERNAL // unknown stamp = least trusted
-      IndexedMemory(MemoryRef(MemoryLevel.valueOf(st.getText(3)), st.getText(4), st.getText(5)), prov, st.getLong(7))
+      val (prov, aiExternal) = decodeProvenanceFlag(st.getText(6))
+      IndexedMemory(
+        MemoryRef(MemoryLevel.valueOf(st.getText(3)), st.getText(4), st.getText(5)),
+        prov,
+        st.getLong(7),
+        aiExternal = aiExternal,
+      )
     }
     return SearchHitOutput(st.getText(0), st.getText(1), score, kind, memory)
   }
@@ -95,7 +100,15 @@ class SearchIndexStore(
       values.forEach { args += key(it) }
     }
     inList("level", q.levels) { it.name }
-    inList("provenance", q.provenances) { it.key }
+    if (q.provenances != null) {
+      if (q.provenances.isEmpty()) {
+        sql.append(" AND 0")
+      } else {
+        val keys = q.provenances.flatMap { listOf(it.key, "${it.key}$EXT_PROVENANCE_SUFFIX") }
+        sql.append(" AND r.provenance IN (").append(keys.joinToString(",") { "?" }).append(")")
+        args.addAll(keys)
+      }
+    }
     q.fromEpochMs?.let { sql.append(" AND r.at_ms >= ?"); args += it }
     q.toEpochMs?.let { sql.append(" AND r.at_ms < ?"); args += it }
     return sql.toString() to args
@@ -114,7 +127,7 @@ class SearchIndexStore(
     val m = input.memory
     exec(
       "INSERT INTO records(id, text, normalized, level, grp, mid, provenance, at_ms) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-      listOf(input.id, input.text, p.normalized, m?.ref?.level?.name, m?.ref?.group, m?.ref?.id, m?.provenance?.key, m?.atEpochMs),
+      listOf(input.id, input.text, p.normalized, m?.ref?.level?.name, m?.ref?.group, m?.ref?.id, m?.encodedProvenance(), m?.atEpochMs),
     )
     exec("INSERT INTO idx(rowid, segmented) VALUES(last_insert_rowid(), ?)", listOf(p.segmented))
   }

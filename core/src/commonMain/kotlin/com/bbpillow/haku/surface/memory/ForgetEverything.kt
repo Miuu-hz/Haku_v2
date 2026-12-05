@@ -22,13 +22,14 @@ import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 import com.bbpillow.haku.capture.EventMarkRepository
 import com.bbpillow.haku.goal.GoalRepository
+import com.bbpillow.haku.page.PageRepository
 
 /**
  * "Forget everything" (PDPA s.33). Order matters: capture events go first (tombstoned, so a calendar re-read cannot
  * refill them), then what was generated from them (places, ledger, summaries), then the memory files and index.
  * The onboarding profile keeps its choices (particle, address, model, lock) so the app still works, but the nickname
  * is personal data and is erased; the brief, quiet-hour and muted-kind settings go back to their defaults. The dreams level (reports and Dream's ledger day) goes with memory.deleteAll().
- * The connection log (E3) goes too: its rows say when the user used the app. Pending offers and tasks are cleared.
+ * The connection log (E3) goes too: its rows say when the user used the app. Pending offers, tasks, and block pages (pages, blocks, categories) are cleared too.
  * The memory is last because it compacts the database file.
  * Runs on the capture thread like every store call.
  */
@@ -64,6 +65,8 @@ class ForgetEverything(
   private val eventMarks: EventMarkRepository? = null,
   /** Widget settings: no personal data, but forget-everything resets them too. */
   private val widgets: WidgetConfigRepository? = null,
+  /** Block pages, blocks, and categories; null only in older tests. */
+  private val pages: PageRepository? = null,
 ) {
   /** Returns how many capture events were erased. */
   fun run(): Int {
@@ -86,6 +89,7 @@ class ForgetEverything(
     goals?.clear()
     eventMarks?.clear()
     widgets?.clear()
+    pages?.clear()
     memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
     val cleared = p.copy(

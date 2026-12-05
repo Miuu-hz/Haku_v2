@@ -30,6 +30,7 @@ fun DecisionsSection(
   onDismiss: (String) -> Unit,
   modifier: Modifier = Modifier,
   showHeader: Boolean = true,
+  dashed: Boolean = true,
 ) {
   Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
     if (decisions.isNotEmpty()) {
@@ -49,7 +50,7 @@ fun DecisionsSection(
         }
       }
       decisions.forEach { row ->
-        HakuCallout(modifier = Modifier.fillMaxWidth(), label = "Haku เสนอ", dashed = true) {
+        HakuCallout(modifier = Modifier.fillMaxWidth(), label = "Haku เสนอ", dashed = dashed) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

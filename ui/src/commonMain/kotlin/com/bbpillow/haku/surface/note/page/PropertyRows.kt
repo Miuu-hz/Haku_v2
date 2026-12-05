@@ -1,0 +1,288 @@
+package com.bbpillow.haku.surface.note.page
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.page.CategoryRecord
+import com.bbpillow.haku.page.PageProperties
+import com.bbpillow.haku.page.PageProps
+import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.components.HakuIcons
+import com.bbpillow.haku.surface.components.StatusChip
+import com.bbpillow.haku.surface.theme.HakuColors
+import com.bbpillow.haku.surface.theme.HakuRadius
+import com.bbpillow.haku.surface.theme.SemanticTone
+
+internal const val AI_LOCKED_TEXT = "ล็อกในเครื่อง · ไม่ส่งออกนอกเครื่อง"
+internal const val AI_OPEN_TEXT = "เปิดให้ Claude · ส่งได้เมื่อคุณกดยืนยันทุกครั้ง"
+private val LabelWidth = 72.dp
+
+/**
+ * Property rows under the page title. Category and tags show only when they hold a value; a small
+ * "+ เพิ่มคุณสมบัติ" button reveals the empty ones. "AI ภายนอก" is always shown.
+ */
+@Composable
+internal fun PagePropertyRows(
+  props: PageProps,
+  categories: List<CategoryRecord>,
+  onCategoryChange: (String?) -> Unit,
+  onTagsChange: (List<String>) -> Unit,
+  onAiExternalChange: (Boolean) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var revealed by remember { mutableStateOf(false) }
+  var pickerOpen by remember { mutableStateOf(false) }
+  val showCategory = revealed || props.categoryId != null
+  val showTags = revealed || props.tags.isNotEmpty()
+
+  Column(modifier = modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+    if (showCategory) {
+      PropertyRow(label = "หมวด") {
+        Text(
+          text = PageProperties.breadcrumb(props.categoryId, categories),
+          style = MaterialTheme.typography.bodyMedium,
+          color = if (props.categoryId == null) HakuColors.Muted else HakuColors.Ink,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 44.dp)
+            .clip(HakuRadius.Button)
+            .clickable(role = Role.Button, onClickLabel = "เลือกหมวด") { pickerOpen = true }
+            .padding(vertical = 12.dp),
+        )
+      }
+    }
+    if (showTags) TagsRow(tags = props.tags, onTagsChange = onTagsChange)
+    AiExternalRow(aiExternal = props.aiExternal, onChange = onAiExternalChange)
+    if (!(showCategory && showTags)) {
+      Box(
+        modifier = Modifier
+          .defaultMinSize(minHeight = 44.dp)
+          .clip(HakuRadius.Button)
+          .clickable(role = Role.Button, onClickLabel = "เพิ่มคุณสมบัติ") { revealed = true }
+          .padding(horizontal = 4.dp),
+        contentAlignment = Alignment.CenterStart,
+      ) {
+        Text("+ เพิ่มคุณสมบัติ", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
+      }
+    }
+  }
+
+  if (pickerOpen) {
+    CategoryPickerDialog(
+      selectedId = props.categoryId,
+      categories = categories,
+      onPick = { id ->
+        pickerOpen = false
+        onCategoryChange(id)
+      },
+      onDismiss = { pickerOpen = false },
+    )
+  }
+}
+
+@Composable
+private fun PropertyRow(label: String, content: @Composable () -> Unit) {
+  Row(
+    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.bodyMedium,
+      color = HakuColors.Muted,
+      modifier = Modifier.width(LabelWidth),
+    )
+    Box(Modifier.weight(1f)) { content() }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagsRow(tags: List<String>, onTagsChange: (List<String>) -> Unit) {
+  var editing by remember { mutableStateOf(false) }
+  var draft by remember { mutableStateOf("") }
+  val focusRequester = remember { FocusRequester() }
+  var hadFocus by remember { mutableStateOf(false) }
+
+  fun commit() {
+    editing = false
+    val next = PageProperties.parseTags(draft)
+    if (next != tags) onTagsChange(next)
+  }
+
+  PropertyRow(label = "แท็ก") {
+    if (editing) {
+      BasicTextField(
+        value = draft,
+        onValueChange = { raw ->
+          draft = raw.replace('\n', ',').take(PageProperties.MAX_TAGS * (PageProperties.MAX_TAG_CHARS + 2))
+          if ('\n' in raw) commit()
+        },
+        singleLine = true,
+        modifier = Modifier
+          .fillMaxWidth()
+          .defaultMinSize(minHeight = 44.dp)
+          .focusRequester(focusRequester)
+          .onFocusChanged { f ->
+            if (f.isFocused) hadFocus = true else if (hadFocus && editing) commit()
+          }
+          .padding(vertical = 12.dp),
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = HakuColors.Ink),
+        cursorBrush = SolidColor(HakuColors.Ink),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { commit() }),
+        decorationBox = { inner ->
+          Box {
+            if (draft.isEmpty()) {
+              Text("พิมพ์แท็ก คั่นด้วยจุลภาค", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
+            }
+            inner()
+          }
+        },
+      )
+      LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    } else {
+      FlowRow(
+        modifier = Modifier
+          .fillMaxWidth()
+          .defaultMinSize(minHeight = 44.dp)
+          .clip(HakuRadius.Button)
+          .clickable(role = Role.Button, onClickLabel = "แก้แท็ก") {
+            draft = PageProperties.formatTags(tags)
+            hadFocus = false
+            editing = true
+          }
+          .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        if (tags.isEmpty()) {
+          Text("เพิ่มแท็ก", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
+        }
+        tags.forEach { StatusChip(text = it, tone = SemanticTone.GREY) }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AiExternalRow(aiExternal: Boolean, onChange: (Boolean) -> Unit) {
+  PropertyRow(label = "AI ภายนอก") {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        StatusChip(
+          text = if (aiExternal) AI_OPEN_TEXT else AI_LOCKED_TEXT,
+          tone = if (aiExternal) SemanticTone.ORANGE else SemanticTone.GREY,
+        )
+        Text(
+          text = "เปิดเมื่ออยากให้ AI ภายนอกช่วยอ่านหน้านี้",
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.Muted,
+        )
+      }
+      Switch(
+        checked = aiExternal,
+        onCheckedChange = onChange,
+        modifier = Modifier.semantics { contentDescription = "เปิดให้ AI ภายนอกอ่านหน้านี้" },
+        colors = SwitchDefaults.colors(
+          checkedThumbColor = HakuColors.Surface,
+          checkedTrackColor = HakuColors.Orange,
+          uncheckedThumbColor = HakuColors.Surface,
+          uncheckedTrackColor = HakuColors.Grey,
+          uncheckedBorderColor = HakuColors.Grey,
+        ),
+      )
+    }
+  }
+}
+
+@Composable
+private fun CategoryPickerDialog(
+  selectedId: String?,
+  categories: List<CategoryRecord>,
+  onPick: (String?) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val items = remember(categories) { PageProperties.pickerItems(categories) }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("เลือกหมวด", style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink) },
+    text = {
+      Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+        PickerRow(PageProperties.NO_CATEGORY, depth = 0, selected = selectedId == null) { onPick(null) }
+        items.forEach { PickerRow(it.name, it.depth, selected = it.id == selectedId) { onPick(it.id) } }
+      }
+    },
+    confirmButton = { CapsuleButton(text = "ปิด", onClick = onDismiss, outline = true) },
+    containerColor = HakuColors.Surface,
+    shape = HakuRadius.Card,
+  )
+}
+
+@Composable
+private fun PickerRow(name: String, depth: Int, selected: Boolean, onClick: () -> Unit) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .defaultMinSize(minHeight = 48.dp)
+      .clip(HakuRadius.Button)
+      .background(if (selected) HakuColors.SurfaceSelected else HakuColors.Surface, HakuRadius.Button)
+      .clickable(role = Role.Button, onClickLabel = name, onClick = onClick)
+      .padding(start = (8 + depth * 16).dp, end = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(
+      text = name,
+      style = MaterialTheme.typography.bodyLarge,
+      color = if (name == PageProperties.NO_CATEGORY && depth == 0) HakuColors.Muted else HakuColors.Ink,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
+    if (selected) Icon(HakuIcons.Check, contentDescription = "เลือกอยู่", tint = HakuColors.Ink, modifier = Modifier.size(16.dp))
+  }
+}

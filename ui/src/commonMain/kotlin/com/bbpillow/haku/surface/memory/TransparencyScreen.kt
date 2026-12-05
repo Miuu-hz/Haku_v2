@@ -150,6 +150,14 @@ fun TransparencyScreen(
       }
     }
     item {
+      SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Text("หน้าโน้ต", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink, modifier = Modifier.weight(1f))
+          Text(state.pagesSummary, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+        }
+      }
+    }
+    item {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionHeader("คำสั่งประจำ", Modifier.padding(top = 8.dp), trailing = "${state.standing.size} ข้อ")
         StandingCard(state.standing, onAddStanding, onDeleteStanding)

@@ -1,0 +1,452 @@
+package com.bbpillow.haku
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.bbpillow.haku.page.BlockRecord
+import com.bbpillow.haku.page.BlockType
+import com.bbpillow.haku.page.BlockWriteOp
+import com.bbpillow.haku.page.CategoryRecord
+import com.bbpillow.haku.page.DeletedPageHolder
+import com.bbpillow.haku.page.DeletedPageSnapshot
+import com.bbpillow.haku.page.FractionalIndex
+import com.bbpillow.haku.page.PageKind
+import com.bbpillow.haku.page.PageProps
+import com.bbpillow.haku.page.PageRecord
+import com.bbpillow.haku.page.PageRules
+import com.bbpillow.haku.page.editor.BlockOp
+import com.bbpillow.haku.page.editor.BlockTreeRules
+import com.bbpillow.haku.page.editor.PageEditorState
+import com.bbpillow.haku.page.editor.PageSaveDiff
+import com.bbpillow.haku.page.editor.SlashMenu
+import com.bbpillow.haku.page.editor.ToggleProps
+import com.bbpillow.haku.page.editor.applySlashPick
+import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.note.page.PageScreen
+import com.bbpillow.haku.surface.theme.HakuColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+private const val AUTOSAVE_DEBOUNCE_MS = 500L
+
+private class PagePersistenceRef(
+  var editor: PageEditorState? = null,
+  var savedPage: PageRecord? = null,
+  var savedBlocks: List<BlockRecord> = emptyList(),
+  /** Live category/tags/lock, edited by the property rows; saved by [PageSaveDiff] like the title. */
+  var props: PageProps? = null,
+  /** Set once the page is deleted so a late autosave/flush can never bring it back. */
+  var deleted: Boolean = false,
+)
+
+/**
+ * Presenter/host glue for [PageScreen]: loads or creates a page on the DB dispatcher,
+ * drives [PageEditorState], debounces incremental block saves, and flushes on Back / ON_STOP.
+ */
+@Composable
+internal fun PageHost(
+  graph: AppGraph,
+  pageId: String,
+  isNew: Boolean,
+  onBack: () -> Unit,
+) {
+  var state by remember(pageId) { mutableStateOf<PageEditorState?>(null) }
+  var props by remember(pageId) { mutableStateOf<PageProps?>(null) }
+  var categories by remember(pageId) { mutableStateOf<List<CategoryRecord>>(emptyList()) }
+  var syncRevision by remember(pageId) { mutableIntStateOf(0) }
+  var saveError by remember(pageId) { mutableStateOf<String?>(null) }
+  var loadFailed by remember(pageId) { mutableStateOf(false) }
+  var closing by remember(pageId) { mutableStateOf(false) }
+
+  val ref = remember(pageId) { PagePersistenceRef() }
+  val saveMutex = remember(pageId) { Mutex() }
+
+  fun updateState(next: PageEditorState, bumpSync: Boolean) {
+    ref.editor = next
+    state = next
+    if (bumpSync) syncRevision++
+  }
+
+  fun updateProps(next: PageProps) {
+    ref.props = next
+    props = next
+  }
+
+  suspend fun flushNow(): Boolean = saveMutex.withLock {
+    if (ref.deleted) return@withLock true
+    val current = ref.editor ?: return@withLock true
+    val lastPage = ref.savedPage ?: return@withLock true
+    val lastBlocks = ref.savedBlocks
+    val now = System.currentTimeMillis()
+    val plan = PageSaveDiff.plan(
+      savedPage = lastPage,
+      savedBlocks = lastBlocks,
+      currentTitle = current.title,
+      currentBlocks = current.blocks,
+      nowUtcMs = now,
+      currentCategoryId = ref.props?.categoryId ?: lastPage.categoryId,
+      currentTags = ref.props?.tags ?: lastPage.tags,
+      currentAiExternal = ref.props?.aiExternal ?: lastPage.aiExternal,
+    )
+    if (!plan.hasChanges) return@withLock true
+    val ok = graph.safeIo {
+      if (plan.blockOps.isNotEmpty()) pages.putBlocks(pageId, plan.blockOps)
+      plan.pageToPut?.let { pages.putPage(it) }
+      true
+    } == true
+    if (ok) {
+      if (plan.pageToPut != null) {
+        ref.savedPage = plan.pageToPut
+      }
+      ref.savedBlocks = current.blocks
+      saveError = null
+      graph.schedulePageReindex(pageId)
+    } else {
+      saveError = NOT_SAVED
+    }
+    ok
+  }
+
+  val closePage = {
+    if (!closing) {
+      closing = true
+      graph.scope.launch {
+        val saved = flushNow()
+        if (!saved) {
+          // keep the page open with "not saved" visible instead of losing the edits
+          withContext(Dispatchers.Main) { closing = false }
+          return@launch
+        }
+        val cur = ref.editor
+        val untouched = cur != null && cur.title.isBlank() &&
+          cur.blocks.all { it.text.isBlank() && it.type == BlockType.TEXT } && cur.blocks.size <= 1
+        if (untouched) {
+          graph.safeIo { pages.deletePage(pageId) }
+          graph.removePageIndex(pageId)
+        }
+        withContext(Dispatchers.Main) { onBack() }
+      }
+    }
+  }
+
+  // Delete: copy page + blocks to RAM (10 s undo, never on disk), delete, drop the index, close.
+  val deletePage = {
+    if (!closing) {
+      closing = true
+      graph.scope.launch {
+        val deleted = saveMutex.withLock {
+          val page = ref.savedPage
+          val cur = ref.editor
+          if (page == null || cur == null) return@withLock false
+          val now = System.currentTimeMillis()
+          val live = ref.props ?: PageProps.of(page)
+          val snapshot = DeletedPageSnapshot(
+            page = page.copy(
+              title = PageSaveDiff.cleanTitle(cur.title),
+              categoryId = live.categoryId,
+              tags = live.tags,
+              aiExternal = live.aiExternal,
+              updatedUtcMs = now,
+            ),
+            blocks = cur.blocks,
+            deletedAtUtcMs = now,
+          )
+          val ok = graph.safeIo { pages.deletePage(pageId); true } == true
+          if (ok) {
+            ref.deleted = true
+            graph.deletedPages.hold(snapshot)
+            graph.scope.launch {
+              delay(DeletedPageHolder.WINDOW_MS)
+              graph.deletedPages.expire(pageId)
+            }
+          }
+          ok
+        }
+        if (!deleted) {
+          saveError = "ลบหน้าไม่สำเร็จ ลองอีกครั้ง"
+          withContext(Dispatchers.Main) { closing = false }
+          return@launch
+        }
+        graph.removePageIndex(pageId)
+        withContext(Dispatchers.Main) { onBack() }
+      }
+    }
+  }
+
+  BackHandler(enabled = !closing) { closePage() }
+
+  LaunchedEffect(pageId, isNew) {
+    loadFailed = false
+    val now = System.currentTimeMillis()
+    val loaded = graph.safeIo {
+      val existing = pages.page(pageId)
+      if (existing == null && isNew) {
+        val page = PageRecord(
+          id = pageId,
+          kind = PageKind.NOTE,
+          title = "",
+          createdUtcMs = now,
+          updatedUtcMs = now,
+          openedUtcMs = now,
+        )
+        val firstBlock = BlockRecord(
+          id = UUID.randomUUID().toString(),
+          pageId = pageId,
+          sort = FractionalIndex.STEP,
+          type = BlockType.TEXT,
+          text = "",
+          updatedUtcMs = now,
+        )
+        pages.putPage(page)
+        pages.putBlocks(pageId, listOf(BlockWriteOp.Upsert(firstBlock)))
+        page to listOf(firstBlock)
+      } else {
+        existing ?: return@safeIo null
+        val touched = existing.copy(openedUtcMs = now)
+        pages.putPage(touched)
+        val blocks = pages.blocks(pageId)
+        touched to blocks
+      }
+    }
+    if (loaded == null) {
+      if (!isNew) {
+        onBack()
+      } else {
+        loadFailed = true
+      }
+      return@LaunchedEffect
+    }
+    val (page, blocks) = loaded
+    ref.savedPage = page
+    ref.savedBlocks = blocks
+    updateProps(PageProps.of(page))
+    categories = graph.safeIo { pages.categories() }.orEmpty()
+    val initial = PageEditorState(
+      pageId = pageId,
+      title = page.title,
+      blocks = blocks,
+      focusedBlockId = null,
+      cursorOffset = 0,
+    )
+    ref.editor = initial
+    state = initial
+  }
+
+  LaunchedEffect(state?.title, state?.blocks, props) {
+    if (state == null) return@LaunchedEffect
+    delay(AUTOSAVE_DEBOUNCE_MS)
+    flushNow()
+  }
+
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  DisposableEffect(lifecycle, pageId) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_STOP) {
+        graph.scope.launch { flushNow() }
+      }
+    }
+    lifecycle.addObserver(observer)
+    onDispose {
+      lifecycle.removeObserver(observer)
+      graph.scope.launch { flushNow() }
+    }
+  }
+
+  if (loadFailed) {
+    Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+      Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("เปิดหน้าไม่สำเร็จ", style = MaterialTheme.typography.bodyLarge, color = HakuColors.Ink)
+        CapsuleButton("กลับ", onBack)
+      }
+    }
+    return
+  }
+
+  val editorState = state ?: return
+  val liveProps = props ?: return
+
+  PageScreen(
+    state = editorState,
+    props = liveProps,
+    categories = categories,
+    syncRevision = syncRevision,
+    focusTitleOnStart = isNew,
+    saveError = saveError,
+    onBack = closePage,
+    onTitleChange = { newTitle ->
+      val cur = ref.editor ?: return@PageScreen
+      updateState(cur.copy(title = newTitle), bumpSync = false)
+    },
+    onFocusTitle = {
+      val cur = ref.editor ?: return@PageScreen
+      if (cur.focusedBlockId != null) {
+        updateState(cur.copy(focusedBlockId = null), bumpSync = false)
+      }
+    },
+    onTitleNext = {
+      val cur = ref.editor ?: return@PageScreen
+      val now = System.currentTimeMillis()
+      val next = if (cur.blocks.isEmpty()) {
+        val firstBlock = BlockRecord(
+          id = UUID.randomUUID().toString(),
+          pageId = pageId,
+          sort = FractionalIndex.STEP,
+          type = BlockType.TEXT,
+          text = "",
+          updatedUtcMs = now,
+        )
+        cur.copy(blocks = listOf(firstBlock), focusedBlockId = firstBlock.id, cursorOffset = 0)
+      } else {
+        cur.copy(focusedBlockId = cur.blocks.first().id, cursorOffset = 0)
+      }
+      updateState(next, bumpSync = true)
+    },
+    onFocusBlock = { blockId, cursor ->
+      val cur = ref.editor ?: return@PageScreen
+      // tap focus: the field already holds the tapped cursor, so no field rewrite
+      updateState(cur.copy(focusedBlockId = blockId, cursorOffset = cursor), bumpSync = false)
+    },
+    onSetBlockText = { blockId, text, cursor ->
+      val cur = ref.editor ?: return@PageScreen
+      val next = cur.apply(BlockOp.SetText(blockId, text, cursor), System.currentTimeMillis())
+      updateState(next, bumpSync = false)
+    },
+    onSplitBlock = { blockId, textBeforeSplit, at ->
+      val cur = ref.editor ?: return@PageScreen
+      if (cur.blocks.size >= PageRules.MAX_BLOCKS_PER_PAGE) return@PageScreen
+      val now = System.currentTimeMillis()
+      val block = cur.blocks.firstOrNull { it.id == blockId } ?: return@PageScreen
+      val synced = if (block.text != textBeforeSplit) {
+        cur.apply(BlockOp.SetText(blockId, textBeforeSplit, at), now)
+      } else {
+        cur
+      }
+      val split = synced.apply(BlockOp.Split(blockId, at, UUID.randomUUID().toString()), now)
+      updateState(split, bumpSync = true)
+    },
+    onMergeBlockWithPrevious = { blockId ->
+      val cur = ref.editor ?: return@PageScreen
+      if (!BlockTreeRules.canMergeWithPrevious(cur.blocks, blockId)) return@PageScreen
+      updateState(cur.apply(BlockOp.MergeWithPrevious(blockId), System.currentTimeMillis()), bumpSync = true)
+    },
+    onChangeBlockType = { blockId, type ->
+      val cur = ref.editor ?: return@PageScreen
+      updateState(cur.apply(BlockOp.ChangeType(blockId, type), System.currentTimeMillis()), bumpSync = true)
+    },
+    onToggleChecked = { blockId ->
+      val cur = ref.editor ?: return@PageScreen
+      updateState(cur.apply(BlockOp.ToggleChecked(blockId), System.currentTimeMillis()), bumpSync = true)
+    },
+    onToggleExpanded = { blockId ->
+      val cur = ref.editor ?: return@PageScreen
+      val now = System.currentTimeMillis()
+      val idx = cur.blocks.indexOfFirst { it.id == blockId }.takeIf { it >= 0 } ?: return@PageScreen
+      val toggle = cur.blocks[idx]
+      if (toggle.type != BlockType.TOGGLE) return@PageScreen
+      val nextExpanded = !ToggleProps.isExpanded(toggle.props)
+      val updatedToggle = toggle.copy(
+        props = ToggleProps.withExpanded(toggle.props, nextExpanded),
+        updatedUtcMs = now,
+      )
+      val nextBlocks = cur.blocks.toMutableList().apply { set(idx, updatedToggle) }
+      val focusedHidden = !nextExpanded &&
+        cur.focusedBlockId != null &&
+        cur.blocks.any { it.id == cur.focusedBlockId && it.parentId == toggle.id }
+      val next = cur.copy(
+        blocks = nextBlocks,
+        focusedBlockId = if (focusedHidden) toggle.id else cur.focusedBlockId,
+        cursorOffset = if (focusedHidden) updatedToggle.text.length else cur.cursorOffset,
+      )
+      updateState(next, bumpSync = focusedHidden)
+    },
+    onIndentBlock = { blockId ->
+      val cur = ref.editor ?: return@PageScreen
+      val now = System.currentTimeMillis()
+      val targetToggleId = BlockTreeRules.indentTargetToggleId(cur.blocks, blockId) ?: return@PageScreen
+      val toggleIdx = cur.blocks.indexOfFirst { it.id == targetToggleId }
+      val prepared = if (toggleIdx >= 0 && !ToggleProps.isExpanded(cur.blocks[toggleIdx].props)) {
+        val expandedToggle = cur.blocks[toggleIdx].copy(
+          props = ToggleProps.withExpanded(cur.blocks[toggleIdx].props, true),
+          updatedUtcMs = now,
+        )
+        cur.copy(blocks = cur.blocks.toMutableList().apply { set(toggleIdx, expandedToggle) })
+      } else {
+        cur
+      }
+      updateState(prepared.apply(BlockOp.Indent(blockId), now), bumpSync = true)
+    },
+    onOutdentBlock = { blockId ->
+      val cur = ref.editor ?: return@PageScreen
+      updateState(cur.apply(BlockOp.Outdent(blockId), System.currentTimeMillis()), bumpSync = true)
+    },
+    onDeleteBlock = { blockId ->
+      val cur = ref.editor ?: return@PageScreen
+      updateState(cur.apply(BlockOp.Delete(blockId), System.currentTimeMillis()), bumpSync = true)
+    },
+    onUndo = {
+      val cur = ref.editor ?: return@PageScreen
+      updateState(cur.undo(), bumpSync = true)
+    },
+    onRedo = {
+      val cur = ref.editor ?: return@PageScreen
+      updateState(cur.redo(), bumpSync = true)
+    },
+    onSlashPick = { blockId, type ->
+      val cur = ref.editor ?: return@PageScreen
+      val block = cur.blocks.firstOrNull { it.id == blockId } ?: return@PageScreen
+      val next = cur.applySlashPick(blockId, type, SlashMenu.textAfterPick(block.text), System.currentTimeMillis())
+      updateState(next, bumpSync = true)
+    },
+    onCategoryChange = { id -> updateProps(liveProps.copy(categoryId = id)) },
+    onTagsChange = { tags -> updateProps(liveProps.copy(tags = tags)) },
+    onAiExternalChange = { on -> updateProps(liveProps.copy(aiExternal = on)) },
+    onDeletePage = deletePage,
+    onTapEmptyArea = {
+      val cur = ref.editor ?: return@PageScreen
+      val now = System.currentTimeMillis()
+      val visible = BlockTreeRules.visibleBlocks(cur.blocks)
+      if (visible.isNotEmpty()) {
+        val last = visible.last()
+        updateState(cur.copy(focusedBlockId = last.id, cursorOffset = last.text.length), bumpSync = true)
+      } else if (cur.blocks.size < PageRules.MAX_BLOCKS_PER_PAGE) {
+        val sort = FractionalIndex.after(cur.blocks.lastOrNull()?.sort)
+        val newBlock = BlockRecord(
+          id = UUID.randomUUID().toString(),
+          pageId = pageId,
+          sort = sort,
+          type = BlockType.TEXT,
+          text = "",
+          updatedUtcMs = now,
+        )
+        updateState(
+          cur.copy(blocks = cur.blocks + newBlock, focusedBlockId = newBlock.id, cursorOffset = 0),
+          bumpSync = true,
+        )
+      }
+    },
+  )
+}

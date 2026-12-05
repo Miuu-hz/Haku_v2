@@ -58,6 +58,7 @@ fun OnboardingHost(graph: AppGraph, activity: FragmentActivity, onDone: (Profile
   val downloads = graph.downloader
   var presenter by remember { mutableStateOf<OnboardingPresenter?>(null) }
   var state by remember { mutableStateOf<OnboardingUiState?>(null) }
+  var ask by remember { mutableStateOf<DownloadAsk?>(null) }
 
   // keep the last download report on top of whatever the presenter returned (a save may race a progress tick)
   fun withDownload(p: OnboardingPresenter, s: OnboardingUiState): OnboardingUiState =
@@ -122,11 +123,14 @@ fun OnboardingHost(graph: AppGraph, activity: FragmentActivity, onDone: (Profile
     onAddress = { state = p.setAddress(s, it) },
     onNickname = { state = p.setNickname(s, it) },
     onChooseModel = { state = p.chooseModel(s, it) },
-    onStartDownload = {
-      downloads.start(s.model)
-      state = p.downloadUpdate(s, 0f)
+    onStartDownload = { ask = DownloadAsk(s.model, isMeteredNetwork(activity)) },
+    onPauseDownload = { pause ->
+      when {
+        pause -> downloads.pause()
+        isMeteredNetwork(activity) -> ask = DownloadAsk(s.model, metered = true)
+        else -> downloads.start(s.model)
+      }
     },
-    onPauseDownload = { pause -> if (pause) downloads.pause() else downloads.start(s.model) },
     onEnableLock = {
       if (!BiometricLock.available(activity)) {
         Toast.makeText(activity, "ตั้งล็อกหน้าจอหรือสแกนนิ้วในการตั้งค่าเครื่องก่อน", Toast.LENGTH_LONG).show()
@@ -136,6 +140,15 @@ fun OnboardingHost(graph: AppGraph, activity: FragmentActivity, onDone: (Profile
     },
     onConfirmPlace = { label -> write { confirmPlace(it, label) } },
     onRejectPlace = { write { rejectPlace(it) } },
+  )
+  DownloadConfirmDialog(
+    ask,
+    onConfirm = { choice, allowMetered ->
+      ask = null
+      downloads.start(choice, allowMetered)
+      state = state?.let { cur -> if (cur.downloadProgress == null) p.downloadUpdate(cur, 0f) else cur }
+    },
+    onDismiss = { ask = null },
   )
   Column {
     OnboardingScreen(s, actions, Modifier.weight(1f), logo = painterResource(R.mipmap.ic_launcher_foreground))

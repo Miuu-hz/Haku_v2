@@ -88,9 +88,9 @@ fun OnboardingScreen(
 ) {
   Column(modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp)) {
     Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-      Box(Modifier.width(72.dp)) { if (state.canGoBack) TextLink("ย้อนกลับ", actions.onBack) }
+      Box(Modifier.width(96.dp)) { if (state.canGoBack) TextLink("ย้อนกลับ", actions.onBack) }
       StepDots(state, Modifier.weight(1f))
-      Box(Modifier.width(72.dp))
+      Box(Modifier.width(96.dp))
     }
     Column(
       Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 16.dp),

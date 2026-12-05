@@ -32,11 +32,12 @@ data class CoreFactInput(
 /** Standing instruction or pending intention. */
 data class NoteInput(val text: String, val provenance: Provenance, val atEpochMs: Long)
 
-/** The four memory files' levels (D4). Every record lives at exactly one. */
-enum class MemoryLevel { DAILY, CORE, STANDING, INTENTION }
+/** The memory levels (D4 + block pages). Every record lives at exactly one. */
+enum class MemoryLevel { DAILY, CORE, STANDING, INTENTION, PAGE }
 
 /**
- * Address of one record: [group] is the UTC day for DAILY, the category slug for CORE, empty otherwise.
+ * Address of one record: [group] is the UTC day for DAILY, the category slug for CORE,
+ * the page id for PAGE, empty otherwise.
  * Search hits carry this so any line shown to the model links back to its file record.
  */
 data class MemoryRef(val level: MemoryLevel, val group: String, val id: String) {
