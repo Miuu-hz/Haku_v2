@@ -11,8 +11,8 @@ import kotlin.test.assertTrue
 class SlashMenuTest {
   private fun keys(q: String) = SlashMenu.filter(q).map { it.key }
 
-  @Test fun emptyQueryListsAllTenItemsInOrder() {
-    assertEquals(10, SlashMenu.filter("").size)
+  @Test fun emptyQueryListsAllElevenItemsInOrder() {
+    assertEquals(11, SlashMenu.filter("").size)
     assertEquals(SlashMenu.items, SlashMenu.filter("  "))
   }
 
@@ -32,8 +32,8 @@ class SlashMenuTest {
       listOf("มอบงานแล้วตามให้", "ถามเกี่ยวกับหน้านี้", "สรุปประชุมจากเสียง", "ใส่ลงตารางเวลา", "ฐานข้อมูลแบบตาราง"),
       soon,
     )
-    assertTrue(SlashMenu.items.filter { !it.comingSoon }.all { it.blockType != null })
-    assertEquals(5, SlashMenu.items.count { !it.comingSoon })
+    assertTrue(SlashMenu.items.filter { !it.comingSoon }.all { it.blockType != null || it.isAction })
+    assertEquals(6, SlashMenu.items.count { !it.comingSoon })
   }
 
   @Test fun queryOfStripsOnlyTheLeadingSlash() {

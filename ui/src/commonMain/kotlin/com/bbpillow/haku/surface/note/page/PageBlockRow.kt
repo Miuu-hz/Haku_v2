@@ -5,6 +5,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,8 +48,10 @@ import com.bbpillow.haku.page.editor.BlockInputInterpreter
 import com.bbpillow.haku.page.editor.BlockInputInterpreter.Action
 import com.bbpillow.haku.page.editor.ToggleProps
 import com.bbpillow.haku.surface.components.HakuIcons
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
+import com.bbpillow.haku.surface.theme.SemanticTone
 
 /**
  * Renders one block row in [PageScreen].
@@ -68,6 +73,8 @@ internal fun BlockRow(
   onMergeWithPrevious: (blockId: String) -> Unit,
   onToggleChecked: (blockId: String) -> Unit,
   onToggleExpanded: (blockId: String) -> Unit,
+  /** Assignee/due chips of a linked task, read from the task (empty when not linked). */
+  chips: List<String> = emptyList(),
   modifier: Modifier = Modifier,
 ) {
   val topPadding = when (block.type) {
@@ -99,21 +106,24 @@ internal fun BlockRow(
     }
 
     // every visible row is a real field so focus moves field-to-field and the keyboard never closes on Enter
-    BlockField(
-      block = block,
-      isFocused = isFocused,
-      textStyle = textStyle,
-      placeholder = placeholder,
-      cursorOffset = cursorOffset,
-      syncRevision = syncRevision,
-      canSplit = canSplit,
-      canMergeWithPrevious = canMergeWithPrevious,
-      onFocus = onFocus,
-      onSetText = onSetText,
-      onSplit = onSplit,
-      onMergeWithPrevious = onMergeWithPrevious,
-      modifier = Modifier.weight(1f),
-    )
+    Column(Modifier.weight(1f)) {
+      BlockField(
+        block = block,
+        isFocused = isFocused,
+        textStyle = textStyle,
+        placeholder = placeholder,
+        cursorOffset = cursorOffset,
+        syncRevision = syncRevision,
+        canSplit = canSplit,
+        canMergeWithPrevious = canMergeWithPrevious,
+        onFocus = onFocus,
+        onSetText = onSetText,
+        onSplit = onSplit,
+        onMergeWithPrevious = onMergeWithPrevious,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      if (chips.isNotEmpty()) TaskChips(chips)
+    }
   }
 }
 
@@ -315,4 +325,16 @@ private fun blockPlaceholder(type: BlockType, showEmptyHint: Boolean): String? =
   BlockType.TODO -> "สิ่งที่ต้องทำ…"
   BlockType.TOGGLE -> "หัวข้อสลับซ่อน…"
   else -> if (showEmptyHint) "พิมพ์ข้อความ…" else null
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TaskChips(chips: List<String>) {
+  FlowRow(
+    modifier = Modifier.padding(start = 2.dp, bottom = 6.dp),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    chips.forEach { StatusChip(text = it, tone = SemanticTone.GREY) }
+  }
 }

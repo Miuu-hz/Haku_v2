@@ -11,8 +11,10 @@ data class SlashMenuItem(
   val label: String,
   val keywords: List<String>,
   val blockType: BlockType?,
+  /** Not a block type: the host runs it on the focused block (e.g. "totask"). */
+  val isAction: Boolean = false,
 ) {
-  val comingSoon: Boolean get() = blockType == null
+  val comingSoon: Boolean get() = blockType == null && !isAction
 }
 
 /** Pure rules for the "/" menu: which items exist, how a typed query filters them, when it opens or closes. */
@@ -23,6 +25,7 @@ object SlashMenu {
     SlashMenuItem("h2", "หัวข้อ 2", listOf("h2", "heading", "subtitle", "รอง"), BlockType.H2),
     SlashMenuItem("todo", "รายการเช็ก", listOf("todo", "check", "checkbox", "task", "เช็ก", "ติ๊ก"), BlockType.TODO),
     SlashMenuItem("toggle", "สลับซ่อน", listOf("toggle", "collapse", "ซ่อน", "พับ"), BlockType.TOGGLE),
+    SlashMenuItem("totask", "สร้างงานจากรายการนี้", listOf("task", "assign", "งาน", "มอบ", "@"), null, isAction = true),
     SlashMenuItem("assign", "มอบงานแล้วตามให้", listOf("assign", "follow", "มอบ", "ตาม"), null),
     SlashMenuItem("ask", "ถามเกี่ยวกับหน้านี้", listOf("ask", "haku", "ถาม"), null),
     SlashMenuItem("meeting", "สรุปประชุมจากเสียง", listOf("meeting", "voice", "summary", "ประชุม", "เสียง", "สรุป"), null),

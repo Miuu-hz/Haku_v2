@@ -47,6 +47,9 @@ import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.page.CategoryRecord
 import com.bbpillow.haku.page.PageProperties
 import com.bbpillow.haku.page.PageProps
+import com.bbpillow.haku.surface.tasks.DueDatePickerDialog
+import com.bbpillow.haku.task.TaskRules
+import com.bbpillow.haku.task.TaskStatus
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.StatusChip
@@ -284,5 +287,119 @@ private fun PickerRow(name: String, depth: Int, selected: Boolean, onClick: () -
       modifier = Modifier.weight(1f),
     )
     if (selected) Icon(HakuIcons.Check, contentDescription = "เลือกอยู่", tint = HakuColors.Ink, modifier = Modifier.size(16.dp))
+  }
+}
+
+/**
+ * TASK page rows (กำหนด · ผู้รับ · สถานะ). Pure view of the linked task: every change goes to the task
+ * through the callbacks, nothing is kept on the page. Clock time stays in the full task editor.
+ */
+@Composable
+fun TaskPropertyRows(
+  dueDay: String?,
+  dueLabel: String?,
+  assignee: String?,
+  status: TaskStatus,
+  onDueDayChange: (String?) -> Unit,
+  onAssigneeChange: (String?) -> Unit,
+  onStatusChange: (TaskStatus) -> Unit,
+  onOpenFullEditor: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var datePickerOpen by remember { mutableStateOf(false) }
+  Column(modifier = modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+    PropertyRow(label = "กำหนด") {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = dueLabel ?: "ตั้งกำหนด",
+          style = MaterialTheme.typography.bodyMedium,
+          color = if (dueLabel == null) HakuColors.Muted else HakuColors.Ink,
+          modifier = Modifier
+            .weight(1f)
+            .defaultMinSize(minHeight = 44.dp)
+            .clip(HakuRadius.Button)
+            .clickable(role = Role.Button, onClickLabel = "เลือกวันกำหนด") { datePickerOpen = true }
+            .padding(vertical = 12.dp),
+        )
+        if (dueDay != null) {
+          Text(
+            text = "ล้าง",
+            style = MaterialTheme.typography.bodyMedium,
+            color = HakuColors.Muted,
+            modifier = Modifier
+              .defaultMinSize(minHeight = 44.dp)
+              .clip(HakuRadius.Button)
+              .clickable(role = Role.Button, onClickLabel = "ล้างวันกำหนด") { onDueDayChange(null) }
+              .padding(horizontal = 8.dp, vertical = 12.dp),
+          )
+        }
+      }
+    }
+    AssigneeRow(assignee = assignee, onChange = onAssigneeChange)
+    PropertyRow(label = "สถานะ") {
+      FlowRowOfStatuses(status = status, onChange = onStatusChange)
+    }
+    Box(Modifier.padding(vertical = 4.dp)) {
+      CapsuleButton(text = "ตามงาน / แก้รายละเอียดเต็ม", onClick = onOpenFullEditor, outline = true)
+    }
+  }
+  if (datePickerOpen) {
+    DueDatePickerDialog(initialDay = dueDay, onSelectDay = onDueDayChange, onDismiss = { datePickerOpen = false })
+  }
+}
+
+@Composable
+private fun AssigneeRow(assignee: String?, onChange: (String?) -> Unit) {
+  var draft by remember(assignee) { mutableStateOf(assignee.orEmpty()) }
+  var hadFocus by remember { mutableStateOf(false) }
+  fun commit() {
+    val next = draft.trim().ifEmpty { null }
+    if (next != assignee) onChange(next)
+  }
+  PropertyRow(label = "ผู้รับ") {
+    BasicTextField(
+      value = draft,
+      onValueChange = { draft = it.replace('\n', ' ').take(TaskRules.MAX_ASSIGNEE_CHARS) },
+      singleLine = true,
+      modifier = Modifier
+        .fillMaxWidth()
+        .defaultMinSize(minHeight = 44.dp)
+        .onFocusChanged { f -> if (f.isFocused) hadFocus = true else if (hadFocus) commit() }
+        .padding(vertical = 12.dp),
+      textStyle = MaterialTheme.typography.bodyMedium.copy(color = HakuColors.Ink),
+      cursorBrush = SolidColor(HakuColors.Ink),
+      keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+      keyboardActions = KeyboardActions(onDone = { commit() }),
+      decorationBox = { inner ->
+        Box {
+          if (draft.isEmpty()) Text("ไม่ระบุ (ทำเอง)", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
+          inner()
+        }
+      },
+    )
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FlowRowOfStatuses(status: TaskStatus, onChange: (TaskStatus) -> Unit) {
+  FlowRow(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    TaskStatus.entries.forEach { s ->
+      Text(
+        text = s.thai,
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (s == status) HakuColors.Surface else HakuColors.Ink,
+        modifier = Modifier
+          .defaultMinSize(minHeight = 44.dp)
+          .clip(HakuRadius.Button)
+          .background(if (s == status) HakuColors.Ink else HakuColors.SurfaceSubtle, HakuRadius.Button)
+          .clickable(role = Role.Button, onClickLabel = s.thai) { if (s != status) onChange(s) }
+          .padding(horizontal = 12.dp, vertical = 12.dp),
+      )
+    }
   }
 }
