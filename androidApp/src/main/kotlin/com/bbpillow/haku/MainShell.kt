@@ -144,8 +144,11 @@ import com.bbpillow.haku.surface.tasks.TaskReplyState
 import com.bbpillow.haku.platform.notify.TaskReminderWorker
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRules
+import com.bbpillow.haku.page.CategoryAsk
 import com.bbpillow.haku.page.HakuBlocks
 import com.bbpillow.haku.page.PageAsk
+import com.bbpillow.haku.page.PageProperties
+import com.bbpillow.haku.surface.chat.ChatScopeOption
 import com.bbpillow.haku.thinking.GenerateEvent
 import com.bbpillow.haku.thinking.GenerateInput
 import com.bbpillow.haku.thinking.GenerateOutput
@@ -469,6 +472,7 @@ fun MainShell(
             onSession = { chatSession = it },
             chatStop = chatStop,
             onOpenDay = openDay,
+            onOpenPage = { id -> chatOpen = false; openPageIsNew = false; openPageId = id },
             onOpenLlmSettings = { llmFromChat = true; settingsPage.value = SettingsPage.LLM; settingsOpen = true },
             mode = chatMode,
             // A2A has nowhere to send work until a PC is paired, so it explains itself and the chat keeps its mode
@@ -1270,6 +1274,7 @@ private fun ChatTab(
   onSession: (ChatSessionState) -> Unit,
   chatStop: ChatStop,
   onOpenDay: (String) -> Unit,
+  onOpenPage: (String) -> Unit,
   onOpenLlmSettings: () -> Unit,
   mode: ChatMode,
   onSelectMode: (ChatMode) -> Unit,
@@ -1281,6 +1286,14 @@ private fun ChatTab(
   // read once per visit: the LLM page replaces this tab, so a changed context size re-reads on the way back
   val contextTokens = remember { graph.llmSettings.load().contextTokens }
   val activeMode = ChatModes.effective(mode, contextTokens)
+  // "ถามจากหมวด" (plan M1): never on a page-pinned sheet, which already answers from its one page
+  var askScope by remember { mutableStateOf(emptySet<String>()) }
+  var scopeOptions by remember { mutableStateOf(emptyList<ChatScopeOption>()) }
+  LaunchedEffect(pinnedPage) {
+    if (pinnedPage != null) return@LaunchedEffect
+    val cats = graph.safeIo { pages.categories() } ?: return@LaunchedEffect
+    scopeOptions = PageProperties.pickerItems(cats).map { ChatScopeOption(it.id, PageProperties.breadcrumb(it.id, cats)) }
+  }
   var modelLabel by remember { mutableStateOf(ModelManagerPresenter.NO_MODEL_LABEL) }
   // the calendar insert finishes after recomposition; read the latest turns so a question asked meanwhile is kept
   val latestTurns by rememberUpdatedState(turns)
@@ -1430,7 +1443,13 @@ private fun ChatTab(
   ChatScreen(
     turns,
     engineLabel = modelLabel,
-    onAsk = { q -> submit(q) { fitted, progress, partial -> askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage) } },
+    onAsk = { q ->
+      val chosen = askScope
+      submit(q) { fitted, progress, partial ->
+        if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, partial)
+        else askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage)
+      }
+    },
     onSwitchRoute = { q, target ->
       submit(q) { fitted, progress, partial ->
         graph.saveRouteExample(q, target)
@@ -1517,6 +1536,10 @@ private fun ChatTab(
     mentionServiceNames = mentionServiceNames,
     contextLabel = contextLabel,
     suggestions = if (pinnedPage != null) PageChatSuggestions else ChatSuggestions,
+    scopeOptions = if (pinnedPage != null) emptyList() else scopeOptions,
+    scope = askScope,
+    onToggleScope = { id -> askScope = if (id in askScope) askScope - id else askScope + id },
+    onOpenPage = onOpenPage,
     contentPadding = FullScreenPadding,
     onBack = onBack,
   )
@@ -1561,7 +1584,14 @@ internal suspend fun askHaku(
 }
 
 /** [askHaku] pinned to one page: only that page's text goes in the prompt, and only to the on-device model. */
-private suspend fun askPinned(graph: AppGraph, question: String, pinned: PageAsk, stop: ChatStop?, onPartial: (String) -> Unit): ChatAnswerOutput? {
+private suspend fun askPinned(
+  graph: AppGraph,
+  question: String,
+  pinned: PageAsk,
+  stop: ChatStop?,
+  onPartial: (String) -> Unit,
+  prompt: String = HakuBlocks.askPrompt(pinned, question),
+): ChatAnswerOutput? {
   val config = modelConfigOrNull(graph)
     ?: return ChatAnswerOutput(question, "ยังไม่มีโมเดลในเครื่อง ต้องมีโมเดลก่อนถึงจะถามเกี่ยวกับหน้านี้ได้", emptyList(), ChatAnswerSource.RETRIEVAL)
   val failed = ChatAnswerOutput(question, "ตอบไม่ได้ ลองถามใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
@@ -1570,7 +1600,7 @@ private suspend fun askPinned(graph: AppGraph, question: String, pinned: PageAsk
       stop?.attach(client)
       val streamed = StringBuilder()
       var finished = ""
-      client.generate(GenerateInput(HakuBlocks.askPrompt(pinned, question))).collect { event ->
+      client.generate(GenerateInput(prompt)).collect { event ->
         when (event) {
           is GenerateEvent.Token -> { streamed.append(event.text); onPartial(streamed.toString()) }
           is GenerateEvent.Finished -> finished = event.output.text
@@ -1580,6 +1610,17 @@ private suspend fun askPinned(graph: AppGraph, question: String, pinned: PageAsk
       ChatAnswerOutput(question, text, emptyList(), ChatAnswerSource.MODEL)
     }
   }
+}
+
+/** "ถามจากหมวด" (plan M1): only the NOTE pages of [categoryIds] go in, only to the on-device model, and the answer cites them. */
+private suspend fun askCategories(graph: AppGraph, question: String, categoryIds: Set<String>, contextTokens: Int, stop: ChatStop?, onPartial: (String) -> Unit): ChatAnswerOutput? {
+  val budget = minOf(CategoryAsk.DEFAULT_BUDGET_TOKENS, contextTokens * 3 / 10)
+  val ctx = graph.safeIo { categoryAsk.context(categoryIds, question, budget, tzOffsetMinutes = graph.tzOffsetMinutes) }
+    ?: return ChatAnswerOutput(question, "อ่านหน้าในหมวดไม่ได้ ลองใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
+  if (ctx.sources.isEmpty()) return ChatAnswerOutput(question, CategoryAsk.emptyAnswer(ctx), emptyList(), ChatAnswerSource.RETRIEVAL)
+  val pinned = PageAsk(pageId = "", title = ctx.scopeLabel, text = ctx.text)
+  val answer = askPinned(graph, question, pinned, stop, onPartial, prompt = CategoryAsk.prompt(ctx, question)) ?: return null
+  return answer.copy(citations = CategoryAsk.citations(answer.text, ctx))
 }
 
 /** Loads the on-device model for [block] and always unloads it after; a failure is logged as [what] and gives [fallback]. */

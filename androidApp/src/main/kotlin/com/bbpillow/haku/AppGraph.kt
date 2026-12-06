@@ -146,6 +146,7 @@ import com.bbpillow.haku.surface.settings.LlmSettingsPresenter
 import com.bbpillow.haku.surface.settings.ModelManagerPresenter
 import com.bbpillow.haku.surface.tasks.TasksPresenter
 import com.bbpillow.haku.surface.timeline.TimelinePresenter
+import com.bbpillow.haku.page.CategoryAsk
 import com.bbpillow.haku.page.PageContextSource
 import com.bbpillow.haku.page.PageIndexer
 import com.bbpillow.haku.page.PageStore
@@ -348,6 +349,7 @@ class AppGraph(val app: Application) {
     val pages = PageStore(db)
     val pageIndexer = PageIndexer(pages, index, vectors)
     val pageContext = PageContextSource(pages)
+    val categoryAsk = CategoryAsk(pages, index, pipeline, tasks)
     val taskPages = TaskPageBridge(tasks, pages, tz, System::currentTimeMillis) { UUID.randomUUID().toString() }
     val dailySteps = DailyStepStore(db)
     /** Category totals only; stays empty until the user gives usage access, which the release manifest does not ask for yet. */

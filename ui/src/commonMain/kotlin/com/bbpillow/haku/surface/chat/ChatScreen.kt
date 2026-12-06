@@ -24,7 +24,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,6 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.memory.MemoryLevel
 import com.bbpillow.haku.action.ActionProposalRecord
 import com.bbpillow.haku.action.CalendarAddArgs
 import com.bbpillow.haku.memory.MemoryFormat
@@ -138,6 +141,12 @@ fun ChatScreen(
   /** Name of the tab the sheet floats over ("โน้ต", "วันนี้"…); shown as "หน้านี้: …". */
   contextLabel: String? = null,
   suggestions: List<String> = ChatSuggestions,
+  /** "ถามจากหมวด" chips (plan M1); empty hides the row. Picked ones answer from those categories' pages only. */
+  scopeOptions: List<ChatScopeOption> = emptyList(),
+  scope: Set<String> = emptySet(),
+  onToggleScope: (String) -> Unit = {},
+  /** A page cited as `[n]` was tapped. */
+  onOpenPage: (String) -> Unit = {},
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
   onBack: () -> Unit,
@@ -277,7 +286,7 @@ fun ChatScreen(
             val appointment = turn.answer?.appointment
             if (appointment != null) {
               if (turn.answer?.text?.isNotBlank() == true) {
-                AnswerCard(turn.answer, "", onOpenDay)
+                AnswerCard(turn.answer, "", onOpenDay, onOpenPage)
               }
               AppointmentCard(
                 proposal = appointment,
@@ -285,7 +294,7 @@ fun ChatScreen(
                 onDismiss = { onDismissAppointment(i) },
               )
             } else {
-              AnswerCard(turn.answer, turn.partial, onOpenDay)
+              AnswerCard(turn.answer, turn.partial, onOpenDay, onOpenPage)
               turn.answer?.actionId?.let(actions::get)?.let { p ->
                 ActionCard(p, onConfirm = { onConfirmAction(p.id) }, onDismiss = { onDismissAction(p.id) })
               }
@@ -312,6 +321,7 @@ fun ChatScreen(
         draft = TextFieldValue(filled, TextRange(filled.length))
       }
     }
+    if (scopeOptions.isNotEmpty()) ScopeRow(scopeOptions, scope, onToggleScope, Modifier.padding(top = 10.dp))
     InputPill(draft, { draft = it }, send, busy, onStop, Modifier.padding(top = 12.dp))
     ModeBar(
       mode = mode,
@@ -418,7 +428,7 @@ private fun Suggestions(items: List<String>, onAsk: (String) -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (String) -> Unit) {
+private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (String) -> Unit, onOpenPage: (String) -> Unit) {
   val clipboard = LocalClipboardManager.current
   var copied by remember { mutableStateOf(false) }
   if (copied) {
@@ -490,7 +500,13 @@ private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (S
       Row(
         Modifier.fillMaxWidth()
           .defaultMinSize(minHeight = 44.dp)
-          .then(if (c.day != null) Modifier.clickable(role = Role.Button, onClickLabel = "เปิดวันนี้ในไทม์ไลน์") { onOpenDay(c.day!!) } else Modifier)
+          .then(
+            when {
+              c.day != null -> Modifier.clickable(role = Role.Button, onClickLabel = "เปิดวันนี้ในไทม์ไลน์") { onOpenDay(c.day!!) }
+              c.source.level == MemoryLevel.PAGE -> Modifier.clickable(role = Role.Button, onClickLabel = "เปิดหน้านี้") { onOpenPage(c.source.group) }
+              else -> Modifier
+            },
+          )
           .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -634,6 +650,21 @@ private fun InputPill(
         Icon(HakuIcons.Send, "ส่ง", tint = HakuColors.Surface, modifier = Modifier.size(20.dp))
       }
     }
+  }
+}
+
+/** One "ถามจากหมวด" chip: [label] is the category path ("ธุรกิจ › การตลาด"). */
+data class ChatScopeOption(val id: String, val label: String)
+
+@Composable
+private fun ScopeRow(options: List<ChatScopeOption>, scope: Set<String>, onToggle: (String) -> Unit, modifier: Modifier = Modifier) {
+  Row(
+    modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text("ถามจากหมวด", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+    options.forEach { o -> FilterChip(text = o.label, selected = o.id in scope, onClick = { onToggle(o.id) }, role = Role.Checkbox) }
   }
 }
 
