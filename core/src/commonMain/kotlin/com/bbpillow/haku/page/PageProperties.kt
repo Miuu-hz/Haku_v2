@@ -4,9 +4,12 @@ package com.bbpillow.haku.page
 data class CategoryPickItem(val id: String, val name: String, val depth: Int)
 
 /** The editable property fields of a page (everything on [PageRecord] the property rows change). */
-data class PageProps(val categoryId: String?, val tags: List<String>, val aiExternal: Boolean) {
+data class PageProps(val categoryId: String?, val tags: List<String>, val aiExternal: Boolean, val kind: PageKind = PageKind.NOTE) {
+  /** TASK and JOURNAL pages live under งาน / บันทึกประจำวัน, never in a category. */
+  val hasCategory: Boolean get() = kind == PageKind.NOTE || kind == PageKind.MEETING
+
   companion object {
-    fun of(page: PageRecord) = PageProps(page.categoryId, page.tags, page.aiExternal)
+    fun of(page: PageRecord) = PageProps(page.categoryId, page.tags, page.aiExternal, page.kind)
   }
 }
 
@@ -28,6 +31,13 @@ object PageProperties {
   fun formatTags(tags: List<String>): String = tags.joinToString(", ")
 
   /** "งาน / โปรเจกต์ร้านสาขาใหม่" for [categoryId], or [NO_CATEGORY] when null or unknown. */
+  /** Breadcrumb for a page: its home for TASK/JOURNAL pages, else its category path. */
+  fun breadcrumb(props: PageProps, categories: List<CategoryRecord>): String = when (props.kind) {
+    PageKind.TASK -> "งาน"
+    PageKind.JOURNAL -> "บันทึกประจำวัน"
+    else -> breadcrumb(props.categoryId, categories)
+  }
+
   fun breadcrumb(categoryId: String?, categories: List<CategoryRecord>): String {
     if (categoryId == null) return NO_CATEGORY
     val byId = categories.associateBy { it.id }

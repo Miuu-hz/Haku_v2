@@ -76,7 +76,7 @@ internal fun PagePropertyRows(
 ) {
   var revealed by remember { mutableStateOf(false) }
   var pickerOpen by remember { mutableStateOf(false) }
-  val showCategory = revealed || props.categoryId != null
+  val showCategory = props.hasCategory && (revealed || props.categoryId != null)
   val showTags = revealed || props.tags.isNotEmpty()
 
   Column(modifier = modifier.fillMaxWidth().padding(bottom = 8.dp)) {

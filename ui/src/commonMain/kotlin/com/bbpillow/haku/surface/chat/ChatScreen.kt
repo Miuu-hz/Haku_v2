@@ -1,5 +1,6 @@
 package com.bbpillow.haku.surface.chat
 
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -145,7 +146,7 @@ fun ChatScreen(
   // TextFieldValue, not String: a picked mention must leave the cursor after it
   var draft by remember { mutableStateOf(TextFieldValue("")) }
   val busy = turns.lastOrNull()?.answer == null && turns.isNotEmpty()
-  val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+  val keyboard = LocalSoftwareKeyboardController.current
   // keyboard closes on send: with it open the turn list is squeezed to nothing and the answer would stay hidden
   val send = { if (draft.text.isNotBlank() && !busy) { keyboard?.hide(); onAsk(draft.text.trim()); draft = TextFieldValue("") } }
   val mentions = remember(draft.text, mentionSkills, mentionServiceNames) { MentionParser.options(draft.text, mentionSkills, mentionServiceNames) }

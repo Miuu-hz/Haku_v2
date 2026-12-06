@@ -148,7 +148,11 @@ internal fun PageHost(
       // renaming a TASK page renames its task
       val taskId = lastPage.taskId
       val newTitle = plan.pageToPut?.title
-      if (taskId != null && !newTitle.isNullOrBlank() && newTitle != linkedTasks[taskId]?.title) {
+      val taskTitle = taskId?.let { linkedTasks[it] }?.title
+      // only a title the user changed: the page caps titles at 120 chars, a task at 200, so a plain save must not cut the task
+      if (taskId != null && taskTitle != null && !newTitle.isNullOrBlank() && newTitle != lastPage.title &&
+        newTitle != taskTitle.take(PageRules.MAX_TITLE_CHARS).trim()
+      ) {
         graph.safeIo { taskPages.setTitle(taskId, newTitle) }?.let { linkedTasks = linkedTasks + (it.id to it) }
       }
       // editing a linked TODO's text renames its task
@@ -466,7 +470,6 @@ internal fun PageHost(
         withContext(Dispatchers.Main) { onAskAboutPage(pageId) }
       }
     },
-    breadcrumbOverride = if (hakuLines != null) "บันทึกประจำวัน" else if (pageTaskId != null) "งาน" else null,
     extraRows = journalRows ?: pageTaskId?.let { taskId ->
       linkedTasks[taskId]?.let { task ->
         {

@@ -39,7 +39,7 @@ object HakuBlocks {
 
   /** The TODO-less block a "มอบงาน" pick leaves behind: type HAKU_PROPOSAL, title as text, draft in props. */
   fun proposalBlock(block: BlockRecord, draft: ProposalDraft, nowUtcMs: Long): BlockRecord =
-    block.copy(type = BlockType.HAKU_PROPOSAL, text = draft.title, checked = false, props = encodeDraft(draft), updatedUtcMs = nowUtcMs)
+    block.copy(type = BlockType.HAKU_PROPOSAL, text = draft.title, checked = false, taskId = null, props = encodeDraft(draft), updatedUtcMs = nowUtcMs)
 
   /** The JOURNAL page of local [day] (`YYYY-MM-DD`), created on first call, reused after. Never touches the diary. */
   fun openJournal(pages: PageRepository, day: String, nowUtcMs: Long, newId: () -> String): PageRecord {

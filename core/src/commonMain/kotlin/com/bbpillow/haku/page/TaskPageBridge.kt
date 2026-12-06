@@ -1,7 +1,6 @@
 package com.bbpillow.haku.page
 
 import com.bbpillow.haku.language.ThaiDateFormat
-import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.task.TaskRules
@@ -25,8 +24,7 @@ class TaskPageBridge(
   data class Linked(val task: TaskRecord, val block: BlockRecord)
 
   /** Turns the free text of a TODO/proposal into a task draft: `@name` = assignee, a Thai date/time = due; null for blank text. */
-  fun parseDraft(text: String): ProposalDraft? {
-    val now = clock()
+  fun parseDraft(text: String, now: Long = clock()): ProposalDraft? {
     val assignee = TaskRules.cleanAssignee(MENTION.find(text)?.groupValues?.get(1))
     val bare = text.replace(MENTION, " ")
     // ponytail: AppointmentParser wants a cue word; "ทั้งวัน" lets it read a bare day word ("พรุ่งนี้") with no clock time
@@ -48,42 +46,37 @@ class TaskPageBridge(
   fun linkTodo(block: BlockRecord): Linked? {
     block.taskId?.let { id -> tasks.find(id)?.let { return Linked(it, block) } }
     val now = clock()
-    val draft = parseDraft(block.text) ?: return null
-    val task = TaskRecord(
-      id = newId(),
-      title = draft.title,
-      dueUtcMs = draft.dueUtcMs,
-      important = false,
-      createdUtcMs = now,
-      doneUtcMs = if (block.checked) now else null,
-      hasDueTime = draft.hasDueTime,
-      assigneeName = draft.assignee,
-    ).normalized()
-    tasks.put(task)
-    return Linked(task, block.copy(type = BlockType.TODO, text = draft.title, checked = false, taskId = task.id, updatedUtcMs = now))
+    val draft = parseDraft(block.text, now) ?: return null
+    val task = newTask(newId(), draft, now, doneUtcMs = if (block.checked) now else null)
+    return Linked(task, linkedBlock(block, task, now))
   }
 
   /**
    * Accepts a HAKU_PROPOSAL block: creates the task from its props draft and turns the block into a linked TODO.
-   * The task id comes from the block id, so a second tap or a re-entry finds the same task instead of making another.
+   * The task id comes from the block id and its draft, so a second tap or a re-entry finds the same task instead of
+   * making another, while a new draft on the same block (proposed again later) makes its own task.
    */
   fun acceptProposal(block: BlockRecord): Linked? {
-    val taskId = "hp-${block.id}"
+    val taskId = "hp-${block.id}-${block.props.hashCode().toUInt().toString(36)}"
     val now = clock()
-    val task = tasks.find(taskId) ?: run {
-      val draft = HakuBlocks.decodeDraft(block.props) ?: return null
-      TaskRecord(
-        id = taskId,
-        title = draft.title,
-        dueUtcMs = draft.dueUtcMs,
-        important = false,
-        createdUtcMs = now,
-        hasDueTime = draft.hasDueTime,
-        assigneeName = draft.assignee,
-      ).also(tasks::put)
-    }
-    return Linked(task, block.copy(type = BlockType.TODO, text = task.title, checked = false, taskId = taskId, props = "{}", updatedUtcMs = now))
+    val task = tasks.find(taskId) ?: newTask(taskId, HakuBlocks.decodeDraft(block.props) ?: return null, now)
+    return Linked(task, linkedBlock(block, task, now))
   }
+
+  private fun newTask(id: String, draft: ProposalDraft, now: Long, doneUtcMs: Long? = null): TaskRecord =
+    TaskRecord(
+      id = id,
+      title = draft.title,
+      dueUtcMs = draft.dueUtcMs,
+      important = false,
+      createdUtcMs = now,
+      doneUtcMs = doneUtcMs,
+      hasDueTime = draft.hasDueTime,
+      assigneeName = draft.assignee,
+    ).normalized().also(tasks::put)
+
+  private fun linkedBlock(block: BlockRecord, task: TaskRecord, now: Long) =
+    block.copy(type = BlockType.TODO, text = task.title, checked = false, taskId = task.id, props = "{}", updatedUtcMs = now)
 
   fun setDone(taskId: String, done: Boolean): TaskRecord? = update(taskId) {
     it.copy(doneUtcMs = if (done) it.doneUtcMs ?: clock() else null)
@@ -141,8 +134,9 @@ class TaskPageBridge(
     private fun dueLabel(due: Long?, hasDueTime: Boolean, tzOffsetMinutes: Int): String? {
       due ?: return null
       val label = ThaiDateFormat.shortDate(TaskRules.dayOf(due, tzOffsetMinutes))
-      val time = MemoryFormat.formatUtc(due + tzOffsetMinutes * 60_000L).substring(11, 16)
-      return if (hasDueTime) "$label $time" else label
+      if (!hasDueTime) return label
+      val m = TaskRules.minuteOfDay(due, tzOffsetMinutes)
+      return "$label ${(m / 60).toString().padStart(2, '0')}:${(m % 60).toString().padStart(2, '0')}"
     }
 
     /** Chips for a linked TODO row: assignee then due. */
