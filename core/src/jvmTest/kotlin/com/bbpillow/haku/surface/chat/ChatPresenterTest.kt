@@ -297,6 +297,17 @@ class ChatPresenterTest {
     assertEquals("ไปร้านกาแฟค่ะ", ChatPresenter.cleanAnswer("เมื่อวานไปไหน ไปร้านกาแฟค่ะ", "เมื่อวานไปไหน"))
   }
 
+  // Fold5 2026-12-06 generalset: prompt wording and other-script tokens leaked into answers
+  @Test fun `prompt wording and stray other-script letters do not reach the user`() {
+    assertEquals("วันนี้ไปร้านกาแฟค่ะ", ChatPresenter.cleanAnswer("วันนี้ไปร้านกาแฟ ตามบันทึกข้อเท็จจริงที่ให้มาค่ะ"))
+    assertEquals("ไม่มีข้อมูลสำหรับเดือนธัน ค่ะ", ChatPresenter.cleanAnswer("ไม่มีข้อมูลสำหรับเดือนธันവാ ют ค่ะ"))
+    // asked for that script: it stays
+    assertEquals("ภาษารัสเซียคือ привет ค่ะ", ChatPresenter.cleanAnswer("ภาษารัสเซียคือ привет ค่ะ", "привет แปลว่าอะไร"))
+    // no Thai in the answer, or Latin / Japanese / Korean / Vietnamese: untouched
+    assertEquals("привет", ChatPresenter.dropStrayScript("привет", ""))
+    assertEquals("おはよう แปลว่า สวัสดีตอนเช้า 안녕 Việt", ChatPresenter.dropStrayScript("おはよう แปลว่า สวัสดีตอนเช้า 안녕 Việt", ""))
+  }
+
   @Test fun `a particle the model repeats after its own is dropped, whichever form it is in`() {
     assertEquals("ทานได้นะคะ", ChatPresenter.cleanAnswer("ทานได้นะคะ ค่ะ"))
     assertEquals("ทานได้นะคะ", ChatPresenter.cleanAnswer("ทานได้นะคะ คะ"))

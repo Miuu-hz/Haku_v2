@@ -194,7 +194,8 @@ object DeviceCommandParser {
   private const val MAX_CONTACT_NAME = 40
 
   private val MAP_PREFIX = Regex("""^(?:เปิดแผนที่|ดูแผนที่|แสดงแผนที่|หาในแผนที่|นำทางไป(?:ที่)?)\s*(?:ที่\s+)?(.+)$""")
-  private val MAP_REMARK = Regex("""ไม่|ไหน|เด้ง|ค้าง|พัง|หาย|โหลด|ช้า|เสีย|ผิด""")
+  // "เปิดแผนที่กูเกิล" names the app, not a place: it falls through to the open-app alias
+  private val MAP_REMARK = Regex("""ไม่|ไหน|เด้ง|ค้าง|พัง|หาย|โหลด|ช้า|เสีย|ผิด|กูเกิ้?ล|google|maps?$|แมพ""", RegexOption.IGNORE_CASE)
   private const val MAX_MAP_QUERY = 60
 
   private val CHECK_IN_PREFIX = Regex("""^(?:เช็คอิน|เช็กอิน|check\s*in)(?:\s*(.*))?$""", RegexOption.IGNORE_CASE)

@@ -48,7 +48,7 @@ class CategoryAsk(
     toExternal: Boolean = false,
     tzOffsetMinutes: Int = 0,
   ): CategoryAskContext {
-    val label = categoryIds.mapNotNull { pages.category(it)?.name }.joinToString(", ")
+    val label = categoryIds.mapNotNull { pages.category(it)?.name }.joinToString(", ").ifBlank { "ที่เลือก" }
     val inScope = scope(categoryIds).flatMap { pages.pages(it) }
       .filter { it.kind == PageKind.NOTE && (!toExternal || it.aiExternal) }
     if (inScope.isEmpty()) return CategoryAskContext(label, 0, emptyList(), "")

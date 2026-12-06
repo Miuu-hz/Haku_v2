@@ -2,6 +2,7 @@ package com.bbpillow.haku.thinking.device
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -339,6 +340,8 @@ class DeviceCommandParserTest {
     assertEquals(DeviceCommand.ShowMap("สยามพารากอน"), DeviceCommandParser.parse("ดูแผนที่ที่ สยามพารากอน หน่อย"))
     assertEquals(DeviceCommand.ShowMap("โรงพยาบาลใกล้ฉัน"), DeviceCommandParser.parse("นำทางไปโรงพยาบาลใกล้ฉัน"))
     assertEquals(DeviceCommand.OpenApp("แผนที่"), DeviceCommandParser.parse("เปิดแผนที่"))
+    // the app's name is not a place
+    listOf("เปิดแผนที่กูเกิล", "เปิดแผนที่ google maps").forEach { assertFalse(DeviceCommandParser.parse(it) is DeviceCommand.ShowMap, it) }
     listOf(
       "เปิดแผนที่ไม่ขึ้น", "แผนที่ค้างอีกแล้ว", "นำทางไปไหน", "เมื่อวานดูแผนที่ สยาม", "เปิดแผนที่โหลดช้า", "แผนที่ประเทศไทย",
     ).forEach { assertNull(DeviceCommandParser.parse(it), "Expected null for: $it") }
