@@ -7,6 +7,7 @@ import com.bbpillow.haku.memory.MemoryRef
 import com.bbpillow.haku.memory.index.SearchQueryInput
 import com.bbpillow.haku.memory.index.SearchRepository
 import com.bbpillow.haku.surface.chat.ChatCitation
+import com.bbpillow.haku.surface.chat.ChatPresenter
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.thinking.context.ContextAssembler
 
@@ -96,6 +97,9 @@ class CategoryAsk(
       appendLine("คำถาม: $question")
       append("คำตอบ:")
     }
+
+    /** The model's text as the user sees it: no echoed question, no prompt wording, no stray other-script letters. */
+    fun cleanAnswer(answer: String, question: String): String = ChatPresenter.cleanAnswer(answer.trim(), question)
 
     /** The pages [answer] cites, in citation order; a number the context never gave is ignored. */
     fun citations(answer: String, ctx: CategoryAskContext): List<ChatCitation> {
