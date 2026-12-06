@@ -1619,7 +1619,7 @@ private suspend fun askPinned(
 }
 
 /** "ถามจากหมวด" (plan M1): only the NOTE pages of [categoryIds] go in, only to the on-device model, and the answer cites them. */
-private suspend fun askCategories(graph: AppGraph, question: String, categoryIds: Set<String>, contextTokens: Int, stop: ChatStop?, onPartial: (String) -> Unit): ChatAnswerOutput? {
+internal suspend fun askCategories(graph: AppGraph, question: String, categoryIds: Set<String>, contextTokens: Int, stop: ChatStop?, onPartial: (String) -> Unit): ChatAnswerOutput? {
   // a picked chip must not swallow "เปิดไวไฟ" or "นัดหมอพรุ่งนี้ 10 โมง": rule answers go first, as in askHaku
   answerWithoutModel(graph, question, MentionParser.parse(question, availableSkills(graph)))?.let { return it }
   val budget = minOf(CategoryAsk.DEFAULT_BUDGET_TOKENS, contextTokens * 3 / 10)

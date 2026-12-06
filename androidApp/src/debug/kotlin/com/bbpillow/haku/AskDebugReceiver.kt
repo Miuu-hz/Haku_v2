@@ -7,6 +7,8 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Debug
 import android.util.Log
+import com.bbpillow.haku.agent.AgentFormat
+import com.bbpillow.haku.agent.AgentMemory
 import com.bbpillow.haku.platform.LiteRtLocalModel
 import com.bbpillow.haku.surface.chat.ChatAnswerOutput
 import com.bbpillow.haku.surface.chat.ChatAnswerSource
@@ -39,6 +41,7 @@ import org.json.JSONObject
  * question to logcat tag `HakuAsk`:
  * `adb shell am broadcast -n com.bbpillow.haku/.AskDebugReceiver -a com.bbpillow.haku.debug.ASK --es q "<question>" [--es id "<tag>"] [--ez warm true]`
  * `adb shell am broadcast -n com.bbpillow.haku/.AskDebugReceiver -a com.bbpillow.haku.debug.ASK_UNLOAD`
+ * ASK_FULL `--es scope "ธุรกิจ/บริหาร;ชีวิต"` asks as the "ถามจากหมวด" chips do (category paths from the top, `;` between).
  * `-a com.bbpillow.haku.debug.WARM` warms the chat's models as opening the chat tab does (AppGraph.warmth, 60 s idle).
  */
 class AskDebugReceiver : BroadcastReceiver() {
@@ -79,7 +82,14 @@ class AskDebugReceiver : BroadcastReceiver() {
             val stopMs = intent.getIntExtra("stop_ms", 0).toLong()
             val stop = ChatStop()
             var streamedPieces = 0
+            val scopePaths = intent.getStringExtra("scope")?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
             val a = mutex.withLock {
+              if (scopePaths.isNotEmpty()) {
+                val cats = app.graph.safeIo { pages.categories() }.orEmpty()
+                val (ids, missing) = AgentFormat.resolveCategories(scopePaths.map { AgentMemory.Category(it.split('/').map(String::trim)) }, cats)
+                if (missing.isNotEmpty()) Log.w(TAG, "scope: no category for $missing")
+                return@withLock askCategories(app.graph, question, ids, app.graph.llmSettings.load().contextTokens, stop) { streamedPieces++ }
+              }
               if (!chat) return@withLock askHaku(app.graph, question)
               val fitted = compactChat(app.graph, chatSession ?: ChatSessionState(System.currentTimeMillis()), app.graph.llmSettings.load().contextTokens)
               askHaku(app.graph, question, ChatMode.GENERAL, fitted, stop) {
@@ -92,7 +102,7 @@ class AskDebugReceiver : BroadcastReceiver() {
             val p = a?.actionId?.let { id -> app.graph.actionGate.proposals.value.firstOrNull { it.id == id } }
             Log.i(TAG, org.json.JSONObject().put("q", question).put("ms", System.currentTimeMillis() - t0)
               .put("first", app.graph.llmMetrics.value.firstTokenMillis).put("pieces", streamedPieces).put("stopped", a?.stopped).put("text", a?.text)
-              .put("source", a?.source?.name).put("citations", a?.citations?.size).put("appointment", a?.appointment?.let { "${it.title} ${it.dayLabel} ${it.timeLabel}" })
+              .put("source", a?.source?.name).put("citations", a?.citations?.size).put("cited", a?.citations?.joinToString(" | ") { "${it.label} ${it.text}" }).put("appointment", a?.appointment?.let { "${it.title} ${it.dayLabel} ${it.timeLabel}" })
               .put("card", p?.let { "${it.request.action} | ${it.request.title} | ${it.request.detail} | ${it.request.origin} | ${it.status}" })
               .put("fromMemory", a?.toolSource?.fromMemory)
               .toString())
