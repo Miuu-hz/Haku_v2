@@ -58,6 +58,15 @@ class HakuBlocksTest {
     assertEquals(1, tasks.all().size)
   }
 
+  @Test fun proposingAgainOnALinkedBlockMakesANewTaskNotTheOldOne() {
+    val first = assertNotNull(bridge.acceptProposal(proposal("โทรหาร้าน @บี"))).block
+    val again = HakuBlocks.proposalBlock(first.copy(text = "ส่งของ @ซี"), assertNotNull(bridge.parseDraft("ส่งของ @ซี")), now)
+    assertNull(again.taskId) // the card must not show or reuse the old task
+    val second = assertNotNull(bridge.acceptProposal(again))
+    assertEquals("ส่งของ", second.task.title)
+    assertEquals(2, tasks.all().size)
+  }
+
   @Test fun rejectRemovesTheBlockAndCreatesNoTask() {
     val block = proposal("ปิดบัญชี")
     val state = PageEditorState(pageId = "p1", title = "t", blocks = listOf(block))

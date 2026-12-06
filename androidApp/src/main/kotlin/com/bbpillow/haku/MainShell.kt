@@ -235,11 +235,14 @@ fun MainShell(
   var chatSession by remember { mutableStateOf(ChatSessionState(System.currentTimeMillis())) }
   // "ถามเกี่ยวกับหน้านี้": the page the sheet is pinned to (null = the ordinary chat)
   var askPage by remember { mutableStateOf<PageAsk?>(null) }
+  fun resetChat() {
+    chatTurns = emptyList()
+    chatSession = ChatSessionState(System.currentTimeMillis())
+  }
   LaunchedEffect(chatOpen) {
     if (!chatOpen && askPage != null) {
       askPage = null
-      chatTurns = emptyList()
-      chatSession = ChatSessionState(System.currentTimeMillis())
+      resetChat()
     }
   }
   val chatStop = remember { ChatStop() }
@@ -360,8 +363,7 @@ fun MainShell(
             shellScope.launch {
               val ask = graph.safeIo { HakuBlocks.askContext(pages, id, tasks = tasks, tzOffsetMinutes = graph.tzOffsetMinutes) }
               if (ask != null) {
-                chatTurns = emptyList()
-                chatSession = ChatSessionState(System.currentTimeMillis())
+                resetChat()
                 askPage = ask
                 chatOpen = true
               }
@@ -385,8 +387,7 @@ fun MainShell(
                 onForgotEverything = {
                   chatStop.discard()
                   noteDraft.value = ""
-                  chatTurns = emptyList()
-                  chatSession = ChatSessionState(System.currentTimeMillis())
+                  resetChat()
                 },
                 contentPadding = TabPadding,
                 draft = noteDraft,
@@ -456,7 +457,8 @@ fun MainShell(
         }
       }
       // the sheet floats over the tab; another full-screen page (settings from the model chip, A2A, plus) takes over from it
-      if (chatOpen && (showTabs || askPage != null)) {
+      // a full-screen page (settings, models, A2A, plus) takes over from the sheet, the page-pinned one too
+      if (chatOpen && (showTabs || (askPage != null && !settingsOpen && !modelsOpen && !a2aOpen && !plusOpen))) {
         AskHakuSheet(onClose = { chatOpen = false }) {
           ChatTab(
             graph = graph,
@@ -1570,7 +1572,6 @@ private suspend fun askPinned(graph: AppGraph, question: String, pinned: PageAsk
       stop?.attach(client)
       val streamed = StringBuilder()
       var finished = ""
-      if (BuildConfig.DEBUG) Log.d("HakuPageAsk", pinned.text)
       client.generate(GenerateInput(HakuBlocks.askPrompt(pinned, question))).collect { event ->
         when (event) {
           is GenerateEvent.Token -> { streamed.append(event.text); onPartial(streamed.toString()) }

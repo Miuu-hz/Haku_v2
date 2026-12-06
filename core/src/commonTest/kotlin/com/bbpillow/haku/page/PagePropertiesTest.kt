@@ -34,6 +34,9 @@ class PagePropertiesTest {
     assertEquals("ส่วนตัว", PageProperties.breadcrumb("l", cats))
     assertEquals("ไม่มีหมวด", PageProperties.breadcrumb(null, cats))
     assertEquals("ไม่มีหมวด", PageProperties.breadcrumb("gone", cats))
+    assertEquals("งาน", PageProperties.breadcrumb(PageProps("p", emptyList(), false, PageKind.TASK), cats))
+    assertEquals("บันทึกประจำวัน", PageProperties.breadcrumb(PageProps(null, emptyList(), false, PageKind.JOURNAL), cats))
+    assertEquals("ส่วนตัว", PageProperties.breadcrumb(PageProps("l", emptyList(), false), cats))
   }
 
   @Test fun pickerItemsAreDepthFirstWithDepth() {

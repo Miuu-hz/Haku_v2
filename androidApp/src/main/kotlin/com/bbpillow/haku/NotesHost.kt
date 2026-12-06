@@ -1,5 +1,6 @@
 package com.bbpillow.haku
 
+import java.util.UUID
 import com.bbpillow.haku.surface.places.PlacesUiState
 import com.bbpillow.haku.surface.places.PlacesScreen
 import android.widget.Toast
@@ -214,7 +215,7 @@ internal fun NotesTab(
     onOpenTodayTimeline = {
       scope.launch {
         val now = System.currentTimeMillis()
-        val id = graph.safeIo { HakuBlocks.openJournal(pages, graph.today(now), now) { java.util.UUID.randomUUID().toString() }.id }
+        val id = graph.safeIo { HakuBlocks.openJournal(pages, graph.today(now), now) { UUID.randomUUID().toString() }.id }
         if (id == null) context.toastNotSaved() else onOpenPage(id)
       }
     },
