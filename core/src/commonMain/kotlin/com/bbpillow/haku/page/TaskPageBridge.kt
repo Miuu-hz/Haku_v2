@@ -95,6 +95,24 @@ class TaskPageBridge(
     it.copy(assigneeName = TaskRules.cleanAssignee(name))
   }
 
+  /**
+   * A linked TODO's edited text: the title, plus an `@name` or Thai date typed into it (as when linking). A date or name
+   * the text no longer has stays on the task. Null when the task is gone or already says so (no write).
+   */
+  fun applyText(taskId: String, text: String): TaskRecord? {
+    val task = tasks.find(taskId) ?: return null
+    val draft = parseDraft(text) ?: return null
+    val next = task.copy(
+      title = draft.title,
+      assigneeName = draft.assignee ?: task.assigneeName,
+      dueUtcMs = draft.dueUtcMs ?: task.dueUtcMs,
+      hasDueTime = if (draft.dueUtcMs != null) draft.hasDueTime else task.hasDueTime,
+    ).normalized()
+    if (next == task) return null
+    tasks.put(next)
+    return next
+  }
+
   fun setTitle(taskId: String, title: String): TaskRecord? {
     val clean = TaskRules.cleanTitle(title) ?: return null
     return update(taskId) { it.copy(title = clean) }
@@ -150,12 +168,12 @@ class TaskPageBridge(
         if (task != null && b.text != task.title) b.copy(text = task.title) else b
       }
 
-    /** Linked TODO blocks whose text was edited away from the task title: task id to the new (cleaned) title. */
+    /** Linked TODO blocks whose text was edited away from the task title: task id to the block's text (for [applyText]). */
     fun titleEdits(blocks: List<BlockRecord>, tasks: Map<String, TaskRecord>): Map<String, String> =
       blocks.mapNotNull { b ->
         val task = linkedTask(b, tasks) ?: return@mapNotNull null
         val clean = TaskRules.cleanTitle(b.text)
-        if (clean != null && clean != task.title) task.id to clean else null
+        if (clean != null && clean != task.title) task.id to b.text else null
       }.toMap()
 
     private fun linkedTask(b: BlockRecord, tasks: Map<String, TaskRecord>): TaskRecord? =

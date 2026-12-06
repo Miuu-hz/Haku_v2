@@ -57,6 +57,19 @@ class TaskPageBridgeTest {
     assertEquals("{}", stored.props)
   }
 
+  @Test fun typingANameAndDateIntoALinkedTodoSetsThemOnTheTask() {
+    val task = assertNotNull(bridge.linkTodo(todoPage("ส่งใบเสนอราคา"))).task
+    assertNull(task.assigneeName)
+    val edited = assertNotNull(bridge.applyText(task.id, "ส่งใบเสนอราคา @บี พรุ่งนี้"))
+    assertEquals("ส่งใบเสนอราคา", edited.title)
+    assertEquals("บี", edited.assigneeName)
+    assertNotNull(edited.dueUtcMs)
+    assertNull(bridge.applyText(task.id, "ส่งใบเสนอราคา @บี พรุ่งนี้")) // nothing new: no write
+    val renamed = assertNotNull(bridge.applyText(task.id, "ส่งใบเสนอราคาใหม่"))
+    assertEquals("บี", renamed.assigneeName) // dropping the name from the text keeps it on the task
+    assertEquals(edited.dueUtcMs, renamed.dueUtcMs)
+  }
+
   @Test fun linkTodoIsIdempotent() {
     val first = assertNotNull(bridge.linkTodo(todoPage("โทรหาลูกค้า")))
     val again = assertNotNull(bridge.linkTodo(first.block))
@@ -146,7 +159,7 @@ class TaskPageBridgeTest {
 
     assertEquals(listOf("โทรหาร้าน", "ไม่ผูก"), TaskPageBridge.withTaskTitles(listOf(linked, plain), tasks).map { it.text })
     assertTrue(TaskPageBridge.titleEdits(TaskPageBridge.withTaskTitles(listOf(linked, plain), tasks), tasks).isEmpty())
-    assertEquals(mapOf("t1" to "โทรหาร้านใหม่"), TaskPageBridge.titleEdits(listOf(linked.copy(text = "  โทรหาร้านใหม่ "), plain), tasks))
+    assertEquals(mapOf("t1" to "  โทรหาร้านใหม่ "), TaskPageBridge.titleEdits(listOf(linked.copy(text = "  โทรหาร้านใหม่ "), plain), tasks))
     assertTrue(TaskPageBridge.titleEdits(listOf(linked.copy(text = "  ")), tasks).isEmpty())
   }
 }
