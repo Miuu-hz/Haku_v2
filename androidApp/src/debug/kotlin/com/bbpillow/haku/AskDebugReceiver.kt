@@ -88,6 +88,8 @@ class AskDebugReceiver : BroadcastReceiver() {
                 val cats = app.graph.safeIo { pages.categories() }.orEmpty()
                 val (ids, missing) = AgentFormat.resolveCategories(scopePaths.map { AgentMemory.Category(it.split('/').map(String::trim)) }, cats)
                 if (missing.isNotEmpty()) Log.w(TAG, "scope: no category for $missing")
+                // debug build only: the exact page text the chips would send, to judge the answer against
+                if (intent.getBooleanExtra("show_context", false)) Log.i(TAG, "scope context: " + app.graph.safeIo { categoryAsk.context(ids, question) }?.text)
                 return@withLock askCategories(app.graph, question, ids, app.graph.llmSettings.load().contextTokens, stop) { streamedPieces++ }
               }
               if (!chat) return@withLock askHaku(app.graph, question)
@@ -112,6 +114,9 @@ class AskDebugReceiver : BroadcastReceiver() {
         }
       }
       ACTION_WARM -> DebugJob.start(context) { app.graph.warmth.use { } } // as opening the chat tab, but awake until warm
+      // M1 test data under its own "ZZ-M1" categories, so a scoped ask never needs the user's pages; UNSEED removes all of it
+      ACTION_SEED_M1 -> DebugJob.start(context) { app.graph.safeIo { seedM1(this) }; Log.i(TAG, "seeded M1 test pages") }
+      ACTION_UNSEED_M1 -> DebugJob.start(context) { app.graph.safeIo { unseedM1(this) }; Log.i(TAG, "removed M1 test pages") }
       else -> Unit
     }
   }
@@ -257,6 +262,32 @@ class AskDebugReceiver : BroadcastReceiver() {
 
   private companion object {
     @Volatile var chatSession: ChatSessionState? = null
+
+    const val ACTION_SEED_M1 = "com.bbpillow.haku.debug.SEED_M1"
+    const val ACTION_UNSEED_M1 = "com.bbpillow.haku.debug.UNSEED_M1"
+    private val M1_CATEGORIES = listOf(Triple("zz-m1", null, "ZZ-M1"), Triple("zz-m1-mkt", "zz-m1", "การตลาด"), Triple("zz-other", null, "ZZ-อื่น"))
+    private val M1_PAGES = listOf(
+      Triple("zz-p-cost", "zz-m1", "ต้นทุนร้านกาแฟ" to listOf("ต้นทุนลาเต้แก้วละ 32 บาท ขายแก้วละ 65 บาท", "ค่าเช่าร้านเดือนละ 18,000 บาท")),
+      Triple("zz-p-mkt", "zz-m1-mkt", "แผนการตลาดธันวาคม" to listOf("ลูกค้าหลักคือนักศึกษาและพนักงานออฟฟิศแถวสยาม", "งบโฆษณา Facebook เดือนนี้ 5,000 บาท")),
+      Triple("zz-p-other", "zz-other", "ร้านคู่แข่ง" to listOf("ร้านคู่แข่งขายลาเต้แก้วละ 40 บาท ต้นทุนไม่รู้")),
+    )
+
+    fun seedM1(g: AppGraph.Data) {
+      val now = System.currentTimeMillis()
+      M1_CATEGORIES.forEachIndexed { i, (id, parent, name) -> g.pages.putCategory(com.bbpillow.haku.page.CategoryRecord(id, parentId = parent, name = name, sort = 9_000.0 + i, createdUtcMs = now)) }
+      for ((id, cat, content) in M1_PAGES) {
+        g.pages.putPage(com.bbpillow.haku.page.PageRecord(id, categoryId = cat, title = content.first, createdUtcMs = now, updatedUtcMs = now))
+        g.pages.putBlocks(id, content.second.mapIndexed { i, text ->
+          com.bbpillow.haku.page.BlockWriteOp.Upsert(com.bbpillow.haku.page.BlockRecord("$id-$i", id, sort = 1024.0 * (i + 1), type = com.bbpillow.haku.page.BlockType.TEXT, text = text, updatedUtcMs = now))
+        })
+        g.pageIndexer.reindex(id)
+      }
+    }
+
+    fun unseedM1(g: AppGraph.Data) {
+      for ((id, _, _) in M1_PAGES) { g.pageIndexer.remove(id); g.pages.deletePage(id) }
+      M1_CATEGORIES.reversed().forEach { g.pages.deleteCategory(it.first) }
+    }
 
     const val TAG = "HakuAsk"
     const val ACTION_ASK = "com.bbpillow.haku.debug.ASK"

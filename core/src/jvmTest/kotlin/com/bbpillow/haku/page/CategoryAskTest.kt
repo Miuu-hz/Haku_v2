@@ -110,6 +110,11 @@ class CategoryAskTest {
     assertTrue(CategoryAsk.citations("ไม่มีข้อมูลเรื่องนี้", ctx).isEmpty())
   }
 
+  // Fold5 2026-12-07: "ต้นทุนลาเต้แก้วละเท่าไร ไม่มีข้อมูลเรื่องนี้ในหมวด การตลาด"
+  @Test fun anEchoedQuestionIsCutFromTheAnswer() {
+    assertEquals("ไม่มีข้อมูลเรื่องนี้ในหมวด การตลาด", CategoryAsk.cleanAnswer("ต้นทุนลาเต้แก้วละเท่าไร ไม่มีข้อมูลเรื่องนี้ในหมวด การตลาด", "ต้นทุนลาเต้แก้วละเท่าไร"))
+  }
+
   @Test fun thePromptAsksForCitationsAndForNoDataWhenThePagesDoNotSay() {
     business()
     reindex()

@@ -1625,10 +1625,13 @@ internal suspend fun askCategories(graph: AppGraph, question: String, categoryId
   val budget = minOf(CategoryAsk.DEFAULT_BUDGET_TOKENS, contextTokens * 3 / 10)
   val ctx = graph.safeIo { categoryAsk.context(categoryIds, question, budget, tzOffsetMinutes = graph.tzOffsetMinutes) }
     ?: return ChatAnswerOutput(question, "อ่านหน้าในหมวดไม่ได้ ลองใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
+  // counts only, never page text
+  Log.d("HakuAsk", "category ask: ${ctx.pageCount} pages in scope, ${ctx.sources.size} sent, ${ctx.text.length} chars, budget $budget")
   if (ctx.sources.isEmpty()) return ChatAnswerOutput(question, CategoryAsk.emptyAnswer(ctx), emptyList(), ChatAnswerSource.RETRIEVAL)
   val pinned = PageAsk(pageId = "", title = ctx.scopeLabel, text = ctx.text)
   val answer = askPinned(graph, question, pinned, stop, onPartial, prompt = CategoryAsk.prompt(ctx, question)) ?: return null
-  return answer.copy(citations = CategoryAsk.citations(answer.text, ctx))
+  val text = CategoryAsk.cleanAnswer(answer.text, question)
+  return answer.copy(text = text, citations = CategoryAsk.citations(text, ctx))
 }
 
 /** Loads the on-device model for [block] and always unloads it after; a failure is logged as [what] and gives [fallback]. */
