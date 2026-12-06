@@ -24,6 +24,9 @@ class DeviceCommandEvalTest {
     "ส่ง sms ไปที่ 0891112222 ว่าประชุมเลื่อนนะครับ" to DeviceCommand.Sms("0891112222", "ประชุมเลื่อนนะครับ"),
     "เปิดลิงก์ https://example.org/a" to DeviceCommand.OpenLink("https://example.org/a"), "เข้าเว็บ https://example.com" to DeviceCommand.OpenLink("https://example.com"),
     "เปิดตั้งค่าบลูทูธ" to DeviceCommand.OpenSettings("bluetooth"), "เปิดการตั้งค่า" to DeviceCommand.OpenSettings("general"), "ไปที่ตั้งค่าแบตเตอรี่" to DeviceCommand.OpenSettings("battery"),
+    "เพิ่มเบอร์ สมชาย 0812345678" to DeviceCommand.AddContact("สมชาย", "0812345678"),
+    "เขียนอีเมลถึง a@b.com เรื่อง ประชุม" to DeviceCommand.ComposeEmail("a@b.com", "ประชุม"),
+    "เปิดแผนที่ สยามพารากอน" to DeviceCommand.ShowMap("สยามพารากอน"), "เปิดไวไฟ" to DeviceCommand.OpenSettings("wifi"), "ตั้งค่า wifi" to DeviceCommand.OpenSettings("wifi"),
     "เช็คอิน" to DeviceCommand.CheckIn(null), "เช็คอินที่นี่" to DeviceCommand.CheckIn(null), "เช็คอินที่ ตลาดสด" to DeviceCommand.CheckIn("ตลาดสด"),
   )
 
@@ -38,6 +41,7 @@ class DeviceCommandEvalTest {
     "วันนี้ทำอะไรบ้าง", "จ่ายค่าไฟ 1200", "เตือนให้ซื้อนมด้วย", "ช่วยคิดเมนูเย็น", "แปลว่าอะไร", "สวัสดีตอนเช้า", "เหนื่อยจัง", "รถติดมาก", "ฝนตกหนัก", "ประชุมเสร็จแล้ว",
     "ปิดงานได้แล้ว", "ปิดร้านเร็ววันนี้", "ปิดดีลลูกค้า", "ปิดเทอมไปเที่ยว", "เปิดหนังสือหน้า 40", "ขึ้นราคาอีก 5 บาท", "ลดราคา 20%", "ตั้งราคา 100", "ปรับเงินเดือน 5%",
     "เพิ่มเพื่อนใหม่", "เพิ่มยอดขาย", "เร่งงานหน่อย", "ตั้งทีมใหม่", "เข้าประชุม", "เข้าบ้าน", "ไปที่ตลาด", "ไปที่ธนาคาร", "กดเงิน 2000", "ต่อประกันรถ", "นับถอยหลังวันปีใหม่",
+    "เพิ่มรายชื่อเพื่อนใหม่", "อีเมลนี้ส่งถึงใคร", "ส่งอีเมลไปแล้ว", "แผนที่ค้างบ่อย", "แผนที่ประเทศไทย", "ไวไฟช้ามาก", "รหัส wifi คืออะไร",
     "จับเวลานักวิ่งเมื่อเช้า", "ปลุกพลังทีม", "สั่นกลัว", "เงียบเหงา",
   )
 

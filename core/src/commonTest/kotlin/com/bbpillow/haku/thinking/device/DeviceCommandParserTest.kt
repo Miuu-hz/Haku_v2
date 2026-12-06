@@ -304,4 +304,52 @@ class DeviceCommandParserTest {
       assertTrue(DeviceCommandParser.parse(q) is DeviceCommand.Alarm, q)
     }
   }
+
+  @Test
+  fun addContactNeedsNameAndNumberOrEmail() {
+    assertEquals(DeviceCommand.AddContact("สมชาย", "0812345678"), DeviceCommandParser.parse("เพิ่มเบอร์ สมชาย 0812345678"))
+    assertEquals(DeviceCommand.AddContact("สมชาย ใจดี", "0812345678"), DeviceCommandParser.parse("เพิ่มรายชื่อ สมชาย ใจดี 081-234-5678 ด้วย"))
+    assertEquals(DeviceCommand.AddContact("แม่", "0812345678", "mom@example.com"), DeviceCommandParser.parse("บันทึกเบอร์ แม่ เบอร์โทร 081 234 5678 อีเมล mom@example.com"))
+    assertEquals(DeviceCommand.AddContact("Anna", null, "anna@example.com"), DeviceCommandParser.parse("add contact Anna anna@example.com"))
+    assertEquals(DeviceCommand.AddContact("สมศรี", "0812345678"), DeviceCommandParser.parse("เพิ่มเบอร์ ชื่อ สมศรี ๐๘๑๒๓๔๕๖๗๘"))
+    listOf(
+      "เพิ่มเบอร์ สมชาย", "เพิ่มรายชื่อเพื่อนใหม่", "เพิ่มเบอร์ 0812345678", "เพิ่มเบอร์ สมชาย 123",
+      "เพิ่มเบอร์ สมชาย 0812345678 ไปแล้ว", "ฉันเพิ่มเบอร์ สมชาย 0812345678", "เพิ่มเบอร์ สมชาย 0812345678 ได้ไหม",
+      "เพิ่มเพื่อน สมชาย 0812345678", "เพิ่มเสียง 0812345678",
+    ).forEach { assertNull(DeviceCommandParser.parse(it), "Expected null for: $it") }
+  }
+
+  @Test
+  fun composeEmailReadsAddressSubjectAndBody() {
+    assertEquals(DeviceCommand.ComposeEmail("a@b.com", "ประชุม"), DeviceCommandParser.parse("เขียนอีเมลถึง a@b.com เรื่อง ประชุม"))
+    assertEquals(DeviceCommand.ComposeEmail("a@b.co.th"), DeviceCommandParser.parse("ส่งเมลหา a@b.co.th"))
+    assertEquals(
+      DeviceCommand.ComposeEmail("boss@example.com", "ลาป่วย", "พรุ่งนี้ไม่ได้เข้างาน ขอลา 1 วัน"),
+      DeviceCommandParser.parse("ช่วยร่างอีเมลถึง boss@example.com เรื่อง ลาป่วย ว่า พรุ่งนี้ไม่ได้เข้างาน ขอลา 1 วัน"),
+    )
+    listOf(
+      "ส่งอีเมลถึงลูกค้า", "ส่งอีเมลไปแล้ว", "เขียนอีเมลยังไง", "อีเมลของฉันคือ a@b.com", "เมื่อวานส่งอีเมลถึง a@b.com",
+      "ผมส่งอีเมลถึง a@b.com", "ส่งอีเมลถึง a@b.com ได้ไหม",
+    ).forEach { assertNull(DeviceCommandParser.parse(it), "Expected null for: $it") }
+  }
+
+  @Test
+  fun showMapNeedsAPlaceAndIgnoresMapComplaints() {
+    assertEquals(DeviceCommand.ShowMap("สยามพารากอน"), DeviceCommandParser.parse("เปิดแผนที่ สยามพารากอน"))
+    assertEquals(DeviceCommand.ShowMap("สยามพารากอน"), DeviceCommandParser.parse("ดูแผนที่ที่ สยามพารากอน หน่อย"))
+    assertEquals(DeviceCommand.ShowMap("โรงพยาบาลใกล้ฉัน"), DeviceCommandParser.parse("นำทางไปโรงพยาบาลใกล้ฉัน"))
+    assertEquals(DeviceCommand.OpenApp("แผนที่"), DeviceCommandParser.parse("เปิดแผนที่"))
+    listOf(
+      "เปิดแผนที่ไม่ขึ้น", "แผนที่ค้างอีกแล้ว", "นำทางไปไหน", "เมื่อวานดูแผนที่ สยาม", "เปิดแผนที่โหลดช้า", "แผนที่ประเทศไทย",
+    ).forEach { assertNull(DeviceCommandParser.parse(it), "Expected null for: $it") }
+  }
+
+  @Test
+  fun wifiSettingsNeedsAVerbOrSettingsWord() {
+    val wifi = DeviceCommand.OpenSettings("wifi")
+    listOf("เปิดไวไฟ", "เปิด wifi", "ตั้งค่า wifi", "ตั้งค่าไวไฟ", "ไปที่ Wi-Fi", "เปิดการตั้งค่า wifi", "เปิดไวไฟหน่อยครับ")
+      .forEach { assertEquals(wifi, DeviceCommandParser.parse(it), it) }
+    listOf("wifi", "ไวไฟช้า", "ไวไฟเสีย", "รหัสไวไฟคืออะไร", "เมื่อวานเปิดไวไฟ", "ปิดไวไฟ", "บ้านมีไวไฟ")
+      .forEach { assertNull(DeviceCommandParser.parse(it), "Expected null for: $it") }
+  }
 }
