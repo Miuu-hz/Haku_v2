@@ -16,6 +16,9 @@ object DeviceActionIds {
   const val OPEN_LINK = "device.open_link"
   const val OPEN_SETTINGS = "device.open_settings"
   const val CHECK_IN = "device.check_in"
+  const val ADD_CONTACT = "device.add_contact"
+  const val COMPOSE_EMAIL = "device.compose_email"
+  const val SHOW_MAP = "device.show_map"
 }
 
 /** Parsed rule-based device command (no LLM). */
@@ -31,10 +34,13 @@ sealed interface DeviceCommand {
   data class OpenLink(val url: String) : DeviceCommand
   data class OpenSettings(val page: String) : DeviceCommand
   data class CheckIn(val placeName: String? = null) : DeviceCommand
+  data class AddContact(val name: String, val phone: String? = null, val email: String? = null) : DeviceCommand
+  data class ComposeEmail(val to: String, val subject: String? = null, val body: String? = null) : DeviceCommand
+  data class ShowMap(val query: String) : DeviceCommand
 }
 
 /**
- * P4.4 strict Thai rule-based parser for 11 device commands.
+ * P4.4 strict Thai rule-based parser for 14 device commands (Wi-Fi settings reuses [DeviceCommand.OpenSettings]).
  * Requires an imperative verb/cue at the start and rejects past, narrative, or question sentences
  * so ordinary Thai chat never triggers device actions.
  */
@@ -147,6 +153,12 @@ object DeviceCommandParser {
     "notification" to "notifications", "notifications" to "notifications",
   )
 
+  /** "เปิดไวไฟ", "ตั้งค่า wifi": needs a verb or a settings word so a bare "wifi" in chat never fires. */
+  private val WIFI_REGEX = Regex(
+    """^(?:(?:เปิด|เข้า|ไปที่)\s*(?:(?:หน้า)?(?:การตั้งค่า|ตั้งค่า)\s*)?|(?:หน้า)?(?:การตั้งค่า|ตั้งค่า)\s*)(?:ไวไฟ|ไวฟาย|wi-?fi)$""",
+    RegexOption.IGNORE_CASE,
+  )
+
   private val LINK_PREFIX = Regex(
     """^(?:เปิดลิงก์|เปิดลิ้งค์|เปิดลิ้ง|เปิดเว็บ|เปิดเว็บไซต์|เข้าเว็บ|เข้าลิงก์|เปิด\s*url|เปิด)\s+((?:https?|javascript|file|content|intent|data|tel|smsto):\S+)$""",
     RegexOption.IGNORE_CASE,
@@ -165,6 +177,25 @@ object DeviceCommandParser {
   private val SMS_SPLIT_NO_WAA = Regex("""^([+\d][\d\s\-()]{1,24}\d|\d{3,})\s*(?::|-|,)?\s+(.+)$""")
   private val SMS_REMARK = Regex("""^(?:ไม่|ผิด|แล้ว|ยัง|ไป|มา(?:แล้ว)?$|เสร็จ)""")
   private const val MIN_PHONE_DIGITS = 9
+
+  private const val EMAIL_PATTERN = """[\w.+-]+@[\w-]+(?:\.[\w-]+)+"""
+  private val EMAIL_COMPOSE = Regex(
+    """^(?:เขียน|ร่าง|ส่ง)\s*(?:อีเมล์|อีเมล|เมล|e-?mail|mail)\s*(?:ถึง|หา|ไปที่|ไปหา|to)?\s*($EMAIL_PATTERN)(?:\s+(?:เรื่อง|subject)\s*(.+?))?(?:\s+(?:ว่า|เนื้อหา|body)\s*(.+))?$""",
+    RegexOption.IGNORE_CASE,
+  )
+
+  private val CONTACT_PREFIX = Regex(
+    """^(?:เพิ่มเบอร์|เพิ่มรายชื่อ|เพิ่มผู้ติดต่อ|เพิ่มคอนแทค|บันทึกเบอร์|เซฟเบอร์|add\s+contact)\s+(.+)$""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val CONTACT_EMAIL = Regex("""(?:(?:อีเมล์|อีเมล|email)\s*)?($EMAIL_PATTERN)""", RegexOption.IGNORE_CASE)
+  private val CONTACT_PHONE = Regex("""(?:(?:เบอร์โทร|เบอร์|โทร)\s*)?(\+?\d[\d\-() ]{7,}\d)""")
+  private val CONTACT_NAME_LABEL = Regex("""^ชื่อ\s*""")
+  private const val MAX_CONTACT_NAME = 40
+
+  private val MAP_PREFIX = Regex("""^(?:เปิดแผนที่|ดูแผนที่|แสดงแผนที่|หาในแผนที่|นำทางไป(?:ที่)?)\s*(?:ที่\s+)?(.+)$""")
+  private val MAP_REMARK = Regex("""ไม่|ไหน|เด้ง|ค้าง|พัง|หาย|โหลด|ช้า|เสีย|ผิด""")
+  private const val MAX_MAP_QUERY = 60
 
   private val CHECK_IN_PREFIX = Regex("""^(?:เช็คอิน|เช็กอิน|check\s*in)(?:\s*(.*))?$""", RegexOption.IGNORE_CASE)
 
@@ -215,6 +246,9 @@ object DeviceCommandParser {
       return DeviceCommand.Sms(number = sanitized, body = body)
     }
 
+    // Email subject/body are free text like the SMS body: only the head (verb + address) is checked.
+    parseEmail(rawTrimmed.replace(POLITE_PREFIX, "").trim())?.let { return it }
+
     if (hasQuestionOrPast(norm)) return null
 
     val body = stripPolite(norm)
@@ -239,6 +273,8 @@ object DeviceCommandParser {
     parseDial(body)?.let { return it }
     parseSmsNoWaa(stripPolite(rawTrimmed), body)?.let { return it }
     parseCheckIn(body)?.let { return it }
+    parseAddContact(body)?.let { return it }
+    parseMap(body)?.let { return it }
     parseOpenApp(body)?.let { return it }
 
     return null
@@ -315,6 +351,7 @@ object DeviceCommandParser {
   }
 
   private fun parseSettings(body: String): DeviceCommand.OpenSettings? {
+    if (WIFI_REGEX.matches(body)) return DeviceCommand.OpenSettings("wifi")
     val m = SETTINGS_PREFIX.matchEntire(body) ?: return null
     val rawPage = m.groupValues[1].trim().lowercase()
     val page = if (rawPage.isEmpty()) "general" else (SETTINGS_PAGES[rawPage] ?: return null)
@@ -400,6 +437,33 @@ object DeviceCommandParser {
     if (!DIAL_ALLOWED_CHARS.matches(target)) return null
     val sanitized = sanitizePhone(target) ?: return null
     return DeviceCommand.Dial(sanitized)
+  }
+
+  private fun parseEmail(text: String): DeviceCommand.ComposeEmail? {
+    val m = EMAIL_COMPOSE.matchEntire(text) ?: return null
+    val subject = m.groupValues[2].trim().takeIf { it.isNotEmpty() }
+    val body = m.groupValues[3].trim().takeIf { it.isNotEmpty() }
+    // ponytail: no check on the head beyond the strict verb match; a head like "ส่งอีเมลถึง" + address has no room for narrative
+    return DeviceCommand.ComposeEmail(to = m.groupValues[1], subject = subject, body = body)
+  }
+
+  private fun parseAddContact(body: String): DeviceCommand.AddContact? {
+    var rest = CONTACT_PREFIX.matchEntire(body)?.groupValues?.get(1) ?: return null
+    val email = CONTACT_EMAIL.find(rest)?.also { rest = rest.removeRange(it.range) }?.groupValues?.get(1)
+    val phoneHit = CONTACT_PHONE.find(rest)?.also { rest = rest.removeRange(it.range) }
+    val phone = phoneHit?.let { sanitizePhone(it.groupValues[1]) }
+    if (phone != null && phone.count { c -> c.isDigit() } < MIN_PHONE_DIGITS) return null
+    // a contact with neither number nor address is just a sentence ("เพิ่มรายชื่อเพื่อนใหม่")
+    if (phone == null && email == null) return null
+    val name = rest.replace(WHITESPACE_REGEX, " ").trim().replace(CONTACT_NAME_LABEL, "").trim()
+    if (name.isEmpty() || name.length > MAX_CONTACT_NAME || name.any { it.isDigit() || it == '@' }) return null
+    return DeviceCommand.AddContact(name = name, phone = phone, email = email)
+  }
+
+  private fun parseMap(body: String): DeviceCommand.ShowMap? {
+    val query = MAP_PREFIX.matchEntire(body)?.groupValues?.get(1)?.trim() ?: return null
+    if (query.isEmpty() || query.length > MAX_MAP_QUERY || MAP_REMARK.containsMatchIn(query)) return null
+    return DeviceCommand.ShowMap(query)
   }
 
   private fun parseCheckIn(body: String): DeviceCommand.CheckIn? {
