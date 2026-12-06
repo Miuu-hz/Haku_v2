@@ -472,7 +472,13 @@ fun MainShell(
             onSession = { chatSession = it },
             chatStop = chatStop,
             onOpenDay = openDay,
-            onOpenPage = { id -> chatOpen = false; openPageIsNew = false; openPageId = id },
+            onOpenPage = { id ->
+              // a chat reopened from history can cite a page deleted since: opening that id would start a blank page
+              shellScope.launch {
+                if (graph.safeIo { pages.page(id) } == null) Toast.makeText(graph.app, "หน้านี้ถูกลบไปแล้ว", Toast.LENGTH_SHORT).show()
+                else { chatOpen = false; openPageIsNew = false; openPageId = id }
+              }
+            },
             onOpenLlmSettings = { llmFromChat = true; settingsPage.value = SettingsPage.LLM; settingsOpen = true },
             mode = chatMode,
             // A2A has nowhere to send work until a PC is paired, so it explains itself and the chat keeps its mode
@@ -1614,6 +1620,8 @@ private suspend fun askPinned(
 
 /** "ถามจากหมวด" (plan M1): only the NOTE pages of [categoryIds] go in, only to the on-device model, and the answer cites them. */
 private suspend fun askCategories(graph: AppGraph, question: String, categoryIds: Set<String>, contextTokens: Int, stop: ChatStop?, onPartial: (String) -> Unit): ChatAnswerOutput? {
+  // a picked chip must not swallow "เปิดไวไฟ" or "นัดหมอพรุ่งนี้ 10 โมง": rule answers go first, as in askHaku
+  answerWithoutModel(graph, question, MentionParser.parse(question, availableSkills(graph)))?.let { return it }
   val budget = minOf(CategoryAsk.DEFAULT_BUDGET_TOKENS, contextTokens * 3 / 10)
   val ctx = graph.safeIo { categoryAsk.context(categoryIds, question, budget, tzOffsetMinutes = graph.tzOffsetMinutes) }
     ?: return ChatAnswerOutput(question, "อ่านหน้าในหมวดไม่ได้ ลองใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)

@@ -505,7 +505,26 @@ class ChatPresenter(
       val body = if (q.isNotEmpty() && raw.startsWith(q)) {
         raw.substring(q.length).trimStart(' ', '?', ':', '-', '—', '\n').takeUnless { it.isEmpty() || bareParticle.matches(it) } ?: raw
       } else raw
-      return duplicateParticle.replace(body.replace(dateTag, "").trim(), "$1")
+      val cleaned = dropStrayScript(body.replace(dateTag, "").replace(promptEcho, ""), q)
+      return duplicateParticle.replace(cleaned.replace(BLANKS, " ").trim(), "$1")
+    }
+
+    /** Fold5 2026-12-06: the model talked about its prompt ("…ตามบันทึกข้อเท็จจริงที่ให้มาค่ะ"); the user never saw a list. */
+    private val promptEcho = Regex("""\s*(?:ตาม|จาก)(?:บันทึก)?(?:รายการ)?ข้อเท็จจริง(?:ที่ให้มา|ด้านล่าง|ในรายการ(?:นี้)?)?""")
+
+    /**
+     * Fold5 2026-12-06 general answers had stray tokens from other scripts mid-Thai ("เดือนธันവാ ют"). In a Thai answer to a
+     * question without that script they are noise, so their letters go; Latin, CJK and Hangul stay (names, translations).
+     */
+    internal fun dropStrayScript(text: String, question: String): String {
+      if (text.none { it in '฀'..'๿' } || question.any(::isStrayScript)) return text
+      return text.filterNot(::isStrayScript)
+    }
+
+    // ponytail: code ranges, not Unicode script tables (commonMain has none); Greek..Sinhala, Lao..Greek Extended minus Hangul Jamo and Vietnamese
+    private fun isStrayScript(c: Char): Boolean {
+      val code = c.code
+      return code in 0x0370..0x0DFF || (code in 0x0E80..0x1FFF && code !in 0x1100..0x11FF && code !in 0x1E00..0x1EFF)
     }
 
     /** The model sometimes echoes a source stamp such as "(24.10.2026 08:21)"; the citation already carries it. */
