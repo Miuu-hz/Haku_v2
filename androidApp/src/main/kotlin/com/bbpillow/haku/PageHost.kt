@@ -155,9 +155,10 @@ internal fun PageHost(
       ) {
         graph.safeIo { taskPages.setTitle(taskId, newTitle) }?.let { linkedTasks = linkedTasks + (it.id to it) }
       }
-      // editing a linked TODO's text renames its task
-      TaskPageBridge.titleEdits(current.blocks, linkedTasks).forEach { (id, title) ->
-        graph.safeIo { taskPages.setTitle(id, title) }?.let { linkedTasks = linkedTasks + (it.id to it) }
+      // editing a linked TODO's text renames its task; "@name" / a date typed in sets the assignee / due
+      // ponytail: the raw text stays in the block until the page reopens (withTaskTitles); rewriting it here would fight the cursor
+      TaskPageBridge.titleEdits(current.blocks, linkedTasks).forEach { (id, text) ->
+        graph.safeIo { taskPages.applyText(id, text) }?.let { linkedTasks = linkedTasks + (it.id to it) }
       }
       graph.schedulePageReindex(pageId)
     } else {

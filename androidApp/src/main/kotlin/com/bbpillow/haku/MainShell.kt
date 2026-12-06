@@ -1564,11 +1564,9 @@ internal suspend fun askHaku(
 private suspend fun askPinned(graph: AppGraph, question: String, pinned: PageAsk, stop: ChatStop?, onPartial: (String) -> Unit): ChatAnswerOutput? {
   val config = modelConfigOrNull(graph)
     ?: return ChatAnswerOutput(question, "ยังไม่มีโมเดลในเครื่อง ต้องมีโมเดลก่อนถึงจะถามเกี่ยวกับหน้านี้ได้", emptyList(), ChatAnswerSource.RETRIEVAL)
+  val failed = ChatAnswerOutput(question, "ตอบไม่ได้ ลองถามใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
   return graph.warmth.use {
-    val model = LiteRtLocalModel()
-    try {
-      val client = LocalModelClient(model, onFinished = graph::recordAnswerMetrics)
-      client.load(config)
+    withLocalModel(config, "page ask failed", failed, graph::recordAnswerMetrics) { client ->
       stop?.attach(client)
       val streamed = StringBuilder()
       var finished = ""
@@ -1578,16 +1576,32 @@ private suspend fun askPinned(graph: AppGraph, question: String, pinned: PageAsk
           is GenerateEvent.Finished -> finished = event.output.text
         }
       }
-      val text = finished.trim().ifBlank { streamed.toString().trim() }.ifBlank { "ตอบไม่ได้ ลองถามใหม่อีกครั้ง" }
+      val text = finished.trim().ifBlank { streamed.toString().trim() }.ifBlank { failed.text }
       ChatAnswerOutput(question, text, emptyList(), ChatAnswerSource.MODEL)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      logFailure("HakuShell", "page ask failed", e)
-      ChatAnswerOutput(question, "ตอบไม่ได้ ลองถามใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
-    } finally {
-      withContext(NonCancellable) { runCatching { model.unload() } }
     }
+  }
+}
+
+/** Loads the on-device model for [block] and always unloads it after; a failure is logged as [what] and gives [fallback]. */
+private suspend fun <T> withLocalModel(
+  config: ModelConfig,
+  what: String,
+  fallback: T,
+  onFinished: (GenerateOutput) -> Unit = {},
+  block: suspend (LocalModelClient) -> T,
+): T {
+  val model = LiteRtLocalModel()
+  return try {
+    val client = LocalModelClient(model, onFinished = onFinished)
+    client.load(config)
+    block(client)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    logFailure("HakuShell", what, e)
+    fallback
+  } finally {
+    withContext(NonCancellable) { runCatching { model.unload() } }
   }
 }
 
@@ -1598,19 +1612,7 @@ internal suspend fun compactChat(graph: AppGraph, session: ChatSessionState, max
   val config = modelConfigOrNull(graph) ?: return forgotten
   val presenter = graph.safeIo { chat } ?: return forgotten
   return graph.warmth.use {
-    val model = LiteRtLocalModel()
-    try {
-      val client = LocalModelClient(model)
-      client.load(config)
-      presenter.compact(session, client, maxTokens)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      logFailure("HakuShell", "chat summary failed, forgetting the older turns", e)
-      forgotten
-    } finally {
-      withContext(NonCancellable) { runCatching { model.unload() } }
-    }
+    withLocalModel(config, "chat summary failed, forgetting the older turns", forgotten) { presenter.compact(session, it, maxTokens) }
   }
 }
 
@@ -1724,19 +1726,9 @@ private suspend fun askOnce(
   graph.safeIo { routingStats.increment(RoutingLayer.MODEL) }
   // general chat, a statement and a question with no matching record send none, so there is nothing to inspect
   if (presenter.sendsRecords(retrieval)) graph.lastContext.record(retrieval.context) else graph.lastContext.clear()
-  val model = LiteRtLocalModel()
-  return try {
-    val client = LocalModelClient(model, onFinished = graph::recordAnswerMetrics)
-    client.load(config)
+  return withLocalModel(config, "chat model failed, showing the retrieval answer", retrieval.fallback, graph::recordAnswerMetrics) { client ->
     stop?.attach(client)
     presenter.answer(retrieval, client, onPartial)
-  } catch (e: CancellationException) {
-    throw e
-  } catch (e: Exception) {
-    logFailure("HakuShell", "chat model failed, showing the retrieval answer", e)
-    retrieval.fallback
-  } finally {
-    withContext(NonCancellable) { runCatching { model.unload() } }
   }
 }
 
@@ -1876,19 +1868,9 @@ private suspend fun summarizeToolText(graph: AppGraph, question: String, title: 
   val particle = graph.safeIo { profile.load().style.particle } ?: EndingParticle.NONE
   val config = modelConfigOrNull(graph) ?: return McpResultSummary.FALLBACK
   val prompt = McpResultSummary.prompt(question, title, raw, particle)
-  val model = LiteRtLocalModel()
-  return try {
-    val client = LocalModelClient(model)
-    client.load(config)
+  return withLocalModel(config, "mcp summary failed, showing the fallback line", McpResultSummary.FALLBACK) { client ->
     val out = client.generate(GenerateInput(prompt)).filterIsInstance<GenerateEvent.Finished>().first().output.text
     McpResultSummary.finish(out, particle)
-  } catch (e: CancellationException) {
-    throw e
-  } catch (e: Exception) {
-    logFailure("HakuShell", "mcp summary failed, showing the fallback line", e)
-    McpResultSummary.FALLBACK
-  } finally {
-    withContext(NonCancellable) { runCatching { model.unload() } }
   }
 }
 
