@@ -28,7 +28,8 @@ object ChatRouter {
   private val STRONG_LIFE = listOf("ฉัน", "ตัวเอง", "ล่าสุด", "ครั้งก่อน", "ไปไหน", "ไปที่ไหน", "นัด", "บันทึก", "จำได้", "วันไหน", "เดือนไหน", "ที่แล้ว")
 
   // Thai drops the subject: "ไปเซ็นทรัลเวิลด์ทำไม" is about the user even with a knowledge cue. Not ไปรษณีย์.
-  private val STARTS_WITH_GOING = Regex("""^ไป(?!ร)""")
+  // "แวะร้านหนังสือ สยาม ได้หนังสืออะไรมา" (Fold5 2026-12-06 went GENERAL by fallback): stopping by is the user's trip too.
+  private val STARTS_WITH_GOING = Regex("""^(?:ไป(?!ร)|แวะ)""")
 
   // Evaluated after KNOWLEDGE because pronouns appear inside ordinary words such as ผมร่วง and เราเตอร์.
   private val WEAK_PRONOUN = listOf("ผม", "เรา", "หนู")
