@@ -2,6 +2,7 @@ package com.bbpillow.haku.security.backup
 
 import java.io.EOFException
 import java.security.MessageDigest
+import java.text.Normalizer
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -21,11 +22,12 @@ data class BackupKdfParams(
     const val DEFAULT_ITERATIONS = 3
     const val DEFAULT_PARALLELISM = 1
     const val MIN_MEMORY_KIB = 8
-    const val MAX_MEMORY_KIB = 524_288 // 512 MiB
+    // Header values are read before any authentication, so the caps keep a hostile file from exhausting RAM or time.
+    const val MAX_MEMORY_KIB = 131_072 // 128 MiB
     const val MIN_ITERATIONS = 1
-    const val MAX_ITERATIONS = 100
+    const val MAX_ITERATIONS = 10
     const val MIN_PARALLELISM = 1
-    const val MAX_PARALLELISM = 16
+    const val MAX_PARALLELISM = 4
   }
 }
 
@@ -53,7 +55,8 @@ object BackupCrypto {
       "parallelism out of bounds: ${params.parallelism}"
     }
 
-    val pwBytes = normalizedPassphrase.encodeToByteArray()
+    // NFKC: Thai text that looks identical (e.g. sara am U+0E33 vs U+0E4D U+0E32) must derive the same key.
+    val pwBytes = Normalizer.normalize(normalizedPassphrase, Normalizer.Form.NFKC).encodeToByteArray()
     try {
       val argon2Params = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
         .withVersion(Argon2Parameters.ARGON2_VERSION_13)

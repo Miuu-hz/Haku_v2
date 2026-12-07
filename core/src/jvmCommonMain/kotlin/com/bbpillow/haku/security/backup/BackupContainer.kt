@@ -33,6 +33,7 @@ object BackupContainer {
   const val MAX_CHUNK_SIZE = 1_048_576
   const val MAX_HEADER_BYTES = 16_384
   const val MAX_SLOTS = 16
+  const val MAX_PASSPHRASE_SLOTS = 4
   const val MAX_SLOT_BODY_BYTES = 1_024
   const val SLOT_TYPE_PASSPHRASE: Byte = 0x01
   const val PASSPHRASE_SLOT_BODY_LEN = 90
@@ -217,7 +218,8 @@ object BackupContainer {
         }
       }
 
-      if (passphraseSlots.isEmpty()) throw BackupAuthException()
+      // Each passphrase slot costs one Argon2 run before anything is authenticated.
+      if (passphraseSlots.isEmpty() || passphraseSlots.size > MAX_PASSPHRASE_SLOTS) throw BackupAuthException()
       val headerHash = BackupCrypto.sha256(headerBuf.readByteArray())
       return ParsedHeader(formatVersion, chunkSize, noncePrefix, slotCount, headerHash, passphraseSlots)
     } catch (e: EOFException) {

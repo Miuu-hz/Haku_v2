@@ -59,6 +59,15 @@ object RestoreApplier {
       return RestoreApplyResult.CLEANED_INCOMPLETE
     }
 
+    // A staged key without its DB (lost after a power cut) would swap in a key the old DB can't open: drop the stage,
+    // live data untouched. Once the key has moved, the DB is the only thing left to move, so this can't misfire on replay.
+    val stagedDb = stageDir / FILE_DB
+    val dbMissing = !rawFs.exists(stagedDb) || (rawFs.metadata(stagedDb).size ?: 0L) == 0L
+    if (!rawFs.exists(stageDir / FILE_DB_DONE) && rawFs.exists(stageDir / FILE_DB_KEY) && dbMissing) {
+      rawFs.deleteRecursively(stageDir, mustExist = false)
+      return RestoreApplyResult.CLEANED_INCOMPLETE
+    }
+
     applyDbPhase(rawFs, stageDir, noBackupDir, onStep)
     applyFilesPhase(rawFs, stageDir, filesDir, onStep)
     applyCodePhase(rawFs, stageDir, noBackupDir, onStep)
@@ -112,8 +121,7 @@ object RestoreApplier {
     for (root in BackupPaths.INCLUDED_FILE_ROOTS) {
       rawFs.deleteRecursively(filesDir / root, mustExist = false)
     }
-    rawFs.deleteRecursively(filesDir / "mcp-keys", mustExist = false)
-    rawFs.deleteRecursively(filesDir / "external-ai/key", mustExist = false)
+    // mcp-keys/ and external-ai/key are not in backups and stay as they are: a same-phone restore keeps the user's keys.
 
     val stagedFilesDir = stageDir / DIR_FILES
     if (rawFs.exists(stagedFilesDir)) {

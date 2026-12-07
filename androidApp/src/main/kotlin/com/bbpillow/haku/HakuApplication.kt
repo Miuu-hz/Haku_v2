@@ -15,6 +15,7 @@ import com.bbpillow.haku.task.TaskMatchOutput
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import android.app.Application
+import com.bbpillow.haku.platform.backup.BackupManager
 import com.bbpillow.haku.platform.capture.CaptureController
 
 class HakuApplication : Application() {
@@ -24,6 +25,9 @@ class HakuApplication : Application() {
 
   override fun onCreate() {
     super.onCreate()
+    if (Application.getProcessName().endsWith(":phoenix")) return
+    BackupManager.applyPendingRestore(this)
+    BackupManager.cleanupOrphanSnapshots(this)
     graph = AppGraph(this)
     // P5.8 chat notifications / selected text -> the action gate -> heads-up offer; the user's tap confirms.
     AppointmentOfferHooks.onOffer = { request, appName ->
@@ -65,6 +69,6 @@ class HakuApplication : Application() {
   /** 5ข: UI hidden or worse frees the chat's models (the chat tab warms them again when shown). */
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
-    if (level >= TRIM_MEMORY_UI_HIDDEN) graph.warmth.stop()
+    if (::graph.isInitialized && level >= TRIM_MEMORY_UI_HIDDEN) graph.warmth.stop()
   }
 }

@@ -133,6 +133,8 @@ import com.bbpillow.haku.surface.chat.RouteEmbedOutput
 import com.bbpillow.haku.surface.chat.RouteExampleRecord
 import com.bbpillow.haku.surface.chat.RouteExampleStore
 import com.bbpillow.haku.platform.notify.TaskReminderWorker
+import com.bbpillow.haku.platform.backup.BackupManager
+import com.bbpillow.haku.security.backup.RecoveryCodeStore
 import com.bbpillow.haku.surface.memory.ForgetEverything
 import com.bbpillow.haku.surface.memory.TransparencyPresenter
 import com.bbpillow.haku.surface.note.NotesPresenter
@@ -212,6 +214,9 @@ class AppGraph(val app: Application) {
   val billing by lazy {
     PlayBilling(app, EntitlementStore(DataKeys.files, app.filesDir.resolve("entitlement.txt").path.toPath()), CaptureController.dispatcher, scope)
   }
+
+  /** Encrypted `.hakubak` backup and staged restore coordinator. */
+  val backup by lazy { BackupManager(this) }
 
   /** What the stats gate asks; follows [PlayBilling.entitlements], so a purchase or an expired grace shows on the next load. */
   val entitlements = object : Entitlements { override val plan: Plan get() = billing.entitlements.value.plan }
@@ -330,6 +335,8 @@ class AppGraph(val app: Application) {
     }
 
     val profile = ProfileStore(DataKeys.files, app.filesDir.resolve("profile.txt").path.toPath())
+    /** Device backup recovery code (sealed in noBackupFilesDir; excluded from backups, cleared by ForgetEverything). */
+    val recoveryCode = RecoveryCodeStore(DataKeys.files, app.noBackupFilesDir.resolve("backup.code").path.toPath())
     /** MCP servers are settings (D11 encrypted), not personal memory: untouched by ForgetEverything. */
     val mcpServers = McpServerStore(DataKeys.files, app.filesDir.resolve("mcp").path.toPath())
     /** Keys servers ask for: sealed like the server list, and like it not personal memory, so forget-everything leaves them. */
@@ -410,7 +417,7 @@ class AppGraph(val app: Application) {
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
       memory,
-      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, pages),
+      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, pages, recoveryCode),
       connections, tz,
       diary, places, tasks, chatHistory, routeExamples, goals, pages, System::currentTimeMillis,
     )

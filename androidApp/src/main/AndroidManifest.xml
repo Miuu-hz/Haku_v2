@@ -92,6 +92,14 @@
       android:taskAffinity=""
       android:theme="@style/QuickNoteTheme"
       android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+    <activity
+      android:name=".platform.backup.RestartActivity"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:noHistory="true"
+      android:process=":phoenix"
+      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
     <!-- Home-screen widgets (P3.5 + ui3). None shows diary, task or calendar text while the app lock is on, unless that
          widget's own "show when locked" is on. -->
     <receiver
