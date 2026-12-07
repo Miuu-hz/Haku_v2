@@ -1585,6 +1585,15 @@ private fun ChatTab(
       scope.launch { graph.safeIo { agents.select(id) } }
     },
     onImportFolder = { pickAgent.launch(arrayOf("text/*", "application/octet-stream")) },
+    deletableFolders = folders.filterNot { it.builtIn }.map { it.id }.toSet(),
+    onDeleteFolder = { id ->
+      scope.launch {
+        val (all, selected) = graph.safeIo { agents.remove(id); agents.all() to agents.selectedId() } ?: return@launch
+        folders = all
+        folderId = selected
+        askScope = folderScope(all.firstOrNull { it.id == selected })
+      }
+    },
     contentPadding = FullScreenPadding,
     onBack = onBack,
   )

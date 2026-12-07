@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -155,6 +156,9 @@ fun ChatScreen(
   onSelectFolder: (String) -> Unit = {},
   /** "นำเข้าไฟล์ AGENT.md" in the switcher; null hides it. */
   onImportFolder: (() -> Unit)? = null,
+  /** Folders the user added (built-ins cannot be deleted); the switcher offers "ลบแฟ้มนี้" on the current one. */
+  deletableFolders: Set<String> = emptySet(),
+  onDeleteFolder: (String) -> Unit = {},
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
   onBack: () -> Unit,
@@ -195,7 +199,7 @@ fun ChatScreen(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        if (folders.isNotEmpty()) FolderPicker(folders, folderId, enabled = !busy, onSelect = onSelectFolder, onImport = onImportFolder)
+        if (folders.isNotEmpty()) FolderPicker(folders, folderId, enabled = !busy, onSelect = onSelectFolder, onImport = onImportFolder, canDelete = { it in deletableFolders }, onDelete = onDeleteFolder)
         if (turns.isNotEmpty() && !busy) {
           CapsuleButton(
             text = "เรื่องใหม่",
@@ -665,9 +669,20 @@ private fun InputPill(
 /** One "ถามจากหมวด" chip: [label] is the category path ("ธุรกิจ › การตลาด"). */
 data class ChatScopeOption(val id: String, val label: String)
 
+private const val DELETE_FOLDER_CONFIRM = "แฟ้มและคำสั่งประจำของแฟ้มจะหายไป หน้าโน้ตและบันทึกไม่ถูกลบ แชทจะกลับไปที่ไดอารี่ส่วนตัว"
+
 @Composable
-private fun FolderPicker(folders: List<ChatScopeOption>, selected: String?, enabled: Boolean, onSelect: (String) -> Unit, onImport: (() -> Unit)?) {
+private fun FolderPicker(
+  folders: List<ChatScopeOption>,
+  selected: String?,
+  enabled: Boolean,
+  onSelect: (String) -> Unit,
+  onImport: (() -> Unit)?,
+  canDelete: (String) -> Boolean,
+  onDelete: (String) -> Unit,
+) {
   var open by remember { mutableStateOf(false) }
+  var confirmDelete by remember { mutableStateOf(false) }
   val current = folders.firstOrNull { it.id == selected } ?: folders.first()
   Box {
     CapsuleButton(text = "${current.label} ▾", onClick = { open = true }, outline = true, enabled = enabled, onClickLabel = "สลับแฟ้ม")
@@ -683,6 +698,20 @@ private fun FolderPicker(folders: List<ChatScopeOption>, selected: String?, enab
         HorizontalDivider()
         DropdownMenuItem(text = { Text("＋ นำเข้าไฟล์ AGENT.md") }, onClick = { open = false; onImport() })
       }
+      if (canDelete(current.id)) {
+        DropdownMenuItem(text = { Text("ลบแฟ้ม \"${current.label}\"", color = HakuColors.Red) }, onClick = { open = false; confirmDelete = true })
+      }
+    }
+    if (confirmDelete) {
+      AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("ลบแฟ้ม \"${current.label}\"", style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink) },
+        text = { Text(DELETE_FOLDER_CONFIRM, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body) },
+        confirmButton = { CapsuleButton(text = "ลบแฟ้ม", onClick = { confirmDelete = false; onDelete(current.id) }) },
+        dismissButton = { CapsuleButton(text = "ไม่ลบ", onClick = { confirmDelete = false }, outline = true) },
+        containerColor = HakuColors.Surface,
+        shape = HakuRadius.Card,
+      )
     }
   }
 }
