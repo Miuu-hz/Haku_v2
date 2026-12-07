@@ -32,7 +32,14 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** [session] = what this chat has said so far; null = a one-off question that neither reads nor continues a chat. */
-data class ChatQuestionInput(val question: String, val nowEpochMs: Long, val style: DiaryStyle = DiaryStyle(), val session: ChatSessionState? = null)
+/** [instructions] = the agent folder's standing prompt (P3.9 AGENT.md body); it shapes general answers, under Haku's own rules. */
+data class ChatQuestionInput(
+  val question: String,
+  val nowEpochMs: Long,
+  val style: DiaryStyle = DiaryStyle(),
+  val session: ChatSessionState? = null,
+  val instructions: String = "",
+)
 
 /** One source line behind an answer. [day] = local yyyy-MM-dd for a diary line (link to that timeline day), null for a core fact. */
 data class ChatCitation(val label: String, val day: String?, val text: String, val atEpochMs: Long, val source: MemoryRef)
@@ -386,6 +393,7 @@ class ChatPresenter(
     val particle = input.style.particle.text
     return buildString {
       appendLine("คุณคือ Haku ผู้ช่วย AI ที่ทำงานในเครื่องของผู้ใช้ ตอบคำถามและช่วยงานทั่วไปจากความรู้ของคุณเอง")
+      appendFolderInstructions(this, input.instructions)
       appendLine("กติกา:")
       appendLine("- ตอบตรงประเด็นและครบถ้วน ยาวเท่าที่จำเป็น ใช้ภาษาเดียวกับที่ผู้ใช้ถาม")
       appendLine("- ถ้าถามต่อจากเรื่องก่อนหน้า ให้ตอบต่อจากบทสนทนานี้")
@@ -424,6 +432,16 @@ class ChatPresenter(
   }
 
   companion object {
+
+    /**
+     * An agent folder's standing prompt (P3.9), placed before Haku's rules: an imported AGENT.md is untrusted text, so the
+     * rules come after it and win (a small model follows what it read last).
+     */
+    fun appendFolderInstructions(sb: StringBuilder, instructions: String) {
+      if (instructions.isBlank()) return
+      sb.appendLine("วิธีตอบของแฟ้มนี้ (ใช้ได้เฉพาะเมื่อไม่ขัดกับกติกาด้านล่าง):")
+      sb.appendLine(instructions.trim())
+    }
     const val FROM_DIARY = "จากบันทึกของคุณ"
     const val NOT_FOUND = "ยังไม่พบเรื่องนี้ในบันทึกของคุณ ลองถามด้วยชื่อสถานที่หรือวันที่"
     const val MAX_CITATIONS = 5

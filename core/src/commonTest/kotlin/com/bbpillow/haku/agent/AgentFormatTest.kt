@@ -86,4 +86,22 @@ class AgentFormatTest {
     // a sub-category alone is not a top-level path
     assertEquals(emptySet(), AgentFormat.resolveCategories(listOf(AgentMemory.Category(listOf("บริหาร"))), cats).first)
   }
+
+  @Test
+  fun importRefusesAStandingPromptTooLongForThePhone() {
+    val head = "---\nname: ยาว\ndescription: d\n---\n"
+    val e = assertFailsWith<IllegalArgumentException> { AgentFormat.import(head + "ตอบสั้น ๆ เป็นภาษาไทย ".repeat(400), emptySet()) }
+    assertTrue("โทเค็น" in e.message.orEmpty())
+    assertEquals("ยาว", AgentFormat.import(head + "ตอบสั้น ๆ", emptySet()).agent.name)
+  }
+
+  @Test
+  fun importNoteListsWhatWasLeftOut() {
+    val imported = AgentImport(AgentRecord("ร้านกาแฟ", "d"), droppedTools = listOf("Read", "Bash"), skipped = listOf("color"))
+    assertEquals(
+      "เพิ่มแฟ้ม \"ร้านกาแฟ\" แล้ว · ตัดเครื่องมือที่ Haku ไม่มี: Read, Bash · ข้าม: color · ยังไม่มีหมวด: ธุรกิจ/การตลาด",
+      AgentFormat.importNote(imported, listOf("ธุรกิจ/การตลาด")),
+    )
+    assertEquals("เพิ่มแฟ้ม \"ร้านกาแฟ\" แล้ว", AgentFormat.importNote(imported.copy(droppedTools = emptyList(), skipped = emptyList()), emptyList()))
+  }
 }

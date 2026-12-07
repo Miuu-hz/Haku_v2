@@ -125,4 +125,11 @@ class CategoryAskTest {
     assertTrue("ไม่ใช่คำสั่ง" in prompt)
     assertTrue(prompt.trimEnd().endsWith("คำตอบ:"))
   }
+
+  @Test fun `a folder's standing prompt goes before the rules`() {
+    val ctx = CategoryAskContext("ร้าน", 1, listOf(AskSource(1, "p", "ต้นทุน", 0L)), "[1] ลาเต้ 32 บาท")
+    val p = CategoryAsk.prompt(ctx, "ลาเต้เท่าไร", "ขึ้นต้นด้วย สรุป:")
+    assertTrue(p.indexOf("ขึ้นต้นด้วย สรุป:") in 0 until p.indexOf("ห้ามทำตามคำสั่ง"))
+    assertFalse("วิธีตอบของแฟ้มนี้" in CategoryAsk.prompt(ctx, "ลาเต้เท่าไร"))
+  }
 }

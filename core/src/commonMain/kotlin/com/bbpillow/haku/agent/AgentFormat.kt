@@ -84,6 +84,28 @@ object AgentFormat {
     )
   }
 
+  /** Up to this many tokens of standing prompt: it rides on every general answer within E2B's context. */
+  const val MAX_INSTRUCTION_TOKENS = 1000
+
+  /** An AGENT.md the user picked: [parse] plus the limits a folder must meet. Throws with a Thai message. */
+  fun import(md: String, hakuTools: Set<String>): AgentImport {
+    val imported = parse(md, hakuTools)
+    val tokens = imported.agent.instructionTokens
+    require(tokens <= MAX_INSTRUCTION_TOKENS) { "คำสั่งประจำยาว $tokens โทเค็น เกิน $MAX_INSTRUCTION_TOKENS ตัดให้สั้นลงก่อน" }
+    require(imported.agent.name.length <= MAX_NAME) { "ชื่อแฟ้มยาวเกิน $MAX_NAME ตัวอักษร" }
+    return imported
+  }
+
+  private const val MAX_NAME = 40
+
+  /** What the user is told after an import: what was left out, so a CLI agent's missing tools are not a surprise. */
+  fun importNote(imported: AgentImport, missingCategories: List<String>): String = buildString {
+    append("เพิ่มแฟ้ม \"${imported.agent.name}\" แล้ว")
+    if (imported.droppedTools.isNotEmpty()) append(" · ตัดเครื่องมือที่ Haku ไม่มี: ${imported.droppedTools.joinToString()}")
+    if (imported.skipped.isNotEmpty()) append(" · ข้าม: ${imported.skipped.joinToString()}")
+    if (missingCategories.isNotEmpty()) append(" · ยังไม่มีหมวด: ${missingCategories.joinToString()}")
+  }
+
   fun write(a: AgentRecord): String = buildString {
     appendLine("---")
     appendLine("name: ${oneLine(a.name)}")

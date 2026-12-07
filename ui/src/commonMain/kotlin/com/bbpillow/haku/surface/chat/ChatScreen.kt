@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -147,6 +149,12 @@ fun ChatScreen(
   onToggleScope: (String) -> Unit = {},
   /** A page cited as `[n]` was tapped. */
   onOpenPage: (String) -> Unit = {},
+  /** Agent folders (P3.9) for the header switcher; empty hides it. */
+  folders: List<ChatScopeOption> = emptyList(),
+  folderId: String? = null,
+  onSelectFolder: (String) -> Unit = {},
+  /** "นำเข้าไฟล์ AGENT.md" in the switcher; null hides it. */
+  onImportFolder: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
   onBack: () -> Unit,
@@ -187,6 +195,7 @@ fun ChatScreen(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
+        if (folders.isNotEmpty()) FolderPicker(folders, folderId, enabled = !busy, onSelect = onSelectFolder, onImport = onImportFolder)
         if (turns.isNotEmpty() && !busy) {
           CapsuleButton(
             text = "เรื่องใหม่",
@@ -655,6 +664,28 @@ private fun InputPill(
 
 /** One "ถามจากหมวด" chip: [label] is the category path ("ธุรกิจ › การตลาด"). */
 data class ChatScopeOption(val id: String, val label: String)
+
+@Composable
+private fun FolderPicker(folders: List<ChatScopeOption>, selected: String?, enabled: Boolean, onSelect: (String) -> Unit, onImport: (() -> Unit)?) {
+  var open by remember { mutableStateOf(false) }
+  val current = folders.firstOrNull { it.id == selected } ?: folders.first()
+  Box {
+    CapsuleButton(text = "${current.label} ▾", onClick = { open = true }, outline = true, enabled = enabled, onClickLabel = "สลับแฟ้ม")
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      folders.forEach { f ->
+        DropdownMenuItem(
+          text = { Text(if (f.id == current.id) "✓ ${f.label}" else f.label) },
+          onClick = { open = false; if (f.id != current.id) onSelect(f.id) },
+          modifier = Modifier.semantics { this.selected = f.id == current.id },
+        )
+      }
+      if (onImport != null) {
+        HorizontalDivider()
+        DropdownMenuItem(text = { Text("＋ นำเข้าไฟล์ AGENT.md") }, onClick = { open = false; onImport() })
+      }
+    }
+  }
+}
 
 @Composable
 private fun ScopeRow(options: List<ChatScopeOption>, scope: Set<String>, onToggle: (String) -> Unit, modifier: Modifier = Modifier) {
