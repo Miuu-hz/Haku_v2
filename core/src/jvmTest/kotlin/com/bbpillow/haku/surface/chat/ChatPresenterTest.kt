@@ -2,6 +2,8 @@ package com.bbpillow.haku.surface.chat
 
 import com.bbpillow.haku.capture.diary.DiaryStyle
 import com.bbpillow.haku.capture.diary.EndingParticle
+import com.bbpillow.haku.memory.CoreCategories
+import com.bbpillow.haku.memory.CoreFactInput
 import com.bbpillow.haku.memory.Provenance
 import com.bbpillow.haku.thinking.ChatExchange
 import com.bbpillow.haku.thinking.ChatThread
@@ -850,5 +852,133 @@ class ChatPresenterTest {
     for (q in listOf("วันนี้ไปไหนมาบ้าง", "เมื่อวานกินข้าวที่ไหน", "เบอร์หมอฟันเบอร์อะไร")) {
       assertEquals(ChatRoute.DIARY, realChat.retrieve(ChatQuestionInput(q, RecallRig.NOW)).route, q)
     }
+  }
+
+  private fun seedAllLevels() {
+    seed()
+    rig.memory.writeCoreFact(CoreFactInput(CoreCategories.YOU, "แพ้ถั่วลิสง", Provenance.USER_TYPED, RecallRig.NOW))
+    rig.standing("รหัสลับประจำตัว")
+  }
+
+  @Test fun `allowDiary false never reads diary or nowState`() {
+    seedAllLevels()
+    var nowCalls = 0
+    val gatedChat = ChatPresenter(rig.memory, rig.index, rig.pipeline, RecallRig.OFFSET_MIN, nowState = {
+      nowCalls++
+      error("nowState must not be called when allowDiary is false")
+    })
+    val r = gatedChat.retrieve(ChatQuestionInput("เมื่อวานไปไหนมา", RecallRig.NOW, allowDiary = false))
+    assertEquals(0, nowCalls)
+    assertTrue(r.context.items.isEmpty())
+    assertEquals(listOf("diary:read gated"), r.context.trace)
+    assertTrue(r.citations.isEmpty())
+    assertEquals(ChatRoute.GENERAL, r.route)
+    assertEquals(null, r.followsUp)
+    assertFalse(r.wordHit)
+    assertEquals(null, r.fallback.alternateRoute)
+    assertFalse(gatedChat.sendsRecords(r))
+  }
+
+  @Test fun `allowDiary false overrides forcedRoute DIARY`() {
+    seedAllLevels()
+    var nowCalls = 0
+    val gatedChat = ChatPresenter(rig.memory, rig.index, rig.pipeline, RecallRig.OFFSET_MIN, nowState = {
+      nowCalls++
+      error("nowState must not be called when allowDiary is false")
+    })
+    val r = gatedChat.retrieve(ChatQuestionInput("เมื่อวานไปไหนมา", RecallRig.NOW, allowDiary = false), forcedRoute = ChatRoute.DIARY)
+    assertEquals(0, nowCalls)
+    assertEquals(ChatRoute.GENERAL, r.route)
+    assertTrue(r.context.items.isEmpty())
+    assertTrue(r.citations.isEmpty())
+    assertEquals(null, r.fallback.alternateRoute)
+    assertFalse(gatedChat.sendsRecords(r))
+  }
+
+  @Test fun `allowDiary false answers via generalSystem with instructions, multi-turn session, streaming, and zero diary text`() = runTest {
+    seedAllLevels()
+    val rule = "ตอบเป็นข้อ ๆ"
+    val secrets = listOf("ออกจากบ้าน", "ร้านกาแฟ", "แพ้ถั่วลิสง", "รหัสลับประจำตัว")
+
+    val singleModel = ReplyModel("1. ยังไม่มีบันทึกเรื่องนี้ค่ะ")
+    val singleRetrieval = chat.retrieve(ChatQuestionInput("เมื่อวานไปไหนมา", RecallRig.NOW, instructions = rule, allowDiary = false))
+    val singleOut = chat.answer(singleRetrieval, LocalModelClient(singleModel))
+    val singlePrompt = singleModel.prompts.single()
+    assertEquals(ChatAnswerSource.GENERAL, singleOut.source)
+    assertTrue(singleOut.citations.isEmpty())
+    assertEquals(null, singleOut.alternateRoute)
+    assertTrue(rule in singlePrompt)
+    assertTrue("คุณไม่เห็นบันทึกของผู้ใช้" in singlePrompt)
+    for (s in secrets) assertFalse(s in singlePrompt, "must not leak $s")
+
+    val session = ChatSessionState(
+      id = 7L,
+      general = listOf(ChatExchange("สวัสดี", "สวัสดีค่ะ")),
+      turns = 1,
+      lastRoute = ChatRoute.GENERAL,
+    )
+    val multiModel = ReplyModel("ยังไม่เห็นบันทึกค่ะ")
+    val multiRetrieval = chat.retrieve(ChatQuestionInput("เมื่อวานไปไหนมา", RecallRig.NOW, session = session, instructions = rule, allowDiary = false))
+    val multiOut = chat.answer(multiRetrieval, LocalModelClient(multiModel))
+    val thread = multiModel.threads.single()!!
+    assertEquals(ChatAnswerSource.GENERAL, multiOut.source)
+    assertTrue(multiOut.citations.isEmpty())
+    assertEquals(session.general, thread.history)
+    assertEquals("เมื่อวานไปไหนมา", multiModel.prompts.single())
+    assertTrue(rule in thread.system)
+    assertTrue("คุณไม่เห็นบันทึกของผู้ใช้" in thread.system)
+    for (s in secrets) assertFalse(s in thread.system, "must not leak $s in system")
+
+    val partials = mutableListOf<String>()
+    val streamOut = chat.answer(multiRetrieval, LocalModelClient(ChunkModel("ไม่เห็น", "บันทึกค่ะ")), partials::add)
+    assertEquals(listOf("ไม่เห็น", "ไม่เห็นบันทึกค่ะ"), partials)
+    assertEquals("ไม่เห็นบันทึกค่ะ", streamOut.text)
+    assertEquals(ChatAnswerSource.GENERAL, streamOut.source)
+    assertTrue(streamOut.citations.isEmpty())
+  }
+
+  @Test fun `allowDiary false handles offline fallback and statements safely`() = runTest {
+    seedAllLevels()
+    var nowCalls = 0
+    val gatedChat = ChatPresenter(rig.memory, rig.index, rig.pipeline, RecallRig.OFFSET_MIN, nowState = {
+      nowCalls++
+      error("nowState must not be called")
+    })
+
+    val offline = gatedChat.answer(
+      gatedChat.retrieve(ChatQuestionInput("เมื่อวานไปไหนมา", RecallRig.NOW, DiaryStyle(EndingParticle.KA), allowDiary = false)),
+      client = null,
+    )
+    assertEquals(EndingParticle.KA.appendTo(ChatPresenter.GENERAL_UNAVAILABLE), offline.text)
+    assertEquals(ChatAnswerSource.RETRIEVAL, offline.source)
+    assertTrue(offline.citations.isEmpty())
+    assertEquals(null, offline.alternateRoute)
+
+    val stmtModel = ReplyModel("พักผ่อนเยอะ ๆ นะคะ")
+    val stmtRetrieval = gatedChat.retrieve(ChatQuestionInput("วันนี้เหนื่อยจัง", RecallRig.NOW, allowDiary = false))
+    assertEquals(0, nowCalls)
+    assertEquals(ChatRoute.GENERAL, stmtRetrieval.route)
+    assertTrue(stmtRetrieval.context.items.isEmpty())
+    assertTrue(stmtRetrieval.citations.isEmpty())
+    assertFalse(gatedChat.sendsRecords(stmtRetrieval))
+
+    val stmtOut = gatedChat.answer(stmtRetrieval, LocalModelClient(stmtModel))
+    assertEquals(ChatAnswerSource.GENERAL, stmtOut.source)
+    assertTrue(stmtOut.citations.isEmpty())
+    val stmtPrompt = stmtModel.prompts.single()
+    for (s in listOf("ออกจากบ้าน", "ร้านกาแฟ", "แพ้ถั่วลิสง", "รหัสลับประจำตัว")) {
+      assertFalse(s in stmtPrompt, "statement prompt must not leak $s")
+    }
+  }
+
+  @Test fun `allowDiary true default regression keeps diary route, citations, and sendsRecords`() = runTest {
+    seed()
+    val r = chat.retrieve(ChatQuestionInput("เมื่อวานไปไหนมา", RecallRig.NOW))
+    assertEquals(ChatRoute.DIARY, r.route)
+    assertTrue(chat.sendsRecords(r))
+    assertEquals(listOf("08:00 ออกจากบ้าน", "12:00 ไปกินข้าวที่ร้านกาแฟ"), r.citations.map { it.text })
+    val out = chat.answer(r, LocalModelClient(ReplyModel("ไปกินข้าวที่ร้านกาแฟตอน 12:00")))
+    assertEquals(ChatAnswerSource.MODEL, out.source, out.rejectedReasons.toString())
+    assertEquals(listOf("12:00 ไปกินข้าวที่ร้านกาแฟ"), out.citations.map { it.text })
   }
 }

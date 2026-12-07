@@ -104,4 +104,25 @@ class AgentFormatTest {
     )
     assertEquals("เพิ่มแฟ้ม \"ร้านกาแฟ\" แล้ว", AgentFormat.importNote(imported.copy(droppedTools = emptyList(), skipped = emptyList()), emptyList()))
   }
+
+  @Test
+  fun exportFileNameKeepsThaiStripsUnsafeCharsAndCapsLength() {
+    assertEquals("ไดอารี่ส่วนตัว.md", AgentFormat.exportFileName("ไดอารี่ส่วนตัว"))
+
+    val sanitized = AgentFormat.exportFileName("เลขา/ร้าน:2026?*\"<>|")
+    assertTrue(sanitized.endsWith(".md"))
+    assertTrue(sanitized.none { it in "/\\:*?\"<>|" || it.isISOControl() })
+    assertEquals("เลขา-ร้าน-2026.md", sanitized)
+
+    assertEquals("agent.md", AgentFormat.exportFileName("../.."))
+    assertEquals("agent.md", AgentFormat.exportFileName("   "))
+    assertEquals("reviewer.md", AgentFormat.exportFileName("reviewer.md"))
+    assertEquals("reviewer.md", AgentFormat.exportFileName("reviewer.MD"))
+
+    val longName = "ผู้ช่วยสรุปเอกสารงานประจำวันและการประชุมทั้งหมดในบริษัท"
+    assertTrue(longName.length > 50)
+    val capped = AgentFormat.exportFileName(longName)
+    assertTrue(capped.endsWith(".md"))
+    assertTrue(capped.removeSuffix(".md").length <= 50)
+  }
 }

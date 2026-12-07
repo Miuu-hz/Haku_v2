@@ -3,10 +3,18 @@ package com.bbpillow.haku.surface.chat
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.execSQL
+import com.bbpillow.haku.agent.AgentStore
 import com.bbpillow.haku.memory.MemoryLevel
 import com.bbpillow.haku.memory.MemoryRef
 
-data class ChatSessionSummary(val id: Long, val title: String, val lastAtMs: Long, val turns: Int, val pinned: Boolean)
+data class ChatSessionSummary(
+  val id: Long,
+  val title: String,
+  val lastAtMs: Long,
+  val turns: Int,
+  val pinned: Boolean,
+  val folderId: String = AgentStore.DIARY,
+)
 
 /** One saved chat turn with its timestamp, for PDPA s.30 right-of-access export. */
 data class ChatTurnRecord(val atEpochMs: Long, val question: String, val answer: String)
@@ -18,8 +26,11 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
         "id INTEGER PRIMARY KEY, " +
         "title TEXT NOT NULL, " +
         "last_at_ms INTEGER NOT NULL, " +
-        "pinned INTEGER NOT NULL DEFAULT 0)",
+        "pinned INTEGER NOT NULL DEFAULT 0, " +
+        "folder_id TEXT NOT NULL DEFAULT '${AgentStore.DIARY}')",
     )
+    migrateColumns()
+    db.execSQL("CREATE INDEX IF NOT EXISTS idx_chat_sessions_folder_last ON chat_sessions(folder_id, last_at_ms DESC)")
     db.execSQL(
       "CREATE TABLE IF NOT EXISTS chat_turns(" +
         "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
@@ -46,15 +57,27 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
     db.execSQL("CREATE INDEX IF NOT EXISTS idx_chat_citations_turn_id ON chat_citations(turn_id)")
   }
 
+  private fun migrateColumns() {
+    val existing = query("PRAGMA table_info(chat_sessions)", emptyList()) { it.getText(1) }.toSet()
+    if ("folder_id" !in existing) {
+      // Legacy DBs predate agent folders; existing sessions belonged to the built-in diary folder.
+      db.execSQL("ALTER TABLE chat_sessions ADD COLUMN folder_id TEXT NOT NULL DEFAULT '${AgentStore.DIARY}'")
+    }
+  }
+
   /** Saves a finished answer under its chat; a chat is created by its first answer, titled from that question. Blank answers are not saved. Also runs [purge]. */
-  fun append(sessionId: Long, atMs: Long, answer: ChatAnswerOutput) {
+  fun append(sessionId: Long, atMs: Long, answer: ChatAnswerOutput, folderId: String = AgentStore.DIARY) {
     if (answer.text.isNotBlank()) {
       inTransaction {
         val existingLast = query("SELECT last_at_ms FROM chat_sessions WHERE id = ?", listOf(sessionId)) { it.getLong(0) }.firstOrNull()
         if (existingLast == null) {
           val title = answer.question.take(TITLE_CHARS)
-          exec("INSERT INTO chat_sessions(id, title, last_at_ms, pinned) VALUES(?, ?, ?, 0)", listOf(sessionId, title, atMs))
+          exec(
+            "INSERT INTO chat_sessions(id, title, last_at_ms, pinned, folder_id) VALUES(?, ?, ?, 0, ?)",
+            listOf(sessionId, title, atMs, folderId),
+          )
         } else {
+          // Keep the original folder_id on follow-up turns so a session never drifts between folders.
           val newest = maxOf(existingLast, atMs)
           exec("UPDATE chat_sessions SET last_at_ms = ? WHERE id = ?", listOf(newest, sessionId))
         }
@@ -76,22 +99,28 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
     purge(atMs)
   }
 
-  /** Newest activity first. */
-  fun sessions(): List<ChatSessionSummary> = query(
-    "SELECT s.id, s.title, s.last_at_ms, count(t.id), s.pinned " +
-      "FROM chat_sessions s " +
-      "LEFT JOIN chat_turns t ON s.id = t.session_id " +
-      "GROUP BY s.id, s.title, s.last_at_ms, s.pinned " +
-      "ORDER BY s.last_at_ms DESC, s.id DESC",
-    emptyList(),
-  ) { st ->
-    ChatSessionSummary(
-      id = st.getLong(0),
-      title = st.getText(1),
-      lastAtMs = st.getLong(2),
-      turns = st.getLong(3).toInt(),
-      pinned = st.getLong(4) != 0L,
-    )
+  /** Newest activity first. Pass [folderId] = null to span every folder (e.g. PDPA export). */
+  fun sessions(folderId: String? = null): List<ChatSessionSummary> {
+    val where = if (folderId == null) "" else "WHERE s.folder_id = ? "
+    val args = if (folderId == null) emptyList() else listOf(folderId)
+    return query(
+      "SELECT s.id, s.title, s.last_at_ms, count(t.id), s.pinned, s.folder_id " +
+        "FROM chat_sessions s " +
+        "LEFT JOIN chat_turns t ON s.id = t.session_id " +
+        where +
+        "GROUP BY s.id, s.title, s.last_at_ms, s.pinned, s.folder_id " +
+        "ORDER BY s.last_at_ms DESC, s.id DESC",
+      args,
+    ) { st ->
+      ChatSessionSummary(
+        id = st.getLong(0),
+        title = st.getText(1),
+        lastAtMs = st.getLong(2),
+        turns = st.getLong(3).toInt(),
+        pinned = st.getLong(4) != 0L,
+        folderId = st.getText(5),
+      )
+    }
   }
 
   /** Oldest first, with citations in their original order; empty for an unknown id. */
@@ -170,6 +199,15 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
   /** Removes the chat and everything under it. */
   fun delete(sessionId: Long) = inTransaction {
     deleteInternal(sessionId)
+  }
+
+  /** Removes every chat in [folderId] (both pinned and unpinned) along with its turns and citations. Returns how many sessions went. */
+  fun deleteFolder(folderId: String): Int = inTransaction {
+    val ids = query("SELECT id FROM chat_sessions WHERE folder_id = ?", listOf(folderId)) { it.getLong(0) }
+    for (id in ids) {
+      deleteInternal(id)
+    }
+    ids.size
   }
 
   /** Removes unpinned chats whose last activity is older than RETENTION_MS. Returns how many chats went. */

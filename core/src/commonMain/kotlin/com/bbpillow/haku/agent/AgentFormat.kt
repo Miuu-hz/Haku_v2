@@ -97,6 +97,31 @@ object AgentFormat {
   }
 
   private const val MAX_NAME = 40
+  private const val EXPORT_EXT = ".md"
+  private const val MAX_EXPORT_STEM = 50
+  private val UNSAFE_FILE_CHARS = Regex("""[\u0000-\u001F\u007F-\u009F/\\:*?"<>|]""")
+  private val MULTI_SPACE = Regex("""\s+""")
+  private val MULTI_HYPHEN = Regex("""-+""")
+
+  /** Safe `.md` filename for exporting [folderName] via a document picker; keeps Thai and Unicode letters. */
+  fun exportFileName(folderName: String): String {
+    var stem = folderName.trim()
+    while (stem.endsWith(EXPORT_EXT, ignoreCase = true)) {
+      stem = stem.dropLast(EXPORT_EXT.length).trimEnd()
+    }
+    stem = stem
+      .replace(UNSAFE_FILE_CHARS, "-")
+      .replace(MULTI_SPACE, " ")
+      .replace(MULTI_HYPHEN, "-")
+      .trim { it == '.' || it == '-' || it.isWhitespace() }
+    if (stem.length > MAX_EXPORT_STEM) {
+      stem = stem.take(MAX_EXPORT_STEM)
+      // Do not split a UTF-16 surrogate pair when truncating supplementary characters.
+      if (stem.isNotEmpty() && stem.last().isHighSurrogate()) stem = stem.dropLast(1)
+      stem = stem.trimEnd { it == '.' || it == '-' || it.isWhitespace() }
+    }
+    return stem.ifEmpty { "agent" } + EXPORT_EXT
+  }
 
   /** What the user is told after an import: what was left out, so a CLI agent's missing tools are not a surprise. */
   fun importNote(imported: AgentImport, missingCategories: List<String>): String = buildString {

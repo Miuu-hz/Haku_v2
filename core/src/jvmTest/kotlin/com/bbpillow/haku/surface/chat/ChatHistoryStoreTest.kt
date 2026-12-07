@@ -3,6 +3,7 @@ package com.bbpillow.haku.surface.chat
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
+import com.bbpillow.haku.agent.AgentStore
 import com.bbpillow.haku.memory.MemoryLevel
 import com.bbpillow.haku.memory.MemoryRef
 import com.bbpillow.haku.thinking.ChatExchange
@@ -283,5 +284,175 @@ class ChatHistoryStoreTest {
       turns,
     )
     assertTrue(store.turns(999L).isEmpty())
+  }
+
+  @Test fun legacyDbMigrationAddsFolderIdAndIndexAndAssignsDiary() {
+    val db = openDb()
+    db.execSQL(
+      "CREATE TABLE chat_sessions(" +
+        "id INTEGER PRIMARY KEY, " +
+        "title TEXT NOT NULL, " +
+        "last_at_ms INTEGER NOT NULL, " +
+        "pinned INTEGER NOT NULL DEFAULT 0)",
+    )
+    db.execSQL("INSERT INTO chat_sessions(id, title, last_at_ms, pinned) VALUES(1, 'แชทเก่า 1', 1000, 0)")
+    db.execSQL("INSERT INTO chat_sessions(id, title, last_at_ms, pinned) VALUES(2, 'แชทเก่า 2', 2000, 1)")
+
+    val store = ChatHistoryStore(db)
+
+    val columns = db.prepare("PRAGMA table_info(chat_sessions)").use { st ->
+      buildSet { while (st.step()) add(st.getText(1)) }
+    }
+    assertTrue("folder_id" in columns)
+
+    val indexes = db.prepare("PRAGMA index_list(chat_sessions)").use { st ->
+      buildSet { while (st.step()) add(st.getText(1)) }
+    }
+    assertTrue("idx_chat_sessions_folder_last" in indexes)
+
+    val diarySessions = store.sessions(AgentStore.DIARY)
+    assertEquals(listOf(2L, 1L), diarySessions.map { it.id })
+    assertTrue(diarySessions.all { it.folderId == AgentStore.DIARY })
+    assertTrue(store.sessions(AgentStore.WORK).isEmpty())
+  }
+
+  @Test fun migrationIsIdempotentAndPreservesFolderIds() {
+    val db = openDb()
+    val ans = ChatAnswerOutput("Q", "A", emptyList(), ChatAnswerSource.GENERAL)
+    val first = ChatHistoryStore(db)
+    first.append(1L, 1000L, ans, folderId = AgentStore.DIARY)
+    first.append(2L, 2000L, ans, folderId = AgentStore.WORK)
+    first.append(3L, 3000L, ans, folderId = "f1")
+
+    val reopened = ChatHistoryStore(db)
+    val byId = reopened.sessions(null).associateBy { it.id }
+    assertEquals(AgentStore.DIARY, byId[1L]?.folderId)
+    assertEquals(AgentStore.WORK, byId[2L]?.folderId)
+    assertEquals("f1", byId[3L]?.folderId)
+  }
+
+  @Test fun sessionsFiltersByFolderAndNullReturnsAllNewestFirst() {
+    val db = openDb()
+    val store = ChatHistoryStore(db)
+    val ans = ChatAnswerOutput("Q", "A", emptyList(), ChatAnswerSource.GENERAL)
+    store.append(1L, 1000L, ans, folderId = AgentStore.DIARY)
+    store.append(2L, 3000L, ans, folderId = AgentStore.WORK)
+    store.append(3L, 2000L, ans, folderId = "f1")
+
+    val work = store.sessions(AgentStore.WORK)
+    assertEquals(listOf(2L), work.map { it.id })
+    assertEquals(AgentStore.WORK, work.single().folderId)
+
+    val f1 = store.sessions("f1")
+    assertEquals(listOf(3L), f1.map { it.id })
+    assertEquals("f1", f1.single().folderId)
+
+    val all = store.sessions(null)
+    assertEquals(listOf(2L, 3L, 1L), all.map { it.id })
+    assertEquals(listOf(AgentStore.WORK, "f1", AgentStore.DIARY), all.map { it.folderId })
+  }
+
+  @Test fun subsequentAppendKeepsOriginalSessionFolder() {
+    val db = openDb()
+    val store = ChatHistoryStore(db)
+    store.append(1L, 1000L, ChatAnswerOutput("Q1", "A1", emptyList(), ChatAnswerSource.GENERAL), folderId = AgentStore.WORK)
+    store.append(1L, 2500L, ChatAnswerOutput("Q2", "A2", emptyList(), ChatAnswerSource.GENERAL), folderId = "other")
+
+    assertTrue(store.sessions("other").isEmpty())
+    val session = store.sessions(AgentStore.WORK).single()
+    assertEquals(AgentStore.WORK, session.folderId)
+    assertEquals(2500L, session.lastAtMs)
+    assertEquals(2, session.turns)
+  }
+
+  @Test fun pinAndDeleteAffectOnlyTargetSessionAcrossFolders() {
+    val db = openDb()
+    val store = ChatHistoryStore(db)
+    val ans = ChatAnswerOutput(
+      "Q",
+      "A",
+      listOf(ChatCitation("L", null, "T", 100L, MemoryRef(MemoryLevel.STANDING, "g", "m"))),
+      ChatAnswerSource.GENERAL,
+    )
+    store.append(1L, 1000L, ans, folderId = AgentStore.DIARY)
+    store.append(2L, 2000L, ans, folderId = AgentStore.WORK)
+    store.append(3L, 3000L, ans, folderId = "f1")
+
+    store.setPinned(2L, true)
+    assertFalse(store.sessions(AgentStore.DIARY).single().pinned)
+    assertTrue(store.sessions(AgentStore.WORK).single().pinned)
+    assertFalse(store.sessions("f1").single().pinned)
+
+    store.delete(2L)
+    assertTrue(store.sessions(AgentStore.WORK).isEmpty())
+    assertEquals(listOf(1L), store.sessions(AgentStore.DIARY).map { it.id })
+    assertEquals(listOf(3L), store.sessions("f1").map { it.id })
+    assertEquals(2L, count(db, "chat_turns"))
+    assertEquals(2L, count(db, "chat_citations"))
+  }
+
+  @Test fun deleteFolderRemovesAllFolderSessionsTurnsCitationsAndLeavesOthers() {
+    val db = openDb()
+    val store = ChatHistoryStore(db)
+    val ansWithCitation = ChatAnswerOutput(
+      "Q",
+      "A",
+      listOf(ChatCitation("L", null, "T", 100L, MemoryRef(MemoryLevel.STANDING, "g", "m"))),
+      ChatAnswerSource.GENERAL,
+    )
+    store.append(1L, 1000L, ansWithCitation, folderId = AgentStore.DIARY)
+    store.append(2L, 2000L, ansWithCitation, folderId = AgentStore.WORK)
+    store.append(3L, 3000L, ansWithCitation, folderId = "f1")
+    store.append(4L, 4000L, ansWithCitation, folderId = "f1")
+    store.setPinned(4L, true)
+
+    assertEquals(2, store.deleteFolder("f1"))
+    assertTrue(store.sessions("f1").isEmpty())
+    assertTrue(store.answers(3L).isEmpty())
+    assertTrue(store.answers(4L).isEmpty())
+
+    assertEquals(listOf(1L), store.sessions(AgentStore.DIARY).map { it.id })
+    assertEquals(listOf(2L), store.sessions(AgentStore.WORK).map { it.id })
+    assertEquals(1, store.answers(1L).size)
+    assertEquals(1, store.answers(2L).size)
+    assertEquals(2L, count(db, "chat_sessions"))
+    assertEquals(2L, count(db, "chat_turns"))
+    assertEquals(2L, count(db, "chat_citations"))
+
+    assertEquals(0, store.deleteFolder("no-such-folder"))
+  }
+
+  @Test fun purgeSpansAllFoldersAndKeepsPinnedInEveryFolder() {
+    val db = openDb()
+    val store = ChatHistoryStore(db)
+    val ans = ChatAnswerOutput(
+      "Q",
+      "A",
+      listOf(ChatCitation("L", null, "T", 100L, MemoryRef(MemoryLevel.STANDING, "g", "m"))),
+      ChatAnswerSource.GENERAL,
+    )
+    val now = 100 * ChatHistoryStore.RETENTION_MS
+    val expired = now - ChatHistoryStore.RETENTION_MS - 1L
+
+    store.append(1L, expired, ans, folderId = AgentStore.DIARY)
+    store.append(2L, expired, ans, folderId = AgentStore.DIARY)
+    store.setPinned(2L, true)
+
+    store.append(3L, expired, ans, folderId = AgentStore.WORK)
+    store.append(4L, expired, ans, folderId = AgentStore.WORK)
+    store.setPinned(4L, true)
+
+    store.append(5L, expired, ans, folderId = "f1")
+    store.append(6L, expired, ans, folderId = "f1")
+    store.setPinned(6L, true)
+
+    assertEquals(3, store.purge(now))
+    assertEquals(listOf(6L, 4L, 2L), store.sessions(null).map { it.id })
+    assertEquals(listOf(2L), store.sessions(AgentStore.DIARY).map { it.id })
+    assertEquals(listOf(4L), store.sessions(AgentStore.WORK).map { it.id })
+    assertEquals(listOf(6L), store.sessions("f1").map { it.id })
+    assertEquals(3L, count(db, "chat_sessions"))
+    assertEquals(3L, count(db, "chat_turns"))
+    assertEquals(3L, count(db, "chat_citations"))
   }
 }
