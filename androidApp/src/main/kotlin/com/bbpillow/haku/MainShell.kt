@@ -4,6 +4,7 @@ import com.bbpillow.haku.page.CategoryRecord
 import com.bbpillow.haku.agent.AgentFolder
 import com.bbpillow.haku.agent.AgentFormat
 import com.bbpillow.haku.agent.AgentStore
+import com.bbpillow.haku.agent.AgentTools
 import com.bbpillow.haku.action.chartAsText
 import com.bbpillow.haku.action.ScriptRunOutput
 import com.bbpillow.haku.thinking.routing.RoutingLayer
@@ -1303,7 +1304,10 @@ private fun ChatTab(
   var categories by remember { mutableStateOf(emptyList<CategoryRecord>()) }
   var folders by remember { mutableStateOf(emptyList<AgentFolder>()) }
   var folderId by remember { mutableStateOf(AgentStore.DIARY) }
+  var foldersLoaded by remember { mutableStateOf(false) }
   val folder = folders.firstOrNull { it.id == folderId }
+  val allowDiary = folder?.let(AgentTools::allowsDiary) ?: (folderId == AgentStore.DIARY)
+  val startNewChat = { onTurns(emptyList()); onSession(ChatSessionState(System.currentTimeMillis())) }
   fun folderScope(f: AgentFolder?) = f?.let { AgentFormat.resolveCategories(it.agent.memory, categories).first }.orEmpty()
   val pickAgent = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
     if (uri == null) return@rememberLauncherForActivityResult
@@ -1314,6 +1318,7 @@ private fun ChatTab(
         categories = graph.safeIo { pages.categories() } ?: categories
         folderId = made.id
         askScope = folderScope(made)
+        startNewChat()
         Toast.makeText(context, AgentFormat.importNote(imported, AgentFormat.resolveCategories(made.agent.memory, categories).second), Toast.LENGTH_LONG).show()
       } catch (e: CancellationException) {
         throw e
@@ -1322,25 +1327,48 @@ private fun ChatTab(
       }
     }
   }
+  var exportingFolder by remember { mutableStateOf<AgentFolder?>(null) }
+  val exportAgent = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+    val target = exportingFolder
+    exportingFolder = null
+    if (uri == null || target == null) return@rememberLauncherForActivityResult
+    scope.launch {
+      val text = AgentFormat.write(target.agent)
+      val written = withContext(Dispatchers.IO) {
+        // the place the user picked can be gone, full or refuse writing (a cloud drive offline)
+        runCatching { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } != null }.getOrDefault(false)
+      }
+      Toast.makeText(
+        context,
+        if (written) "ส่งออกไฟล์แล้ว" else "ส่งออกไม่สำเร็จ ลองเลือกที่เก็บอื่น",
+        Toast.LENGTH_SHORT,
+      ).show()
+    }
+  }
   LaunchedEffect(pinnedPage) {
-    if (pinnedPage != null) return@LaunchedEffect
+    if (pinnedPage != null) {
+      foldersLoaded = false
+      return@LaunchedEffect
+    }
     val (cats, all, selected) = graph.safeIo { Triple(pages.categories(), agents.all(), agents.selectedId()) } ?: return@LaunchedEffect
     categories = cats
     scopeOptions = PageProperties.pickerItems(cats).map { ChatScopeOption(it.id, PageProperties.breadcrumb(it.id, cats)) }
     folders = all
     folderId = selected
     askScope = folderScope(all.firstOrNull { it.id == selected })
+    foldersLoaded = true
   }
   var modelLabel by remember { mutableStateOf(ModelManagerPresenter.NO_MODEL_LABEL) }
   // the calendar insert finishes after recomposition; read the latest turns so a question asked meanwhile is kept
   val latestTurns by rememberUpdatedState(turns)
   val latestSession by rememberUpdatedState(session)
-  val startNewChat = { onTurns(emptyList()); onSession(ChatSessionState(System.currentTimeMillis())) }
   var savedChats by remember { mutableStateOf(emptyList<ChatSessionSummary>()) }
   var historyOpen by rememberSaveable { mutableStateOf(false) }
-  // re-read whenever the empty chat shows or the list closes: a chat just left must appear in "ต่อเรื่องเมื่อกี้"
-  LaunchedEffect(turns.isEmpty(), historyOpen) {
-    savedChats = graph.safeIo { chatHistory.purge(System.currentTimeMillis()); chatHistory.sessions() } ?: emptyList()
+  // re-read after the real folder is loaded so DIARY never flashes before another selected folder loads
+  LaunchedEffect(folderId, foldersLoaded, turns.isEmpty(), historyOpen) {
+    if (!foldersLoaded) return@LaunchedEffect
+    val activeFolderId = folderId
+    savedChats = graph.safeIo { chatHistory.purge(System.currentTimeMillis()); chatHistory.sessions(activeFolderId) } ?: emptyList()
   }
   val openChat: (Long) -> Unit = { id ->
     scope.launch {
@@ -1417,12 +1445,13 @@ private fun ChatTab(
   }
 
   val proposals by graph.actionGate.proposals.collectAsState()
-  var mentionSkills by remember { mutableStateOf(BuiltInSkills.ALL) }
+  var allSkills by remember { mutableStateOf(BuiltInSkills.ALL) }
   var mentionServiceNames by remember { mutableStateOf(emptyMap<String, String>()) }
   LaunchedEffect(Unit) { // re-read each time the chat tab opens
-    mentionSkills = availableSkills(graph)
+    allSkills = availableSkills(graph)
     mentionServiceNames = graph.safeIo { mcpServers.all().associate { it.host to it.name } } ?: emptyMap()
   }
+  val mentionSkills = if (pinnedPage != null) emptyList() else folder?.let { AgentTools.filter(it, allSkills) } ?: allSkills
   val sharedIn by graph.sharedIn.collectAsState()
   LaunchedEffect(sharedIn) { if (sharedIn != null) historyOpen = false }
   if (historyOpen) {
@@ -1434,14 +1463,16 @@ private fun ChatTab(
       onOpen = openChat,
       onDelete = { id ->
         scope.launch {
-          savedChats = graph.safeIo { chatHistory.delete(id); chatHistory.sessions() } ?: savedChats
+          val activeFolderId = folderId
+          savedChats = graph.safeIo { chatHistory.delete(id); chatHistory.sessions(activeFolderId) } ?: savedChats
           if (session.id == id) startNewChat() // the chat on screen was just deleted: its text must not stay up
         }
       },
       onTogglePin = { id ->
         scope.launch {
           val pinned = savedChats.firstOrNull { it.id == id }?.pinned ?: return@launch
-          savedChats = graph.safeIo { chatHistory.setPinned(id, !pinned); chatHistory.sessions() } ?: savedChats
+          val activeFolderId = folderId
+          savedChats = graph.safeIo { chatHistory.setPinned(id, !pinned); chatHistory.sessions(activeFolderId) } ?: savedChats
         }
       },
       contentPadding = FullScreenPadding,
@@ -1450,6 +1481,7 @@ private fun ChatTab(
   }
   /** One question and its answer; [answerOf] gets the fitted session and where to show progress and partial text. */
   fun submit(q: String, answerOf: suspend (ChatSessionState, (String) -> Unit, (String) -> Unit) -> ChatAnswerOutput?) {
+      val activeFolderId = folderId
       val asked = latestTurns + ChatTurn(q, null)
       onTurns(asked)
       chatStop.reset()
@@ -1466,7 +1498,7 @@ private fun ChatTab(
         if (chatStop.discarded) return@launch // forget-everything ran meanwhile: this answer must not bring the chat back
         val at = System.currentTimeMillis()
         // a page-pinned chat is thrown away on close; saved, it would come back as "ต่อเรื่องเมื่อกี้" without its page
-        if (pinnedPage == null) graph.safeIo { chatHistory.append(fitted.id, at, answer) }
+        if (pinnedPage == null) graph.safeIo { chatHistory.append(fitted.id, at, answer, activeFolderId) }
         onSession(fitted.after(answer).copy(lastAtMs = at))
         show(ChatTurn(q, answer))
       }
@@ -1482,15 +1514,19 @@ private fun ChatTab(
     engineLabel = modelLabel,
     onAsk = { q ->
       val chosen = askScope
+      val activeFolder = folder
+      val diaryAllowed = allowDiary
       submit(q) { fitted, progress, partial ->
-        if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, folder?.agent?.instructions.orEmpty(), partial)
-        else askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage, instructions = if (pinnedPage == null) folder?.agent?.instructions.orEmpty() else "")
+        if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, partial)
+        else askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage, instructions = if (pinnedPage == null) activeFolder?.agent?.instructions.orEmpty() else "", allowDiary = diaryAllowed, folder = if (pinnedPage == null) activeFolder else null)
       }
     },
     onSwitchRoute = { q, target ->
+      val activeFolder = folder
+      val diaryAllowed = allowDiary
       submit(q) { fitted, progress, partial ->
         graph.saveRouteExample(q, target)
-        askHaku(graph, q, activeMode, fitted, chatStop, forcedRoute = target, onProgress = progress, onPartial = partial, instructions = folder?.agent?.instructions.orEmpty())
+        askHaku(graph, q, activeMode, fitted, chatStop, forcedRoute = target, onProgress = progress, onPartial = partial, instructions = activeFolder?.agent?.instructions.orEmpty(), allowDiary = diaryAllowed, folder = activeFolder)
       }
     },
     onStop = chatStop::stop,
@@ -1580,18 +1616,35 @@ private fun ChatTab(
     folders = if (pinnedPage != null) emptyList() else folders.map { ChatScopeOption(it.id, it.agent.name) },
     folderId = folderId,
     onSelectFolder = { id ->
-      folderId = id
-      askScope = folderScope(folders.firstOrNull { it.id == id })
-      scope.launch { graph.safeIo { agents.select(id) } }
+      if (id != folderId) {
+        folderId = id
+        askScope = folderScope(folders.firstOrNull { it.id == id })
+        startNewChat()
+        scope.launch { graph.safeIo { agents.select(id) } }
+      }
     },
     onImportFolder = { pickAgent.launch(arrayOf("text/*", "application/octet-stream")) },
+    onExportFolder = (folder ?: folders.firstOrNull())?.let { current ->
+      {
+        exportingFolder = current
+        exportAgent.launch(AgentFormat.exportFileName(current.agent.name))
+      }
+    },
     deletableFolders = folders.filterNot { it.builtIn }.map { it.id }.toSet(),
     onDeleteFolder = { id ->
       scope.launch {
-        val (all, selected) = graph.safeIo { agents.remove(id); agents.all() to agents.selectedId() } ?: return@launch
+        val (all, selected, sessions) = graph.safeIo {
+          chatHistory.deleteFolder(id)
+          agents.remove(id)
+          val remaining = agents.all()
+          val nextId = agents.selectedId()
+          Triple(remaining, nextId, chatHistory.sessions(nextId))
+        } ?: return@launch
         folders = all
         folderId = selected
         askScope = folderScope(all.firstOrNull { it.id == selected })
+        savedChats = sessions
+        startNewChat()
       }
     },
     contentPadding = FullScreenPadding,
@@ -1627,16 +1680,18 @@ internal suspend fun askHaku(
   pinned: PageAsk? = null,
   /** The chosen agent folder's standing prompt (P3.9). */
   instructions: String = "",
+  allowDiary: Boolean = true,
+  folder: AgentFolder? = null,
   onProgress: (String) -> Unit = {},
   onPartial: (String) -> Unit = {},
 ): ChatAnswerOutput? {
   if (pinned != null) return askPinned(graph, question, pinned, stop, onPartial)
-  val skills = availableSkills(graph)
+  val skills = availableSkills(graph).let { all -> folder?.let { AgentTools.filter(it, all) } ?: all }
   val mention = MentionParser.parse(question, skills)
   if (forcedRoute == null) {
-    answerWithoutModel(graph, question, mention)?.let { graph.safeIo { routingStats.increment(RoutingLayer.RULE) }; return it }
+    answerWithoutModel(graph, question, mention, allowDiary)?.let { graph.safeIo { routingStats.increment(RoutingLayer.RULE) }; return it }
   }
-  return graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, forcedRoute, onProgress, onPartial, instructions) }
+  return graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, forcedRoute, onProgress, onPartial, instructions, allowDiary) }
 }
 
 /** [askHaku] pinned to one page: only that page's text goes in the prompt, and only to the on-device model. */
@@ -1669,9 +1724,20 @@ private suspend fun askPinned(
 }
 
 /** "ถามจากหมวด" (plan M1): only the NOTE pages of [categoryIds] go in, only to the on-device model, and the answer cites them. */
-internal suspend fun askCategories(graph: AppGraph, question: String, categoryIds: Set<String>, contextTokens: Int, stop: ChatStop?, instructions: String = "", onPartial: (String) -> Unit): ChatAnswerOutput? {
+internal suspend fun askCategories(
+  graph: AppGraph,
+  question: String,
+  categoryIds: Set<String>,
+  contextTokens: Int,
+  stop: ChatStop?,
+  instructions: String = "",
+  folder: AgentFolder? = null,
+  onPartial: (String) -> Unit,
+): ChatAnswerOutput? {
+  val skills = availableSkills(graph).let { all -> folder?.let { AgentTools.filter(it, all) } ?: all }
+  val allowDiary = folder?.let(AgentTools::allowsDiary) ?: true
   // a picked chip must not swallow "เปิดไวไฟ" or "นัดหมอพรุ่งนี้ 10 โมง": rule answers go first, as in askHaku
-  answerWithoutModel(graph, question, MentionParser.parse(question, availableSkills(graph)))?.let { return it }
+  answerWithoutModel(graph, question, MentionParser.parse(question, skills), allowDiary)?.let { return it }
   val budget = minOf(CategoryAsk.DEFAULT_BUDGET_TOKENS, contextTokens * 3 / 10)
   val ctx = graph.safeIo { categoryAsk.context(categoryIds, question, budget, tzOffsetMinutes = graph.tzOffsetMinutes) }
     ?: return ChatAnswerOutput(question, "อ่านหน้าในหมวดไม่ได้ ลองใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
@@ -1739,7 +1805,7 @@ internal class ChatStop {
  * The rule-only answers (appointment card, "ถ้า … ให้เตือน …", unknown @name). No model is used, so these never wait for
  * the warm-up (a cold load is ~18 s). Null = the question needs the model.
  */
-private suspend fun answerWithoutModel(graph: AppGraph, question: String, mention: Mention?): ChatAnswerOutput? = when (mention) {
+private suspend fun answerWithoutModel(graph: AppGraph, question: String, mention: Mention?, allowDiary: Boolean = true): ChatAnswerOutput? = when (mention) {
   // "@ปฏิทิน พรุ่งนี้ 10 โมง ทำฟัน": the pick itself is the appointment cue, so "นัด" is put in front for the parser
   is Mention.Skill ->
     if (mention.skill.action == CalendarAddArgs.ACTION && mention.rest.isNotBlank()) proposeAppointment(graph, "นัด ${mention.rest}")
@@ -1751,8 +1817,10 @@ private suspend fun answerWithoutModel(graph: AppGraph, question: String, mentio
   }
   null -> graph.deviceCommand.tryHandle(question) // P4.4: "เปิดไฟฉาย" never waits for a model
     ?: proposeAppointment(graph, question)
-    ?: graph.safeIo { intentCommand.tryHandle(question, System.currentTimeMillis()) } // P5.3 "ถ้า … ให้เตือน …"
-      ?.also { if (it.text != IntentCommand.UNCLEAR) graph.needNotifications.value = true }
+    ?: if (allowDiary) {
+      graph.safeIo { intentCommand.tryHandle(question, System.currentTimeMillis()) } // P5.3 "ถ้า … ให้เตือน …"
+        ?.also { if (it.text != IntentCommand.UNCLEAR) graph.needNotifications.value = true }
+    } else null
 }
 
 /** `@ค้นบันทึก หมอฟัน`: the skills whose slots the typed text fills by itself, so no model is needed. Null = let the model fill them. */
@@ -1805,6 +1873,7 @@ private suspend fun askOnce(
   onProgress: (String) -> Unit,
   onPartial: (String) -> Unit,
   instructions: String = "",
+  allowDiary: Boolean = true,
 ): ChatAnswerOutput? {
   if (forcedRoute == null) {
     // "@ปฏิทิน …" / "@host …" (popup pick) = use exactly that, no picker; the gate card still asks before anything runs
@@ -1815,14 +1884,19 @@ private suspend fun askOnce(
     }
     if (ChatModes.picksToolsByItself(mode)) {
       val pickable = skills.filter { it.source != SkillSource.BUILT_IN || it.name in BuiltInSkills.AUTO_PICKED }
-      graph.pickSkill(question, pickable)?.let { graph.safeIo { routingStats.increment(RoutingLayer.EMBEDDING) }; if (BuildConfig.DEBUG) Log.d("HakuSkill", "picked ${it.name}"); return runSkill(graph, question, question, listOf(it), onProgress = onProgress) }
+      if (pickable.isNotEmpty()) {
+        graph.pickSkill(question, pickable)?.let { graph.safeIo { routingStats.increment(RoutingLayer.EMBEDDING) }; if (BuildConfig.DEBUG) Log.d("HakuSkill", "picked ${it.name}"); return runSkill(graph, question, question, listOf(it), onProgress = onProgress) }
+      }
     }
   }
   val now = System.currentTimeMillis()
-  val embedRoute = if (forcedRoute == null && ChatPresenter.shouldRunEmbedRoute(question, now, graph.tzOffsetMinutes, session)) graph.routeQuestion(question) else null
-  val semantic = graph.questionSemantic(question) // words-only while the embedder is cold or absent
-  val categories = graph.questionCategories(question)
-  val (presenter, retrieval) = graph.safeIo { composeRecent(now); chat to chat.retrieve(ChatQuestionInput(question, now, profile.load().style, session, instructions), semantic, categories, embedVerdict = embedRoute, forcedRoute = forcedRoute) } ?: return null
+  val embedRoute = if (allowDiary && forcedRoute == null && ChatPresenter.shouldRunEmbedRoute(question, now, graph.tzOffsetMinutes, session)) graph.routeQuestion(question) else null
+  val semantic = if (allowDiary) graph.questionSemantic(question) else null // words-only while the embedder is cold or absent
+  val categories = if (allowDiary) graph.questionCategories(question) else null
+  val (presenter, retrieval) = graph.safeIo {
+    if (allowDiary) composeRecent(now)
+    chat to chat.retrieve(ChatQuestionInput(question, now, profile.load().style, session, instructions, allowDiary = allowDiary), semantic, categories, embedVerdict = embedRoute, forcedRoute = forcedRoute)
+  } ?: return null
   // numbers only, no question text: the evidence the router saw (tuning the retrieval gate on device)
   if (BuildConfig.DEBUG) Log.d("HakuRoute", "route=${retrieval.route} layer=${retrieval.routeLayer} margin=${retrieval.routeMargin?.let { "%.4f".format(it) } ?: "null"} wordHit=${retrieval.wordHit} topCos=${retrieval.context.topSemanticCosine} semantic=${semantic != null}")
   val config = modelConfigOrNull(graph) ?: return retrieval.fallback
