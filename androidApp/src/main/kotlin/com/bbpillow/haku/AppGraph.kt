@@ -30,6 +30,10 @@ import com.bbpillow.haku.thinking.device.DeviceActionIds
 import com.bbpillow.haku.surface.chat.LastContextHolder
 import com.bbpillow.haku.surface.chat.DeviceCommandHandler
 import com.bbpillow.haku.skill.SkillStore
+import com.bbpillow.haku.agent.AgentFolder
+import com.bbpillow.haku.agent.AgentFormat
+import com.bbpillow.haku.agent.AgentImport
+import com.bbpillow.haku.agent.AgentStore
 import com.bbpillow.haku.skill.SkillImportValidator
 import com.bbpillow.haku.skill.BuiltInSkills
 import com.bbpillow.haku.platform.skill.SkillUrlFetcher
@@ -228,6 +232,13 @@ class AppGraph(val app: Application) {
     io { skills.put(skill) }
   }
 
+  /** An AGENT.md the user picked (P3.9): a new folder, now selected. Throws with a Thai message. */
+  suspend fun importAgent(markdown: String): Pair<AgentFolder, AgentImport> {
+    val tools = io { (BuiltInSkills.ALL + skills.all()).map { it.name }.toSet() } + IMPORTABLE_ACTIONS.keys
+    val imported = AgentFormat.import(markdown, tools)
+    return io { agents.create(imported.agent).also { agents.select(it.id) } } to imported
+  }
+
   suspend fun importSkillFrom(url: String) = importSkill(withContext(Dispatchers.IO) { skillFetcher.fetch(url, System.currentTimeMillis()) })
 
   /** What the last chat question sent to the model (E5). RAM only, gone with forget-everything. */
@@ -325,6 +336,8 @@ class AppGraph(val app: Application) {
     val mcpKeys = McpKeyStore(DataKeys.files, app.filesDir.resolve("mcp-keys").path.toPath())
     /** Skills the user imported: settings, like the MCP servers. */
     val skills = SkillStore(DataKeys.files, app.filesDir.resolve("skills").path.toPath())
+    /** Agent folders (P3.9 AGENT.md): settings like skills. */
+    val agents = AgentStore(DataKeys.files, app.filesDir.resolve("agents").path.toPath())
     val events = CaptureEventStore(db)
     val places = PlaceStore(db)
     private val pipeline = TextPipeline(IcuWordSegmenter())

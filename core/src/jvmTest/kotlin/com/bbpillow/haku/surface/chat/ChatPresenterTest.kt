@@ -77,6 +77,19 @@ class ChatPresenterTest {
     assertFalse("ร้านกาแฟ" in model.prompts.single(), "general path must not see the diary")
   }
 
+  @Test fun `a folder's standing prompt reaches general answers only`() = runTest {
+    seed()
+    val rule = "ตอบเป็นข้อ ๆ และใส่หน่วยบาท"
+    val general = ReplyModel("ค่ะ")
+    chat.answer(chat.retrieve(ChatQuestionInput("สูตรต้มยำกุ้งทำยังไง", RecallRig.NOW, instructions = rule)), LocalModelClient(general))
+    val prompt = general.prompts.single()
+    assertTrue(rule in prompt)
+    assertTrue(prompt.indexOf(rule) < prompt.indexOf("ห้ามเดา"), "Haku's rules come after an imported prompt so they win")
+    val diary = ReplyModel("ค่ะ")
+    chat.answer(chat.retrieve(ChatQuestionInput("ฉันไปร้านกาแฟกี่ครั้ง", RecallRig.NOW, instructions = rule)), LocalModelClient(diary))
+    assertFalse(rule in diary.prompts.single(), "diary answers keep their own strict prompt")
+  }
+
   @Test fun `the inspector shows what the prompt held - every item or none`() = runTest {
     seed()
     val seen = mutableSetOf<Boolean>()

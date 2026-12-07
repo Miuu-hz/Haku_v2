@@ -42,6 +42,7 @@ import org.json.JSONObject
  * `adb shell am broadcast -n com.bbpillow.haku/.AskDebugReceiver -a com.bbpillow.haku.debug.ASK --es q "<question>" [--es id "<tag>"] [--ez warm true]`
  * `adb shell am broadcast -n com.bbpillow.haku/.AskDebugReceiver -a com.bbpillow.haku.debug.ASK_UNLOAD`
  * ASK_FULL `--es scope "ธุรกิจ/บริหาร;ชีวิต"` asks as the "ถามจากหมวด" chips do (category paths from the top, `;` between).
+ * ASK_FULL `--es instructions "ตอบเป็นข้อ ๆ"` = an agent folder's standing prompt (P3.9), as the folder switcher passes it.
  * `-a com.bbpillow.haku.debug.WARM` warms the chat's models as opening the chat tab does (AppGraph.warmth, 60 s idle).
  */
 class AskDebugReceiver : BroadcastReceiver() {
@@ -82,6 +83,7 @@ class AskDebugReceiver : BroadcastReceiver() {
             val stopMs = intent.getIntExtra("stop_ms", 0).toLong()
             val stop = ChatStop()
             var streamedPieces = 0
+            val instructions = intent.getStringExtra("instructions").orEmpty()
             val scopePaths = intent.getStringExtra("scope")?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
             val a = mutex.withLock {
               if (scopePaths.isNotEmpty()) {
@@ -90,11 +92,11 @@ class AskDebugReceiver : BroadcastReceiver() {
                 if (missing.isNotEmpty()) Log.w(TAG, "scope: no category for $missing")
                 // debug build only: the exact page text the chips would send, to judge the answer against
                 if (intent.getBooleanExtra("show_context", false)) Log.i(TAG, "scope context: " + app.graph.safeIo { categoryAsk.context(ids, question) }?.text)
-                return@withLock askCategories(app.graph, question, ids, app.graph.llmSettings.load().contextTokens, stop) { streamedPieces++ }
+                return@withLock askCategories(app.graph, question, ids, app.graph.llmSettings.load().contextTokens, stop, instructions) { streamedPieces++ }
               }
-              if (!chat) return@withLock askHaku(app.graph, question)
+              if (!chat) return@withLock askHaku(app.graph, question, instructions = instructions)
               val fitted = compactChat(app.graph, chatSession ?: ChatSessionState(System.currentTimeMillis()), app.graph.llmSettings.load().contextTokens)
-              askHaku(app.graph, question, ChatMode.GENERAL, fitted, stop) {
+              askHaku(app.graph, question, ChatMode.GENERAL, fitted, stop, instructions = instructions) {
                 if (streamedPieces++ == 0 && stopMs > 0) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(stop::stop, stopMs)
               }.also { answer ->
                 chatSession = answer?.let(fitted::after) ?: fitted

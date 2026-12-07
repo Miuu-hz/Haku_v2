@@ -1,5 +1,9 @@
 package com.bbpillow.haku
 
+import com.bbpillow.haku.page.CategoryRecord
+import com.bbpillow.haku.agent.AgentFolder
+import com.bbpillow.haku.agent.AgentFormat
+import com.bbpillow.haku.agent.AgentStore
 import com.bbpillow.haku.action.chartAsText
 import com.bbpillow.haku.action.ScriptRunOutput
 import com.bbpillow.haku.thinking.routing.RoutingLayer
@@ -1295,10 +1299,37 @@ private fun ChatTab(
   // "ถามจากหมวด" (plan M1): never on a page-pinned sheet, which already answers from its one page
   var askScope by remember { mutableStateOf(emptySet<String>()) }
   var scopeOptions by remember { mutableStateOf(emptyList<ChatScopeOption>()) }
+  // agent folders (P3.9): a folder's `memory: category:` picks those chips, its standing prompt shapes general answers
+  var categories by remember { mutableStateOf(emptyList<CategoryRecord>()) }
+  var folders by remember { mutableStateOf(emptyList<AgentFolder>()) }
+  var folderId by remember { mutableStateOf(AgentStore.DIARY) }
+  val folder = folders.firstOrNull { it.id == folderId }
+  fun folderScope(f: AgentFolder?) = f?.let { AgentFormat.resolveCategories(it.agent.memory, categories).first }.orEmpty()
+  val pickAgent = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri == null) return@rememberLauncherForActivityResult
+    scope.launch {
+      try {
+        val (made, imported) = graph.importAgent(withContext(Dispatchers.IO) { readSkillFile(context, uri) })
+        folders = graph.safeIo { agents.all() } ?: folders
+        categories = graph.safeIo { pages.categories() } ?: categories
+        folderId = made.id
+        askScope = folderScope(made)
+        Toast.makeText(context, AgentFormat.importNote(imported, AgentFormat.resolveCategories(made.agent.memory, categories).second), Toast.LENGTH_LONG).show()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Toast.makeText(context, e.message ?: "นำเข้าแฟ้มไม่สำเร็จ", Toast.LENGTH_LONG).show()
+      }
+    }
+  }
   LaunchedEffect(pinnedPage) {
     if (pinnedPage != null) return@LaunchedEffect
-    val cats = graph.safeIo { pages.categories() } ?: return@LaunchedEffect
+    val (cats, all, selected) = graph.safeIo { Triple(pages.categories(), agents.all(), agents.selectedId()) } ?: return@LaunchedEffect
+    categories = cats
     scopeOptions = PageProperties.pickerItems(cats).map { ChatScopeOption(it.id, PageProperties.breadcrumb(it.id, cats)) }
+    folders = all
+    folderId = selected
+    askScope = folderScope(all.firstOrNull { it.id == selected })
   }
   var modelLabel by remember { mutableStateOf(ModelManagerPresenter.NO_MODEL_LABEL) }
   // the calendar insert finishes after recomposition; read the latest turns so a question asked meanwhile is kept
@@ -1452,14 +1483,14 @@ private fun ChatTab(
     onAsk = { q ->
       val chosen = askScope
       submit(q) { fitted, progress, partial ->
-        if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, partial)
-        else askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage)
+        if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, folder?.agent?.instructions.orEmpty(), partial)
+        else askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage, instructions = if (pinnedPage == null) folder?.agent?.instructions.orEmpty() else "")
       }
     },
     onSwitchRoute = { q, target ->
       submit(q) { fitted, progress, partial ->
         graph.saveRouteExample(q, target)
-        askHaku(graph, q, activeMode, fitted, chatStop, forcedRoute = target, onProgress = progress, onPartial = partial)
+        askHaku(graph, q, activeMode, fitted, chatStop, forcedRoute = target, onProgress = progress, onPartial = partial, instructions = folder?.agent?.instructions.orEmpty())
       }
     },
     onStop = chatStop::stop,
@@ -1546,6 +1577,14 @@ private fun ChatTab(
     scope = askScope,
     onToggleScope = { id -> askScope = if (id in askScope) askScope - id else askScope + id },
     onOpenPage = onOpenPage,
+    folders = if (pinnedPage != null) emptyList() else folders.map { ChatScopeOption(it.id, it.agent.name) },
+    folderId = folderId,
+    onSelectFolder = { id ->
+      folderId = id
+      askScope = folderScope(folders.firstOrNull { it.id == id })
+      scope.launch { graph.safeIo { agents.select(id) } }
+    },
+    onImportFolder = { pickAgent.launch(arrayOf("text/*", "application/octet-stream")) },
     contentPadding = FullScreenPadding,
     onBack = onBack,
   )
@@ -1577,6 +1616,8 @@ internal suspend fun askHaku(
   forcedRoute: ChatRoute? = null,
   /** "ถามเกี่ยวกับหน้านี้": answer from this page only, on the on-device model (an external provider is never used here). */
   pinned: PageAsk? = null,
+  /** The chosen agent folder's standing prompt (P3.9). */
+  instructions: String = "",
   onProgress: (String) -> Unit = {},
   onPartial: (String) -> Unit = {},
 ): ChatAnswerOutput? {
@@ -1586,7 +1627,7 @@ internal suspend fun askHaku(
   if (forcedRoute == null) {
     answerWithoutModel(graph, question, mention)?.let { graph.safeIo { routingStats.increment(RoutingLayer.RULE) }; return it }
   }
-  return graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, forcedRoute, onProgress, onPartial) }
+  return graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, forcedRoute, onProgress, onPartial, instructions) }
 }
 
 /** [askHaku] pinned to one page: only that page's text goes in the prompt, and only to the on-device model. */
@@ -1619,7 +1660,7 @@ private suspend fun askPinned(
 }
 
 /** "ถามจากหมวด" (plan M1): only the NOTE pages of [categoryIds] go in, only to the on-device model, and the answer cites them. */
-internal suspend fun askCategories(graph: AppGraph, question: String, categoryIds: Set<String>, contextTokens: Int, stop: ChatStop?, onPartial: (String) -> Unit): ChatAnswerOutput? {
+internal suspend fun askCategories(graph: AppGraph, question: String, categoryIds: Set<String>, contextTokens: Int, stop: ChatStop?, instructions: String = "", onPartial: (String) -> Unit): ChatAnswerOutput? {
   // a picked chip must not swallow "เปิดไวไฟ" or "นัดหมอพรุ่งนี้ 10 โมง": rule answers go first, as in askHaku
   answerWithoutModel(graph, question, MentionParser.parse(question, availableSkills(graph)))?.let { return it }
   val budget = minOf(CategoryAsk.DEFAULT_BUDGET_TOKENS, contextTokens * 3 / 10)
@@ -1629,7 +1670,7 @@ internal suspend fun askCategories(graph: AppGraph, question: String, categoryId
   Log.d("HakuAsk", "category ask: ${ctx.pageCount} pages in scope, ${ctx.sources.size} sent, ${ctx.text.length} chars, budget $budget")
   if (ctx.sources.isEmpty()) return ChatAnswerOutput(question, CategoryAsk.emptyAnswer(ctx), emptyList(), ChatAnswerSource.RETRIEVAL)
   val pinned = PageAsk(pageId = "", title = ctx.scopeLabel, text = ctx.text)
-  val answer = askPinned(graph, question, pinned, stop, onPartial, prompt = CategoryAsk.prompt(ctx, question)) ?: return null
+  val answer = askPinned(graph, question, pinned, stop, onPartial, prompt = CategoryAsk.prompt(ctx, question, instructions)) ?: return null
   val text = CategoryAsk.cleanAnswer(answer.text, question)
   return answer.copy(text = text, citations = CategoryAsk.citations(text, ctx))
 }
@@ -1754,6 +1795,7 @@ private suspend fun askOnce(
   forcedRoute: ChatRoute? = null,
   onProgress: (String) -> Unit,
   onPartial: (String) -> Unit,
+  instructions: String = "",
 ): ChatAnswerOutput? {
   if (forcedRoute == null) {
     // "@ปฏิทิน …" / "@host …" (popup pick) = use exactly that, no picker; the gate card still asks before anything runs
@@ -1771,7 +1813,7 @@ private suspend fun askOnce(
   val embedRoute = if (forcedRoute == null && ChatPresenter.shouldRunEmbedRoute(question, now, graph.tzOffsetMinutes, session)) graph.routeQuestion(question) else null
   val semantic = graph.questionSemantic(question) // words-only while the embedder is cold or absent
   val categories = graph.questionCategories(question)
-  val (presenter, retrieval) = graph.safeIo { composeRecent(now); chat to chat.retrieve(ChatQuestionInput(question, now, profile.load().style, session), semantic, categories, embedVerdict = embedRoute, forcedRoute = forcedRoute) } ?: return null
+  val (presenter, retrieval) = graph.safeIo { composeRecent(now); chat to chat.retrieve(ChatQuestionInput(question, now, profile.load().style, session, instructions), semantic, categories, embedVerdict = embedRoute, forcedRoute = forcedRoute) } ?: return null
   // numbers only, no question text: the evidence the router saw (tuning the retrieval gate on device)
   if (BuildConfig.DEBUG) Log.d("HakuRoute", "route=${retrieval.route} layer=${retrieval.routeLayer} margin=${retrieval.routeMargin?.let { "%.4f".format(it) } ?: "null"} wordHit=${retrieval.wordHit} topCos=${retrieval.context.topSemanticCosine} semantic=${semantic != null}")
   val config = modelConfigOrNull(graph) ?: return retrieval.fallback
