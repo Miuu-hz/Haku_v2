@@ -23,6 +23,7 @@ import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 import com.bbpillow.haku.capture.EventMarkRepository
 import com.bbpillow.haku.goal.GoalRepository
 import com.bbpillow.haku.page.PageRepository
+import com.bbpillow.haku.security.backup.RecoveryCodeRepository
 
 /**
  * "Forget everything" (PDPA s.33). Order matters: capture events go first (tombstoned, so a calendar re-read cannot
@@ -67,6 +68,8 @@ class ForgetEverything(
   private val widgets: WidgetConfigRepository? = null,
   /** Block pages, blocks, and categories; null only in older tests. */
   private val pages: PageRepository? = null,
+  /** Device backup recovery code; null only in older tests. */
+  private val recoveryCode: RecoveryCodeRepository? = null,
 ) {
   /** Returns how many capture events were erased. */
   fun run(): Int {
@@ -90,6 +93,7 @@ class ForgetEverything(
     eventMarks?.clear()
     widgets?.clear()
     pages?.clear()
+    recoveryCode?.clear()
     memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
     val cleared = p.copy(

@@ -4,6 +4,7 @@ plugins {
 }
 
 kotlin {
+  applyDefaultHierarchyTemplate()
   androidTarget { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
   // Host target: runs the SQLite tests without an emulator (sqlite-bundled ships desktop natives).
   jvm()
@@ -15,6 +16,18 @@ kotlin {
       implementation(libs.kotlinx.coroutines.core)
       implementation(libs.okio)
       api(libs.androidx.sqlite)
+    }
+    val jvmCommonMain by creating {
+      dependsOn(commonMain.get())
+      dependencies {
+        implementation(libs.bcprov.jdk18on)
+      }
+    }
+    jvmMain {
+      dependsOn(jvmCommonMain)
+    }
+    androidMain {
+      dependsOn(jvmCommonMain)
     }
     jvmTest.dependencies {
       implementation(libs.androidx.sqlite.bundled)
