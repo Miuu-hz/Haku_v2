@@ -33,12 +33,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** [session] = what this chat has said so far; null = a one-off question that neither reads nor continues a chat. */
 /** [instructions] = the agent folder's standing prompt (P3.9 AGENT.md body); it shapes general answers, under Haku's own rules. */
+/** [allowDiary] = false when the active agent folder lacks diary:read; fail-closed in [ChatPresenter.retrieve]. */
 data class ChatQuestionInput(
   val question: String,
   val nowEpochMs: Long,
   val style: DiaryStyle = DiaryStyle(),
   val session: ChatSessionState? = null,
   val instructions: String = "",
+  val allowDiary: Boolean = true,
 )
 
 /** One source line behind an answer. [day] = local yyyy-MM-dd for a diary line (link to that timeline day), null for a core fact. */
@@ -119,6 +121,11 @@ class ChatPresenter(
     forcedRoute: ChatRoute? = null,
   ): ChatRetrievalOutput {
     val question = input.question.trim()
+    if (!input.allowDiary) {
+      // Fail-closed: folders without diary:read must never invoke nowState or touch memory/index.
+      val context = AssembledContext(question, budgetTokens, emptyList(), emptyList(), listOf("diary:read gated"))
+      return generalRetrievalOutput(input, question, context, wordHit = false, routeLayer = RouteDecisionLayer.RULE)
+    }
     val now = nowState?.invoke(input.nowEpochMs)
     val ownTime = TimeWords.find(Normalizer.normalize(TextInput(question, "th")).normalized, input.nowEpochMs, tzOffsetMinutes) != null
     val session = input.session
@@ -149,23 +156,7 @@ class ChatPresenter(
     }
     val alternateRoute = if (decision.greyZone) decision.route.other() else null
     if (decision.route == ChatRoute.GENERAL) {
-      val unavailable = ChatAnswerOutput(
-        question,
-        input.style.particle.appendTo(GENERAL_UNAVAILABLE),
-        emptyList(),
-        ChatAnswerSource.RETRIEVAL,
-        alternateRoute = alternateRoute,
-      )
-      return ChatRetrievalOutput(
-        input,
-        context,
-        emptyList(),
-        unavailable,
-        decision.route,
-        wordHit = wordHit,
-        routeLayer = decision.layer,
-        routeMargin = decision.margin,
-      )
+      return generalRetrievalOutput(input, question, context, wordHit, decision.layer, decision.margin, alternateRoute)
     }
     val fallback = if (isQuestion(question) || topic != null) {
       ChatAnswerOutput(question, retrievalText(records, found, input.style), citations, ChatAnswerSource.RETRIEVAL, alternateRoute = alternateRoute)
@@ -182,6 +173,35 @@ class ChatPresenter(
       wordHit = wordHit,
       routeLayer = decision.layer,
       routeMargin = decision.margin,
+    )
+  }
+
+  private fun generalRetrievalOutput(
+    input: ChatQuestionInput,
+    question: String,
+    context: AssembledContext,
+    wordHit: Boolean,
+    routeLayer: RouteDecisionLayer,
+    routeMargin: Float? = null,
+    alternateRoute: ChatRoute? = null,
+  ): ChatRetrievalOutput {
+    val unavailable = ChatAnswerOutput(
+      question,
+      input.style.particle.appendTo(GENERAL_UNAVAILABLE),
+      emptyList(),
+      ChatAnswerSource.RETRIEVAL,
+      alternateRoute = alternateRoute,
+    )
+    return ChatRetrievalOutput(
+      input,
+      context,
+      emptyList(),
+      unavailable,
+      ChatRoute.GENERAL,
+      followsUp = null,
+      wordHit = wordHit,
+      routeLayer = routeLayer,
+      routeMargin = routeMargin,
     )
   }
 
