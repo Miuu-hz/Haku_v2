@@ -56,6 +56,7 @@ fun SettingsScreen(
   onOpenPrivacyNotice: () -> Unit = {},
   onOpenLicenses: () -> Unit = {},
   onOpenMyData: () -> Unit = {},
+  onOpenBackup: () -> Unit = {},
   onOpenPlus: () -> Unit = {},
   planLabel: String = "ระดับฟรี",
   captureOn: Boolean = false,
@@ -104,7 +105,8 @@ fun SettingsScreen(
     )
 
     SectionLabel("ข้อมูลของฉัน", Modifier.padding(top = 4.dp))
-    NavRow(HakuIcons.File, "ข้อมูลของฉัน", "ส่งออก สำรอง ลืมทุกอย่าง", onOpenMyData)
+    NavRow(HakuIcons.File, "ข้อมูลของฉัน", "ส่งออกและลืมทุกอย่าง", onOpenMyData)
+    NavRow(HakuIcons.Lock, "สำรองและกู้คืน", "ไฟล์สำรองเข้ารหัสด้วยรหัสกู้คืน", onOpenBackup)
 
     SectionLabel("Haku Plus", Modifier.padding(top = 4.dp))
     NavRow(HakuIcons.Spark, "Haku Plus", planLabel, onOpenPlus)
