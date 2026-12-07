@@ -121,6 +121,14 @@ class AskDebugReceiver : BroadcastReceiver() {
       // M1 test data under its own "ZZ-M1" categories, so a scoped ask never needs the user's pages; UNSEED removes all of it
       ACTION_SEED_M1 -> DebugJob.start(context) { app.graph.safeIo { seedM1(this) }; Log.i(TAG, "seeded M1 test pages") }
       ACTION_UNSEED_M1 -> DebugJob.start(context) { app.graph.safeIo { unseedM1(this) }; Log.i(TAG, "removed M1 test pages") }
+      // B3 on-device check: PAGE-index search for --es q, forExternal and export, naming only ZZ test pages (others are counted)
+      ACTION_PAGE_CHECK -> {
+        val q = intent.getStringExtra("q").orEmpty()
+        DebugJob.start(context) {
+          val line = app.graph.safeIo { pageCheck(this, q) }
+          Log.i(TAG, "page check: $line")
+        }
+      }
       else -> Unit
     }
   }
@@ -269,6 +277,7 @@ class AskDebugReceiver : BroadcastReceiver() {
 
     const val ACTION_SEED_M1 = "com.bbpillow.haku.debug.SEED_M1"
     const val ACTION_UNSEED_M1 = "com.bbpillow.haku.debug.UNSEED_M1"
+    const val ACTION_PAGE_CHECK = "com.bbpillow.haku.debug.PAGE_CHECK"
     private val M1_CATEGORIES = listOf(Triple("zz-m1", null, "ZZ-M1"), Triple("zz-m1-mkt", "zz-m1", "การตลาด"), Triple("zz-other", null, "ZZ-อื่น"))
     private val M1_PAGES = listOf(
       Triple("zz-p-cost", "zz-m1", "ต้นทุนร้านกาแฟ" to listOf("ต้นทุนลาเต้แก้วละ 32 บาท ขายแก้วละ 65 บาท", "ค่าเช่าร้านเดือนละ 18,000 บาท")),
@@ -286,6 +295,23 @@ class AskDebugReceiver : BroadcastReceiver() {
         })
         g.pageIndexer.reindex(id)
       }
+    }
+
+    fun pageCheck(g: AppGraph.Data, q: String): String {
+      val hitPages = if (q.isBlank()) emptyList() else g.searchIndex.search(
+        com.bbpillow.haku.memory.index.SearchQueryInput(text = q, limit = 50, levels = setOf(com.bbpillow.haku.memory.MemoryLevel.PAGE)),
+      ).mapNotNull { it.memory?.ref?.group }.distinct()
+      val zzIds = g.pages.pages(null).map { it.id }.filter { it.startsWith("zz-") }
+      val external = g.pageContext.forExternal(zzIds)
+      val export = g.transparency.exportMarkdown()
+      return JSONObject().put("q", q)
+        .put("zzHits", JSONArray(hitPages.filter { it.startsWith("zz-") }))
+        .put("otherHits", hitPages.count { !it.startsWith("zz-") })
+        .put("zzPages", JSONArray(zzIds))
+        .put("zzExternal", JSONArray(external.pages.map { it.pageId }))
+        .put("zzLocked", external.lockedExcludedCount)
+        .put("zzInExport", JSONArray(M1_PAGES.filter { export.contains(it.third.first) }.map { it.first }))
+        .toString()
     }
 
     fun unseedM1(g: AppGraph.Data) {
