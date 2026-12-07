@@ -1306,7 +1306,8 @@ private fun ChatTab(
   var folderId by remember { mutableStateOf(AgentStore.DIARY) }
   var foldersLoaded by remember { mutableStateOf(false) }
   val folder = folders.firstOrNull { it.id == folderId }
-  val allowDiary = folder?.let(AgentTools::allowsDiary) ?: (folderId == AgentStore.DIARY)
+  // fail closed: until the selected folder is known (or if reading it failed) no question may reach the diary
+  val allowDiary = foldersLoaded && folder?.let(AgentTools::allowsDiary) == true
   val startNewChat = { onTurns(emptyList()); onSession(ChatSessionState(System.currentTimeMillis())) }
   fun folderScope(f: AgentFolder?) = f?.let { AgentFormat.resolveCategories(it.agent.memory, categories).first }.orEmpty()
   val pickAgent = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1451,7 +1452,7 @@ private fun ChatTab(
     allSkills = availableSkills(graph)
     mentionServiceNames = graph.safeIo { mcpServers.all().associate { it.host to it.name } } ?: emptyMap()
   }
-  val mentionSkills = if (pinnedPage != null) emptyList() else folder?.let { AgentTools.filter(it, allSkills) } ?: allSkills
+  val mentionSkills = if (pinnedPage != null) emptyList() else folder?.let { AgentTools.filter(it, allSkills) } ?: emptyList()
   val sharedIn by graph.sharedIn.collectAsState()
   LaunchedEffect(sharedIn) { if (sharedIn != null) historyOpen = false }
   if (historyOpen) {
@@ -1624,7 +1625,7 @@ private fun ChatTab(
       }
     },
     onImportFolder = { pickAgent.launch(arrayOf("text/*", "application/octet-stream")) },
-    onExportFolder = (folder ?: folders.firstOrNull())?.let { current ->
+    onExportFolder = folder?.let { current ->
       {
         exportingFolder = current
         exportAgent.launch(AgentFormat.exportFileName(current.agent.name))
@@ -1634,8 +1635,9 @@ private fun ChatTab(
     onDeleteFolder = { id ->
       scope.launch {
         val (all, selected, sessions) = graph.safeIo {
-          chatHistory.deleteFolder(id)
+          // folder first: if removing it fails, its chats must still be there
           agents.remove(id)
+          chatHistory.deleteFolder(id)
           val remaining = agents.all()
           val nextId = agents.selectedId()
           Triple(remaining, nextId, chatHistory.sessions(nextId))
