@@ -872,7 +872,8 @@ class ChatPresenterTest {
     assertTrue(r.context.items.isEmpty())
     assertEquals(listOf("diary:read gated"), r.context.trace)
     assertTrue(r.citations.isEmpty())
-    assertEquals(ChatRoute.GENERAL, r.route)
+    assertEquals(ChatRoute.DIARY, r.route)
+    assertEquals(ChatPresenter.DIARY_GATED, r.fallback.text)
     assertEquals(null, r.followsUp)
     assertFalse(r.wordHit)
     assertEquals(null, r.fallback.alternateRoute)
@@ -888,7 +889,8 @@ class ChatPresenterTest {
     })
     val r = gatedChat.retrieve(ChatQuestionInput("เมื่อวานไปไหนมา", RecallRig.NOW, allowDiary = false), forcedRoute = ChatRoute.DIARY)
     assertEquals(0, nowCalls)
-    assertEquals(ChatRoute.GENERAL, r.route)
+    assertEquals(ChatRoute.DIARY, r.route)
+    assertEquals(ChatPresenter.DIARY_GATED, r.fallback.text)
     assertTrue(r.context.items.isEmpty())
     assertTrue(r.citations.isEmpty())
     assertEquals(null, r.fallback.alternateRoute)
@@ -901,7 +903,7 @@ class ChatPresenterTest {
     val secrets = listOf("ออกจากบ้าน", "ร้านกาแฟ", "แพ้ถั่วลิสง", "รหัสลับประจำตัว")
 
     val singleModel = ReplyModel("1. ยังไม่มีบันทึกเรื่องนี้ค่ะ")
-    val singleRetrieval = chat.retrieve(ChatQuestionInput("เมื่อวานไปไหนมา", RecallRig.NOW, instructions = rule, allowDiary = false))
+    val singleRetrieval = chat.retrieve(ChatQuestionInput("สูตรต้มยำทำยังไง", RecallRig.NOW, instructions = rule, allowDiary = false))
     val singleOut = chat.answer(singleRetrieval, LocalModelClient(singleModel))
     val singlePrompt = singleModel.prompts.single()
     assertEquals(ChatAnswerSource.GENERAL, singleOut.source)
@@ -918,13 +920,13 @@ class ChatPresenterTest {
       lastRoute = ChatRoute.GENERAL,
     )
     val multiModel = ReplyModel("ยังไม่เห็นบันทึกค่ะ")
-    val multiRetrieval = chat.retrieve(ChatQuestionInput("เมื่อวานไปไหนมา", RecallRig.NOW, session = session, instructions = rule, allowDiary = false))
+    val multiRetrieval = chat.retrieve(ChatQuestionInput("สูตรต้มยำทำยังไง", RecallRig.NOW, session = session, instructions = rule, allowDiary = false))
     val multiOut = chat.answer(multiRetrieval, LocalModelClient(multiModel))
     val thread = multiModel.threads.single()!!
     assertEquals(ChatAnswerSource.GENERAL, multiOut.source)
     assertTrue(multiOut.citations.isEmpty())
     assertEquals(session.general, thread.history)
-    assertEquals("เมื่อวานไปไหนมา", multiModel.prompts.single())
+    assertEquals("สูตรต้มยำทำยังไง", multiModel.prompts.single())
     assertTrue(rule in thread.system)
     assertTrue("คุณไม่เห็นบันทึกของผู้ใช้" in thread.system)
     for (s in secrets) assertFalse(s in thread.system, "must not leak $s in system")
@@ -946,7 +948,7 @@ class ChatPresenterTest {
     })
 
     val offline = gatedChat.answer(
-      gatedChat.retrieve(ChatQuestionInput("เมื่อวานไปไหนมา", RecallRig.NOW, DiaryStyle(EndingParticle.KA), allowDiary = false)),
+      gatedChat.retrieve(ChatQuestionInput("สูตรต้มยำทำยังไง", RecallRig.NOW, DiaryStyle(EndingParticle.KA), allowDiary = false)),
       client = null,
     )
     assertEquals(EndingParticle.KA.appendTo(ChatPresenter.GENERAL_UNAVAILABLE), offline.text)
@@ -968,6 +970,22 @@ class ChatPresenterTest {
     val stmtPrompt = stmtModel.prompts.single()
     for (s in listOf("ออกจากบ้าน", "ร้านกาแฟ", "แพ้ถั่วลิสง", "รหัสลับประจำตัว")) {
       assertFalse(s in stmtPrompt, "statement prompt must not leak $s")
+    }
+  }
+
+  @Test fun `allowDiary false answers a question about the user's past with the notice, never the model`() = runTest {
+    seedAllLevels()
+    val gated = { q: String -> chat.retrieve(ChatQuestionInput(q, RecallRig.NOW, DiaryStyle(EndingParticle.KA), allowDiary = false)) }
+    val model = ReplyModel("ฉันเป็น AI ไม่ได้ไปไหนค่ะ")
+    for (q in listOf("เมื่อวานไปไหนมา", "อาทิตย์ที่แล้วไปไหนบ้าง", "ครั้งก่อนที่เจอพี่เอคือเมื่อไร", "ไปร้านกาแฟกับใคร")) {
+      val out = chat.answer(gated(q), LocalModelClient(model))
+      assertEquals(EndingParticle.KA.appendTo(ChatPresenter.DIARY_GATED), out.text, q)
+      assertTrue(out.citations.isEmpty(), q)
+    }
+    assertTrue(model.prompts.isEmpty())
+    // the folder's own work still reaches the model, also with a time word that is not a question about the user
+    for (q in listOf("ช่วยฉันสรุปเอกสารนี้ภายในวันนี้", "สูตรต้มยำทำยังไง", "พรุ่งนี้ควรไปเที่ยวไหนดีไหม", "ไปเชียงใหม่ขับรถกี่ชั่วโมง")) {
+      assertEquals(ChatRoute.GENERAL, gated(q).route, q)
     }
   }
 
