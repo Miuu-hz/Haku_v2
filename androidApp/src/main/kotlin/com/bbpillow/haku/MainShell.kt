@@ -600,6 +600,7 @@ private fun SettingsTab(
       contentPadding = FullScreenPadding,
     )
     SettingsPage.NOTIFICATION_APPS -> return NotificationAppsHost(graph, activity, notifOn) { page = SettingsPage.MAIN }
+    SettingsPage.BACKUP -> return BackupHost(graph, activity) { page = SettingsPage.MAIN }
     SettingsPage.MAIN, SettingsPage.STYLE, SettingsPage.BRIEF -> Unit
   }
 
@@ -656,6 +657,7 @@ private fun SettingsTab(
     onOpenStyle = { page = SettingsPage.STYLE },
     onOpenBrief = { page = SettingsPage.BRIEF },
     onOpenMyData = onOpenMyData,
+    onOpenBackup = { page = SettingsPage.BACKUP },
     onOpenPlus = onOpenPlus,
     planLabel = if (entitlements.plan == com.bbpillow.haku.capture.stats.Plan.PLUS) "Plus" else "ระดับฟรี",
     onBack = onClose,
@@ -685,7 +687,7 @@ private fun SettingsTab(
 
 private val CAPTURE_KINDS = listOf(PermissionKind.LOCATION, PermissionKind.ACTIVITY, PermissionKind.CALENDAR)
 
-private enum class SettingsPage { MAIN, STYLE, BRIEF, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS }
+private enum class SettingsPage { MAIN, STYLE, BRIEF, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS, BACKUP }
 
 /** P5.8: one switch per chat app, each saved at once. The listener reads the same store. */
 @Composable

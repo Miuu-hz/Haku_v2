@@ -124,8 +124,8 @@ class RestoreApplierTest {
 
     assertEquals("plan=PLUS", sealedFs.read(env.filesDir / "entitlement.txt") { readUtf8() })
     assertContentEquals("prof-bin".encodeToByteArray(), rawFs.read(env.filesDir / "profileInstalled") { readByteArray() })
-    assertFalse(rawFs.exists(env.filesDir / "mcp-keys"))
-    assertFalse(rawFs.exists(env.filesDir / "external-ai/key"))
+    assertEquals("secret-api-key", sealedFs.read(env.filesDir / "mcp-keys/s1.key") { readUtf8() })
+    assertEquals("secret-ext-key", sealedFs.read(env.filesDir / "external-ai/key") { readUtf8() })
 
     val capturePrefs = env.prefsApplier.stores["capture"]
     assertEquals(BackupPrefValue.Bool(false), capturePrefs?.get("enabled"))
@@ -206,5 +206,20 @@ class RestoreApplierTest {
 
       assertFullyRestored(env)
     }
+  }
+
+  @Test
+  fun stagedKeyWithoutItsDbDropsTheStageAndKeepsLiveData() {
+    val env = createEnvWithLiveData()
+    populateFullStage(env)
+    env.rawFs.write(env.stageDir / RestoreApplier.FILE_DB) {} // lost to a power cut: zero length
+
+    val result = RestoreApplier.applyPendingIfAny(env.rawFs, env.sealedFs, env.noBackupDir, env.filesDir, env.prefsApplier)
+
+    assertEquals(RestoreApplyResult.CLEANED_INCOMPLETE, result)
+    assertFalse(env.rawFs.exists(env.stageDir))
+    assertEquals("old-db-bytes", env.rawFs.read(env.noBackupDir / "haku.db") { readUtf8() })
+    assertEquals("old-key", env.rawFs.read(env.noBackupDir / "haku.dbkey") { readUtf8() })
+    assertEquals("old-profile", env.sealedFs.read(env.filesDir / "profile.txt") { readUtf8() })
   }
 }

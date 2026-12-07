@@ -350,6 +350,9 @@ private fun SetupCodeDialog(
         }
 
         Text(RECOVERY_WARNING_THAI, style = MaterialTheme.typography.bodySmall, color = HakuColors.OrangeInk)
+        if (!isFirstBackup) {
+          Text("ไฟล์สำรองเก่ายังต้องใช้รหัสเดิม", style = MaterialTheme.typography.bodySmall, color = HakuColors.OrangeInk)
+        }
       }
     },
     containerColor = HakuColors.Surface,
