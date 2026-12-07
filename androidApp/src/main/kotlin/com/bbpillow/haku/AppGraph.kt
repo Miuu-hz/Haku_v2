@@ -234,7 +234,7 @@ class AppGraph(val app: Application) {
 
   /** An AGENT.md the user picked (P3.9): a new folder, now selected. Throws with a Thai message. */
   suspend fun importAgent(markdown: String): Pair<AgentFolder, AgentImport> {
-    val tools = io { (BuiltInSkills.ALL + skills.all()).map { it.name }.toSet() } + IMPORTABLE_ACTIONS.keys
+    val tools = io { (BuiltInSkills.ALL + EXTERNAL_AI_SKILL + skills.all()).flatMap { listOf(it.name, it.action) }.toSet() } + IMPORTABLE_ACTIONS.keys
     val imported = AgentFormat.import(markdown, tools)
     return io { agents.create(imported.agent).also { agents.select(it.id) } } to imported
   }
@@ -847,6 +847,7 @@ class AppGraph(val app: Application) {
    * is cold this returns null ([warmth] is loading it) so a first question never waits on the engine.
    */
   suspend fun pickSkill(text: String, skills: List<com.bbpillow.haku.skill.SkillRecord>): com.bbpillow.haku.skill.SkillRecord? = try {
+    if (skills.isEmpty()) return null
     val e = embedder()
     when {
       e == null -> null

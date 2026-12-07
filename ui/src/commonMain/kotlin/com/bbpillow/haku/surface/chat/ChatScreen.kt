@@ -156,6 +156,8 @@ fun ChatScreen(
   onSelectFolder: (String) -> Unit = {},
   /** "นำเข้าไฟล์ AGENT.md" in the switcher; null hides it. */
   onImportFolder: (() -> Unit)? = null,
+  /** "ส่งออกไฟล์ AGENT.md" for the active folder in the switcher; null hides it. */
+  onExportFolder: (() -> Unit)? = null,
   /** Folders the user added (built-ins cannot be deleted); the switcher offers "ลบแฟ้มนี้" on the current one. */
   deletableFolders: Set<String> = emptySet(),
   onDeleteFolder: (String) -> Unit = {},
@@ -199,7 +201,7 @@ fun ChatScreen(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        if (folders.isNotEmpty()) FolderPicker(folders, folderId, enabled = !busy, onSelect = onSelectFolder, onImport = onImportFolder, canDelete = { it in deletableFolders }, onDelete = onDeleteFolder)
+        if (folders.isNotEmpty()) FolderPicker(folders, folderId, enabled = !busy, onSelect = onSelectFolder, onImport = onImportFolder, onExport = onExportFolder, canDelete = { it in deletableFolders }, onDelete = onDeleteFolder)
         if (turns.isNotEmpty() && !busy) {
           CapsuleButton(
             text = "เรื่องใหม่",
@@ -669,7 +671,7 @@ private fun InputPill(
 /** One "ถามจากหมวด" chip: [label] is the category path ("ธุรกิจ › การตลาด"). */
 data class ChatScopeOption(val id: String, val label: String)
 
-private const val DELETE_FOLDER_CONFIRM = "แฟ้มและคำสั่งประจำของแฟ้มจะหายไป หน้าโน้ตและบันทึกไม่ถูกลบ แชทจะกลับไปที่ไดอารี่ส่วนตัว"
+private const val DELETE_FOLDER_CONFIRM = "แฟ้ม คำสั่งประจำ และประวัติแชทในแฟ้มนี้จะถูกลบ หน้าโน้ตและบันทึกในไดอารีไม่ถูกลบ"
 
 @Composable
 private fun FolderPicker(
@@ -678,6 +680,7 @@ private fun FolderPicker(
   enabled: Boolean,
   onSelect: (String) -> Unit,
   onImport: (() -> Unit)?,
+  onExport: (() -> Unit)?,
   canDelete: (String) -> Boolean,
   onDelete: (String) -> Unit,
 ) {
@@ -694,9 +697,14 @@ private fun FolderPicker(
           modifier = Modifier.semantics { this.selected = f.id == current.id },
         )
       }
-      if (onImport != null) {
+      if (onImport != null || onExport != null || canDelete(current.id)) {
         HorizontalDivider()
+      }
+      if (onImport != null) {
         DropdownMenuItem(text = { Text("＋ นำเข้าไฟล์ AGENT.md") }, onClick = { open = false; onImport() })
+      }
+      if (onExport != null) {
+        DropdownMenuItem(text = { Text("ส่งออกไฟล์ AGENT.md") }, onClick = { open = false; onExport() })
       }
       if (canDelete(current.id)) {
         DropdownMenuItem(text = { Text("ลบแฟ้ม \"${current.label}\"", color = HakuColors.Red) }, onClick = { open = false; confirmDelete = true })
