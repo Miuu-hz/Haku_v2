@@ -27,9 +27,12 @@ class AgentStore(
 
   fun get(id: String): AgentFolder? = all().firstOrNull { it.id == id }
 
+  /** A name already in use gets " (2)", " (3)"…, so importing the same file twice gives folders the menu can tell apart. */
   fun create(agent: AgentRecord): AgentFolder {
-    val folder = AgentFolder(newId(), agent)
-    write(folder.id, agent)
+    val taken = all().map { it.agent.name }.toSet()
+    val name = (sequenceOf(agent.name) + generateSequence(2) { it + 1 }.map { "${agent.name} ($it)" }).first { it !in taken }
+    val folder = AgentFolder(newId(), agent.copy(name = name))
+    write(folder.id, folder.agent)
     return folder
   }
 

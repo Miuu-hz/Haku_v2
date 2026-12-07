@@ -29,10 +29,11 @@ object ChatRouter {
 
   // Thai drops the subject: "ไปเซ็นทรัลเวิลด์ทำไม" is about the user even with a knowledge cue. Not ไปรษณีย์.
   // "แวะร้านหนังสือ สยาม ได้หนังสืออะไรมา" (Fold5 2026-12-06 went GENERAL by fallback): stopping by is the user's trip too.
-  private val STARTS_WITH_GOING = Regex("""^(?:ไป(?!ร)|แวะ)""")
+  private val STARTS_WITH_GOING = Regex("""^(?:ไป(?!รษณีย์)|แวะ)""") // "ไป(?!ร)" also dropped "ไปร้าน…"
 
   // Evaluated after KNOWLEDGE because pronouns appear inside ordinary words such as ผมร่วง and เราเตอร์.
   private val WEAK_PRONOUN = listOf("ผม", "เรา", "หนู")
+  private val OWN_WHEREABOUTS = listOf("ไปไหน", "ไปที่ไหน", "ครั้งก่อน", "จำได้")
 
   private val KNOWLEDGE = listOf(
     "สูตร", "วิธี", "ทำยังไง", "ทำอย่างไร", "แก้ยังไง", "ใช้ยังไง", "ควร", "ต่างกัน",
@@ -87,6 +88,16 @@ object ChatRouter {
    * Layers 1 & 2 word rules only (step 1, follow-up continuity, step 2). Returns null when the question
    * is ambiguous enough for Layer 2 embeddings / Layer 3 fallback.
    */
+  /**
+   * Asks where the user went or what they did at a time ("เมื่อวานไปไหนมา"): only the diary knows. Narrower than the DIARY rule,
+   * because a folder without diary:read answers this with a notice instead of the model, and "ช่วยฉันสรุป" is still its work.
+   */
+  fun asksAboutOwnPast(question: String, hasTimeWord: Boolean): Boolean {
+    val trimmed = question.trim()
+    if (ADVICE_QUESTION.containsMatchIn(trimmed) && !PERSONAL_PAST_CUE.containsMatchIn(trimmed)) return false
+    return hasTimeWord || OWN_WHEREABOUTS.any { it in trimmed } || (STARTS_WITH_GOING.containsMatchIn(trimmed) && TRAVEL_INFO.none { it in trimmed })
+  }
+
   fun sureRuleRoute(question: String, hasTimeWord: Boolean, previous: ChatRoute? = null): ChatRoute? {
     val trimmed = question.trim()
 

@@ -240,7 +240,7 @@ fun ChatScreen(
               }
             }
           }
-          item { Suggestions(suggestions) { if (!busy) onAsk(it) } }
+          if (suggestions.isNotEmpty()) item { Suggestions(suggestions) { if (!busy) onAsk(it) } }
           if (hasHistory) {
             item {
               Box(

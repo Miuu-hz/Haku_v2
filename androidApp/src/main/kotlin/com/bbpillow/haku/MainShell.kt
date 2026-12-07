@@ -1320,7 +1320,7 @@ private fun ChatTab(
         folderId = made.id
         askScope = folderScope(made)
         startNewChat()
-        Toast.makeText(context, AgentFormat.importNote(imported, AgentFormat.resolveCategories(made.agent.memory, categories).second), Toast.LENGTH_LONG).show()
+        Toast.makeText(context, AgentFormat.importNote(imported.copy(agent = made.agent), AgentFormat.resolveCategories(made.agent.memory, categories).second), Toast.LENGTH_LONG).show()
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -1609,7 +1609,8 @@ private fun ChatTab(
     mentionSkills = mentionSkills,
     mentionServiceNames = mentionServiceNames,
     contextLabel = contextLabel,
-    suggestions = if (pinnedPage != null) PageChatSuggestions else ChatSuggestions,
+    // the examples are diary questions: a folder that cannot read the diary would only get the gated notice
+    suggestions = if (pinnedPage != null) PageChatSuggestions else if (allowDiary) ChatSuggestions else emptyList(),
     scopeOptions = if (pinnedPage != null) emptyList() else scopeOptions,
     scope = askScope,
     onToggleScope = { id -> askScope = if (id in askScope) askScope - id else askScope + id },

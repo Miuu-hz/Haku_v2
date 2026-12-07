@@ -50,6 +50,15 @@ class AgentStoreTest {
   }
 
   @Test
+  fun aNameAlreadyInUseGetsANumber() {
+    store.create(AgentRecord("ร้านกาแฟ", "a"))
+    assertEquals("ร้านกาแฟ (2)", store.create(AgentRecord("ร้านกาแฟ", "b")).agent.name)
+    assertEquals("ร้านกาแฟ (3)", store.create(AgentRecord("ร้านกาแฟ", "c")).agent.name)
+    assertEquals("งานของคุณ (2)", store.create(AgentRecord("งานของคุณ", "d")).agent.name)
+    assertEquals("ร้านกาแฟ (3)", AgentStore(fs, "/agents".toPath()).get("a3")!!.agent.name)
+  }
+
+  @Test
   fun unknownIdsAreIgnored() {
     store.put("nope", AgentRecord("x", "y"))
     store.select("nope")

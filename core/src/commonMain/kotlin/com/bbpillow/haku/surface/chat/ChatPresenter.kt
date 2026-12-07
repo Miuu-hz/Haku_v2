@@ -124,6 +124,14 @@ class ChatPresenter(
     if (!input.allowDiary) {
       // Fail-closed: folders without diary:read must never invoke nowState or touch memory/index.
       val context = AssembledContext(question, budgetTokens, emptyList(), emptyList(), listOf("diary:read gated"))
+      // TimeWords reads only the question; asking such a folder where you went got "ฉันเป็น AI ไม่ได้ไปไหน" (Fold5 2026-12-07)
+      val ownTime = TimeWords.find(Normalizer.normalize(TextInput(question, "th")).normalized, input.nowEpochMs, tzOffsetMinutes) != null
+      // ponytail: a time word counts with a question word and no request ("ช่วยสรุปภายในวันนี้" is work); "วันนี้มีข่าวอะไร" still gets the notice, add a topic check if testers hit it
+      val asks = QUESTION_CUES.any { it in question } && !THAI_REQUEST_PATTERN.containsMatchIn(question)
+      if (ChatRouter.asksAboutOwnPast(question, ownTime && asks)) {
+        val notice = ChatAnswerOutput(question, input.style.particle.appendTo(DIARY_GATED), emptyList(), ChatAnswerSource.RETRIEVAL)
+        return ChatRetrievalOutput(input, context, emptyList(), notice, ChatRoute.DIARY, followsUp = null, wordHit = false, routeLayer = RouteDecisionLayer.RULE)
+      }
       return generalRetrievalOutput(input, question, context, wordHit = false, routeLayer = RouteDecisionLayer.RULE)
     }
     val now = nowState?.invoke(input.nowEpochMs)
@@ -226,7 +234,7 @@ class ChatPresenter(
    */
   suspend fun answer(retrieval: ChatRetrievalOutput, client: LocalModelClient?, onPartial: (String) -> Unit = {}): ChatAnswerOutput {
     val fallback = retrieval.fallback
-    if (client == null) return fallback
+    if (client == null || (!retrieval.input.allowDiary && retrieval.route == ChatRoute.DIARY)) return fallback
     val general = retrieval.route == ChatRoute.GENERAL
     val isQ = isQuestion(retrieval.input.question) || retrieval.followsUp != null
     val generateInput = if (general) {
@@ -477,6 +485,7 @@ class ChatPresenter(
     private const val MAX_SUMMARY_CHARS = 800
     const val STOPPED_LABEL = "หยุดตอบแล้ว"
     const val STOPPED_NOTICE = "หยุดแล้ว ยังไม่ได้ตอบ"
+    const val DIARY_GATED = "แฟ้มนี้ไม่ได้อ่านไดอารี ถ้าจะถามเรื่องที่บันทึกไว้ สลับไปแฟ้มไดอารีที่ปุ่มแฟ้มด้านบน"
     const val GENERAL_UNAVAILABLE = "ตอนนี้ตอบเรื่องทั่วไปไม่ได้ ตรวจโมเดลได้ในตั้งค่า AI ในเครื่อง แล้วลองอีกครั้ง"
     const val ACKNOWLEDGEMENT = "รับทราบแล้ว" // neutral: the statement may be good news or bad
     const val ECHO_MAX_EXTRA_CHARS = 16
