@@ -69,6 +69,7 @@ dependencies {
   implementation(libs.ktor.client.android)
   implementation(libs.ktor.client.core)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.mlkit.genai.prompt)
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.ext.junit)
 }

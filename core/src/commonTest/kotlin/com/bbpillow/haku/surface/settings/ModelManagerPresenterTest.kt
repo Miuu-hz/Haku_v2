@@ -6,6 +6,8 @@ import com.bbpillow.haku.surface.onboarding.ActiveModel
 import com.bbpillow.haku.surface.onboarding.ModelChoice
 import com.bbpillow.haku.surface.onboarding.ProfileRecord
 import com.bbpillow.haku.surface.onboarding.ProfileStore
+import com.bbpillow.haku.thinking.GeminiNanoDownloadInput
+import com.bbpillow.haku.thinking.GeminiNanoStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -201,5 +203,102 @@ class ModelManagerPresenterTest {
     assertEquals(0f, e2b.downloadFraction)
     assertFalse(e2b.downloadPaused)
     assertEquals("พื้นที่ไม่พอ", ui.message)
+  }
+
+  @Test fun geminiNanoCardIsHiddenWhenUnavailableAndShownPerStatus() {
+    val hiddenNull = presenter.load(ramGb = 8, installed = emptyList(), geminiNano = null)
+    assertFalse(hiddenNull.models.any { it.ref == ActiveModel.GeminiNano })
+
+    val hiddenUnavailable = presenter.load(
+      ramGb = 8,
+      installed = emptyList(),
+      geminiNano = GeminiNanoDownloadInput(GeminiNanoStatus.UNAVAILABLE),
+    )
+    assertFalse(hiddenUnavailable.models.any { it.ref == ActiveModel.GeminiNano })
+
+    val downloadable = presenter.load(
+      ramGb = 8,
+      installed = emptyList(),
+      geminiNano = GeminiNanoDownloadInput(GeminiNanoStatus.DOWNLOADABLE),
+    )
+    val downloadableCard = downloadable.models.first { it.ref == ActiveModel.GeminiNano }
+    assertTrue(downloadableCard.isBuiltInSystem)
+    assertEquals(ModelManagerPresenter.GEMINI_NANO_TITLE, downloadableCard.title)
+    assertEquals(ModelManagerPresenter.GEMINI_NANO_SIZE_LABEL, downloadableCard.sizeLabel)
+    assertEquals(ModelStatus.NOT_DOWNLOADED, downloadableCard.status)
+
+    val downloading = presenter.load(
+      ramGb = 8,
+      installed = emptyList(),
+      geminiNano = GeminiNanoDownloadInput(GeminiNanoStatus.DOWNLOADING, fraction = 0.65f),
+    )
+    val downloadingCard = downloading.models.first { it.ref == ActiveModel.GeminiNano }
+    assertEquals(ModelStatus.DOWNLOADING, downloadingCard.status)
+    assertEquals(0.65f, downloadingCard.downloadFraction)
+
+    val available = presenter.load(
+      ramGb = 8,
+      installed = emptyList(),
+      geminiNano = GeminiNanoDownloadInput(GeminiNanoStatus.AVAILABLE),
+    )
+    val availableCard = available.models.first { it.ref == ActiveModel.GeminiNano }
+    assertEquals(ModelStatus.DOWNLOADED, availableCard.status)
+    assertEquals(ModelManagerPresenter.NO_MODEL_LABEL, available.activeModelLabel)
+  }
+
+  @Test fun geminiNanoActivationRespectsAvailabilityAndFallback() {
+    store.save(ProfileRecord(model = ActiveModel.None, onboarded = true))
+
+    // Cannot activate Gemini Nano while only DOWNLOADABLE
+    val notReady = presenter.setActive(
+      target = ActiveModel.GeminiNano,
+      ramGb = 8,
+      installed = emptyList(),
+      geminiNano = GeminiNanoDownloadInput(GeminiNanoStatus.DOWNLOADABLE),
+    )
+    assertEquals(ActiveModel.None, store.load().model)
+    assertEquals(ModelStatus.NOT_DOWNLOADED, notReady.models.first { it.ref == ActiveModel.GeminiNano }.status)
+
+    // Activating when AVAILABLE marks it ACTIVE and updates activeModelLabel
+    val activated = presenter.setActive(
+      target = ActiveModel.GeminiNano,
+      ramGb = 8,
+      installed = emptyList(),
+      geminiNano = GeminiNanoDownloadInput(GeminiNanoStatus.AVAILABLE),
+    )
+    assertEquals(ActiveModel.GeminiNano, store.load().model)
+    assertEquals(ModelManagerPresenter.GEMINI_NANO_TITLE, activated.activeModelLabel)
+    assertEquals(ModelStatus.ACTIVE, activated.models.first { it.ref == ActiveModel.GeminiNano }.status)
+
+    // Downloading a catalog model while Nano is active and AVAILABLE keeps Nano active
+    val installedE2b = listOf(InstalledModelRecord(ModelChoice.E2B.fileName, ModelChoice.E2B.bytes))
+    presenter.activateIfNoneReady(ActiveModel.Catalog(ModelChoice.E2B), installedE2b, GeminiNanoStatus.AVAILABLE)
+    assertEquals(ActiveModel.GeminiNano, store.load().model)
+
+    // If Nano later becomes UNAVAILABLE, activeModelLabel does not claim Nano is ready
+    assertEquals(
+      ModelManagerPresenter.NO_MODEL_LABEL,
+      presenter.activeModelLabel(emptyList(), ActiveModel.GeminiNano, GeminiNanoStatus.UNAVAILABLE),
+    )
+
+    // Deleting active Gemma falls back to AVAILABLE Gemini Nano when no other Gemma remains
+    store.save(ProfileRecord(model = ActiveModel.Catalog(ModelChoice.E2B), onboarded = true))
+    val afterDelete = presenter.deleteModel(
+      deleted = ActiveModel.Catalog(ModelChoice.E2B),
+      ramGb = 8,
+      installedAfterDelete = emptyList(),
+      geminiNano = GeminiNanoDownloadInput(GeminiNanoStatus.AVAILABLE),
+    )
+    assertEquals(ActiveModel.GeminiNano, store.load().model)
+    assertEquals(ModelManagerPresenter.GEMINI_NANO_TITLE, afterDelete.activeModelLabel)
+
+    // deleteModel(GeminiNano) is a no-op
+    presenter.deleteModel(
+      deleted = ActiveModel.GeminiNano,
+      ramGb = 8,
+      installedAfterDelete = emptyList(),
+      geminiNano = GeminiNanoDownloadInput(GeminiNanoStatus.AVAILABLE),
+    )
+    assertEquals(ActiveModel.GeminiNano, store.load().model)
   }
 }

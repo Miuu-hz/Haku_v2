@@ -53,7 +53,7 @@ class PipelineReportReceiver : BroadcastReceiver() {
         when (val m = p.model) {
           is ActiveModel.Catalog -> app.graph.downloader.file(m.choice)
           is ActiveModel.Imported -> app.graph.importer.file(m.fileName)
-          ActiveModel.None -> null
+          ActiveModel.GeminiNano, ActiveModel.None -> null
         }
       }.getOrNull()
       val modelFilePresent = modelFile?.exists() == true && modelFile.length() > 0L
