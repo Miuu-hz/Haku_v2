@@ -1,34 +1,94 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
   android:id="@+id/widget_root"
   android:layout_width="match_parent"
   android:layout_height="match_parent"
   android:background="@drawable/widget_bg"
-  android:gravity="center_vertical"
-  android:orientation="vertical"
-  android:padding="14dp">
+  android:backgroundTint="@color/widget_surface">
 
-  <TextView
-    android:id="@+id/qn_label"
+  <LinearLayout
+    android:id="@+id/widget_border"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:textColor="@color/widget_text"
-    android:textSize="18sp"
-    android:text="จดเร็ว"
-    android:maxLines="1"
-    android:textStyle="bold" />
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_border"
+    android:backgroundTint="@color/widget_border"
+    android:orientation="vertical"
+    android:padding="16dp">
 
-  <TextView
-    android:id="@+id/qn_button"
-    android:layout_width="wrap_content"
-    android:layout_height="wrap_content"
-    android:layout_marginTop="8dp"
-    android:background="@drawable/widget_btn"
-    android:gravity="center"
-    android:minHeight="44dp"
-    android:paddingHorizontal="20dp"
-    android:text="พิมพ์"
-    android:textColor="@color/widget_white"
-    android:textSize="14sp"
-    android:textStyle="bold" />
-</LinearLayout>
+    <TextView
+      android:id="@+id/qn_label"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:text="จดเร็ว"
+      android:textColor="@color/widget_text"
+      android:textSize="18sp"
+      android:textStyle="bold" />
+
+    <TextView
+      android:id="@+id/qn_latest"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="6dp"
+      android:ellipsize="end"
+      android:lineSpacingMultiplier="1.2"
+      android:maxLines="3"
+      android:text="แตะเพื่อจดไว้ก่อนลืม"
+      android:textColor="@color/widget_muted"
+      android:textSize="13sp" />
+
+    <FrameLayout
+      android:layout_width="match_parent"
+      android:layout_height="0dp"
+      android:layout_weight="1" />
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="40dp"
+      android:layout_marginTop="8dp"
+      android:orientation="horizontal">
+
+      <FrameLayout
+        android:id="@+id/qn_type"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@drawable/widget_btn"
+        android:backgroundTint="@color/widget_btn_primary_bg"
+        android:contentDescription="พิมพ์จดเร็ว">
+
+        <ImageView
+          android:id="@+id/qn_type_icon"
+          android:layout_width="18dp"
+          android:layout_height="18dp"
+          android:layout_gravity="center"
+          android:contentDescription="@null"
+          android:src="@drawable/widget_ic_pencil"
+          android:tint="@color/widget_btn_primary_fg" />
+      </FrameLayout>
+
+      <FrameLayout
+        android:layout_width="8dp"
+        android:layout_height="match_parent" />
+
+      <FrameLayout
+        android:id="@+id/qn_voice"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@drawable/widget_btn"
+        android:backgroundTint="@color/widget_btn_secondary_bg"
+        android:contentDescription="จดด้วยเสียง">
+
+        <ImageView
+          android:id="@+id/qn_voice_icon"
+          android:layout_width="18dp"
+          android:layout_height="18dp"
+          android:layout_gravity="center"
+          android:contentDescription="@null"
+          android:src="@drawable/widget_ic_mic"
+          android:tint="@color/widget_text" />
+      </FrameLayout>
+    </LinearLayout>
+  </LinearLayout>
+</FrameLayout>

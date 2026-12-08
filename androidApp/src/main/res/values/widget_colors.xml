@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Day palette for adaptive SYSTEM widgets & picker previews.
+       Note: widget_white, widget_ink, widget_text, widget_muted, widget_line, widget_red, widget_blue
+       are already declared in quick_note.xml (day) and overridden in values-night/widget_colors.xml. -->
+  <color name="widget_surface">#FFFFFFFF</color>
+  <color name="widget_border">#14141413</color>
+  <color name="widget_btn_primary_bg">#FF141413</color>
+  <color name="widget_btn_primary_fg">#FFFFFFFF</color>
+  <color name="widget_btn_secondary_bg">#12141413</color>
+  <color name="widget_progress_track">#1A141413</color>
+  <color name="widget_progress_fill">#FF141413</color>
+  <color name="widget_progress_tick">#40141413</color>
+  <color name="widget_avatar_bg">#14141413</color>
+
+  <color name="widget_red_accent">#FFD93E36</color>
+  <color name="widget_red_text">#FFB82B23</color>
+  <color name="widget_red_tint">#1FE5534B</color>
+
+  <color name="widget_blue_accent">#FF2F6BD8</color>
+  <color name="widget_blue_text">#FF1E54B7</color>
+  <color name="widget_blue_tint">#1F4C8DF6</color>
+
+  <color name="widget_amber_accent">#FFC2780A</color>
+  <color name="widget_amber_text">#FF9A5B00</color>
+  <color name="widget_amber_tint">#24E39A2D</color>
+
+  <color name="widget_purple_accent">#FF7356E8</color>
+  <color name="widget_purple_text">#FF5B3FD1</color>
+  <color name="widget_purple_tint">#1A7356E8</color>
+
+  <color name="widget_green_accent">#FF2B925B</color>
+  <color name="widget_green_text">#FF1F7A48</color>
+
+  <color name="widget_neutral_accent">#FF8A8A84</color>
+  <color name="widget_neutral_text">#FF3E3E3B</color>
+  <color name="widget_neutral_tint">#12141413</color>
+
+  <color name="widget_done_bg">#0D141413</color>
+  <color name="widget_done_text">#FF7A7A74</color>
+
+  <color name="widget_allday_blue">#FF4C8DF6</color>
+  <color name="widget_allday_green">#FF3FAE73</color>
+  <color name="widget_on_solid">#FFFFFFFF</color>
+
+  <!-- Fixed Light constants for forced LIGHT widgets -->
+  <color name="widget_light_red_accent">#FFD93E36</color>
+  <color name="widget_light_red_tint">#1FE5534B</color>
+  <color name="widget_light_blue_accent">#FF2F6BD8</color>
+  <color name="widget_light_blue_tint">#1F4C8DF6</color>
+  <color name="widget_light_amber_accent">#FFC2780A</color>
+  <color name="widget_light_amber_tint">#24E39A2D</color>
+  <color name="widget_light_neutral_accent">#FF8A8A84</color>
+  <color name="widget_light_neutral_tint">#12141413</color>
+  <color name="widget_light_purple_accent">#FF7356E8</color>
+  <color name="widget_light_purple_tint">#1A7356E8</color>
+  <color name="widget_light_done_bg">#0D141413</color>
+
+  <!-- Fixed Dark constants for forced DARK / TRANSPARENT widgets -->
+  <color name="widget_dark_red_accent">#FFE5534B</color>
+  <color name="widget_dark_red_tint">#3DE5534B</color>
+  <color name="widget_dark_blue_accent">#FF4C8DF6</color>
+  <color name="widget_dark_blue_tint">#3D4C8DF6</color>
+  <color name="widget_dark_amber_accent">#FFE39A2D</color>
+  <color name="widget_dark_amber_tint">#3DE39A2D</color>
+  <color name="widget_dark_neutral_accent">#FF8A8A84</color>
+  <color name="widget_dark_neutral_tint">#17FFFFFF</color>
+  <color name="widget_dark_purple_accent">#FF9C85FF</color>
+  <color name="widget_dark_purple_tint">#249C85FF</color>
+  <color name="widget_dark_done_bg">#0FFFFFFF</color>
+</resources>

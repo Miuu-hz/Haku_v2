@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/widget_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/widget_bg"
+  android:backgroundTint="@color/widget_surface">
+
+  <LinearLayout
+    android:id="@+id/widget_border"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_border"
+    android:backgroundTint="@color/widget_border"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <ImageView
+      android:id="@+id/lock_icon"
+      android:layout_width="28dp"
+      android:layout_height="28dp"
+      android:contentDescription="@null"
+      android:src="@drawable/widget_ic_lock"
+      android:tint="@color/widget_text" />
+
+    <TextView
+      android:id="@+id/lock_title"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="8dp"
+      android:gravity="center"
+      android:maxLines="1"
+      android:text="Haku ล็อกอยู่"
+      android:textColor="@color/widget_text"
+      android:textSize="15sp"
+      android:textStyle="bold" />
+
+    <TextView
+      android:id="@+id/lock_sub"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="4dp"
+      android:gravity="center"
+      android:maxLines="1"
+      android:text="แตะเพื่อปลดล็อก"
+      android:textColor="@color/widget_muted"
+      android:textSize="13sp" />
+  </LinearLayout>
+</FrameLayout>
