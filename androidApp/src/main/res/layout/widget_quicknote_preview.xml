@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/widget_bg"
+  android:backgroundTint="@color/widget_surface">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_border"
+    android:backgroundTint="@color/widget_border"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:text="จดเร็ว"
+      android:textColor="@color/widget_text"
+      android:textSize="18sp"
+      android:textStyle="bold" />
+
+    <TextView
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="6dp"
+      android:ellipsize="end"
+      android:lineSpacingMultiplier="1.2"
+      android:maxLines="3"
+      android:text="ล่าสุด: โทรหาร้านแก้วก่อนศุกร์"
+      android:textColor="@color/widget_muted"
+      android:textSize="13sp" />
+
+    <FrameLayout
+      android:layout_width="match_parent"
+      android:layout_height="0dp"
+      android:layout_weight="1" />
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="40dp"
+      android:layout_marginTop="8dp"
+      android:orientation="horizontal">
+
+      <FrameLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@drawable/widget_btn"
+        android:backgroundTint="@color/widget_btn_primary_bg">
+
+        <ImageView
+          android:layout_width="18dp"
+          android:layout_height="18dp"
+          android:layout_gravity="center"
+          android:contentDescription="@null"
+          android:src="@drawable/widget_ic_pencil"
+          android:tint="@color/widget_btn_primary_fg" />
+      </FrameLayout>
+
+      <FrameLayout
+        android:layout_width="8dp"
+        android:layout_height="match_parent" />
+
+      <FrameLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@drawable/widget_btn"
+        android:backgroundTint="@color/widget_btn_secondary_bg">
+
+        <ImageView
+          android:layout_width="18dp"
+          android:layout_height="18dp"
+          android:layout_gravity="center"
+          android:contentDescription="@null"
+          android:src="@drawable/widget_ic_mic"
+          android:tint="@color/widget_text" />
+      </FrameLayout>
+    </LinearLayout>
+  </LinearLayout>
+</FrameLayout>
