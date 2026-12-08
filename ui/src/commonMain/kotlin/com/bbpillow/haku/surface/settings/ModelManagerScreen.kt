@@ -57,6 +57,7 @@ fun ModelManagerScreen(
   onSetActive: (ActiveModel) -> Unit,
   onDelete: (ModelCardItem) -> Unit,
   onImport: () -> Unit,
+  onDownloadNano: () -> Unit = {},
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
@@ -86,7 +87,9 @@ fun ModelManagerScreen(
     state.models.forEach { card ->
       ModelCard(
         card = card,
-        onDownload = { card.choice?.let(onDownload) },
+        onDownload = {
+          if (card.isBuiltInSystem) onDownloadNano() else card.choice?.let(onDownload)
+        },
         onPauseResume = { pause -> card.choice?.let { onPauseResume(it, pause) } },
         onSetActive = { onSetActive(card.ref) },
         onRequestDelete = { deleting = card },
@@ -154,11 +157,16 @@ private fun ModelCard(
     ) {
       Icon(HakuIcons.Box, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
       Column(Modifier.weight(1f)) {
-        val meta = buildString {
-          append(card.sizeLabel)
-          card.minRamGb?.let { append(" · RAM ${it} GB+") }
+        val header = if (card.isBuiltInSystem) {
+          "${card.title} (มากับเครื่อง · ${card.sizeLabel})"
+        } else {
+          val meta = buildString {
+            append(card.sizeLabel)
+            card.minRamGb?.let { append(" · RAM ${it} GB+") }
+          }
+          "${card.title} · $meta"
         }
-        Text("${card.title} · $meta", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+        Text(header, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
         val subtitle = card.note ?: if (card.isImported) "นำเข้าจากไฟล์ .litertlm" else null
         if (subtitle != null) {
           Text(subtitle, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
@@ -193,39 +201,57 @@ private fun ModelCard(
       ModelStatus.DOWNLOADING -> {
         val pct = (card.downloadFraction * 100).toInt()
         Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          LinearProgressIndicator(
-            progress = { card.downloadFraction },
-            modifier = Modifier.fillMaxWidth().height(10.dp).clip(HakuRadius.Pill),
-            color = HakuColors.Ink,
-            trackColor = HakuColors.Track,
-            strokeCap = StrokeCap.Round,
-            drawStopIndicator = {},
-          )
-          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val statusText = if (card.downloadPaused) "หยุดไว้ที่ $pct%" else "กำลังดาวน์โหลด $pct%"
-            Text(statusText, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.weight(1f))
-            ActionLink(if (card.downloadPaused) "ต่อ" else "หยุดชั่วคราว") { onPauseResume(!card.downloadPaused) }
-            ActionLink("ลบ", muted = true, onClick = onRequestDelete)
+          if (card.isBuiltInSystem && card.downloadFraction <= 0f) {
+            LinearProgressIndicator(
+              modifier = Modifier.fillMaxWidth().height(10.dp).clip(HakuRadius.Pill),
+              color = HakuColors.Ink,
+              trackColor = HakuColors.Track,
+              strokeCap = StrokeCap.Round,
+            )
+          } else {
+            LinearProgressIndicator(
+              progress = { card.downloadFraction },
+              modifier = Modifier.fillMaxWidth().height(10.dp).clip(HakuRadius.Pill),
+              color = HakuColors.Ink,
+              trackColor = HakuColors.Track,
+              strokeCap = StrokeCap.Round,
+              drawStopIndicator = {},
+            )
+          }
+          if (card.isBuiltInSystem) {
+            val statusText = if (card.downloadFraction > 0f) "กำลังดาวน์โหลด $pct%" else "กำลังดาวน์โหลดจากระบบ…"
+            Text(statusText, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+          } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+              val statusText = if (card.downloadPaused) "หยุดไว้ที่ $pct%" else "กำลังดาวน์โหลด $pct%"
+              Text(statusText, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.weight(1f))
+              ActionLink(if (card.downloadPaused) "ต่อ" else "หยุดชั่วคราว") { onPauseResume(!card.downloadPaused) }
+              ActionLink("ลบ", muted = true, onClick = onRequestDelete)
+            }
           }
         }
       }
       ModelStatus.DOWNLOADED -> {
         Row(
           Modifier.fillMaxWidth().padding(top = 12.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
+          horizontalArrangement = if (card.isBuiltInSystem) Arrangement.End else Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          ActionLink("ลบ", muted = true, onClick = onRequestDelete)
+          if (!card.isBuiltInSystem) {
+            ActionLink("ลบ", muted = true, onClick = onRequestDelete)
+          }
           CapsuleButton("ใช้ตัวนี้", onSetActive)
         }
       }
       ModelStatus.ACTIVE -> {
-        Row(
-          Modifier.fillMaxWidth().padding(top = 10.dp),
-          horizontalArrangement = Arrangement.End,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          ActionLink("ลบ", muted = true, onClick = onRequestDelete)
+        if (!card.isBuiltInSystem) {
+          Row(
+            Modifier.fillMaxWidth().padding(top = 10.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            ActionLink("ลบ", muted = true, onClick = onRequestDelete)
+          }
         }
       }
     }

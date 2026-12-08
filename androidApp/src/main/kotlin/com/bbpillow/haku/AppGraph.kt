@@ -107,6 +107,7 @@ import com.bbpillow.haku.memory.index.SearchIndexStore
 import com.bbpillow.haku.memory.index.VectorStore
 import com.bbpillow.haku.network.ConnectionStore
 import com.bbpillow.haku.platform.DataKeys
+import com.bbpillow.haku.platform.GeminiNanoAvailability
 import com.bbpillow.haku.platform.IcuWordSegmenter
 import com.bbpillow.haku.platform.LiteRtTextEmbedder
 import com.bbpillow.haku.platform.LlmSettingsPrefs
@@ -143,6 +144,7 @@ import com.bbpillow.haku.surface.note.WorkspacePresenter
 import com.bbpillow.haku.surface.plan.PlanWeekPresenter
 import com.bbpillow.haku.surface.onboarding.ActiveModel
 import com.bbpillow.haku.surface.onboarding.ModelChoice
+import com.bbpillow.haku.surface.onboarding.ModelKind
 import com.bbpillow.haku.surface.onboarding.OnboardingPresenter
 import com.bbpillow.haku.surface.onboarding.ProfileStore
 import com.bbpillow.haku.surface.plus.EntitlementStore
@@ -158,6 +160,10 @@ import com.bbpillow.haku.page.PageIndexer
 import com.bbpillow.haku.page.PageStore
 import com.bbpillow.haku.page.TaskPageBridge
 import com.bbpillow.haku.task.TaskStore
+import com.bbpillow.haku.thinking.ChatBackendInput
+import com.bbpillow.haku.thinking.ChatBackendOutput
+import com.bbpillow.haku.thinking.ChatBackendPolicy
+import com.bbpillow.haku.thinking.GeminiNanoStatus
 import com.bbpillow.haku.thinking.LlmDefaults
 import com.bbpillow.haku.thinking.LlmSettings
 import com.bbpillow.haku.thinking.ModelLoadPolicy
@@ -708,6 +714,11 @@ class AppGraph(val app: Application) {
   /** P3.8 step 0: the one source of [modelConfig]'s engine and sampler values and of [warmth]'s idle time. */
   val llmSettings = LlmSettingsPrefs(app)
 
+  /** Process-cached availability and system download state for built-in Gemini Nano (AICore). */
+  val nanoAvailability by lazy { GeminiNanoAvailability(scope) }
+
+  suspend fun nanoStatus(forceRefresh: Boolean = false): GeminiNanoStatus = nanoAvailability.status(forceRefresh)
+
   /** The LLM settings screen's figures: the last warm-up's load and the last chat answer's speed, this process only. */
   val llmMetrics = MutableStateFlow(LlmMetrics())
 
@@ -717,15 +728,45 @@ class AppGraph(val app: Application) {
   /** This process's PSS in MB (the model's native and GPU-mapped memory included as far as Android counts it). */
   fun pssMb(): Int = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss / 1024
 
+  private fun fallbackGemmaFile(): File? {
+    val catalog = ModelChoice.entries.firstNotNullOfOrNull { c ->
+      if (c.kind == ModelKind.CHAT) downloader.file(c).takeIf { it.exists() && it.length() > 0L } else null
+    }
+    if (catalog != null) return catalog
+    return importer.listInstalled().firstNotNullOfOrNull { rec ->
+      importer.file(rec.fileName)?.takeIf { it.exists() && it.length() > 0L }
+    }
+  }
+
   /** Where a LiteRtLocalModel loads from (debug spikes, NightlyWorker, Chat), once the active model is on disk; null before that. */
   suspend fun modelConfig(): ModelConfig? {
     val file = when (val active = io { profile.load().model }) {
       is ActiveModel.Catalog -> downloader.file(active.choice)
       is ActiveModel.Imported -> importer.file(active.fileName)
+      ActiveModel.GeminiNano -> fallbackGemmaFile()
       ActiveModel.None -> null
     }?.takeIf { it.exists() && it.length() > 0L } ?: return null
     // P3.8: context, backend and sampler from the LLM settings screen
     return llmSettings.load().toModelConfig(file.path, app.cacheDir.path)
+  }
+
+  data class ChatBackendPlan(val decision: ChatBackendOutput, val gemmaConfig: ModelConfig?)
+
+  /** Interactive chat backend selection: Nano when active & AVAILABLE, else Gemma or none. */
+  suspend fun chatBackend(): ChatBackendPlan {
+    val active = io { profile.load().model }
+    val gemma = modelConfig()
+    if (active != ActiveModel.GeminiNano) {
+      return ChatBackendPlan(
+        ChatBackendPolicy.select(ChatBackendInput(active, GeminiNanoStatus.UNAVAILABLE, gemma != null)),
+        gemma,
+      )
+    }
+    val status = nanoStatus()
+    return ChatBackendPlan(
+      ChatBackendPolicy.select(ChatBackendInput(active, status, gemma != null)),
+      gemma,
+    )
   }
 
   /** EmbeddingGemma for the semantic tier: the model manager's download; debug builds also take the adb-pushed spike copy. */
@@ -914,6 +955,7 @@ class AppGraph(val app: Application) {
    * warm-up tries the same size again. Upgrade path: a "loading" flag saved before acquire, read at start.
    */
   private suspend fun warmLlm(): Boolean {
+    if (io { profile.load().model } == ActiveModel.GeminiNano) return true
     while (true) {
       val config = modelConfig() ?: return true
       try {

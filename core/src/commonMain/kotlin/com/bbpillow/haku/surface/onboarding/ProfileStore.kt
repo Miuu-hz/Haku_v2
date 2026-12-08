@@ -7,20 +7,23 @@ import com.bbpillow.haku.surface.settings.DailyBrief
 import okio.FileSystem
 import okio.Path
 
-/** Reference to the active on-device model: a built-in catalog [ModelChoice], a user-imported `.litertlm` file, or [None]. */
+/** Reference to the active on-device model: a built-in catalog [ModelChoice], a user-imported `.litertlm` file, [GeminiNano], or [None]. */
 sealed interface ActiveModel {
   data class Catalog(val choice: ModelChoice) : ActiveModel
   data class Imported(val fileName: String) : ActiveModel
+  data object GeminiNano : ActiveModel
   data object None : ActiveModel
 
   fun encode(): String = when (this) {
     is Catalog -> choice.name
     is Imported -> "$IMPORT_PREFIX$fileName"
+    GeminiNano -> GEMINI_NANO_VALUE
     None -> NONE_VALUE
   }
 
   companion object {
     const val IMPORT_PREFIX = "import:"
+    const val GEMINI_NANO_VALUE = "gemini_nano"
     const val NONE_VALUE = "none"
     val DEFAULT: ActiveModel = Catalog(ModelChoice.E2B)
 
@@ -31,6 +34,7 @@ sealed interface ActiveModel {
     fun parse(raw: String?): ActiveModel {
       if (raw == null) return DEFAULT
       if (raw == NONE_VALUE) return None
+      if (raw == GEMINI_NANO_VALUE) return GeminiNano
       if (raw.startsWith(IMPORT_PREFIX)) {
         val name = raw.removePrefix(IMPORT_PREFIX)
         return if (isSafeFileName(name)) Imported(name) else DEFAULT

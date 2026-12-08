@@ -9,6 +9,8 @@ import com.bbpillow.haku.surface.onboarding.ModelKind
 import com.bbpillow.haku.surface.onboarding.OnboardingPresenter
 import com.bbpillow.haku.surface.onboarding.ProfileRepository
 import com.bbpillow.haku.surface.onboarding.ProfileStore
+import com.bbpillow.haku.thinking.GeminiNanoDownloadInput
+import com.bbpillow.haku.thinking.GeminiNanoStatus
 import kotlin.math.round
 
 /** One `.litertlm` file (or catalog `.part` partial download) present on disk in the app's models or imports folder. */
@@ -49,6 +51,7 @@ data class ModelCardItem(
   val downloadFraction: Float = 0f,
   val downloadPaused: Boolean = false,
   val isImported: Boolean = false,
+  val isBuiltInSystem: Boolean = false,
 )
 
 data class ModelManagerUiState(
@@ -82,10 +85,14 @@ data class SettingsUiState(
 class ModelManagerPresenter(
   private val profile: ProfileRepository,
 ) {
-  fun loadSettings(installed: List<InstalledModelRecord>, message: String? = null): SettingsUiState {
+  fun loadSettings(
+    installed: List<InstalledModelRecord>,
+    message: String? = null,
+    nanoStatus: GeminiNanoStatus = GeminiNanoStatus.UNAVAILABLE,
+  ): SettingsUiState {
     val saved = profile.load()
     return SettingsUiState(
-      activeModelLabel = activeModelLabel(installed, saved.model),
+      activeModelLabel = activeModelLabel(installed, saved.model, nanoStatus),
       style = saved.style,
       stylePreview = OnboardingPresenter.preview(saved.style),
       lockEnabled = saved.lockEnabled,
@@ -98,41 +105,67 @@ class ModelManagerPresenter(
   }
 
   /** Call with true only after the OS granted POST_NOTIFICATIONS; the scheduler reads the saved profile. */
-  fun setBrief(kind: BriefKind, on: Boolean, installed: List<InstalledModelRecord>): SettingsUiState {
+  fun setBrief(
+    kind: BriefKind,
+    on: Boolean,
+    installed: List<InstalledModelRecord>,
+    nanoStatus: GeminiNanoStatus = GeminiNanoStatus.UNAVAILABLE,
+  ): SettingsUiState {
     val cur = profile.load()
     profile.save(if (kind == BriefKind.MORNING) cur.copy(morningBriefOn = on) else cur.copy(eveningBriefOn = on))
-    return loadSettings(installed)
+    return loadSettings(installed, nanoStatus = nanoStatus)
   }
 
-  fun setBriefTime(kind: BriefKind, minuteOfDay: Int, installed: List<InstalledModelRecord>): SettingsUiState {
+  fun setBriefTime(
+    kind: BriefKind,
+    minuteOfDay: Int,
+    installed: List<InstalledModelRecord>,
+    nanoStatus: GeminiNanoStatus = GeminiNanoStatus.UNAVAILABLE,
+  ): SettingsUiState {
     val m = minuteOfDay.coerceIn(0, 24 * 60 - 1)
     val cur = profile.load()
     profile.save(if (kind == BriefKind.MORNING) cur.copy(morningBriefMinute = m) else cur.copy(eveningBriefMinute = m))
-    return loadSettings(installed)
+    return loadSettings(installed, nanoStatus = nanoStatus)
   }
 
-  fun setParticle(particle: EndingParticle, installed: List<InstalledModelRecord>): SettingsUiState {
+  fun setParticle(
+    particle: EndingParticle,
+    installed: List<InstalledModelRecord>,
+    nanoStatus: GeminiNanoStatus = GeminiNanoStatus.UNAVAILABLE,
+  ): SettingsUiState {
     val cur = profile.load()
     profile.save(cur.copy(style = cur.style.copy(particle = particle)))
-    return loadSettings(installed)
+    return loadSettings(installed, nanoStatus = nanoStatus)
   }
 
-  fun setAddress(address: AddressForm, installed: List<InstalledModelRecord>): SettingsUiState {
+  fun setAddress(
+    address: AddressForm,
+    installed: List<InstalledModelRecord>,
+    nanoStatus: GeminiNanoStatus = GeminiNanoStatus.UNAVAILABLE,
+  ): SettingsUiState {
     val cur = profile.load()
     profile.save(cur.copy(style = cur.style.copy(address = address)))
-    return loadSettings(installed)
+    return loadSettings(installed, nanoStatus = nanoStatus)
   }
 
-  fun setNickname(nickname: String, installed: List<InstalledModelRecord>): SettingsUiState {
+  fun setNickname(
+    nickname: String,
+    installed: List<InstalledModelRecord>,
+    nanoStatus: GeminiNanoStatus = GeminiNanoStatus.UNAVAILABLE,
+  ): SettingsUiState {
     val cur = profile.load()
     profile.save(cur.copy(style = cur.style.copy(nickname = nickname.take(ProfileStore.MAX_NICKNAME))))
-    return loadSettings(installed)
+    return loadSettings(installed, nanoStatus = nanoStatus)
   }
 
-  fun setLock(enabled: Boolean, installed: List<InstalledModelRecord>): SettingsUiState {
+  fun setLock(
+    enabled: Boolean,
+    installed: List<InstalledModelRecord>,
+    nanoStatus: GeminiNanoStatus = GeminiNanoStatus.UNAVAILABLE,
+  ): SettingsUiState {
     val cur = profile.load()
     profile.save(cur.copy(lockEnabled = enabled))
-    return loadSettings(installed)
+    return loadSettings(installed, nanoStatus = nanoStatus)
   }
 
   fun load(
@@ -142,9 +175,39 @@ class ModelManagerPresenter(
     importingFileName: String? = null,
     importFraction: Float = 0f,
     message: String? = null,
+    geminiNano: GeminiNanoDownloadInput? = null,
   ): ModelManagerUiState {
     val saved = profile.load()
     val catalogFiles = ModelChoice.entries.map { it.fileName }.toSet()
+    val nanoStatus = geminiNano?.status ?: GeminiNanoStatus.UNAVAILABLE
+
+    val nanoCards = if (geminiNano == null || nanoStatus == GeminiNanoStatus.UNAVAILABLE) {
+      emptyList()
+    } else {
+      val cardStatus = when (nanoStatus) {
+        GeminiNanoStatus.UNAVAILABLE -> ModelStatus.NOT_DOWNLOADED
+        GeminiNanoStatus.DOWNLOADABLE -> ModelStatus.NOT_DOWNLOADED
+        GeminiNanoStatus.DOWNLOADING -> ModelStatus.DOWNLOADING
+        GeminiNanoStatus.AVAILABLE -> if (saved.model == ActiveModel.GeminiNano) ModelStatus.ACTIVE else ModelStatus.DOWNLOADED
+      }
+      listOf(
+        ModelCardItem(
+          ref = ActiveModel.GeminiNano,
+          choice = null,
+          fileName = "",
+          title = GEMINI_NANO_TITLE,
+          sizeLabel = GEMINI_NANO_SIZE_LABEL,
+          note = GEMINI_NANO_NOTE,
+          minRamGb = null,
+          ramWarning = false,
+          status = cardStatus,
+          downloadFraction = if (cardStatus == ModelStatus.DOWNLOADING) geminiNano.fraction.coerceIn(0f, 1f) else 0f,
+          downloadPaused = false,
+          isImported = false,
+          isBuiltInSystem = true,
+        )
+      )
+    }
 
     val catalogCards = ModelChoice.entries.map { choice ->
       val entry = installed.firstOrNull { !it.imported && it.fileName == choice.fileName }
@@ -205,11 +268,11 @@ class ModelManagerPresenter(
     return ModelManagerUiState(
       ramGb = ramGb,
       activeModel = saved.model,
-      activeModelLabel = activeModelLabel(installed, saved.model),
-      models = catalogCards + importedCards,
+      activeModelLabel = activeModelLabel(installed, saved.model, nanoStatus),
+      models = nanoCards + catalogCards + importedCards,
       importingFileName = importingFileName,
       importFraction = importFraction.coerceIn(0f, 1f),
-      message = message ?: download?.error,
+      message = message ?: download?.error ?: geminiNano?.error,
     )
   }
 
@@ -219,17 +282,27 @@ class ModelManagerPresenter(
     ramGb: Int,
     installed: List<InstalledModelRecord>,
     download: DownloadProgressInput? = null,
+    geminiNano: GeminiNanoDownloadInput? = null,
   ): ModelManagerUiState {
     val cur = profile.load()
-    if (isChat(target)) profile.save(cur.copy(model = target))
-    return load(ramGb, installed, download)
+    val canActivate = when (target) {
+      ActiveModel.GeminiNano -> geminiNano?.status == GeminiNanoStatus.AVAILABLE
+      else -> isChat(target)
+    }
+    if (canActivate) profile.save(cur.copy(model = target))
+    return load(ramGb, installed, download, geminiNano = geminiNano)
   }
 
   /** If no installed model is currently active, activates [candidate] once it finishes downloading or importing. */
-  fun activateIfNoneReady(candidate: ActiveModel, installed: List<InstalledModelRecord>) {
+  fun activateIfNoneReady(
+    candidate: ActiveModel,
+    installed: List<InstalledModelRecord>,
+    nanoStatus: GeminiNanoStatus = GeminiNanoStatus.UNAVAILABLE,
+  ) {
     if (!isChat(candidate)) return
+    if (candidate == ActiveModel.GeminiNano && nanoStatus != GeminiNanoStatus.AVAILABLE) return
     val otherInstalled = installed.filterNot { matches(it, candidate, ModelChoice.entries.map { c -> c.fileName }.toSet()) }
-    if (!isReady(profile.load().model, otherInstalled)) {
+    if (!isReady(profile.load().model, otherInstalled, nanoStatus)) {
       val cur = profile.load()
       profile.save(cur.copy(model = candidate))
     }
@@ -237,14 +310,18 @@ class ModelManagerPresenter(
 
   /**
    * Updates the active model when [deleted] is removed. If [deleted] was active, falls back to another installed
-   * catalog or imported model, else [ActiveModel.None]. Never touches memory or diary stores.
+   * catalog or imported model, else [ActiveModel.GeminiNano] if available, else [ActiveModel.None]. Never touches memory or diary stores.
    */
   fun deleteModel(
     deleted: ActiveModel,
     ramGb: Int,
     installedAfterDelete: List<InstalledModelRecord>,
     download: DownloadProgressInput? = null,
+    geminiNano: GeminiNanoDownloadInput? = null,
   ): ModelManagerUiState {
+    if (deleted == ActiveModel.GeminiNano) {
+      return load(ramGb, installedAfterDelete, download, geminiNano = geminiNano)
+    }
     val cur = profile.load()
     val catalogFiles = ModelChoice.entries.map { it.fileName }.toSet()
     val remaining = installedAfterDelete.filterNot { (it.bytes <= 0L && it.partBytes <= 0L) || matches(it, deleted, catalogFiles) }
@@ -254,18 +331,24 @@ class ModelManagerPresenter(
       }?.let { ActiveModel.Catalog(it) }
       val nextImported = remaining.firstOrNull { it.bytes > 0L && (it.imported || it.fileName !in catalogFiles) }
         ?.let { ActiveModel.Imported(it.fileName) }
-      val fallback = nextCatalog ?: nextImported ?: ActiveModel.None
+      val nextNano = ActiveModel.GeminiNano.takeIf { geminiNano?.status == GeminiNanoStatus.AVAILABLE }
+      val fallback = nextCatalog ?: nextImported ?: nextNano ?: ActiveModel.None
       profile.save(cur.copy(model = fallback))
     }
-    return load(ramGb, remaining, download)
+    return load(ramGb, remaining, download, geminiNano = geminiNano)
   }
 
-  /** Short display name of the active model when its file is installed, or [NO_MODEL_LABEL] when none is ready. */
-  fun activeModelLabel(installed: List<InstalledModelRecord>, active: ActiveModel = profile.load().model): String {
-    if (!isReady(active, installed)) return NO_MODEL_LABEL
+  /** Short display name of the active model when its file or built-in runtime is ready, or [NO_MODEL_LABEL] when none is ready. */
+  fun activeModelLabel(
+    installed: List<InstalledModelRecord>,
+    active: ActiveModel = profile.load().model,
+    nanoStatus: GeminiNanoStatus = GeminiNanoStatus.UNAVAILABLE,
+  ): String {
+    if (!isReady(active, installed, nanoStatus)) return NO_MODEL_LABEL
     return when (active) {
       is ActiveModel.Catalog -> active.choice.title
       is ActiveModel.Imported -> displayNameOf(active.fileName)
+      ActiveModel.GeminiNano -> GEMINI_NANO_TITLE
       ActiveModel.None -> NO_MODEL_LABEL
     }
   }
@@ -273,7 +356,12 @@ class ModelManagerPresenter(
   /** Only chat models may become [ProfileRecord.model]; embedding models run beside it. */
   private fun isChat(ref: ActiveModel): Boolean = (ref as? ActiveModel.Catalog)?.choice?.kind != ModelKind.EMBEDDING
 
-  private fun isReady(active: ActiveModel, installed: List<InstalledModelRecord>): Boolean {
+  private fun isReady(
+    active: ActiveModel,
+    installed: List<InstalledModelRecord>,
+    nanoStatus: GeminiNanoStatus = GeminiNanoStatus.UNAVAILABLE,
+  ): Boolean {
+    if (active == ActiveModel.GeminiNano) return nanoStatus == GeminiNanoStatus.AVAILABLE
     val catalogFiles = ModelChoice.entries.map { it.fileName }.toSet()
     return installed.any { it.bytes > 0L && matches(it, active, catalogFiles) }
   }
@@ -281,10 +369,13 @@ class ModelManagerPresenter(
   private fun matches(record: InstalledModelRecord, ref: ActiveModel, catalogFiles: Set<String>): Boolean = when (ref) {
     is ActiveModel.Catalog -> !record.imported && record.fileName == ref.choice.fileName
     is ActiveModel.Imported -> (record.imported || record.fileName !in catalogFiles) && record.fileName == ref.fileName
-    ActiveModel.None -> false
+    ActiveModel.GeminiNano, ActiveModel.None -> false
   }
 
   companion object {
+    const val GEMINI_NANO_TITLE = "Gemini Nano"
+    const val GEMINI_NANO_SIZE_LABEL = "0 MB"
+    const val GEMINI_NANO_NOTE = "ใช้แชตได้ทันทีโดยไม่ต้องโหลดไฟล์ใหญ่ · งานเบื้องหลังและเครื่องมือยังใช้ Gemma"
     const val NO_MODEL_LABEL = "ยังไม่มีโมเดล"
     const val RAM_WARNING_TEXT = "เครื่องนี้ RAM น้อยกว่าที่แนะนำ อาจช้าหรือปิดเอง"
     const val BUSY_DOWNLOAD_TEXT = "รอให้ตัวที่โหลดอยู่เสร็จก่อน"

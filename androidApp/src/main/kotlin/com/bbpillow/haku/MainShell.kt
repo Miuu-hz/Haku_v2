@@ -88,6 +88,7 @@ import com.bbpillow.haku.capture.stats.PeriodKind
 import com.bbpillow.haku.thinking.summary.SummaryPromptBuilder
 import com.bbpillow.haku.platform.BiometricLock
 import com.bbpillow.haku.platform.LiteRtLocalModel
+import com.bbpillow.haku.platform.NanoFallbackLocalModel
 import com.bbpillow.haku.platform.capture.CaptureController
 import com.bbpillow.haku.platform.signals.CalendarWriter
 import com.bbpillow.haku.skill.McpServerRecord
@@ -154,11 +155,17 @@ import com.bbpillow.haku.page.HakuBlocks
 import com.bbpillow.haku.page.PageAsk
 import com.bbpillow.haku.page.PageProperties
 import com.bbpillow.haku.surface.chat.ChatScopeOption
+import com.bbpillow.haku.thinking.ChatBackendInput
+import com.bbpillow.haku.thinking.ChatBackendKind
+import com.bbpillow.haku.thinking.ChatBackendOutput
+import com.bbpillow.haku.thinking.ChatBackendPolicy
+import com.bbpillow.haku.thinking.GeminiNanoStatus
 import com.bbpillow.haku.thinking.GenerateEvent
 import com.bbpillow.haku.thinking.GenerateInput
 import com.bbpillow.haku.thinking.GenerateOutput
 import com.bbpillow.haku.thinking.LlmDefaults
 import com.bbpillow.haku.thinking.LlmSettings
+import com.bbpillow.haku.thinking.LocalModel
 import com.bbpillow.haku.thinking.LocalModelClient
 import com.bbpillow.haku.thinking.ModelLoadPolicy
 import com.bbpillow.haku.thinking.ModelConfig
@@ -262,9 +269,10 @@ fun MainShell(
     val imported = imp?.takeIf { it.done }?.fileName
     if (choice == null && imported == null) return@LaunchedEffect
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
+    val nanoStatus = activeNanoStatus(graph)
     graph.safeIo {
-      if (choice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(choice), installed)
-      if (imported != null) modelManager.activateIfNoneReady(ActiveModel.Imported(imported), installed)
+      if (choice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(choice), installed, nanoStatus)
+      if (imported != null) modelManager.activateIfNoneReady(ActiveModel.Imported(imported), installed, nanoStatus)
       profile.load()
     }?.let(onProfileChanged)
   }
@@ -533,18 +541,20 @@ private fun SettingsTab(
     val choice = dl?.takeIf { it.done }?.choice
     val imported = imp?.takeIf { it.done }?.fileName
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
+    val nanoStatus = activeNanoStatus(graph)
     val loaded = graph.safeIo {
-      if (choice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(choice), installed)
-      if (imported != null) modelManager.activateIfNoneReady(ActiveModel.Imported(imported), installed)
-      modelManager.loadSettings(installed)
+      if (choice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(choice), installed, nanoStatus)
+      if (imported != null) modelManager.activateIfNoneReady(ActiveModel.Imported(imported), installed, nanoStatus)
+      modelManager.loadSettings(installed, nanoStatus = nanoStatus)
     } ?: return@LaunchedEffect
     state = state?.copy(activeModelLabel = loaded.activeModelLabel) ?: loaded
   }
 
-  fun update(then: (ProfileRecord) -> Unit = {}, block: ModelManagerPresenter.(List<InstalledModelRecord>) -> SettingsUiState) {
+  fun update(then: (ProfileRecord) -> Unit = {}, block: ModelManagerPresenter.(List<InstalledModelRecord>, GeminiNanoStatus) -> SettingsUiState) {
     scope.launch {
       val installed = withContext(Dispatchers.IO) { graph.installedModels() }
-      graph.safeIo { modelManager.block(installed) to profile.load() }?.let { (ui, rec) ->
+      val nanoStatus = activeNanoStatus(graph)
+      graph.safeIo { modelManager.block(installed, nanoStatus) to profile.load() }?.let { (ui, rec) ->
         state = ui
         onProfileChanged(rec)
         then(rec)
@@ -558,7 +568,7 @@ private fun SettingsTab(
   val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     val kind = askingBrief ?: return@rememberLauncherForActivityResult
     askingBrief = null
-    if (granted) update(syncBriefs) { setBrief(kind, true, it) }
+    if (granted) update(syncBriefs) { installed, nano -> setBrief(kind, true, installed, nano) }
     else Toast.makeText(activity, "ต้องอนุญาตการแจ้งเตือนก่อน เปิดได้ในการตั้งค่าเครื่อง", Toast.LENGTH_LONG).show()
   }
 
@@ -621,21 +631,21 @@ private fun SettingsTab(
       askingBrief = kind
       notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     } else {
-      update(syncBriefs) { setBrief(kind, on, it) }
+      update(syncBriefs) { installed, nano -> setBrief(kind, on, installed, nano) }
     }
   }
   val onPickBriefTime = { kind: com.bbpillow.haku.surface.settings.BriefKind ->
     val current = com.bbpillow.haku.surface.settings.DailyBrief.parseMinute(
       if (kind == com.bbpillow.haku.surface.settings.BriefKind.MORNING) s.morningBriefTime else s.eveningBriefTime,
     ) ?: 0
-    android.app.TimePickerDialog(activity, { _, h, m -> update(syncBriefs) { setBriefTime(kind, h * 60 + m, it) } }, current / 60, current % 60, true).show()
+    android.app.TimePickerDialog(activity, { _, h, m -> update(syncBriefs) { installed, nano -> setBriefTime(kind, h * 60 + m, installed, nano) } }, current / 60, current % 60, true).show()
   }
   val backToMain = { page = SettingsPage.MAIN }
   when (page) {
     SettingsPage.STYLE -> return StyleSettingsScreen(
       s, backToMain,
-      onParticle = { p -> update { setParticle(p, it) } },
-      onAddress = { a -> update { setAddress(a, it) } },
+      onParticle = { p -> update { installed, nano -> setParticle(p, installed, nano) } },
+      onAddress = { a -> update { installed, nano -> setAddress(a, installed, nano) } },
       onNickname = onNickname,
       contentPadding = FullScreenPadding,
     )
@@ -667,10 +677,10 @@ private fun SettingsTab(
         if (!BiometricLock.available(activity)) {
           Toast.makeText(activity, "ตั้งล็อกหน้าจอหรือสแกนนิ้วในการตั้งค่าเครื่องก่อน", Toast.LENGTH_LONG).show()
         } else {
-          BiometricLock.prompt(activity, "เปิดล็อก Haku") { ok -> if (ok) update { setLock(true, it) } }
+          BiometricLock.prompt(activity, "เปิดล็อก Haku") { ok -> if (ok) update { installed, nano -> setLock(true, installed, nano) } }
         }
       } else {
-        update { setLock(false, it) }
+        update { installed, nano -> setLock(false, installed, nano) }
       }
     },
     captureOn = capturing,
@@ -731,7 +741,8 @@ private fun LlmSettingsHost(graph: AppGraph, onOpenModels: () -> Unit, onBack: (
   var modelLabel by remember { mutableStateOf(ModelManagerPresenter.NO_MODEL_LABEL) }
   LaunchedEffect(Unit) {
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
-    modelLabel = graph.safeIo { modelManager.activeModelLabel(installed) } ?: ModelManagerPresenter.NO_MODEL_LABEL
+    val nanoStatus = activeNanoStatus(graph)
+    modelLabel = graph.safeIo { modelManager.activeModelLabel(installed, nanoStatus = nanoStatus) } ?: ModelManagerPresenter.NO_MODEL_LABEL
   }
   val apply = { new: LlmSettings -> settings = new; graph.applyLlmSettings(new) }
   LlmSettingsScreen(
@@ -946,31 +957,63 @@ private fun ModelManagerTab(
   val scope = rememberCoroutineScope()
   val dl by graph.downloader.state.collectAsState()
   val imp by graph.importer.state.collectAsState()
+  val nano by graph.nanoAvailability.state.collectAsState()
   var state by remember { mutableStateOf<ModelManagerUiState?>(null) }
   var message by remember { mutableStateOf<String?>(null) }
   var ask by remember { mutableStateOf<DownloadAsk?>(null) }
 
-  suspend fun refresh(activateChoice: ModelChoice? = null, activateImport: String? = null) {
+  suspend fun refresh(activateChoice: ModelChoice? = null, activateImport: String? = null, activateNano: Boolean = false) {
     val ram = graph.ramGb()
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
+    val nanoStatus = graph.nanoStatus()
+    val nanoInput = graph.nanoAvailability.state.value.let {
+      if (it.status == nanoStatus) it else it.copy(status = nanoStatus)
+    }
     val currentDl = graph.downloader.state.value
     val dlInput = currentDl?.let { DownloadProgressInput(it.choice, it.fraction, it.paused, it.done, it.error) }
     val currentImp = graph.importer.state.value
     graph.safeIo {
-      if (activateChoice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(activateChoice), installed)
-      if (activateImport != null) modelManager.activateIfNoneReady(ActiveModel.Imported(activateImport), installed)
+      if (activateChoice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(activateChoice), installed, nanoStatus)
+      if (activateImport != null) modelManager.activateIfNoneReady(ActiveModel.Imported(activateImport), installed, nanoStatus)
+      if (activateNano) modelManager.activateIfNoneReady(ActiveModel.GeminiNano, installed, nanoStatus)
       modelManager.load(
         ramGb = ram,
         installed = installed,
         download = dlInput,
         importingFileName = currentImp?.takeIf { !it.done && it.error == null }?.fileName,
         importFraction = currentImp?.takeIf { !it.done && it.error == null }?.fraction ?: 0f,
-        message = message ?: currentImp?.error ?: currentDl?.error,
+        message = message ?: currentImp?.error ?: currentDl?.error ?: nanoInput.error,
+        geminiNano = nanoInput,
       ) to profile.load()
     }?.let { (ui, rec) ->
       state = ui
       onProfileChanged(rec)
     }
+  }
+
+  var prevNanoStatus by remember { mutableStateOf<GeminiNanoStatus?>(null) }
+  LaunchedEffect(nano.status, nano.error) {
+    val wasDownloading = prevNanoStatus == GeminiNanoStatus.DOWNLOADING
+    prevNanoStatus = nano.status
+    if (nano.error != null) {
+      message = nano.error
+      Toast.makeText(activity, nano.error, Toast.LENGTH_LONG).show()
+      graph.nanoAvailability.clearError()
+    }
+    refresh(activateNano = wasDownloading && nano.status == GeminiNanoStatus.AVAILABLE)
+  }
+
+  LaunchedEffect(nano.fraction) {
+    val s = state ?: return@LaunchedEffect
+    state = s.copy(
+      models = s.models.map { card ->
+        if (card.isBuiltInSystem && card.status == ModelStatus.DOWNLOADING) {
+          card.copy(downloadFraction = nano.fraction)
+        } else {
+          card
+        }
+      },
+    )
   }
 
   LaunchedEffect(dl?.choice, dl?.paused, dl?.done, dl?.error) {
@@ -1018,6 +1061,7 @@ private fun ModelManagerTab(
     message = null
     graph.downloader.clearError()
     graph.importer.clearError()
+    graph.nanoAvailability.clearError()
   }
 
   val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1059,8 +1103,10 @@ private fun ModelManagerTab(
         val installed = withContext(Dispatchers.IO) { graph.installedModels() }
         val currentDl = graph.downloader.state.value
         val dlInput = currentDl?.let { DownloadProgressInput(it.choice, it.fraction, it.paused, it.done, it.error) }
+        val nanoInput = graph.nanoAvailability.state.value
+        if (target == ActiveModel.GeminiNano) graph.warmth.stop()
         graph.safeIo {
-          modelManager.setActive(target, ram, installed, dlInput) to profile.load()
+          modelManager.setActive(target, ram, installed, dlInput, nanoInput) to profile.load()
         }?.let { (ui, rec) ->
           state = ui
           onProfileChanged(rec)
@@ -1071,7 +1117,7 @@ private fun ModelManagerTab(
       clearErrors()
       scope.launch {
         val choice = card.choice
-        if (choice != null) graph.downloader.delete(choice) else graph.importer.delete(card.fileName)
+        if (choice != null) graph.downloader.delete(choice) else if (!card.isBuiltInSystem) graph.importer.delete(card.fileName)
         // the vectors are derived from the user's diary by this model: they go with it (PDPA review stage 3, finding 3)
         if (choice?.kind == ModelKind.EMBEDDING) {
           graph.safeIo { vectors.clear() }
@@ -1081,8 +1127,9 @@ private fun ModelManagerTab(
         val installed = withContext(Dispatchers.IO) { graph.installedModels() }
         val currentDl = graph.downloader.state.value
         val dlInput = currentDl?.let { DownloadProgressInput(it.choice, it.fraction, it.paused, it.done, it.error) }
+        val nanoInput = graph.nanoAvailability.state.value
         graph.safeIo {
-          modelManager.deleteModel(card.ref, ram, installed, dlInput) to profile.load()
+          modelManager.deleteModel(card.ref, ram, installed, dlInput, nanoInput) to profile.load()
         }?.let { (ui, rec) ->
           state = ui
           onProfileChanged(rec)
@@ -1092,6 +1139,10 @@ private fun ModelManagerTab(
     onImport = {
       clearErrors()
       importPicker.launch(arrayOf("*/*"))
+    },
+    onDownloadNano = {
+      clearErrors()
+      graph.nanoAvailability.startDownload()
     },
     contentPadding = FullScreenPadding,
   )
@@ -1401,10 +1452,11 @@ private fun ChatTab(
     val choice = dl?.takeIf { it.done }?.choice
     val imported = imp?.takeIf { it.done }?.fileName
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
+    val nanoStatus = activeNanoStatus(graph)
     modelLabel = graph.safeIo {
-      if (choice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(choice), installed)
-      if (imported != null) modelManager.activateIfNoneReady(ActiveModel.Imported(imported), installed)
-      modelManager.activeModelLabel(installed)
+      if (choice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(choice), installed, nanoStatus)
+      if (imported != null) modelManager.activateIfNoneReady(ActiveModel.Imported(imported), installed, nanoStatus)
+      modelManager.activeModelLabel(installed, nanoStatus = nanoStatus)
     } ?: ModelManagerPresenter.NO_MODEL_LABEL
   }
 
@@ -1708,24 +1760,60 @@ private suspend fun askPinned(
   onPartial: (String) -> Unit,
   prompt: String = HakuBlocks.askPrompt(pinned, question),
 ): ChatAnswerOutput? {
-  val config = modelConfigOrNull(graph)
-    ?: return ChatAnswerOutput(question, "ยังไม่มีโมเดลในเครื่อง ต้องมีโมเดลก่อนถึงจะถามเกี่ยวกับหน้านี้ได้", emptyList(), ChatAnswerSource.RETRIEVAL)
+  val plan = chatBackendOrNull(graph)
+  plan.decision.notice?.let { graph.llmNotice.value = it }
+  val noModelMsg = plan.decision.errorMessage ?: "ยังไม่มีโมเดลในเครื่อง ต้องมีโมเดลก่อนถึงจะถามเกี่ยวกับหน้านี้ได้"
   val failed = ChatAnswerOutput(question, "ตอบไม่ได้ ลองถามใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
-  return graph.warmth.use {
-    withLocalModel(config, "page ask failed", failed, graph::recordAnswerMetrics) { client ->
-      stop?.attach(client)
-      val streamed = StringBuilder()
-      var finished = ""
-      client.generate(GenerateInput(prompt)).collect { event ->
-        when (event) {
-          is GenerateEvent.Token -> { streamed.append(event.text); onPartial(streamed.toString()) }
-          is GenerateEvent.Finished -> finished = event.output.text
+  return when (plan.decision.kind) {
+    ChatBackendKind.NONE -> ChatAnswerOutput(question, noModelMsg, emptyList(), ChatAnswerSource.RETRIEVAL)
+    ChatBackendKind.LITERT -> {
+      val config = plan.gemmaConfig
+        ?: return ChatAnswerOutput(question, noModelMsg, emptyList(), ChatAnswerSource.RETRIEVAL)
+      graph.warmth.use {
+        withLocalModel(config, "page ask failed", failed, graph::recordAnswerMetrics) { client ->
+          collectPinned(question, prompt, stop, onPartial, client, failed)
         }
       }
-      val text = finished.trim().ifBlank { streamed.toString().trim() }.ifBlank { failed.text }
-      ChatAnswerOutput(question, text, emptyList(), ChatAnswerSource.MODEL)
+    }
+    ChatBackendKind.GEMINI_NANO -> {
+      val nanoModel = NanoFallbackLocalModel(
+        gemmaConfig = plan.gemmaConfig,
+        onNotice = { graph.llmNotice.value = it },
+        onNanoSuccess = { graph.llmNotice.compareAndSet(ChatBackendPolicy.NANO_FALLBACK_NOTICE, null) },
+        onNanoUnavailable = { graph.nanoAvailability.markUnavailable() },
+      )
+      val config = plan.gemmaConfig ?: nanoDummyConfig(graph)
+      val run: suspend () -> ChatAnswerOutput = {
+        withCustomLocalModel(nanoModel, config, "page ask failed", failed, graph::recordAnswerMetrics) { client ->
+          collectPinned(question, prompt, stop, onPartial, client, failed)
+        }
+      }
+      val answer = if (plan.gemmaConfig != null) graph.warmth.use { run() } else run()
+      val err = nanoModel.terminalError
+      if (err != null && answer === failed) answer.copy(text = err) else answer
     }
   }
+}
+
+private suspend fun collectPinned(
+  question: String,
+  prompt: String,
+  stop: ChatStop?,
+  onPartial: (String) -> Unit,
+  client: LocalModelClient,
+  failed: ChatAnswerOutput,
+): ChatAnswerOutput {
+  stop?.attach(client)
+  val streamed = StringBuilder()
+  var finished = ""
+  client.generate(GenerateInput(prompt)).collect { event ->
+    when (event) {
+      is GenerateEvent.Token -> { streamed.append(event.text); onPartial(streamed.toString()) }
+      is GenerateEvent.Finished -> finished = event.output.text
+    }
+  }
+  val text = finished.trim().ifBlank { streamed.toString().trim() }.ifBlank { failed.text }
+  return ChatAnswerOutput(question, text, emptyList(), ChatAnswerSource.MODEL)
 }
 
 /** "ถามจากหมวด" (plan M1): only the NOTE pages of [categoryIds] go in, only to the on-device model, and the answer cites them. */
@@ -1762,8 +1850,16 @@ private suspend fun <T> withLocalModel(
   fallback: T,
   onFinished: (GenerateOutput) -> Unit = {},
   block: suspend (LocalModelClient) -> T,
+): T = withCustomLocalModel(LiteRtLocalModel(), config, what, fallback, onFinished, block)
+
+private suspend fun <T> withCustomLocalModel(
+  model: LocalModel,
+  config: ModelConfig,
+  what: String,
+  fallback: T,
+  onFinished: (GenerateOutput) -> Unit = {},
+  block: suspend (LocalModelClient) -> T,
 ): T {
-  val model = LiteRtLocalModel()
   return try {
     val client = LocalModelClient(model, onFinished = onFinished)
     client.load(config)
@@ -1904,13 +2000,37 @@ private suspend fun askOnce(
   } ?: return null
   // numbers only, no question text: the evidence the router saw (tuning the retrieval gate on device)
   if (BuildConfig.DEBUG) Log.d("HakuRoute", "route=${retrieval.route} layer=${retrieval.routeLayer} margin=${retrieval.routeMargin?.let { "%.4f".format(it) } ?: "null"} wordHit=${retrieval.wordHit} topCos=${retrieval.context.topSemanticCosine} semantic=${semantic != null}")
-  val config = modelConfigOrNull(graph) ?: return retrieval.fallback
-  graph.safeIo { routingStats.increment(RoutingLayer.MODEL) }
-  // general chat, a statement and a question with no matching record send none, so there is nothing to inspect
-  if (presenter.sendsRecords(retrieval)) graph.lastContext.record(retrieval.context) else graph.lastContext.clear()
-  return withLocalModel(config, "chat model failed, showing the retrieval answer", retrieval.fallback, graph::recordAnswerMetrics) { client ->
-    stop?.attach(client)
-    presenter.answer(retrieval, client, onPartial)
+  val plan = chatBackendOrNull(graph)
+  plan.decision.notice?.let { graph.llmNotice.value = it }
+  return when (plan.decision.kind) {
+    ChatBackendKind.NONE -> plan.decision.errorMessage?.let { retrieval.fallback.copy(text = it) } ?: retrieval.fallback
+    ChatBackendKind.LITERT -> {
+      val config = plan.gemmaConfig ?: return retrieval.fallback
+      graph.safeIo { routingStats.increment(RoutingLayer.MODEL) }
+      // general chat, a statement and a question with no matching record send none, so there is nothing to inspect
+      if (presenter.sendsRecords(retrieval)) graph.lastContext.record(retrieval.context) else graph.lastContext.clear()
+      withLocalModel(config, "chat model failed, showing the retrieval answer", retrieval.fallback, graph::recordAnswerMetrics) { client ->
+        stop?.attach(client)
+        presenter.answer(retrieval, client, onPartial)
+      }
+    }
+    ChatBackendKind.GEMINI_NANO -> {
+      graph.safeIo { routingStats.increment(RoutingLayer.MODEL) }
+      if (presenter.sendsRecords(retrieval)) graph.lastContext.record(retrieval.context) else graph.lastContext.clear()
+      val nanoModel = NanoFallbackLocalModel(
+        gemmaConfig = plan.gemmaConfig,
+        onNotice = { graph.llmNotice.value = it },
+        onNanoSuccess = { graph.llmNotice.compareAndSet(ChatBackendPolicy.NANO_FALLBACK_NOTICE, null) },
+        onNanoUnavailable = { graph.nanoAvailability.markUnavailable() },
+      )
+      val config = plan.gemmaConfig ?: nanoDummyConfig(graph)
+      val answer = withCustomLocalModel(nanoModel, config, "chat model failed, showing the retrieval answer", retrieval.fallback, graph::recordAnswerMetrics) { client ->
+        stop?.attach(client)
+        presenter.answer(retrieval, client, onPartial)
+      }
+      val err = nanoModel.terminalError
+      if (err != null && answer.rejectedReasons.any { it.startsWith("model-error:") }) answer.copy(text = err) else answer
+    }
   }
 }
 
@@ -2065,3 +2185,19 @@ private suspend fun modelConfigOrNull(graph: AppGraph): ModelConfig? = try {
   logFailure("HakuShell", "model config unavailable", e)
   null
 }
+
+private suspend fun chatBackendOrNull(graph: AppGraph): AppGraph.ChatBackendPlan = try {
+  graph.chatBackend()
+} catch (e: CancellationException) {
+  throw e
+} catch (e: Exception) {
+  logFailure("HakuShell", "chat backend unavailable", e)
+  AppGraph.ChatBackendPlan(ChatBackendOutput(ChatBackendKind.NONE), null)
+}
+
+private fun nanoDummyConfig(graph: AppGraph): ModelConfig =
+  graph.llmSettings.load().toModelConfig("", graph.app.cacheDir.path)
+
+private suspend fun activeNanoStatus(graph: AppGraph): GeminiNanoStatus =
+  if (graph.safeIo { profile.load().model } == ActiveModel.GeminiNano) graph.nanoStatus()
+  else GeminiNanoStatus.UNAVAILABLE
