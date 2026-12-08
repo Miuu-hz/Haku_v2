@@ -228,6 +228,8 @@ private fun PlanMonthDayCell(
 private fun MonthItemPill(item: PlanCalendarItem) {
   val isOffer = item.kind == PlanItemKind.OFFER || item.tone == PlanItemTone.OFFERED
   val tone = monthToneOf(item.tone)
+  val violet = HakuColors.Violet
+  val barColor = tone.strong
   Box(
     modifier = Modifier
       .fillMaxWidth()
@@ -239,7 +241,7 @@ private fun MonthItemPill(item: PlanCalendarItem) {
           val half = strokePx / 2f
           val r = 4.dp.toPx()
           drawRoundRect(
-            color = HakuColors.Violet,
+            color = violet,
             topLeft = Offset(half, half),
             size = Size(size.width - strokePx, size.height - strokePx),
             cornerRadius = CornerRadius(r, r),
@@ -249,7 +251,7 @@ private fun MonthItemPill(item: PlanCalendarItem) {
             ),
           )
         } else {
-          drawRect(tone.strong, topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
+          drawRect(barColor, topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
         }
       }
       .padding(start = if (isOffer) 4.dp else 5.dp, end = 3.dp, top = 1.dp, bottom = 1.dp),
@@ -270,12 +272,13 @@ private fun MonthToneDot(item: PlanCalendarItem) {
   val isOffer = item.kind == PlanItemKind.OFFER || item.tone == PlanItemTone.OFFERED
   val tone = monthToneOf(item.tone)
   if (isOffer) {
+    val violet = HakuColors.Violet
     Box(
       modifier = Modifier
         .size(6.dp)
         .drawBehind {
           drawCircle(
-            color = HakuColors.Violet,
+            color = violet,
             style = Stroke(width = 1.2.dp.toPx()),
           )
         },

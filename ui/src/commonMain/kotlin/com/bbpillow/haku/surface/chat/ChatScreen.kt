@@ -386,10 +386,10 @@ private fun MentionPopup(options: List<MentionOption>, modifier: Modifier = Modi
 private val MENTION_POPUP_MAX = 400.dp
 
 /** Colors a leading `@word` / `/word` so the picked app stands out; style only, so offsets map 1:1. */
-private val MentionHighlight = VisualTransformation { t ->
+private fun mentionHighlight(color: Color) = VisualTransformation { t ->
   val end = LEADING_MENTION.find(t.text)?.range?.last?.plus(1) ?: 0
   if (end == 0) TransformedText(t, OffsetMapping.Identity)
-  else TransformedText(buildAnnotatedString { append(t); addStyle(SpanStyle(color = HakuColors.Ink, fontWeight = FontWeight.SemiBold), 0, end) }, OffsetMapping.Identity)
+  else TransformedText(buildAnnotatedString { append(t); addStyle(SpanStyle(color = color, fontWeight = FontWeight.SemiBold), 0, end) }, OffsetMapping.Identity)
 }
 
 private val LEADING_MENTION = Regex("""^\s*[@/]\S+""")
@@ -499,19 +499,20 @@ private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (S
 @Composable
 private fun MarkdownText(text: String, modifier: Modifier = Modifier) {
   val blocks = remember(text) { ChatMarkdown.parse(text) }
+  val codeBg = HakuColors.Line
   Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
     blocks.forEach { block ->
       when (block) {
         is MdBlock.Paragraph -> {
           Text(
-            text = buildSpansAnnotatedString(block.spans),
+            text = buildSpansAnnotatedString(block.spans, codeBg),
             style = MaterialTheme.typography.bodyMedium,
             color = HakuColors.Ink,
           )
         }
         is MdBlock.Heading -> {
           Text(
-            text = buildSpansAnnotatedString(block.spans),
+            text = buildSpansAnnotatedString(block.spans, codeBg),
             style = MaterialTheme.typography.titleMedium,
             color = HakuColors.Ink,
           )
@@ -523,7 +524,7 @@ private fun MarkdownText(text: String, modifier: Modifier = Modifier) {
           ) {
             Text(block.marker, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
             Text(
-              text = buildSpansAnnotatedString(block.spans),
+              text = buildSpansAnnotatedString(block.spans, codeBg),
               style = MaterialTheme.typography.bodyMedium,
               color = HakuColors.Ink,
               modifier = Modifier.weight(1f),
@@ -552,14 +553,14 @@ private fun MarkdownText(text: String, modifier: Modifier = Modifier) {
   }
 }
 
-private fun buildSpansAnnotatedString(spans: List<MdSpan>): AnnotatedString = buildAnnotatedString {
+private fun buildSpansAnnotatedString(spans: List<MdSpan>, codeBg: Color): AnnotatedString = buildAnnotatedString {
   spans.forEach { span ->
     if (span.bold || span.italic || span.code) {
       val style = SpanStyle(
         fontWeight = if (span.bold) FontWeight.SemiBold else null,
         fontStyle = if (span.italic) FontStyle.Italic else null,
         fontFamily = if (span.code) FontFamily.Monospace else null,
-        background = if (span.code) HakuColors.Line else Color.Unspecified,
+        background = if (span.code) codeBg else Color.Unspecified,
       )
       withStyle(style) {
         append(span.text)
@@ -580,6 +581,8 @@ private fun InputPill(
   onStop: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val ink = HakuColors.Ink
+  val mentionTransformation = remember(ink) { mentionHighlight(ink) }
   Row(
     modifier
       .fillMaxWidth()
@@ -600,7 +603,7 @@ private fun InputPill(
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
         keyboardActions = KeyboardActions(onSend = { onSend() }),
         maxLines = 3,
-        visualTransformation = MentionHighlight,
+        visualTransformation = mentionTransformation,
       )
     }
     Box(

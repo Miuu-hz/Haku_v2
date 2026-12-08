@@ -37,7 +37,7 @@
     android:roundIcon="@mipmap/ic_launcher_round"
     android:label="Haku"
     android:supportsRtl="true"
-    android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    android:theme="@style/Theme.Haku">
     <!-- LiteRT-LM GPU backend: Android 12+ hides vendor OpenCL from apps that don't declare it. Without these the GPU
          engine falls back to OpenGL, which fails on Adreno (Fold5: "CreateSharedMemoryManager is not implemented"). -->
     <uses-native-library android:name="libvndksupport.so" android:required="false" />

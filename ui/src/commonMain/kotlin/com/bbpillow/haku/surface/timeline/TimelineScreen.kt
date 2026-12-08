@@ -132,7 +132,7 @@ private fun LazyListScope.lineGroup(title: String, subtitle: String, lines: List
     }
   }
   items(lines, key = { l -> "${l.memoryDay}/${l.recordId}" }) { line ->
-    val dot = line.mapNumber?.let(::mapDot) ?: HakuColors.Grey
+    val dot = line.mapNumber?.let { mapDot(it) } ?: HakuColors.Grey
     TimelineRow(line.time, line.text, dot, line.provenance.timelineBadge(), onClick = { onEdit(line) }, marker = line.mapNumber)
   }
 }

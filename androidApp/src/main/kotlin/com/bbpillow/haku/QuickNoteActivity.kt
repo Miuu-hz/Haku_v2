@@ -34,11 +34,11 @@ class QuickNoteActivity : Activity() {
     super.onCreate(savedInstanceState)
     val dp = resources.displayMetrics.density
     val pad = (16 * dp).toInt()
-    val ink = getColor(R.color.widget_ink)
+    val ink = getColor(R.color.qn_ink)
     input = EditText(this).apply {
       hint = "คิดอะไรอยู่ จดไว้ได้เลย"
       setTextColor(ink)
-      setHintTextColor(getColor(R.color.widget_muted))
+      setHintTextColor(getColor(R.color.qn_muted))
       isSingleLine = true
       imeOptions = EditorInfo.IME_ACTION_DONE
       filters = arrayOf(InputFilter.LengthFilter(QuickNote.MAX_CHARS))
@@ -63,7 +63,7 @@ class QuickNoteActivity : Activity() {
     setContentView(
       LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(getColor(R.color.widget_white))
+        setBackgroundColor(getColor(R.color.qn_bg))
         setPadding(pad, pad, pad, pad / 2)
         addView(title)
         addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -81,11 +81,11 @@ class QuickNoteActivity : Activity() {
     isAllCaps = false
     minHeight = (48 * dp).toInt()
     minWidth = (88 * dp).toInt()
-    setTextColor(getColor(if (filled) R.color.widget_white else R.color.widget_ink))
+    setTextColor(getColor(if (filled) R.color.qn_bg else R.color.qn_ink))
     background = GradientDrawable().apply {
       cornerRadius = 8 * dp
-      setColor(getColor(if (filled) R.color.widget_ink else R.color.widget_white))
-      setStroke((1 * dp).toInt(), getColor(if (filled) R.color.widget_ink else R.color.widget_line))
+      setColor(getColor(if (filled) R.color.qn_ink else R.color.qn_bg))
+      setStroke((1 * dp).toInt(), getColor(if (filled) R.color.qn_ink else R.color.qn_line))
     }
     setOnClickListener { onClick() }
   }

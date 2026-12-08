@@ -133,6 +133,8 @@ private fun PlanWeekHourGrid(
   onOpenTask: (String) -> Unit,
 ) {
   val hasUntimed = weekState.days.any { day -> day.items.any { it.startMinuteOfDay == null } }
+  val lineColor = HakuColors.Line
+  val surfaceSubtle = HakuColors.SurfaceSubtle
 
   SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
     // 7-day column header (Mon..Sun)
@@ -194,7 +196,7 @@ private fun PlanWeekHourGrid(
               .fillMaxHeight()
               .background(if (day.isToday) HakuColors.SurfaceSubtle else Color.Transparent)
               .drawBehind {
-                drawLine(HakuColors.Line, Offset.Zero, Offset(0f, size.height), strokeWidth = 1.dp.toPx())
+                drawLine(lineColor, Offset.Zero, Offset(0f, size.height), strokeWidth = 1.dp.toPx())
               }
               .padding(horizontal = 2.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -251,18 +253,18 @@ private fun PlanWeekHourGrid(
             val strokePx = 1.dp.toPx()
             if (todayIndex >= 0) {
               drawRect(
-                color = HakuColors.SurfaceSubtle,
+                color = surfaceSubtle,
                 topLeft = Offset(axisPx + colPx * todayIndex, 0f),
                 size = Size(colPx, size.height),
               )
             }
             for (col in 0..6) {
               val x = axisPx + colPx * col
-              drawLine(HakuColors.Line, Offset(x, 0f), Offset(x, size.height), strokeWidth = strokePx)
+              drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = strokePx)
             }
             for (hour in 0..23) {
               val y = hourPx * hour
-              drawLine(HakuColors.Line, Offset(axisPx, y), Offset(size.width, y), strokeWidth = strokePx)
+              drawLine(lineColor, Offset(axisPx, y), Offset(size.width, y), strokeWidth = strokePx)
             }
           },
       ) {
@@ -317,6 +319,8 @@ private fun WeekGridBlock(
   val isOffer = item.kind == PlanItemKind.OFFER || item.tone == PlanItemTone.OFFERED
   val isTask = item.kind == PlanItemKind.TASK
   val tone = toneOf(item.tone)
+  val violet = HakuColors.Violet
+  val barColor = tone.strong
 
   val baseModifier = modifier
     .then(if (isTask) Modifier.defaultMinSize(minHeight = 44.dp) else Modifier)
@@ -328,7 +332,7 @@ private fun WeekGridBlock(
         val half = strokePx / 2f
         val r = 5.dp.toPx()
         drawRoundRect(
-          color = HakuColors.Violet,
+          color = violet,
           topLeft = Offset(half, half),
           size = Size(size.width - strokePx, size.height - strokePx),
           cornerRadius = CornerRadius(r, r),
@@ -338,7 +342,7 @@ private fun WeekGridBlock(
           ),
         )
       } else {
-        drawRect(tone.strong, topLeft = Offset.Zero, size = Size(4.dp.toPx(), size.height))
+        drawRect(barColor, topLeft = Offset.Zero, size = Size(4.dp.toPx(), size.height))
       }
     }
     .then(if (isTask) Modifier.clickable(role = Role.Button) { onOpenTask(item.id) } else Modifier)
@@ -633,6 +637,7 @@ private fun LegendItem(color: Color, label: String) {
 
 @Composable
 private fun DashedOfferLegendItem(label: String) {
+  val violet = HakuColors.Violet
   Row(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -647,7 +652,7 @@ private fun DashedOfferLegendItem(label: String) {
           val half = strokePx / 2f
           val r = 3.dp.toPx()
           drawRoundRect(
-            color = HakuColors.Violet,
+            color = violet,
             topLeft = Offset(half, half),
             size = Size(size.width - strokePx, size.height - strokePx),
             cornerRadius = CornerRadius(r, r),

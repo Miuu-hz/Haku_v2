@@ -48,7 +48,9 @@ fun RoutingStatsCard(
       } else {
         // One colour = one meaning: only the layer that answered most is emphasised (blue), the rest are grey.
         val top = maxOf(counts.rule, counts.embedding, counts.model)
-        fun tone(count: Long) = if (count == top) HakuColors.Blue else HakuColors.Grey
+        val blue = HakuColors.Blue
+        val grey = HakuColors.Grey
+        fun tone(count: Long) = if (count == top) blue else grey
         val segments = listOf(
           Triple(RoutingLayer.RULE, counts.rule, tone(counts.rule)),
           Triple(RoutingLayer.EMBEDDING, counts.embedding, tone(counts.embedding)),
