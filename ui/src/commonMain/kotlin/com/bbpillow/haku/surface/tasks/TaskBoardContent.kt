@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +80,8 @@ private enum class BoardTaskFilter(val label: String) {
   NORMAL(TaskRules.label(TaskQuadrant.SOMEDAY)),
 }
 
+@Composable
+@ReadOnlyComposable
 internal fun taskLeftBar(quadrant: TaskQuadrant, isOverdue: Boolean, isDone: Boolean = false): Color? {
   if (isDone) return null
   val isUrgent = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.URGENT

@@ -1,12 +1,19 @@
 package com.bbpillow.haku.surface.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -18,53 +25,204 @@ import com.bbpillow.haku.ui.res.anuphan_variable
 import org.jetbrains.compose.resources.Font
 
 /** Design tokens for the "สมุดงานเรียบ สีมีความหมาย" (quiet workspace with semantic color) system. */
-object HakuColors {
+@Immutable
+data class HakuPalette(
   // Paper, surfaces, ink, hairlines (DESIGN.md)
-  val Bg = Color(0xFFFFFFFF)
-  val Surface = Color(0xFFFFFFFF)
-  val SurfaceSubtle = Color(0xFFF7F7F5)
-  val SurfaceSelected = Color(0xFFF1F1EF)
-  val Ink = Color(0xFF1F1F1C)
-  val Body = Color(0xFF4A4A45)
-  val Muted = Color(0xFF6B6B66)
-  val Line = Color(0xFFE8E8E4)
-  val LineStrong = Color(0xFFCFCFCA)
-  val Track = Color(0xFFEDEDEB)
-  val Shadow = Color(0xFF141412) // floating nav / popup only
+  val Bg: Color,
+  val Surface: Color,
+  val SurfaceSubtle: Color,
+  val SurfaceSelected: Color,
+  val Ink: Color,
+  val Body: Color,
+  val Muted: Color,
+  val Line: Color,
+  val LineStrong: Color,
+  val Track: Color,
+  val Shadow: Color,
+
+  // 6 Semantic Triples — Strong / Soft / Ink
+  val Red: Color,
+  val RedSoft: Color,
+  val RedInk: Color,
+
+  val Blue: Color,
+  val BlueSoft: Color,
+  val BlueInk: Color,
+
+  val Orange: Color,
+  val OrangeSoft: Color,
+  val OrangeInk: Color,
+
+  val Green: Color,
+  val GreenSoft: Color,
+  val GreenInk: Color,
+
+  val Violet: Color,
+  val VioletSoft: Color,
+  val VioletInk: Color,
+
+  val Grey: Color,
+  val GreySoft: Color,
+  val GreyInk: Color,
+)
+
+val LightHakuPalette = HakuPalette(
+  // Paper, surfaces, ink, hairlines (DESIGN.md)
+  Bg = Color(0xFFFFFFFF),
+  Surface = Color(0xFFFFFFFF),
+  SurfaceSubtle = Color(0xFFF7F7F5),
+  SurfaceSelected = Color(0xFFF1F1EF),
+  Ink = Color(0xFF1F1F1C),
+  Body = Color(0xFF4A4A45),
+  Muted = Color(0xFF6B6B66),
+  Line = Color(0xFFE8E8E4),
+  LineStrong = Color(0xFFCFCFCA),
+  Track = Color(0xFFEDEDEB),
+  Shadow = Color(0xFF141412), // floating nav / popup only
 
   // 6 Semantic Triples — exact DESIGN.md hexes (Strong / Soft / Ink)
-  val Red = Color(0xFFC2362B)      // ด่วน · เลยกำหนด
-  val RedSoft = Color(0xFFFBE4E1)
-  val RedInk = Color(0xFF9B2C2C)
+  Red = Color(0xFFC2362B),      // ด่วน · เลยกำหนด
+  RedSoft = Color(0xFFFBE4E1),
+  RedInk = Color(0xFF9B2C2C),
 
-  val Blue = Color(0xFF2F6BD8)     // สำคัญ · เป้า
-  val BlueSoft = Color(0xFFE3EDFA)
-  val BlueInk = Color(0xFF1D4E89)
+  Blue = Color(0xFF2F6BD8),     // สำคัญ · เป้า
+  BlueSoft = Color(0xFFE3EDFA),
+  BlueInk = Color(0xFF1D4E89),
 
-  val Orange = Color(0xFFC77700)   // รอตอบ · ต้องดู · ล้มเหลว/ติดขัด
-  val OrangeSoft = Color(0xFFFBEBDD)
-  val OrangeInk = Color(0xFF8A4A1F)
+  Orange = Color(0xFFC77700),   // รอตอบ · ต้องดู · ล้มเหลว/ติดขัด
+  OrangeSoft = Color(0xFFFBEBDD),
+  OrangeInk = Color(0xFF8A4A1F),
 
-  val Green = Color(0xFF2E8B57)    // รับแล้ว · กำลังเดินอยู่ · ไปได้ดี (NOT done)
-  val GreenSoft = Color(0xFFE3F2E9)
-  val GreenInk = Color(0xFF1E5A40)
+  Green = Color(0xFF2E8B57),    // รับแล้ว · กำลังเดินอยู่ · ไปได้ดี (NOT done)
+  GreenSoft = Color(0xFFE3F2E9),
+  GreenInk = Color(0xFF1E5A40),
 
-  val Violet = Color(0xFF7C5CF0)   // Haku พูด ร่าง เสนอ เท่านั้น
-  val VioletSoft = Color(0xFFF6F3FE)
-  val VioletInk = Color(0xFF5B3FC4)
+  Violet = Color(0xFF7C5CF0),   // Haku พูด ร่าง เสนอ เท่านั้น
+  VioletSoft = Color(0xFFF6F3FE),
+  VioletInk = Color(0xFF5B3FC4),
 
-  val Grey = Color(0xFF8A8A84)     // ปกติ · ยังไม่เริ่ม · เสร็จ (default)
-  val GreySoft = Color(0xFFEDEDEB)
-  val GreyInk = Color(0xFF4A4A45)
+  Grey = Color(0xFF8A8A84),     // ปกติ · ยังไม่เริ่ม · เสร็จ (default)
+  GreySoft = Color(0xFFEDEDEB),
+  GreyInk = Color(0xFF4A4A45),
+)
+
+val DarkHakuPalette = HakuPalette(
+  Bg = Color(0xFF141413),
+  Surface = Color(0xFF1C1C1A),
+  SurfaceSubtle = Color(0xFF232321),
+  SurfaceSelected = Color(0xFF2B2B28),
+  Ink = Color(0xFFEDEDE9),
+  Body = Color(0xFFC8C8C1),
+  Muted = Color(0xFFA3A39C),
+  Line = Color(0xFF2E2E2B),
+  LineStrong = Color(0xFF46463F),
+  Track = Color(0xFF2A2A27),
+  Shadow = Color(0xFF000000),
+
+  Red = Color(0xFFEF6F62),
+  RedSoft = Color(0xFF3B1F1C),
+  RedInk = Color(0xFFF6B0A7),
+
+  Blue = Color(0xFF6E9EF2),
+  BlueSoft = Color(0xFF1B2A43),
+  BlueInk = Color(0xFFAFCBF8),
+
+  Orange = Color(0xFFE39B3C),
+  OrangeSoft = Color(0xFF3A2915),
+  OrangeInk = Color(0xFFF3C88C),
+
+  Green = Color(0xFF52B882),
+  GreenSoft = Color(0xFF173022),
+  GreenInk = Color(0xFF9BDAB5),
+
+  Violet = Color(0xFFA48CF8),
+  VioletSoft = Color(0xFF272040),
+  VioletInk = Color(0xFFCBBEFC),
+
+  Grey = Color(0xFF93938C),
+  GreySoft = Color(0xFF2A2A27),
+  GreyInk = Color(0xFFC8C8C1),
+)
+
+val LocalHakuPalette = staticCompositionLocalOf { LightHakuPalette }
+
+object HakuColors {
+  // Paper, surfaces, ink, hairlines (DESIGN.md)
+  val Bg: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Bg
+  val Surface: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Surface
+  val SurfaceSubtle: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.SurfaceSubtle
+  val SurfaceSelected: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.SurfaceSelected
+  val Ink: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Ink
+  val Body: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Body
+  val Muted: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Muted
+  val Line: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Line
+  val LineStrong: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.LineStrong
+  val Track: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Track
+  val Shadow: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Shadow // floating nav / popup only
+
+  // 6 Semantic Triples — exact DESIGN.md hexes (Strong / Soft / Ink)
+  val Red: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Red          // ด่วน · เลยกำหนด
+  val RedSoft: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.RedSoft
+  val RedInk: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.RedInk
+
+  val Blue: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Blue        // สำคัญ · เป้า
+  val BlueSoft: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.BlueSoft
+  val BlueInk: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.BlueInk
+
+  val Orange: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Orange    // รอตอบ · ต้องดู · ล้มเหลว/ติดขัด
+  val OrangeSoft: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.OrangeSoft
+  val OrangeInk: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.OrangeInk
+
+  val Green: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Green      // รับแล้ว · กำลังเดินอยู่ · ไปได้ดี (NOT done)
+  val GreenSoft: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.GreenSoft
+  val GreenInk: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.GreenInk
+
+  val Violet: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Violet    // Haku พูด ร่าง เสนอ เท่านั้น
+  val VioletSoft: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.VioletSoft
+  val VioletInk: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.VioletInk
+
+  val Grey: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.Grey        // ปกติ · ยังไม่เริ่ม · เสร็จ (default)
+  val GreySoft: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.GreySoft
+  val GreyInk: Color @Composable @ReadOnlyComposable get() = LocalHakuPalette.current.GreyInk
 }
 
-enum class SemanticTone(val strong: Color, val soft: Color, val ink: Color) {
-  RED(HakuColors.Red, HakuColors.RedSoft, HakuColors.RedInk),
-  BLUE(HakuColors.Blue, HakuColors.BlueSoft, HakuColors.BlueInk),
-  ORANGE(HakuColors.Orange, HakuColors.OrangeSoft, HakuColors.OrangeInk),
-  GREEN(HakuColors.Green, HakuColors.GreenSoft, HakuColors.GreenInk),
-  VIOLET(HakuColors.Violet, HakuColors.VioletSoft, HakuColors.VioletInk),
-  GREY(HakuColors.Grey, HakuColors.GreySoft, HakuColors.GreyInk),
+enum class SemanticTone {
+  RED,
+  BLUE,
+  ORANGE,
+  GREEN,
+  VIOLET,
+  GREY;
+
+  val strong: Color
+    @Composable @ReadOnlyComposable get() = when (this) {
+      RED -> LocalHakuPalette.current.Red
+      BLUE -> LocalHakuPalette.current.Blue
+      ORANGE -> LocalHakuPalette.current.Orange
+      GREEN -> LocalHakuPalette.current.Green
+      VIOLET -> LocalHakuPalette.current.Violet
+      GREY -> LocalHakuPalette.current.Grey
+    }
+
+  val soft: Color
+    @Composable @ReadOnlyComposable get() = when (this) {
+      RED -> LocalHakuPalette.current.RedSoft
+      BLUE -> LocalHakuPalette.current.BlueSoft
+      ORANGE -> LocalHakuPalette.current.OrangeSoft
+      GREEN -> LocalHakuPalette.current.GreenSoft
+      VIOLET -> LocalHakuPalette.current.VioletSoft
+      GREY -> LocalHakuPalette.current.GreySoft
+    }
+
+  val ink: Color
+    @Composable @ReadOnlyComposable get() = when (this) {
+      RED -> LocalHakuPalette.current.RedInk
+      BLUE -> LocalHakuPalette.current.BlueInk
+      ORANGE -> LocalHakuPalette.current.OrangeInk
+      GREEN -> LocalHakuPalette.current.GreenInk
+      VIOLET -> LocalHakuPalette.current.VioletInk
+      GREY -> LocalHakuPalette.current.GreyInk
+    }
 }
 
 object HakuRadius {
@@ -111,26 +269,73 @@ private fun hakuTypography(body: FontFamily) = Typography(
 )
 
 @Composable
-fun HakuTheme(content: @Composable () -> Unit) {
+fun HakuTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+  val palette = if (darkTheme) DarkHakuPalette else LightHakuPalette
+  val colorScheme = if (darkTheme) {
+    darkColorScheme(
+      primary = palette.Ink,
+      onPrimary = palette.Surface,
+      primaryContainer = palette.SurfaceSelected,
+      onPrimaryContainer = palette.Ink,
+      inversePrimary = Color(0xFF1F1F1C),
+      secondary = palette.Blue,
+      onSecondary = palette.Bg,
+      secondaryContainer = palette.SurfaceSelected,
+      onSecondaryContainer = palette.Ink,
+      tertiary = palette.Violet,
+      onTertiary = palette.Bg,
+      tertiaryContainer = palette.VioletSoft,
+      onTertiaryContainer = palette.VioletInk,
+      background = palette.Bg,
+      onBackground = palette.Ink,
+      surface = palette.Surface,
+      onSurface = palette.Ink,
+      surfaceVariant = palette.SurfaceSubtle,
+      onSurfaceVariant = palette.Muted,
+      surfaceTint = palette.Surface,
+      inverseSurface = palette.Ink,
+      inverseOnSurface = palette.Surface,
+      error = palette.RedInk,
+      onError = palette.Bg,
+      errorContainer = palette.RedSoft,
+      onErrorContainer = palette.RedInk,
+      outline = palette.Line,
+      outlineVariant = palette.Line,
+      scrim = Color.Black,
+      surfaceBright = palette.SurfaceSelected,
+      surfaceDim = palette.Bg,
+      surfaceContainerLowest = palette.Bg,
+      surfaceContainerLow = palette.Surface,
+      surfaceContainer = palette.SurfaceSubtle,
+      surfaceContainerHigh = palette.SurfaceSubtle,
+      surfaceContainerHighest = palette.SurfaceSelected,
+    )
+  } else {
+    lightColorScheme(
+      primary = palette.Ink,
+      onPrimary = palette.Surface,
+      secondary = palette.Blue,
+      tertiary = palette.Violet,
+      background = palette.Bg,
+      onBackground = palette.Ink,
+      surface = palette.Surface,
+      surfaceVariant = palette.SurfaceSubtle,
+      onSurface = palette.Ink,
+      onSurfaceVariant = palette.Muted,
+      outline = palette.Line,
+      error = palette.RedInk,
+    )
+  }
   val body = anuphan()
   val typography = remember(body) { hakuTypography(body) }
-  MaterialTheme(
-    colorScheme = lightColorScheme(
-      primary = HakuColors.Ink,
-      onPrimary = HakuColors.Surface,
-      secondary = HakuColors.Blue,
-      tertiary = HakuColors.Violet,
-      background = HakuColors.Bg,
-      onBackground = HakuColors.Ink,
-      surface = HakuColors.Surface,
-      surfaceVariant = HakuColors.SurfaceSubtle,
-      onSurface = HakuColors.Ink,
-      onSurfaceVariant = HakuColors.Muted,
-      outline = HakuColors.Line,
-      error = HakuColors.RedInk,
-    ),
-    shapes = hakuShapes,
-    typography = typography,
-    content = content,
-  )
+  CompositionLocalProvider(LocalHakuPalette provides palette) {
+    MaterialTheme(
+      colorScheme = colorScheme,
+      shapes = hakuShapes,
+      typography = typography,
+    ) {
+      // Screens sit on plain Boxes, not Surface, so Text/Icon without a color would fall back to Color.Black.
+      CompositionLocalProvider(LocalContentColor provides palette.Ink, content = content)
+    }
+  }
 }

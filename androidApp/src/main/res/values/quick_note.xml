@@ -16,10 +16,15 @@
   <color name="widget_line">#E8E8E4</color>
   <color name="widget_red">#C2362B</color>
   <color name="widget_blue">#2F6BD8</color>
+  <!-- quick note dialog: day values here, night values in values-night/quick_note.xml -->
+  <color name="qn_bg">#FFFFFF</color>
+  <color name="qn_ink">#1F1F1C</color>
+  <color name="qn_muted">#6B6B66</color>
+  <color name="qn_line">#E8E8E4</color>
   <style name="QuickNoteTheme" parent="@android:style/Theme.DeviceDefault.Light.Dialog.NoActionBar">
-    <item name="android:windowBackground">@color/widget_white</item>
-    <item name="android:colorBackground">@color/widget_white</item>
-    <item name="android:textColorPrimary">@color/widget_ink</item>
-    <item name="android:colorAccent">@color/widget_ink</item>
+    <item name="android:windowBackground">@color/qn_bg</item>
+    <item name="android:colorBackground">@color/qn_bg</item>
+    <item name="android:textColorPrimary">@color/qn_ink</item>
+    <item name="android:colorAccent">@color/qn_ink</item>
   </style>
 </resources>

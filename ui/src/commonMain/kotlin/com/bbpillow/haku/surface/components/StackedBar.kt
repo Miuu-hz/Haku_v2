@@ -54,6 +54,9 @@ fun StackedBar(
     append(segments.joinToString(", ") { "${it.label} ${it.countText}" })
   }
 
+  val trackColor = HakuColors.Track
+  val surfaceColor = HakuColors.Surface
+
   Column(
     modifier.clearAndSetSemantics { contentDescription = summary },
     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -65,7 +68,7 @@ fun StackedBar(
         .clip(HakuRadius.Bar),
     ) {
       if (total <= 0f) {
-        drawRect(HakuColors.Track, size = size)
+        drawRect(trackColor, size = size)
         return@Canvas
       }
       val gapPx = 2.dp.toPx()
@@ -75,7 +78,7 @@ fun StackedBar(
       active.forEachIndexed { index, seg ->
         val w = usableWidth * (seg.value / total)
         if (seg.hatched) {
-          drawHatch(left = x, width = w)
+          drawHatch(trackColor, surfaceColor, left = x, width = w)
         } else {
           drawRect(seg.color, topLeft = Offset(x, 0f), size = Size(w, size.height))
         }
@@ -96,7 +99,7 @@ fun StackedBar(
           horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
           if (seg.hatched) {
-            Canvas(Modifier.size(12.dp).clip(SwatchRadius)) { drawHatch(step = 5.dp, stroke = 1.5.dp) }
+            Canvas(Modifier.size(12.dp).clip(SwatchRadius)) { drawHatch(trackColor, surfaceColor, step = 5.dp, stroke = 1.5.dp) }
           } else {
             Box(Modifier.size(12.dp).background(seg.color, SwatchRadius))
           }

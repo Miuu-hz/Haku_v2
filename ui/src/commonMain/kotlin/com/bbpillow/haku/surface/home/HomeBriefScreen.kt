@@ -312,7 +312,8 @@ private fun TaskViewTab(
   selected: Boolean,
   onClick: () -> Unit,
 ) {
-  val color = if (selected) HakuColors.Ink else HakuColors.Muted
+  val ink = HakuColors.Ink
+  val color = if (selected) ink else HakuColors.Muted
   Row(
     modifier = Modifier
       .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
@@ -322,7 +323,7 @@ private fun TaskViewTab(
         if (selected) {
           Modifier.drawBehind {
             val h = 2.dp.toPx()
-            drawRect(HakuColors.Ink, topLeft = Offset(0f, size.height - h), size = Size(size.width, h))
+            drawRect(ink, topLeft = Offset(0f, size.height - h), size = Size(size.width, h))
           }
         } else {
           Modifier
