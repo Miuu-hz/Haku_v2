@@ -68,7 +68,9 @@ private fun DayBar(day: StatsDay, modifier: Modifier) {
     Box(Modifier.fillMaxWidth().height(ChartHeight), contentAlignment = Alignment.BottomCenter) {
       val hours = day.hours
       if (hours == null) {
-        Canvas(Modifier.fillMaxWidth().height(ChartHeight * 0.65f).clip(BarShape)) { drawHatch() }
+        val trackColor = HakuColors.Track
+        val surfaceColor = HakuColors.Surface
+        Canvas(Modifier.fillMaxWidth().height(ChartHeight * 0.65f).clip(BarShape)) { drawHatch(trackColor, surfaceColor) }
       } else {
         val h = (ChartHeight * (hours / FULL_BAR_HOURS).toFloat().coerceIn(0f, 1f)).coerceAtLeast(4.dp)
         Box(Modifier.fillMaxWidth().height(h).background(if (day.isToday) HakuColors.Blue else HakuColors.Grey, BarShape))

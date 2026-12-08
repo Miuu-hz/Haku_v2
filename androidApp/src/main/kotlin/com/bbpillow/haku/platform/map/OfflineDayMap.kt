@@ -6,10 +6,14 @@ import android.content.res.Resources
 import android.graphics.Bitmap as AndroidBitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.view.View
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -88,6 +91,7 @@ fun OfflineDayMap(
 
   var mapViewRef by remember { mutableStateOf<MapView?>(null) }
   var tileCacheRef by remember { mutableStateOf<TileCache?>(null) }
+  val darkTheme = isSystemInDarkTheme()
 
   DisposableEffect(mapFile.path) {
     onDispose {
@@ -123,6 +127,7 @@ fun OfflineDayMap(
             mapView.mapZoomControls.isShowMapZoomControls = false
           } catch (_: Throwable) {}
           mapView.setOnTouchListener { _, _ -> true } // a card, not a map to explore; Google Maps is the pin
+          applyDarkMapFilter(mapView, darkTheme)
 
           val mapDataStore = try {
             // Thai first. A name with only a foreign form comes back as "enName": show the name, not the language code.
@@ -161,6 +166,7 @@ fun OfflineDayMap(
           mapView
         },
         update = { mapView ->
+          applyDarkMapFilter(mapView, darkTheme)
           updateMapContent(mapView, map, overlayLayers)
         },
       )
@@ -174,9 +180,31 @@ fun OfflineDayMap(
         .align(Alignment.BottomEnd)
         .padding(6.dp)
         .clip(RoundedCornerShape(4.dp))
-        .background(Color.White.copy(alpha = 0.75f))
+        .background(HakuColors.Surface.copy(alpha = 0.75f))
         .padding(horizontal = 4.dp, vertical = 2.dp),
     )
+  }
+}
+
+private fun applyDarkMapFilter(mapView: MapView, dark: Boolean) {
+  val wantedType = if (dark) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+  if (mapView.layerType == wantedType) return
+  if (dark) {
+    // Invert RGB and rotate hue 180 degrees (Rec.709 luminance weights) so water stays blue-ish and roads stay legible.
+    val matrix = ColorMatrix(
+      floatArrayOf(
+        0.574f, -1.430f, -0.144f, 0f, 255f,
+        -0.426f, -0.430f, -0.144f, 0f, 255f,
+        -0.426f, -1.430f, 0.856f, 0f, 255f,
+        0f, 0f, 0f, 1f, 0f,
+      ),
+    )
+    mapView.setLayerType(
+      View.LAYER_TYPE_HARDWARE,
+      AndroidPaint().apply { colorFilter = ColorMatrixColorFilter(matrix) },
+    )
+  } else {
+    mapView.setLayerType(View.LAYER_TYPE_NONE, null)
   }
 }
 

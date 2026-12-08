@@ -229,7 +229,9 @@ private fun WeekReadinessChart(days: List<Pair<String, Int?>>) {
 
 @Composable
 private fun HatchedBar(modifier: Modifier = Modifier) {
-  Canvas(modifier.clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))) { drawHatch() }
+  val trackColor = HakuColors.Track
+  val surfaceColor = HakuColors.Surface
+  Canvas(modifier.clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))) { drawHatch(trackColor, surfaceColor) }
 }
 
 @Composable
@@ -239,7 +241,9 @@ private fun LegendSwatch(color: Color, hatched: Boolean, label: String) {
     horizontalArrangement = Arrangement.spacedBy(5.dp),
   ) {
     if (hatched) {
-      Canvas(Modifier.size(12.dp).clip(SwatchRadius)) { drawHatch(step = 5.dp, stroke = 1.5.dp) }
+      val trackColor = HakuColors.Track
+      val surfaceColor = HakuColors.Surface
+      Canvas(Modifier.size(12.dp).clip(SwatchRadius)) { drawHatch(trackColor, surfaceColor, step = 5.dp, stroke = 1.5.dp) }
     } else {
       Box(Modifier.size(12.dp).background(color, SwatchRadius))
     }

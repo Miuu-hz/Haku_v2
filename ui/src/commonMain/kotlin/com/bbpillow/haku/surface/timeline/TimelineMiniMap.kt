@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +59,9 @@ fun PlainDayMap(map: TimelineMapState, modifier: Modifier = Modifier) {
   val work = rememberVectorPainter(HakuIcons.Work)
   val currentDesc = current?.let { " ตอนนี้อยู่ที่ ${it.label} ${it.since}" } ?: ""
   val description = "แผนที่ย่อ " + map.points.joinToString(" · ") { "${it.number} ${it.label}" } + currentDesc
+  val mutedColor = HakuColors.Muted
+  val inkColor = HakuColors.Ink
+  val surfaceColor = HakuColors.Surface
   Canvas(
     modifier
       .fillMaxWidth()
@@ -69,7 +73,7 @@ fun PlainDayMap(map: TimelineMapState, modifier: Modifier = Modifier) {
     val at = map.points.map { Offset(it.x.toFloat() * size.width, it.y.toFloat() * size.height) }
     if (at.size > 1) {
       val route = Path().apply { at.forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) } }
-      drawPath(route, HakuColors.Muted, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(route, mutedColor, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 
     val r = 9.dp.toPx()
@@ -92,17 +96,17 @@ fun PlainDayMap(map: TimelineMapState, modifier: Modifier = Modifier) {
         cornerRadius = CornerRadius(r + grow),
         style = style,
       )
-      if (pin.since != null) pill(HakuColors.Ink, 5.dp.toPx(), Stroke(2.dp.toPx())) // neutral ring: "อยู่ตอนนี้" is spoken in the content description
-      pill(HakuColors.Surface, 2.dp.toPx())
-      pill(mapDot(pin.numbers.first()), 0f)
+      if (pin.since != null) pill(inkColor, 5.dp.toPx(), Stroke(2.dp.toPx())) // neutral ring: "อยู่ตอนนี้" is spoken in the content description
+      pill(surfaceColor, 2.dp.toPx())
+      pill(inkColor, 0f)
       drawText(text, topLeft = pinOffset - Offset(text.size.width / 2f, text.size.height / 2f))
 
       if (icon != null) {
         // a small white badge above-right of the dot, so the number stays readable
         val s = 14.dp.toPx()
         val badge = pinOffset + Offset(halfW - r * 0.3f, -r * 0.7f - s)
-        drawCircle(HakuColors.Surface, s * 0.62f, badge + Offset(s / 2, s / 2))
-        translate(badge.x, badge.y) { with(icon) { draw(Size(s, s), colorFilter = ColorFilter.tint(HakuColors.Ink)) } }
+        drawCircle(surfaceColor, s * 0.62f, badge + Offset(s / 2, s / 2))
+        translate(badge.x, badge.y) { with(icon) { draw(Size(s, s), colorFilter = ColorFilter.tint(inkColor)) } }
       }
     }
   }
@@ -177,5 +181,7 @@ fun TimelineMiniMap(
 }
 
 /** Neutral Ink colour for numbered map stops. */
+@Composable
+@ReadOnlyComposable
 @Suppress("UNUSED_PARAMETER")
 internal fun mapDot(number: Int): Color = HakuColors.Ink

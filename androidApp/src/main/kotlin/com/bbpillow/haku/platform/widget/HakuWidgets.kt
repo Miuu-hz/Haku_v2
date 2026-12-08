@@ -213,7 +213,7 @@ internal object HakuWidgets {
       (0 until 4).forEach { views.setViewVisibility(rowId(it), View.GONE) }
       if (hidden(gate, cfg)) {
         views.setTextViewText(R.id.tk_title, HomeWidget.BARE_TITLE)
-        showLine(views, p, 0, if (gate.onboarded) HomeWidget.LOCKED_LINE else "", p.muted)
+        showLine(views, p, 0, if (gate.onboarded) HomeWidget.LOCKED_LINE else "") { it.muted }
       } else {
         when (val choice = WidgetText.taskChoice(cfg.fields)) {
           is TaskWidgetChoice.All -> allBoxes(views, p, quadrants.associate { q -> q.quadrant to q.rows.count { !it.isDone } })
@@ -231,44 +231,44 @@ internal object HakuWidgets {
   private fun dueId(i: Int) = intArrayOf(R.id.tk_due0, R.id.tk_due1, R.id.tk_due2, R.id.tk_due3)[i]
 
   /** A text-only row: no tick, no due line. */
-  private fun showLine(views: RemoteViews, p: WidgetPalette, i: Int, text: String, color: Int) {
+  private fun showLine(views: RemoteViews, p: WidgetPalette, i: Int, text: String, color: (WidgetPalette.Colors) -> Int) {
     views.setViewVisibility(rowId(i), View.VISIBLE)
     views.setViewVisibility(tickId(i), View.GONE)
     views.setViewVisibility(dueId(i), View.GONE)
     views.setTextViewText(nameId(i), text)
-    views.setTextColor(nameId(i), color)
+    p.textColor(views, nameId(i), color)
   }
 
-  private fun quadrantColor(p: WidgetPalette, q: TaskQuadrant) = when (q) {
-    TaskQuadrant.IMPORTANT_URGENT -> p.red
-    TaskQuadrant.IMPORTANT -> p.blue
-    else -> p.text
+  private fun quadrantColor(q: TaskQuadrant): (WidgetPalette.Colors) -> Int = when (q) {
+    TaskQuadrant.IMPORTANT_URGENT -> { c -> c.red }
+    TaskQuadrant.IMPORTANT -> { c -> c.blue }
+    else -> { c -> c.text }
   }
 
   private fun allBoxes(views: RemoteViews, p: WidgetPalette, counts: Map<TaskQuadrant, Int>) {
     views.setTextViewText(R.id.tk_title, "งานของฉัน")
     TaskQuadrant.entries.forEachIndexed { i, q ->
-      showLine(views, p, i, WidgetText.taskTitle(q, counts[q] ?: 0), quadrantColor(p, q))
+      showLine(views, p, i, WidgetText.taskTitle(q, counts[q] ?: 0), quadrantColor(q))
     }
   }
 
   private fun oneBox(app: Context, views: RemoteViews, p: WidgetPalette, widgetId: Int, q: TaskQuadrant, open: List<TaskRowUi>) {
     views.setTextViewText(R.id.tk_title, WidgetText.taskTitle(q, open.size))
-    views.setTextColor(R.id.tk_title, quadrantColor(p, q))
-    if (open.isEmpty()) return showLine(views, p, 0, "ไม่มีงานค้าง", p.muted)
+    p.textColor(views, R.id.tk_title, quadrantColor(q))
+    if (open.isEmpty()) return showLine(views, p, 0, "ไม่มีงานค้าง") { it.muted }
     open.take(TASK_ROWS).forEachIndexed { i, row ->
       views.setViewVisibility(rowId(i), View.VISIBLE)
       views.setTextViewText(nameId(i), row.title)
-      views.setTextColor(nameId(i), p.text)
+      p.textColor(views, nameId(i)) { it.text }
       val due = row.dueText?.let { if (row.isOverdue) "เลยกำหนด $it" else it }
       views.setTextViewText(dueId(i), due.orEmpty())
-      views.setTextColor(dueId(i), if (row.isOverdue) p.red else p.muted)
+      p.textColor(views, dueId(i)) { if (row.isOverdue) it.red else it.muted }
       views.setViewVisibility(dueId(i), if (due == null) View.GONE else View.VISIBLE)
       if (row.fromCalendar) {
         views.setViewVisibility(tickId(i), View.INVISIBLE) // today's appointments are changed in the calendar
       } else {
         views.setViewVisibility(tickId(i), View.VISIBLE)
-        views.setTextColor(tickId(i), p.text)
+        p.textColor(views, tickId(i)) { it.text }
         views.setContentDescription(tickId(i), "ทำเสร็จ ${row.title}")
         val toggle = Intent(app, WidgetActionReceiver::class.java)
           .setAction(WidgetActionReceiver.ACTION_TOGGLE)
@@ -315,15 +315,15 @@ internal object HakuWidgets {
       cells.forEachIndexed { i, cell ->
         val (wd, n, a, b) = WEEK_IDS[i].toList()
         views.setTextViewText(wd, cell.weekday)
-        views.setTextColor(wd, p.muted)
+        p.textColor(views, wd) { it.muted }
         views.setTextViewText(n, cell.day.toString())
         p.chip(views, n, cell.isToday)
         val titles = if (hide) emptyList() else rows.filter { cell.epochDay in WidgetText.daysOf(it.beginUtcMs, it.endUtcMs, it.allDay, tz) }
           .sortedBy { it.beginUtcMs }.map { it.title?.trim().orEmpty().ifEmpty { "นัด" } }
         views.setTextViewText(a, titles.getOrNull(0).orEmpty())
         views.setTextViewText(b, if (titles.size > WEEK_TITLES) "+${titles.size - 1}" else titles.getOrNull(1).orEmpty())
-        views.setTextColor(a, p.text)
-        views.setTextColor(b, p.text)
+        p.textColor(views, a) { it.text }
+        p.textColor(views, b) { it.text }
       }
       open(app, views, id, TAB_PLAN)
       manager.updateAppWidget(id, views)
@@ -355,7 +355,7 @@ internal object HakuWidgets {
       listOf("อา", "จ", "อ", "พ", "พฤ", "ศ", "ส").forEachIndexed { i, d ->
         val hid = intArrayOf(R.id.m_h0, R.id.m_h1, R.id.m_h2, R.id.m_h3, R.id.m_h4, R.id.m_h5, R.id.m_h6)[i]
         views.setTextViewText(hid, d)
-        views.setTextColor(hid, p.muted)
+        p.textColor(views, hid) { it.muted }
       }
       views.removeAllViews(R.id.m_rows)
       grid.weeks.take(MONTH_ROWS).forEach { week -> views.addView(R.id.m_rows, monthRow(app, p, grid, week)) }
@@ -375,7 +375,7 @@ internal object HakuWidgets {
     week.forEachIndexed { i, day ->
       row.setTextViewText(cellIds[i], if (day == 0) "" else day.toString())
       p.chip(row, cellIds[i], day == grid.todayDay)
-      row.setColorStateList(dotIds[i], "setBackgroundTintList", android.content.res.ColorStateList.valueOf(p.text))
+      p.tint(row, dotIds[i]) { it.text }
       row.setViewVisibility(dotIds[i], if (day in grid.eventDays) View.VISIBLE else View.INVISIBLE)
     }
     return row
