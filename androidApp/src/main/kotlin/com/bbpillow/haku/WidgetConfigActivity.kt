@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.bbpillow.haku.platform.widget.HakuWidget
 import com.bbpillow.haku.platform.widget.TasksWidget
+import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuTheme
 import com.bbpillow.haku.surface.widget.WidgetBackground
 import com.bbpillow.haku.surface.widget.WidgetConfigRecord
@@ -94,6 +95,7 @@ private val FIELD_CHOICES = listOf(
   TaskQuadrant.IMPORTANT.name to "สำคัญ",
 )
 private val BACKGROUND_CHOICES = listOf(
+  WidgetBackground.SYSTEM to "ตามเครื่อง",
   WidgetBackground.LIGHT to "สว่าง",
   WidgetBackground.DARK to "มืด",
   WidgetBackground.TRANSPARENT to "โปร่ง",
@@ -140,17 +142,22 @@ private fun Section(title: String, content: @Composable () -> Unit) {
   }
 }
 
-/** A row of 8dp-radius buttons, 48dp high; the chosen one is filled, so it reads without colour too ("✓"). */
+/** A row (or 2-column grid when >3) of 8dp-radius buttons, 48dp high; the chosen one is filled ("✓"). */
 @Composable
 private fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    options.forEach { (value, label) ->
-      val on = value == selected
-      val modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-      if (on) {
-        Button({ onSelect(value) }, modifier, shape = RoundedCornerShape(8.dp)) { Text("✓ $label") }
-      } else {
-        OutlinedButton({ onSelect(value) }, modifier, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFE8E8E4))) { Text(label) }
+  val rows = if (options.size > 3) options.chunked(2) else listOf(options)
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    rows.forEach { row ->
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        row.forEach { (value, label) ->
+          val on = value == selected
+          val modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+          if (on) {
+            Button({ onSelect(value) }, modifier, shape = RoundedCornerShape(8.dp)) { Text("✓ $label", maxLines = 1) }
+          } else {
+            OutlinedButton({ onSelect(value) }, modifier, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, HakuColors.Line)) { Text(label, maxLines = 1) }
+          }
+        }
       }
     }
   }

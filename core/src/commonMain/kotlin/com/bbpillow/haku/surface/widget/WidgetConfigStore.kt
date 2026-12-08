@@ -4,13 +4,13 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.execSQL
 
-enum class WidgetBackground { LIGHT, DARK, TRANSPARENT }
+enum class WidgetBackground { SYSTEM, LIGHT, DARK, TRANSPARENT }
 
 /** Settings of one home-screen widget, keyed by its AppWidgetManager id. [fields] is the CSV of shown quadrants. */
 data class WidgetConfigRecord(
   val widgetId: Int,
   val fields: String = DEFAULT_FIELDS,
-  val background: WidgetBackground = WidgetBackground.LIGHT,
+  val background: WidgetBackground = WidgetBackground.SYSTEM,
   val opacityPct: Int = DEFAULT_OPACITY_PCT,
   val showWhenLocked: Boolean = false,
 ) {
@@ -40,10 +40,36 @@ class WidgetConfigStore(private val db: SQLiteConnection) : WidgetConfigReposito
       "CREATE TABLE IF NOT EXISTS widget_configs(" +
         "widget_id INTEGER PRIMARY KEY, " +
         "fields TEXT NOT NULL DEFAULT '${WidgetConfigRecord.DEFAULT_FIELDS}', " +
-        "background TEXT NOT NULL DEFAULT 'LIGHT' CHECK(background IN ('LIGHT','DARK','TRANSPARENT')), " +
+        "background TEXT NOT NULL DEFAULT 'SYSTEM', " +
         "opacity_pct INTEGER NOT NULL DEFAULT ${WidgetConfigRecord.DEFAULT_OPACITY_PCT} CHECK(opacity_pct BETWEEN 0 AND 100), " +
         "show_when_locked INTEGER NOT NULL DEFAULT 0)",
     )
+    val ddl = query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'widget_configs'", emptyList()) {
+      it.getText(0)
+    }.firstOrNull()
+    if (ddl != null && ddl.contains("CHECK(background")) {
+      db.execSQL("BEGIN IMMEDIATE")
+      try {
+        db.execSQL(
+          "CREATE TABLE widget_configs_new(" +
+            "widget_id INTEGER PRIMARY KEY, " +
+            "fields TEXT NOT NULL DEFAULT '${WidgetConfigRecord.DEFAULT_FIELDS}', " +
+            "background TEXT NOT NULL DEFAULT 'SYSTEM', " +
+            "opacity_pct INTEGER NOT NULL DEFAULT ${WidgetConfigRecord.DEFAULT_OPACITY_PCT} CHECK(opacity_pct BETWEEN 0 AND 100), " +
+            "show_when_locked INTEGER NOT NULL DEFAULT 0)",
+        )
+        db.execSQL(
+          "INSERT INTO widget_configs_new(widget_id, fields, background, opacity_pct, show_when_locked) " +
+            "SELECT widget_id, fields, background, opacity_pct, show_when_locked FROM widget_configs",
+        )
+        db.execSQL("DROP TABLE widget_configs")
+        db.execSQL("ALTER TABLE widget_configs_new RENAME TO widget_configs")
+        db.execSQL("COMMIT")
+      } catch (t: Throwable) {
+        runCatching { db.execSQL("ROLLBACK") }
+        throw t
+      }
+    }
   }
 
   override fun get(widgetId: Int): WidgetConfigRecord =
@@ -70,7 +96,7 @@ class WidgetConfigStore(private val db: SQLiteConnection) : WidgetConfigReposito
   private fun mapRow(st: SQLiteStatement) = WidgetConfigRecord(
     widgetId = st.getLong(0).toInt(),
     fields = st.getText(1),
-    background = WidgetBackground.valueOf(st.getText(2)),
+    background = WidgetBackground.entries.firstOrNull { it.name == st.getText(2) } ?: WidgetBackground.SYSTEM,
     opacityPct = st.getLong(3).toInt(),
     showWhenLocked = st.getLong(4) != 0L,
   )

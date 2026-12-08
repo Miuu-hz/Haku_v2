@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -173,6 +174,8 @@ private fun PlanWeekHourGrid(
   modifier: Modifier = Modifier,
 ) {
   val hasUntimed = weekState.days.any { day -> day.items.any { it.startMinuteOfDay == null } }
+  val lineColor = HakuColors.Line
+  val surfaceSubtle = HakuColors.SurfaceSubtle
 
   SurfaceCard(modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
     // 7-day column header (Mon..Sun)
@@ -234,7 +237,7 @@ private fun PlanWeekHourGrid(
               .fillMaxHeight()
               .background(if (day.isToday) HakuColors.SurfaceSubtle else Color.Transparent)
               .drawBehind {
-                drawLine(HakuColors.Line, Offset.Zero, Offset(0f, size.height), strokeWidth = 1.dp.toPx())
+                drawLine(lineColor, Offset.Zero, Offset(0f, size.height), strokeWidth = 1.dp.toPx())
               }
               .padding(horizontal = 2.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -292,18 +295,18 @@ private fun PlanWeekHourGrid(
               val strokePx = 1.dp.toPx()
               if (todayIndex >= 0) {
                 drawRect(
-                  color = HakuColors.SurfaceSubtle,
+                  color = surfaceSubtle,
                   topLeft = Offset(axisPx + colPx * todayIndex, 0f),
                   size = Size(colPx, size.height),
                 )
               }
               for (col in 0..6) {
                 val x = axisPx + colPx * col
-                drawLine(HakuColors.Line, Offset(x, 0f), Offset(x, size.height), strokeWidth = strokePx)
+                drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = strokePx)
               }
               for (hour in 0..23) {
                 val y = hourPx * hour
-                drawLine(HakuColors.Line, Offset(axisPx, y), Offset(size.width, y), strokeWidth = strokePx)
+                drawLine(lineColor, Offset(axisPx, y), Offset(size.width, y), strokeWidth = strokePx)
               }
             },
         ) {
@@ -364,6 +367,7 @@ private fun WeekGridBlock(
   val isTask = item.kind == PlanItemKind.TASK
   val tone = toneOf(item.tone)
   val colors = itemColors(item, tone)
+  val violet = HakuColors.Violet
 
   val baseModifier = modifier
     .then(if (isTask) Modifier.defaultMinSize(minHeight = 44.dp) else Modifier)
@@ -375,7 +379,7 @@ private fun WeekGridBlock(
         val half = strokePx / 2f
         val r = 5.dp.toPx()
         drawRoundRect(
-          color = HakuColors.Violet,
+          color = violet,
           topLeft = Offset(half, half),
           size = Size(size.width - strokePx, size.height - strokePx),
           cornerRadius = CornerRadius(r, r),
@@ -714,6 +718,7 @@ private fun LegendItem(color: Color, label: String) {
 
 @Composable
 private fun DashedOfferLegendItem(label: String) {
+  val violet = HakuColors.Violet
   Row(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -728,7 +733,7 @@ private fun DashedOfferLegendItem(label: String) {
           val half = strokePx / 2f
           val r = 3.dp.toPx()
           drawRoundRect(
-            color = HakuColors.Violet,
+            color = violet,
             topLeft = Offset(half, half),
             size = Size(size.width - strokePx, size.height - strokePx),
             cornerRadius = CornerRadius(r, r),
@@ -749,6 +754,8 @@ internal data class ItemColors(val strong: Color, val soft: Color, val ink: Colo
  * Appointments take the colour the device calendar app gives them (change it there);
  * tasks keep their meaning colours (red urgent, blue important, grey normal).
  */
+@Composable
+@ReadOnlyComposable
 internal fun itemColors(item: PlanCalendarItem, tone: SemanticTone): ItemColors {
   val argb = item.colorArgb
   if (item.kind != PlanItemKind.APPOINTMENT || argb == null) return ItemColors(tone.strong, tone.soft, tone.ink)

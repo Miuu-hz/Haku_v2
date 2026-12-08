@@ -40,6 +40,7 @@ import com.bbpillow.haku.surface.theme.HakuText
 private val CardPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
 
 /** Subtle neutral elevation reserved for floating nav / popups only. */
+@Composable
 fun Modifier.hakuShadow(shape: Shape = HakuRadius.Card, color: Color = HakuColors.Shadow, elevation: Dp = 10.dp) =
   shadow(elevation, shape, clip = false, ambientColor = color.copy(alpha = 0.06f), spotColor = color.copy(alpha = 0.14f))
 
@@ -111,6 +112,7 @@ fun HakuCallout(
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val shape = if (dashed) HakuRadius.Card else RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp)
+  val violet = HakuColors.Violet
   Column(
     modifier
       .clip(shape)
@@ -121,7 +123,7 @@ fun HakuCallout(
           val half = strokePx / 2f
           val r = 8.dp.toPx()
           drawRoundRect(
-            color = HakuColors.Violet,
+            color = violet,
             topLeft = Offset(half, half),
             size = Size(size.width - strokePx, size.height - strokePx),
             cornerRadius = CornerRadius(r, r),
@@ -131,7 +133,7 @@ fun HakuCallout(
             ),
           )
         } else {
-          drawRect(HakuColors.Violet, topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
+          drawRect(violet, topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
         }
       }
       .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
