@@ -5,6 +5,14 @@
 
   <!-- P2.5 screen time by category: debug only until the Play policy question is decided -->
   <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+  <!-- P6.1 debug ASR eval only: some SpeechRecognizer implementations check RECORD_AUDIO even with EXTRA_AUDIO_SOURCE -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+  <queries>
+    <intent>
+      <action android:name="android.speech.RecognitionService" />
+    </intent>
+  </queries>
 
   <application android:networkSecurityConfig="@xml/debug_network">
     <!-- P3.5 open the quick note over adb: adb shell am start -n com.bbpillow.haku/.QuickNoteActivity -->
@@ -36,6 +44,12 @@
     <!-- Offline map render check (Thai labels), reads files/map/thailand.map pushed over adb, no network -->
     <activity
       android:name=".MapSpikeActivity"
+      android:exported="true"
+      android:permission="android.permission.DUMP" />
+    <!-- P6.1 on-device Thai ASR eval (gemma | android), logcat tag HakuAsr -->
+    <activity
+      android:name=".AsrEvalActivity"
+      android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden"
       android:exported="true"
       android:permission="android.permission.DUMP" />
     <!-- P2.2/P2.5 capture switch + dump until onboarding exists, see docs/permissions.md -->

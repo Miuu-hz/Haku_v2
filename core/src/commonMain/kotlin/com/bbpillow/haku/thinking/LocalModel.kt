@@ -20,6 +20,8 @@ data class ModelConfig(
   val speculativeDecoding: Boolean = false,
   /** Opens the file's vision encoder too (more memory): only for reading a picture, never for the chat engine. */
   val vision: Boolean = false,
+  /** Opens the file's audio encoder too (more memory): only for audio transcription, never for the chat engine. */
+  val audio: Boolean = false,
 )
 
 /** One finished back-and-forth the model may read on the next turn. */
@@ -33,7 +35,14 @@ data class ChatExchange(val user: String, val model: String)
 data class ChatThread(val id: Long, val system: String, val history: List<ChatExchange>, val turnsBefore: Int)
 
 /** [thread] = null: stateless, no history in or out (the diary path, summaries, the skill picker). */
-class GenerateInput(val prompt: String, val thread: ChatThread? = null, /** JPEG; needs [ModelConfig.vision]. */ val image: ByteArray? = null)
+class GenerateInput(
+  val prompt: String,
+  val thread: ChatThread? = null,
+  /** JPEG; needs [ModelConfig.vision]. */
+  val image: ByteArray? = null,
+  /** WAV bytes; needs [ModelConfig.audio]. */
+  val audio: ByteArray? = null,
+)
 
 /** Raw backend surface: text chunks only. Timing and metrics are added by [LocalModelClient]. */
 interface LocalModel {
