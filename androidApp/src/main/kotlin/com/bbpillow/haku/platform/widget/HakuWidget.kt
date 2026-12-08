@@ -11,35 +11,34 @@ import com.bbpillow.haku.HakuApplication
 import com.bbpillow.haku.MainActivity
 import com.bbpillow.haku.QuickNoteActivity
 import com.bbpillow.haku.R
+import com.bbpillow.haku.TAB_TODAY
 import com.bbpillow.haku.platform.capture.CaptureController
+import com.bbpillow.haku.surface.home.BriefPeriod
 import com.bbpillow.haku.surface.home.CaptureStatus
-import com.bbpillow.haku.surface.home.HomeWidget
+import com.bbpillow.haku.surface.home.HomeBriefPresenter
 import com.bbpillow.haku.surface.home.HomeBriefUiState
-import com.bbpillow.haku.surface.home.HomeWidgetOutput
-import com.bbpillow.haku.surface.widget.WidgetConfigRecord
-import java.util.TimeZone
 import com.bbpillow.haku.surface.note.QuickNoteInput
 import com.bbpillow.haku.surface.tasks.TaskDraft
+import com.bbpillow.haku.surface.widget.WidgetConfigRecord
+import com.bbpillow.haku.surface.widget.WidgetText
+import java.util.TimeZone
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 
 /**
- * P3.5 home-screen widget: 1–2 lines of the Home brief for this part of the day, what capture is doing, and a
- * "บันทึกด่วน" button. With the D11 lock on it shows only "Haku" + the button (core HomeWidget decides).
- * Redrawn hourly by the system (morning/midday/evening), after nightly/brief runs, on a note save, when the open stay
- * changes and when the app goes to the background.
+ * Home-screen summary widget (3x2): time-of-day header + recording pill, appointment/waiting headline,
+ * up to 2 upcoming appointments, and "จด" / "ถาม Haku" actions.
  */
 class HakuWidget : HakuWidgetProvider() {
   companion object {
     private const val TAG = "HakuWidget"
+    private const val MIN_MS = 60_000L
 
-    /** Fire-and-forget [update], for callers that are not suspending. */
     fun refresh(context: Context) {
       val app = context.applicationContext
       (app as HakuApplication).graph.scope.launch { update(app) }
     }
 
-    /** Redraws every placed Haku widget of every kind. No widget placed = nothing read. Never throws; a failed read draws the bare widget. */
     suspend fun update(context: Context) {
       val app = context.applicationContext
       HakuWidgets.updateAll(app)
@@ -51,65 +50,126 @@ class HakuWidget : HakuWidgetProvider() {
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        Log.e(TAG, "widget load failed: ${e::class.simpleName}") // never the text
+        Log.e(TAG, "widget load failed: ${e::class.simpleName}")
         null
       }
       val graph = (app as HakuApplication).graph
       ids.forEach { id ->
         val config = graph.io { widgetConfigs.get(id) }
-        val content = loaded?.let {
-          HomeWidget.content(it.brief, it.lockEnabled, it.status, it.hour, config.showWhenLocked)
-        } ?: HomeWidget.content(null, false, CaptureStatus.OFF)
-        manager.updateAppWidget(id, views(app, content, config))
+        manager.updateAppWidget(id, views(app, id, loaded, config))
       }
     }
 
-    private class Loaded(val brief: HomeBriefUiState?, val lockEnabled: Boolean, val onboarded: Boolean, val status: CaptureStatus, val hour: Int)
+    private class Loaded(
+      val brief: HomeBriefUiState?,
+      val lockEnabled: Boolean,
+      val onboarded: Boolean,
+      val status: CaptureStatus,
+      val now: Long,
+      val tz: Int,
+      val hour: Int,
+    )
 
     private suspend fun load(app: Context): Loaded {
       val graph = (app as HakuApplication).graph
       val now = System.currentTimeMillis()
-      val hour = ((now + TimeZone.getDefault().getOffset(now)).floorDiv(3_600_000L) % 24).toInt()
+      val tz = TimeZone.getDefault().getOffset(now) / MIN_MS.toInt()
+      val hour = ((now + tz * MIN_MS).floorDiv(3_600_000L) % 24).toInt()
       val capturing = CaptureController.isEnabled(app)
       return graph.io {
         val p = profile.load()
-        // locked (and not "show when locked") or not onboarded: the diary is not even read here; the decision of what
-        // the launcher's process may see is made again in HomeWidget.content per widget
-        if (!p.onboarded) return@io Loaded(null, p.lockEnabled, false, CaptureStatus.OFF, hour)
-        if (p.lockEnabled && !anyShowsWhenLocked(app)) return@io Loaded(null, true, true, CaptureStatus.OFF, hour)
-        compose(graph.today(now - 86_400_000L)) // the diary exists even if nobody opened the app (as Home does)
+        if (!p.onboarded) return@io Loaded(null, p.lockEnabled, false, CaptureStatus.OFF, now, tz, hour)
+        if (p.lockEnabled && !anyShowsWhenLocked(app)) return@io Loaded(null, true, true, CaptureStatus.OFF, now, tz, hour)
+        compose(graph.today(now - 86_400_000L))
         compose(graph.today(now))
         val status = when {
           !capturing -> CaptureStatus.OFF
           CaptureController.recorder(app).openDwell(now) != null -> CaptureStatus.STAYING
           else -> CaptureStatus.MOVING
         }
-        Loaded(home.load(now, p.style), p.lockEnabled, true, status, hour)
+        Loaded(home.load(now, p.style), p.lockEnabled, true, status, now, tz, hour)
       }
     }
 
-    /** True when any placed summary widget has "show when locked" on. Called on the DB thread. */
     private fun com.bbpillow.haku.AppGraph.Data.anyShowsWhenLocked(app: Context): Boolean {
       val ids = AppWidgetManager.getInstance(app).getAppWidgetIds(ComponentName(app, HakuWidget::class.java))
       return ids.any { widgetConfigs.get(it).showWhenLocked }
     }
 
-    private fun views(context: Context, content: HomeWidgetOutput, config: WidgetConfigRecord) =
-      RemoteViews(context.packageName, R.layout.widget_haku).apply {
-        val p = WidgetPalette.of(config)
-        p.paint(this, listOf(R.id.widget_title, R.id.widget_body), listOf(R.id.widget_status))
-        p.button(this, R.id.widget_note)
-        setTextViewText(R.id.widget_title, content.title)
-        setTextViewText(R.id.widget_body, content.body.orEmpty())
-        setViewVisibility(R.id.widget_body, if (content.body == null) View.GONE else View.VISIBLE)
-        setTextViewText(R.id.widget_status, content.status.orEmpty())
-        setViewVisibility(R.id.widget_status, if (content.status == null) View.GONE else View.VISIBLE)
-        // the app opens through its own D11 lock, as from the launcher
-        setOnClickPendingIntent(R.id.widget_root, activityIntent(context, 0, Intent(context, MainActivity::class.java)))
-        setOnClickPendingIntent(R.id.widget_note, activityIntent(context, 1, QuickNoteActivity.intent(context)))
+    private fun views(context: Context, id: Int, loaded: Loaded?, config: WidgetConfigRecord): RemoteViews {
+      val p = WidgetPalette.of(config)
+      val brief = loaded?.brief
+      if (loaded == null || !loaded.onboarded || (loaded.lockEnabled && !config.showWhenLocked) || brief == null) {
+        return p.lockedViews(context, id * 10)
       }
+      val data = loaded
+      return RemoteViews(context.packageName, R.layout.widget_haku).apply {
+        p.paintCard(this)
+        setTextViewText(R.id.hk_header, WidgetText.summaryHeader(data.now, data.tz))
+        p.textColor(this, R.id.hk_header) { it.muted }
 
-    /** QuickNoteActivity and the notification reply: saves one line as today's user note, then redraws. False = not saved. */
+        if (data.status == CaptureStatus.OFF) {
+          setViewVisibility(R.id.hk_rec_group, View.GONE)
+        } else {
+          setViewVisibility(R.id.hk_rec_group, View.VISIBLE)
+          p.iconTint(this, R.id.hk_rec_dot) { it.greenAccent }
+          p.textColor(this, R.id.hk_rec_label) { it.greenText }
+        }
+
+        val apptCount = brief.appointments?.let { it.rows.size + it.moreCount } ?: 0
+        setTextViewText(R.id.hk_headline, WidgetText.summaryHeadline(apptCount, brief.waitingReplyCount))
+        p.textColor(this, R.id.hk_headline) { it.text }
+
+        val upcoming = brief.appointments?.rows?.filter { !it.isPast }.orEmpty()
+        bindRows(this, p, upcoming, brief, data.hour)
+
+        p.tint(this, R.id.widget_note) { it.secondaryBtnBg }
+        p.iconTint(this, R.id.hk_note_icon) { it.text }
+        p.textColor(this, R.id.hk_note_label) { it.text }
+
+        p.tint(this, R.id.widget_ask) { it.buttonBg }
+        p.iconTint(this, R.id.hk_ask_icon) { it.buttonText }
+        p.textColor(this, R.id.hk_ask_label) { it.buttonText }
+
+        setOnClickPendingIntent(R.id.widget_root, activityIntent(context, id * 10, Intent(context, MainActivity::class.java)))
+        setOnClickPendingIntent(R.id.widget_note, activityIntent(context, id * 10 + 1, QuickNoteActivity.intent(context)))
+        setOnClickPendingIntent(R.id.widget_ask, activityIntent(context, id * 10 + 2, MainActivity.intent(context, TAB_TODAY)))
+      }
+    }
+
+    private fun bindRows(
+      views: RemoteViews,
+      p: WidgetPalette,
+      upcoming: List<com.bbpillow.haku.surface.home.AppointmentRow>,
+      brief: HomeBriefUiState,
+      hour: Int,
+    ) {
+      val rowIds = intArrayOf(R.id.hk_row0, R.id.hk_row1)
+      val timeIds = intArrayOf(R.id.hk_time0, R.id.hk_time1)
+      val titleIds = intArrayOf(R.id.hk_title0, R.id.hk_title1)
+      rowIds.forEach { views.setViewVisibility(it, View.GONE) }
+
+      if (upcoming.isNotEmpty()) {
+        upcoming.take(2).forEachIndexed { i, row ->
+          views.setViewVisibility(rowIds[i], View.VISIBLE)
+          views.setViewVisibility(timeIds[i], View.VISIBLE)
+          views.setTextViewText(timeIds[i], row.timeText)
+          p.textColor(views, timeIds[i]) { if (row.isNext) it.redText else it.text }
+          views.setTextViewText(titleIds[i], row.title)
+          p.textColor(views, titleIds[i]) { it.text }
+        }
+      } else {
+        val lookedBack = brief.period == BriefPeriod.MORNING || hour < HomeBriefPresenter.MORNING_START_HOUR
+        val places = brief.stats?.takeIf { lookedBack && it.placeCount > 0 }?.placeCount
+        if (places != null) {
+          views.setViewVisibility(rowIds[0], View.VISIBLE)
+          views.setViewVisibility(timeIds[0], View.GONE)
+          views.setTextViewText(titleIds[0], "เมื่อวานออกนอกบ้าน $places แห่ง")
+          p.textColor(views, titleIds[0]) { it.muted }
+        }
+      }
+    }
+
     suspend fun saveNote(context: Context, text: String): Boolean {
       val graph = (context.applicationContext as HakuApplication).graph
       val saved = try {
@@ -124,7 +184,6 @@ class HakuWidget : HakuWidgetProvider() {
       return saved
     }
 
-    /** QuickNoteActivity "ทำเป็นงาน": the text becomes an open task (no due day), then redraws. False = not saved. */
     suspend fun saveTask(context: Context, title: String): Boolean {
       val graph = (context.applicationContext as HakuApplication).graph
       val saved = try {
