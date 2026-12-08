@@ -1,6 +1,5 @@
 package com.bbpillow.haku.platform.widget
 
-import android.Manifest
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -8,8 +7,9 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.os.Bundle
 import android.util.Log
+import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import com.bbpillow.haku.HakuApplication
@@ -18,24 +18,22 @@ import com.bbpillow.haku.QuickNoteActivity
 import com.bbpillow.haku.R
 import com.bbpillow.haku.TAB_PLAN
 import com.bbpillow.haku.TAB_TODAY
-import com.bbpillow.haku.capture.CalendarRowInput
 import com.bbpillow.haku.capture.appointmentTitle
 import com.bbpillow.haku.capture.appointmentsOfDay
+import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.memory.Provenance
 import com.bbpillow.haku.platform.signals.CalendarReader
-import com.bbpillow.haku.surface.home.HomeWidget
-import com.bbpillow.haku.surface.tasks.TaskRowUi
 import com.bbpillow.haku.surface.widget.AppointmentSlot
-import com.bbpillow.haku.surface.widget.TaskWidgetChoice
 import com.bbpillow.haku.surface.widget.WidgetConfigRecord
 import com.bbpillow.haku.surface.widget.WidgetText
-import com.bbpillow.haku.task.TaskQuadrant
+import com.bbpillow.haku.surface.widget.YearProgressDetail
 import java.util.TimeZone
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Shared by every Haku widget: any update redraws all kinds, and a removed widget forgets its settings. */
+/** Shared by every Haku widget: any update redraws all kinds, resize re-renders, and delete clears config. */
 abstract class HakuWidgetProvider : AppWidgetProvider() {
   override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
     val pending = goAsync()
@@ -47,6 +45,10 @@ abstract class HakuWidgetProvider : AppWidgetProvider() {
         pending.finish()
       }
     }
+  }
+
+  override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
+    onUpdate(context, manager, intArrayOf(appWidgetId))
   }
 
   override fun onDeleted(context: Context, appWidgetIds: IntArray) {
@@ -101,20 +103,19 @@ class WidgetActionReceiver : BroadcastReceiver() {
   }
 }
 
-/** Draws the five widgets besides [HakuWidget]. Each reads only what it shows; nothing is read with no widget placed. */
+/** Coordinates all widgets besides [HakuWidget]. Each reads only what it shows when placed. */
 internal object HakuWidgets {
   private const val TAG = "HakuWidgets"
   private const val DAY_MS = 86_400_000L
   private const val MIN_MS = 60_000L
-  private const val TASK_ROWS = 3
-  private const val WEEK_TITLES = 2
-  private const val MONTH_ROWS = 6
+  private const val RECENT_NOTE_DAYS = 7
 
-  /** What each widget needs to decide whether to hide private text. */
   private class Gate(val lockEnabled: Boolean, val onboarded: Boolean)
 
   suspend fun updateAll(app: Context) {
     val manager = AppWidgetManager.getInstance(app)
+    val now = System.currentTimeMillis()
+    val tz = tzMinutes(now)
     suspend fun <T : Any> run(cls: Class<T>, draw: suspend (IntArray) -> Unit) {
       val ids = manager.getAppWidgetIds(ComponentName(app, cls))
       if (ids.isEmpty()) return
@@ -123,261 +124,212 @@ internal object HakuWidgets {
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        Log.e(TAG, "${cls.simpleName} failed: ${e::class.simpleName}") // never the text
+        Log.e(TAG, "${cls.simpleName} failed: ${e::class.simpleName}")
       }
     }
-    run(QuickNoteWidget::class.java) { ids -> ids.forEach { manager.updateAppWidget(it, quickNote(app, config(app, it))) } }
-    run(YearProgressWidget::class.java) { ids -> ids.forEach { manager.updateAppWidget(it, year(app, config(app, it))) } }
-    run(NextAppointmentWidget::class.java) { ids -> next(app, manager, ids) }
-    run(TasksWidget::class.java) { ids -> tasks(app, manager, ids) }
-    run(WeekStripWidget::class.java) { ids -> week(app, manager, ids) }
-    run(MonthWidget::class.java) { ids -> month(app, manager, ids) }
-  }
-
-  private suspend fun config(app: Context, id: Int): WidgetConfigRecord =
-    (app as HakuApplication).graph.io { widgetConfigs.get(id) }
-
-  private suspend fun gate(app: Context): Gate = (app as HakuApplication).graph.io {
-    val p = profile.load()
-    Gate(p.lockEnabled, p.onboarded)
+    run(QuickNoteWidget::class.java) { ids -> quickNote(app, manager, ids, now, tz) }
+    run(YearProgressWidget::class.java) { ids -> year(app, manager, ids, now, tz) }
+    run(NextAppointmentWidget::class.java) { ids -> next(app, manager, ids, now, tz) }
+    run(TasksWidget::class.java) { ids -> TasksWidgetRenderer.update(app, manager, ids, now, tz) }
+    run(WeekStripWidget::class.java) { ids -> CalendarWidgetsRenderer.updateWeek(app, manager, ids, now, tz) }
+    run(MonthWidget::class.java) { ids -> CalendarWidgetsRenderer.updateMonth(app, manager, ids, now, tz) }
   }
 
   private fun hidden(gate: Gate, config: WidgetConfigRecord) = (gate.lockEnabled && !config.showWhenLocked) || !gate.onboarded
 
   private fun tzMinutes(now: Long) = TimeZone.getDefault().getOffset(now) / MIN_MS.toInt()
 
-  private fun open(app: Context, views: RemoteViews, id: Int, tab: Int) =
-    views.setOnClickPendingIntent(R.id.widget_root, activityIntent(app, id * 10, MainActivity.intent(app, tab)))
-
   // ---- จดเร็ว ----
-  private fun quickNote(app: Context, config: WidgetConfigRecord) = RemoteViews(app.packageName, R.layout.widget_quicknote).apply {
-    val p = WidgetPalette.of(config)
-    p.paint(this, listOf(R.id.qn_label))
-    p.button(this, R.id.qn_button)
-    setOnClickPendingIntent(R.id.widget_root, activityIntent(app, 1, QuickNoteActivity.intent(app)))
-  }
-
-  // ---- ความคืบหน้าของปี ----
-  private fun year(app: Context, config: WidgetConfigRecord) = RemoteViews(app.packageName, R.layout.widget_year).apply {
-    val now = System.currentTimeMillis()
-    val y = WidgetText.yearProgress(now, tzMinutes(now))
-    WidgetPalette.of(config).paint(this, listOf(R.id.yr_pct, R.id.yr_passed), listOf(R.id.yr_year, R.id.yr_left))
-    setTextViewText(R.id.yr_year, y.year.toString())
-    setTextViewText(R.id.yr_pct, "${y.pct}%")
-    setTextViewText(R.id.yr_passed, y.passedText)
-    setTextViewText(R.id.yr_left, y.leftText)
-    setOnClickPendingIntent(R.id.widget_root, activityIntent(app, 2, MainActivity.intent(app, TAB_PLAN)))
-  }
-
-  // ---- นัดถัดไป ----
-  private suspend fun next(app: Context, manager: AppWidgetManager, ids: IntArray) {
+  private suspend fun quickNote(app: Context, manager: AppWidgetManager, ids: IntArray, now: Long, tz: Int) {
     val graph = (app as HakuApplication).graph
-    val now = System.currentTimeMillis()
-    val tz = tzMinutes(now)
-    val gate = gate(app)
-    val slots = graph.io {
-      val dayStart = now.plus(tz * MIN_MS).floorDiv(DAY_MS) * DAY_MS - tz * MIN_MS
-      events.appointmentsOfDay(dayStart).map { AppointmentSlot(it.timeUtcMs, it.endUtcMs, it.appointmentTitle()) }
-    }
-    ids.forEach { id ->
-      val cfg = config(app, id)
-      val p = WidgetPalette.of(cfg)
-      val views = RemoteViews(app.packageName, R.layout.widget_next)
-      p.paint(views, listOf(R.id.nx_line), listOf(R.id.nx_label, R.id.nx_more))
-      if (hidden(gate, cfg)) {
-        views.setTextViewText(R.id.nx_label, HomeWidget.BARE_TITLE)
-        views.setTextViewText(R.id.nx_line, if (gate.onboarded) HomeWidget.LOCKED_LINE else "")
-        views.setViewVisibility(R.id.nx_more, View.GONE)
+    val todayEpoch = WidgetText.epochDayOf(now, tz)
+    val (gate, cfgs, latestNote) = graph.io {
+      val prof = profile.load()
+      val g = Gate(prof.lockEnabled, prof.onboarded)
+      val c = ids.associateWith { widgetConfigs.get(it) }
+      val allowRead = c.values.any { !hidden(g, it) }
+      val note = if (allowRead) {
+        (0 until RECENT_NOTE_DAYS).firstNotNullOfOrNull { offset ->
+          val day = MemoryFormat.dayOf((todayEpoch - offset) * DAY_MS)
+          diary.readDay(day, tz).lastOrNull { it.provenance == Provenance.USER_TYPED }?.text
+        }?.let(WidgetText::stripTimePrefix)?.takeIf { it.isNotEmpty() }
       } else {
-        val t = WidgetText.nextAppointment(slots, now, tz)
-        views.setTextViewText(R.id.nx_label, t.title)
-        views.setTextViewText(R.id.nx_line, t.line.orEmpty())
-        views.setTextViewText(R.id.nx_more, t.more.orEmpty())
-        views.setViewVisibility(R.id.nx_more, if (t.more == null) View.GONE else View.VISIBLE)
+        null
       }
-      open(app, views, id, TAB_TODAY)
+      Triple(g, c, note)
+    }
+
+    ids.forEach { id ->
+      val cfg = cfgs.getValue(id)
+      val p = WidgetPalette.of(cfg)
+      val views = RemoteViews(app.packageName, R.layout.widget_quicknote).apply {
+        p.paintCard(this)
+        p.textColor(this, R.id.qn_label) { it.text }
+        p.textColor(this, R.id.qn_latest) { it.muted }
+        val line = when {
+          hidden(gate, cfg) -> "แตะเพื่อจดเร็ว"
+          latestNote != null -> "ล่าสุด: $latestNote"
+          else -> "แตะเพื่อจดไว้ก่อนลืม"
+        }
+        setTextViewText(R.id.qn_latest, line)
+
+        p.tint(this, R.id.qn_type) { it.buttonBg }
+        p.iconTint(this, R.id.qn_type_icon) { it.buttonText }
+        p.tint(this, R.id.qn_voice) { it.secondaryBtnBg }
+        p.iconTint(this, R.id.qn_voice_icon) { it.text }
+
+        val openNote = activityIntent(app, id * 10 + 1, QuickNoteActivity.intent(app))
+        setOnClickPendingIntent(R.id.widget_root, openNote)
+        setOnClickPendingIntent(R.id.qn_type, openNote)
+        setOnClickPendingIntent(R.id.qn_voice, activityIntent(app, id * 10 + 2, QuickNoteActivity.intent(app)))
+      }
       manager.updateAppWidget(id, views)
     }
   }
 
-  // ---- งานสำคัญ ----
-  private suspend fun tasks(app: Context, manager: AppWidgetManager, ids: IntArray) {
+  // ---- ความคืบหน้าของปี (2x2 + 4x1 responsive) ----
+  private suspend fun year(app: Context, manager: AppWidgetManager, ids: IntArray, now: Long, tz: Int) {
     val graph = (app as HakuApplication).graph
-    val gate = gate(app)
-    val quadrants = graph.io { tasksPresenter.load().quadrants }
+    val cfgs = graph.io { ids.associateWith { widgetConfigs.get(it) } }
+    val detail = WidgetText.yearProgressDetail(now, tz)
+
     ids.forEach { id ->
-      val cfg = config(app, id)
-      val p = WidgetPalette.of(cfg)
-      val views = RemoteViews(app.packageName, R.layout.widget_tasks)
-      p.paint(views, listOf(R.id.tk_title))
-      (0 until 4).forEach { views.setViewVisibility(rowId(it), View.GONE) }
-      if (hidden(gate, cfg)) {
-        views.setTextViewText(R.id.tk_title, HomeWidget.BARE_TITLE)
-        showLine(views, p, 0, if (gate.onboarded) HomeWidget.LOCKED_LINE else "") { it.muted }
+      val p = WidgetPalette.of(cfgs.getValue(id))
+      val compact = buildYearView(app, p, id, R.layout.widget_year, detail, wide = false)
+      val wide = buildYearView(app, p, id, R.layout.widget_year_wide, detail, wide = true)
+      val responsive = RemoteViews(mapOf(SizeF(100f, 100f) to compact, SizeF(220f, 50f) to wide))
+      manager.updateAppWidget(id, responsive)
+    }
+  }
+
+  private fun buildYearView(
+    app: Context,
+    p: WidgetPalette,
+    id: Int,
+    layoutId: Int,
+    y: YearProgressDetail,
+    wide: Boolean,
+  ): RemoteViews = RemoteViews(app.packageName, layoutId).apply {
+    p.paintCard(this)
+    if (wide) {
+      setTextViewText(R.id.yr_year, y.year.toString())
+      p.textColor(this, R.id.yr_year) { it.text }
+      p.textColor(this, R.id.yr_pct) { it.text }
+      p.textColor(this, R.id.yr_passed) { it.muted }
+      p.textColor(this, R.id.yr_left) { it.muted }
+      setTextViewText(R.id.yr_passed, y.wideMetaText)
+      intArrayOf(R.id.yr_tick1, R.id.yr_tick2, R.id.yr_tick3).forEach { tid ->
+        p.tint(this, tid) { it.progressTick }
+      }
+    } else {
+      setTextViewText(R.id.yr_year, "ปี ${y.year}")
+      p.textColor(this, R.id.yr_year) { it.muted }
+      p.textColor(this, R.id.yr_pct) { it.text }
+      p.textColor(this, R.id.yr_passed) { it.text }
+      p.textColor(this, R.id.yr_left) { it.muted }
+      setTextViewText(R.id.yr_passed, y.compactPassedText)
+    }
+    setTextViewText(R.id.yr_pct, y.pctText)
+    setProgressBar(R.id.yr_progress, 1000, y.pctTenths, false)
+    p.progress(this, R.id.yr_progress)
+    setTextViewText(R.id.yr_left, y.leftText)
+    setOnClickPendingIntent(R.id.widget_root, activityIntent(app, id * 10, MainActivity.intent(app, TAB_PLAN)))
+  }
+
+  // ---- นัดถัดไป (3x2) ----
+  private suspend fun next(app: Context, manager: AppWidgetManager, ids: IntArray, now: Long, tz: Int) {
+    val graph = (app as HakuApplication).graph
+    val dayStart = now.plus(tz * MIN_MS).floorDiv(DAY_MS) * DAY_MS - tz * MIN_MS
+    val (gate, cfgs, rawSlots, offer) = graph.io {
+      val prof = profile.load()
+      val g = Gate(prof.lockEnabled, prof.onboarded)
+      val c = ids.associateWith { widgetConfigs.get(it) }
+      if (!prof.onboarded) {
+        Tuple4(g, c, emptyList(), null)
       } else {
-        when (val choice = WidgetText.taskChoice(cfg.fields)) {
-          is TaskWidgetChoice.All -> allBoxes(views, p, quadrants.associate { q -> q.quadrant to q.rows.count { !it.isDone } })
-          is TaskWidgetChoice.One -> oneBox(app, views, p, id, choice.quadrant, quadrants.first { it.quadrant == choice.quadrant }.rows.filter { !it.isDone })
+        val appts = events.appointmentsOfDay(dayStart)
+        val actOffer = pendingOffers.active(now).firstOrNull()
+        Tuple4(g, c, appts, actOffer)
+      }
+    }
+
+    val liveLocations = if (gate.onboarded) {
+      withContext(Dispatchers.IO) {
+        CalendarReader.read(app, dayStart, dayStart + DAY_MS)
+          .filter { !it.canceled && !it.declined && !it.location.isNullOrBlank() }
+          .associate { (it.beginUtcMs to it.title?.trim().orEmpty()) to it.location!!.trim() }
+      }
+    } else {
+      emptyMap()
+    }
+
+    val slots = rawSlots.map { ev ->
+      val title = ev.appointmentTitle()
+      val loc = liveLocations[ev.timeUtcMs to title]
+      AppointmentSlot(ev.timeUtcMs, ev.endUtcMs, title, loc)
+    }
+
+    ids.forEach { id ->
+      val cfg = cfgs.getValue(id)
+      val p = WidgetPalette.of(cfg)
+      val views = if (hidden(gate, cfg)) {
+        p.lockedViews(app, id * 10)
+      } else {
+        val card = WidgetText.nextAppointmentCard(slots, now, tz)
+        RemoteViews(app.packageName, R.layout.widget_next).apply {
+          p.paintCard(this)
+          p.textColor(this, R.id.nx_label) { it.muted }
+
+          if (card.countdownText == null) {
+            setViewVisibility(R.id.nx_countdown, View.GONE)
+          } else {
+            setViewVisibility(R.id.nx_countdown, View.VISIBLE)
+            setTextViewText(R.id.nx_countdown, card.countdownText)
+            p.textColor(this, R.id.nx_countdown) { it.redText }
+          }
+
+          if (card.hasAppointment) {
+            setViewVisibility(R.id.nx_bar, View.VISIBLE)
+            p.tint(this, R.id.nx_bar) { it.redAccent }
+          } else {
+            setViewVisibility(R.id.nx_bar, View.GONE)
+          }
+
+          setTextViewText(R.id.nx_title, card.title)
+          p.textColor(this, R.id.nx_title) { it.text }
+
+          if (card.timePlaceText == null) {
+            setViewVisibility(R.id.nx_sub, View.GONE)
+          } else {
+            setViewVisibility(R.id.nx_sub, View.VISIBLE)
+            setTextViewText(R.id.nx_sub, card.timePlaceText)
+            p.textColor(this, R.id.nx_sub) { it.muted }
+          }
+
+          if (offer == null) {
+            setViewVisibility(R.id.nx_offer, View.GONE)
+          } else {
+            val hhmm = MemoryFormat.formatUtc(offer.startUtcMs + tz * MIN_MS).substring(11, 16)
+            setViewVisibility(R.id.nx_offer, View.VISIBLE)
+            setInt(R.id.nx_offer, "setBackgroundResource", p.offerBoxRes())
+            setTextViewText(R.id.nx_offer, "Haku เสนอ $hhmm · ${offer.title}")
+            p.textColor(this, R.id.nx_offer) { it.purpleText }
+          }
+
+          if (card.remainingText == null) {
+            setViewVisibility(R.id.nx_more, View.GONE)
+          } else {
+            setViewVisibility(R.id.nx_more, View.VISIBLE)
+            setTextViewText(R.id.nx_more, card.remainingText)
+            p.textColor(this, R.id.nx_more) { it.muted }
+          }
+
+          setOnClickPendingIntent(R.id.widget_root, activityIntent(app, id * 10, MainActivity.intent(app, TAB_TODAY)))
         }
       }
-      open(app, views, id, TAB_PLAN)
       manager.updateAppWidget(id, views)
     }
   }
 
-  private fun rowId(i: Int) = intArrayOf(R.id.tk_row0, R.id.tk_row1, R.id.tk_row2, R.id.tk_row3)[i]
-  private fun tickId(i: Int) = intArrayOf(R.id.tk_tick0, R.id.tk_tick1, R.id.tk_tick2, R.id.tk_tick3)[i]
-  private fun nameId(i: Int) = intArrayOf(R.id.tk_name0, R.id.tk_name1, R.id.tk_name2, R.id.tk_name3)[i]
-  private fun dueId(i: Int) = intArrayOf(R.id.tk_due0, R.id.tk_due1, R.id.tk_due2, R.id.tk_due3)[i]
-
-  /** A text-only row: no tick, no due line. */
-  private fun showLine(views: RemoteViews, p: WidgetPalette, i: Int, text: String, color: (WidgetPalette.Colors) -> Int) {
-    views.setViewVisibility(rowId(i), View.VISIBLE)
-    views.setViewVisibility(tickId(i), View.GONE)
-    views.setViewVisibility(dueId(i), View.GONE)
-    views.setTextViewText(nameId(i), text)
-    p.textColor(views, nameId(i), color)
-  }
-
-  private fun quadrantColor(q: TaskQuadrant): (WidgetPalette.Colors) -> Int = when (q) {
-    TaskQuadrant.IMPORTANT_URGENT -> { c -> c.red }
-    TaskQuadrant.IMPORTANT -> { c -> c.blue }
-    else -> { c -> c.text }
-  }
-
-  private fun allBoxes(views: RemoteViews, p: WidgetPalette, counts: Map<TaskQuadrant, Int>) {
-    views.setTextViewText(R.id.tk_title, "งานของฉัน")
-    TaskQuadrant.entries.forEachIndexed { i, q ->
-      showLine(views, p, i, WidgetText.taskTitle(q, counts[q] ?: 0), quadrantColor(q))
-    }
-  }
-
-  private fun oneBox(app: Context, views: RemoteViews, p: WidgetPalette, widgetId: Int, q: TaskQuadrant, open: List<TaskRowUi>) {
-    views.setTextViewText(R.id.tk_title, WidgetText.taskTitle(q, open.size))
-    p.textColor(views, R.id.tk_title, quadrantColor(q))
-    if (open.isEmpty()) return showLine(views, p, 0, "ไม่มีงานค้าง") { it.muted }
-    open.take(TASK_ROWS).forEachIndexed { i, row ->
-      views.setViewVisibility(rowId(i), View.VISIBLE)
-      views.setTextViewText(nameId(i), row.title)
-      p.textColor(views, nameId(i)) { it.text }
-      val due = row.dueText?.let { if (row.isOverdue) "เลยกำหนด $it" else it }
-      views.setTextViewText(dueId(i), due.orEmpty())
-      p.textColor(views, dueId(i)) { if (row.isOverdue) it.red else it.muted }
-      views.setViewVisibility(dueId(i), if (due == null) View.GONE else View.VISIBLE)
-      if (row.fromCalendar) {
-        views.setViewVisibility(tickId(i), View.INVISIBLE) // today's appointments are changed in the calendar
-      } else {
-        views.setViewVisibility(tickId(i), View.VISIBLE)
-        p.textColor(views, tickId(i)) { it.text }
-        views.setContentDescription(tickId(i), "ทำเสร็จ ${row.title}")
-        val toggle = Intent(app, WidgetActionReceiver::class.java)
-          .setAction(WidgetActionReceiver.ACTION_TOGGLE)
-          .putExtra(WidgetActionReceiver.EXTRA_TASK_ID, row.id)
-        views.setOnClickPendingIntent(
-          tickId(i),
-          PendingIntent.getBroadcast(app, row.id.hashCode(), toggle, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
-        )
-      }
-      // ponytail: a task row opens the Tasks tab, not that task's editor (no deep link without touching MainShell)
-      views.setOnClickPendingIntent(nameId(i), activityIntent(app, widgetId * 10 + 1 + i, MainActivity.intent(app, TAB_PLAN)))
-    }
-  }
-
-  // ---- calendar helpers ----
-  private fun canReadCalendar(app: Context) = app.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
-
-  private suspend fun calendarRows(app: Context, fromDay: Long, toDay: Long, tz: Int): List<CalendarRowInput> = withContext(Dispatchers.IO) {
-    CalendarReader.read(app, fromDay * DAY_MS - tz * MIN_MS, toDay * DAY_MS - tz * MIN_MS)
-      .filter { !it.canceled && !it.declined }
-  }
-
-  // ---- แถบสัปดาห์ ----
-  private val WEEK_IDS = listOf(
-    intArrayOf(R.id.wk_wd0, R.id.wk_n0, R.id.wk_a0, R.id.wk_b0), intArrayOf(R.id.wk_wd1, R.id.wk_n1, R.id.wk_a1, R.id.wk_b1),
-    intArrayOf(R.id.wk_wd2, R.id.wk_n2, R.id.wk_a2, R.id.wk_b2), intArrayOf(R.id.wk_wd3, R.id.wk_n3, R.id.wk_a3, R.id.wk_b3),
-    intArrayOf(R.id.wk_wd4, R.id.wk_n4, R.id.wk_a4, R.id.wk_b4), intArrayOf(R.id.wk_wd5, R.id.wk_n5, R.id.wk_a5, R.id.wk_b5),
-    intArrayOf(R.id.wk_wd6, R.id.wk_n6, R.id.wk_a6, R.id.wk_b6),
-  )
-
-  private suspend fun week(app: Context, manager: AppWidgetManager, ids: IntArray) {
-    val now = System.currentTimeMillis()
-    val tz = tzMinutes(now)
-    val gate = gate(app)
-    val cells = WidgetText.weekCells(now, tz)
-    val rows = calendarRows(app, cells.first().epochDay, cells.last().epochDay + 1, tz)
-    ids.forEach { id ->
-      val cfg = config(app, id)
-      val p = WidgetPalette.of(cfg)
-      val views = RemoteViews(app.packageName, R.layout.widget_week)
-      p.paint(views, listOf(R.id.wk_title))
-      val hide = hidden(gate, cfg)
-      views.setTextViewText(R.id.wk_title, if (hide && gate.onboarded) "Haku · ${HomeWidget.LOCKED_LINE}" else "สัปดาห์นี้")
-      cells.forEachIndexed { i, cell ->
-        val (wd, n, a, b) = WEEK_IDS[i].toList()
-        views.setTextViewText(wd, cell.weekday)
-        p.textColor(views, wd) { it.muted }
-        views.setTextViewText(n, cell.day.toString())
-        p.chip(views, n, cell.isToday)
-        val titles = if (hide) emptyList() else rows.filter { cell.epochDay in WidgetText.daysOf(it.beginUtcMs, it.endUtcMs, it.allDay, tz) }
-          .sortedBy { it.beginUtcMs }.map { it.title?.trim().orEmpty().ifEmpty { "นัด" } }
-        views.setTextViewText(a, titles.getOrNull(0).orEmpty())
-        views.setTextViewText(b, if (titles.size > WEEK_TITLES) "+${titles.size - 1}" else titles.getOrNull(1).orEmpty())
-        p.textColor(views, a) { it.text }
-        p.textColor(views, b) { it.text }
-      }
-      open(app, views, id, TAB_PLAN)
-      manager.updateAppWidget(id, views)
-    }
-  }
-
-  // ---- ปฏิทินเดือน ----
-  private suspend fun month(app: Context, manager: AppWidgetManager, ids: IntArray) {
-    val now = System.currentTimeMillis()
-    val tz = tzMinutes(now)
-    val gate = gate(app)
-    val today = WidgetText.epochDayOf(now, tz)
-    val firstOfMonth = today - (WidgetText.monthGrid(now, tz, emptySet()).todayDay - 1)
-    val length = WidgetText.daysInMonth(civilYear(now, tz), civilMonth(now, tz))
-    val rows = calendarRows(app, firstOfMonth, firstOfMonth + length, tz)
-    val eventDays = rows.flatMapTo(HashSet()) { WidgetText.daysOf(it.beginUtcMs, it.endUtcMs, it.allDay, tz).toList() }
-    val canRead = canReadCalendar(app)
-    ids.forEach { id ->
-      val cfg = config(app, id)
-      val p = WidgetPalette.of(cfg)
-      val hide = hidden(gate, cfg)
-      val grid = WidgetText.monthGrid(now, tz, if (hide) emptySet() else eventDays)
-      val views = RemoteViews(app.packageName, R.layout.widget_month)
-      p.paint(views, listOf(R.id.m_title), listOf(R.id.m_free))
-      views.setTextViewText(R.id.m_title, grid.monthName)
-      val showFree = !hide && canRead
-      views.setTextViewText(R.id.m_free, "ว่าง ${grid.freeDays} วัน")
-      views.setViewVisibility(R.id.m_free, if (showFree) View.VISIBLE else View.GONE)
-      listOf("อา", "จ", "อ", "พ", "พฤ", "ศ", "ส").forEachIndexed { i, d ->
-        val hid = intArrayOf(R.id.m_h0, R.id.m_h1, R.id.m_h2, R.id.m_h3, R.id.m_h4, R.id.m_h5, R.id.m_h6)[i]
-        views.setTextViewText(hid, d)
-        p.textColor(views, hid) { it.muted }
-      }
-      views.removeAllViews(R.id.m_rows)
-      grid.weeks.take(MONTH_ROWS).forEach { week -> views.addView(R.id.m_rows, monthRow(app, p, grid, week)) }
-      open(app, views, id, TAB_PLAN)
-      manager.updateAppWidget(id, views)
-    }
-  }
-
-  private fun civilYear(now: Long, tz: Int) = WidgetText.yearProgress(now, tz).year
-  private fun civilMonth(now: Long, tz: Int): Int =
-    com.bbpillow.haku.memory.MemoryFormat.dayOf(now + tz * MIN_MS).substring(5, 7).toInt()
-
-  private fun monthRow(app: Context, p: WidgetPalette, grid: com.bbpillow.haku.surface.widget.MonthGrid, week: List<Int>): RemoteViews {
-    val row = RemoteViews(app.packageName, R.layout.widget_month_row)
-    val cellIds = intArrayOf(R.id.m_c0, R.id.m_c1, R.id.m_c2, R.id.m_c3, R.id.m_c4, R.id.m_c5, R.id.m_c6)
-    val dotIds = intArrayOf(R.id.m_d0, R.id.m_d1, R.id.m_d2, R.id.m_d3, R.id.m_d4, R.id.m_d5, R.id.m_d6)
-    week.forEachIndexed { i, day ->
-      row.setTextViewText(cellIds[i], if (day == 0) "" else day.toString())
-      p.chip(row, cellIds[i], day == grid.todayDay)
-      p.tint(row, dotIds[i]) { it.text }
-      row.setViewVisibility(dotIds[i], if (day in grid.eventDays) View.VISIBLE else View.INVISIBLE)
-    }
-    return row
-  }
+  private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 }

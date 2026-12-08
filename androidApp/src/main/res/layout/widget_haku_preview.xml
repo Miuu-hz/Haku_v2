@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/widget_bg"
+  android:backgroundTint="@color/widget_surface">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_border"
+    android:backgroundTint="@color/widget_border"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:orientation="horizontal">
+
+      <TextView
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:maxLines="1"
+        android:text="เช้า · พ 2 ธ.ค."
+        android:textColor="@color/widget_muted"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+      <ImageView
+        android:layout_width="7dp"
+        android:layout_height="7dp"
+        android:contentDescription="@null"
+        android:src="@drawable/widget_dot"
+        android:tint="@color/widget_green_accent" />
+
+      <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="5dp"
+        android:maxLines="1"
+        android:text="กำลังบันทึก"
+        android:textColor="@color/widget_green_text"
+        android:textSize="12sp" />
+    </LinearLayout>
+
+    <TextView
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="6dp"
+      android:maxLines="1"
+      android:text="4 นัด · รอตอบ 2 คน"
+      android:textColor="@color/widget_text"
+      android:textSize="19sp"
+      android:textStyle="bold" />
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="6dp"
+      android:gravity="center_vertical"
+      android:minHeight="24dp"
+      android:orientation="horizontal">
+
+      <TextView
+        android:layout_width="44dp"
+        android:layout_height="wrap_content"
+        android:fontFeatureSettings="tnum"
+        android:text="10:00"
+        android:textColor="@color/widget_red_text"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:layout_weight="1"
+        android:maxLines="1"
+        android:text="ประชุมลูกค้า"
+        android:textColor="@color/widget_text"
+        android:textSize="14sp" />
+    </LinearLayout>
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="4dp"
+      android:gravity="center_vertical"
+      android:minHeight="24dp"
+      android:orientation="horizontal">
+
+      <TextView
+        android:layout_width="44dp"
+        android:layout_height="wrap_content"
+        android:fontFeatureSettings="tnum"
+        android:text="14:00"
+        android:textColor="@color/widget_text"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:layout_weight="1"
+        android:maxLines="1"
+        android:text="คุยผู้ส่งนม"
+        android:textColor="@color/widget_text"
+        android:textSize="14sp" />
+    </LinearLayout>
+
+    <FrameLayout
+      android:layout_width="match_parent"
+      android:layout_height="0dp"
+      android:layout_weight="1" />
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="40dp"
+      android:layout_marginTop="8dp"
+      android:orientation="horizontal">
+
+      <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@drawable/widget_btn"
+        android:backgroundTint="@color/widget_btn_secondary_bg"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ImageView
+          android:layout_width="15dp"
+          android:layout_height="15dp"
+          android:contentDescription="@null"
+          android:src="@drawable/widget_ic_pencil"
+          android:tint="@color/widget_text" />
+
+        <TextView
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:layout_marginStart="6dp"
+          android:text="จด"
+          android:textColor="@color/widget_text"
+          android:textSize="13sp"
+          android:textStyle="bold" />
+      </LinearLayout>
+
+      <FrameLayout
+        android:layout_width="8dp"
+        android:layout_height="match_parent" />
+
+      <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@drawable/widget_btn"
+        android:backgroundTint="@color/widget_btn_primary_bg"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ImageView
+          android:layout_width="15dp"
+          android:layout_height="15dp"
+          android:contentDescription="@null"
+          android:src="@drawable/widget_ic_chat"
+          android:tint="@color/widget_btn_primary_fg" />
+
+        <TextView
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:layout_marginStart="6dp"
+          android:text="ถาม Haku"
+          android:textColor="@color/widget_btn_primary_fg"
+          android:textSize="13sp"
+          android:textStyle="bold" />
+      </LinearLayout>
+    </LinearLayout>
+  </LinearLayout>
+</FrameLayout>

@@ -1,12 +1,47 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Night defaults for widget layouts: only the picker preview and the first frame before an update use these.
-     Placed widgets get every colour from WidgetPalette at runtime (day/night pairs). Same hexes as the app's dark palette. -->
+<!-- Night defaults for widget layouts: picker preview and SYSTEM dark mode match the design's dark translucent palette. -->
 <resources>
-  <color name="widget_white">#1C1C1A</color>
-  <color name="widget_ink">#EDEDE9</color>
-  <color name="widget_text">#EDEDE9</color>
-  <color name="widget_muted">#A3A39C</color>
-  <color name="widget_line">#2E2E2B</color>
-  <color name="widget_red">#EF6F62</color>
-  <color name="widget_blue">#6E9EF2</color>
+  <color name="widget_white">#CC16161A</color>
+  <color name="widget_ink">#FFF2F2EF</color>
+  <color name="widget_text">#FFF2F2EF</color>
+  <color name="widget_muted">#FFA9A9A3</color>
+  <color name="widget_line">#14FFFFFF</color>
+  <color name="widget_red">#FFFFC2BC</color>
+  <color name="widget_blue">#FFC4DAFF</color>
+
+  <color name="widget_surface">#CC16161A</color>
+  <color name="widget_border">#14FFFFFF</color>
+  <color name="widget_btn_primary_bg">#FFF2F2EF</color>
+  <color name="widget_btn_primary_fg">#FF16161A</color>
+  <color name="widget_btn_secondary_bg">#1AFFFFFF</color>
+  <color name="widget_progress_track">#24FFFFFF</color>
+  <color name="widget_progress_fill">#FFF2F2EF</color>
+  <color name="widget_progress_tick">#59FFFFFF</color>
+  <color name="widget_avatar_bg">#1FFFFFFF</color>
+
+  <color name="widget_red_accent">#FFE5534B</color>
+  <color name="widget_red_text">#FFFFC2BC</color>
+  <color name="widget_red_tint">#3DE5534B</color>
+
+  <color name="widget_blue_accent">#FF4C8DF6</color>
+  <color name="widget_blue_text">#FFC4DAFF</color>
+  <color name="widget_blue_tint">#3D4C8DF6</color>
+
+  <color name="widget_amber_accent">#FFE39A2D</color>
+  <color name="widget_amber_text">#FFFFDCA8</color>
+  <color name="widget_amber_tint">#3DE39A2D</color>
+
+  <color name="widget_purple_accent">#FF9C85FF</color>
+  <color name="widget_purple_text">#FFD6CCFF</color>
+  <color name="widget_purple_tint">#249C85FF</color>
+
+  <color name="widget_green_accent">#FF3FAE73</color>
+  <color name="widget_green_text">#FFB6EBCD</color>
+
+  <color name="widget_neutral_accent">#FF8A8A84</color>
+  <color name="widget_neutral_text">#FFDADAD5</color>
+  <color name="widget_neutral_tint">#17FFFFFF</color>
+
+  <color name="widget_done_bg">#0FFFFFFF</color>
+  <color name="widget_done_text">#FFA9A9A3</color>
 </resources>

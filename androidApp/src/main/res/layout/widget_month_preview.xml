@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/widget_bg"
+  android:backgroundTint="@color/widget_surface">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_border"
+    android:backgroundTint="@color/widget_border"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:orientation="horizontal">
+
+      <TextView
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:fontFeatureSettings="tnum"
+        android:maxLines="1"
+        android:text="29 พ.ย. – 2 ม.ค."
+        android:textColor="@color/widget_text"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="6dp"
+        android:text="วันนี้"
+        android:textColor="@color/widget_muted"
+        android:textSize="12sp" />
+
+      <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="24dp"
+        android:background="@drawable/widget_pill"
+        android:backgroundTint="@color/widget_neutral_tint"
+        android:fontFeatureSettings="tnum"
+        android:gravity="center"
+        android:minWidth="24dp"
+        android:paddingHorizontal="7dp"
+        android:text="4"
+        android:textColor="@color/widget_neutral_text"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="6dp"
+      android:orientation="horizontal">
+
+      <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="อา" android:textColor="@color/widget_muted" android:textSize="11sp" />
+      <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="จ" android:textColor="@color/widget_muted" android:textSize="11sp" />
+      <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="อ" android:textColor="@color/widget_muted" android:textSize="11sp" />
+      <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="พ" android:textColor="@color/widget_muted" android:textSize="11sp" />
+      <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="พฤ" android:textColor="@color/widget_muted" android:textSize="11sp" />
+      <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="ศ" android:textColor="@color/widget_muted" android:textSize="11sp" />
+      <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="ส" android:textColor="@color/widget_muted" android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- Week 1 -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="4dp" android:layout_weight="1" android:orientation="horizontal">
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="29" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_done" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="4dp" android:text="✓ ทบทวน" android:textColor="@color/widget_done_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="30" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_done" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="4dp" android:text="✓ ประชุม" android:textColor="@color/widget_done_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="1" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_done" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="4dp" android:text="✓ ยิม" android:textColor="@color/widget_done_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:background="@drawable/widget_chip" android:backgroundTint="@color/widget_btn_primary_bg" android:gravity="center" android:text="2" android:textColor="@color/widget_btn_primary_fg" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_urgent" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ประชุม" android:textColor="@color/widget_red_text" android:textSize="10sp" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_delegated" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ใบเสนอ" android:textColor="@color/widget_amber_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="3" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_normal" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="เมนูร้อน" android:textColor="@color/widget_neutral_text" android:textSize="10sp" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_offer" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="อ่านสัญญา" android:textColor="@color/widget_blue_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="4" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_delegated" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="โปรโมต" android:textColor="@color/widget_amber_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="5" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_important" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ยิม" android:textColor="@color/widget_blue_text" android:textSize="10sp" />
+      </LinearLayout>
+    </LinearLayout>
+
+    <!-- Week 2 -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="6" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_normal" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ทบทวน" android:textColor="@color/widget_neutral_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="7" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_normal" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ประชุม" android:textColor="@color/widget_neutral_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="8" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_important" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ต่อประกัน" android:textColor="@color/widget_blue_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="9" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_important" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ยิม" android:textColor="@color/widget_blue_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="10" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_normal" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="รัฐธรรมนูญ" android:textColor="@color/widget_neutral_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="11" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_urgent" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ส่งภาษี" android:textColor="@color/widget_red_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="12" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_offer" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="วางแผน" android:textColor="@color/widget_blue_text" android:textSize="10sp" />
+      </LinearLayout>
+    </LinearLayout>
+
+    <!-- Week 3 -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="13" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_important" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="วันเกิดแม่" android:textColor="@color/widget_blue_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="14" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_allday_blue" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="4dp" android:text="งานแฟร์" android:textColor="@color/widget_on_solid" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="15" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_allday_blue" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="4dp" android:text="กาแฟ" android:textColor="@color/widget_on_solid" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="16" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_allday_blue" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="4dp" android:text="เมืองทอง" android:textColor="@color/widget_on_solid" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="17" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_normal" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ตรวจสต็อก" android:textColor="@color/widget_neutral_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="18" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_important" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ยิม" android:textColor="@color/widget_blue_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="19" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+      </LinearLayout>
+    </LinearLayout>
+
+    <!-- Week 4 -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="20" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_normal" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ทบทวน" android:textColor="@color/widget_neutral_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="21" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_normal" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ประชุม" android:textColor="@color/widget_neutral_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="22" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_important" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ยิม" android:textColor="@color/widget_blue_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="23" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_urgent" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ปิดยอด" android:textColor="@color/widget_red_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="24" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_normal" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ปาร์ตี้" android:textColor="@color/widget_neutral_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="25" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_normal" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="คริสต์มาส" android:textColor="@color/widget_neutral_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="26" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_important" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ยิม" android:textColor="@color/widget_blue_text" android:textSize="10sp" />
+      </LinearLayout>
+    </LinearLayout>
+
+    <!-- Week 5 -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="27" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_offer" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ทบทวนปี" android:textColor="@color/widget_blue_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="28" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_normal" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ประชุม" android:textColor="@color/widget_neutral_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="29" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_important" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="5dp" android:text="ยิม" android:textColor="@color/widget_blue_text" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="30" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="31" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_allday_green" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="4dp" android:text="หยุดปีใหม่" android:textColor="@color/widget_on_solid" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="1" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_allday_green" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="4dp" android:text="ปีใหม่" android:textColor="@color/widget_on_solid" android:textSize="10sp" />
+      </LinearLayout>
+      <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="1.5dp" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextView android:layout_width="24dp" android:layout_height="24dp" android:gravity="center" android:text="2" android:textColor="@color/widget_text" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="17dp" android:layout_marginTop="2dp" android:background="@drawable/widget_chip_allday_green" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:paddingStart="4dp" android:text="ปีใหม่" android:textColor="@color/widget_on_solid" android:textSize="10sp" />
+      </LinearLayout>
+    </LinearLayout>
+
+    <!-- Legend -->
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="6dp"
+      android:gravity="center_vertical"
+      android:orientation="horizontal">
+
+      <ImageView android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/widget_swatch" android:backgroundTint="@color/widget_red_accent" android:contentDescription="@null" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp" android:layout_marginEnd="10dp" android:text="ด่วน" android:textColor="@color/widget_muted" android:textSize="11sp" />
+
+      <ImageView android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/widget_swatch" android:backgroundTint="@color/widget_blue_accent" android:contentDescription="@null" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp" android:layout_marginEnd="10dp" android:text="สำคัญ" android:textColor="@color/widget_muted" android:textSize="11sp" />
+
+      <ImageView android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/widget_swatch" android:backgroundTint="@color/widget_amber_accent" android:contentDescription="@null" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp" android:layout_marginEnd="10dp" android:text="รอคนอื่น" android:textColor="@color/widget_muted" android:textSize="11sp" />
+
+      <ImageView android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/widget_swatch" android:backgroundTint="@color/widget_neutral_accent" android:contentDescription="@null" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp" android:layout_marginEnd="10dp" android:text="ปกติ" android:textColor="@color/widget_muted" android:textSize="11sp" />
+
+      <ImageView android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/widget_swatch_dashed" android:backgroundTint="@color/widget_purple_accent" android:contentDescription="@null" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp" android:text="Haku เสนอ" android:textColor="@color/widget_muted" android:textSize="11sp" />
+    </LinearLayout>
+  </LinearLayout>
+</FrameLayout>

@@ -1,52 +1,101 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
   android:id="@+id/widget_root"
   android:layout_width="match_parent"
   android:layout_height="match_parent"
   android:background="@drawable/widget_bg"
-  android:orientation="vertical"
-  android:padding="14dp">
-
-  <TextView
-    android:id="@+id/tk_title"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:textColor="@color/widget_text"
-    android:textSize="15sp"
-    android:text="งานสำคัญ"
-    android:ellipsize="end"
-    android:maxLines="1"
-    android:textStyle="bold"
-    android:layout_marginBottom="2dp" />
+  android:backgroundTint="@color/widget_surface">
 
   <LinearLayout
-    android:id="@+id/tk_row0"
+    android:id="@+id/widget_border"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:visibility="gone">
-
-    <TextView
-      android:id="@+id/tk_tick0"
-      android:layout_width="44dp"
-      android:layout_height="44dp"
-      android:gravity="center"
-      android:text="○"
-      android:textColor="@color/widget_text"
-      android:textSize="22sp" />
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_border"
+    android:backgroundTint="@color/widget_border"
+    android:orientation="vertical"
+    android:padding="16dp">
 
     <LinearLayout
-      android:id="@+id/tk_text0"
-      android:layout_width="0dp"
+      android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:layout_weight="1"
-      android:orientation="vertical">
+      android:gravity="center_vertical"
+      android:orientation="horizontal"
+      android:paddingBottom="4dp">
+
+      <ImageView
+        android:id="@+id/tk_icon"
+        android:layout_width="17dp"
+        android:layout_height="17dp"
+        android:contentDescription="@null"
+        android:src="@drawable/widget_ic_flame"
+        android:tint="@color/widget_red_accent" />
+
+      <TextView
+        android:id="@+id/tk_title"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="ทำก่อน"
+        android:textColor="@color/widget_red_text"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/tk_count"
+        android:layout_width="wrap_content"
+        android:layout_height="24dp"
+        android:background="@drawable/widget_pill"
+        android:backgroundTint="@color/widget_red_tint"
+        android:fontFeatureSettings="tnum"
+        android:gravity="center"
+        android:minWidth="24dp"
+        android:paddingHorizontal="7dp"
+        android:text="0"
+        android:textColor="@color/widget_red_text"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+      android:id="@+id/tk_row0"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:minHeight="32dp"
+      android:orientation="horizontal"
+      android:visibility="gone">
+
+      <ImageView
+        android:id="@+id/tk_tick0"
+        android:layout_width="26dp"
+        android:layout_height="26dp"
+        android:padding="4dp"
+        android:src="@drawable/widget_ring"
+        android:tint="@color/widget_red_accent" />
+
+      <TextView
+        android:id="@+id/tk_avatar0"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:layout_marginEnd="6dp"
+        android:background="@drawable/widget_chip"
+        android:backgroundTint="@color/widget_avatar_bg"
+        android:gravity="center"
+        android:maxLines="1"
+        android:textColor="@color/widget_text"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 
       <TextView
         android:id="@+id/tk_name0"
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:layout_weight="1"
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/widget_text"
@@ -54,43 +103,68 @@
 
       <TextView
         android:id="@+id/tk_due0"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:fontFeatureSettings="tnum"
         android:maxLines="1"
         android:textColor="@color/widget_muted"
         android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+      <TextView
+        android:id="@+id/tk_badge0"
+        android:layout_width="wrap_content"
+        android:layout_height="22dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/widget_pill"
+        android:fontFeatureSettings="tnum"
+        android:gravity="center"
+        android:minWidth="22dp"
+        android:paddingHorizontal="6dp"
+        android:textSize="12sp"
+        android:textStyle="bold"
         android:visibility="gone" />
     </LinearLayout>
-  </LinearLayout>
-
-  <LinearLayout
-    android:id="@+id/tk_row1"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:visibility="gone">
-
-    <TextView
-      android:id="@+id/tk_tick1"
-      android:layout_width="44dp"
-      android:layout_height="44dp"
-      android:gravity="center"
-      android:text="○"
-      android:textColor="@color/widget_text"
-      android:textSize="22sp" />
 
     <LinearLayout
-      android:id="@+id/tk_text1"
-      android:layout_width="0dp"
+      android:id="@+id/tk_row1"
+      android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:layout_weight="1"
-      android:orientation="vertical">
+      android:gravity="center_vertical"
+      android:minHeight="32dp"
+      android:orientation="horizontal"
+      android:visibility="gone">
+
+      <ImageView
+        android:id="@+id/tk_tick1"
+        android:layout_width="26dp"
+        android:layout_height="26dp"
+        android:padding="4dp"
+        android:src="@drawable/widget_ring"
+        android:tint="@color/widget_red_accent" />
+
+      <TextView
+        android:id="@+id/tk_avatar1"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:layout_marginEnd="6dp"
+        android:background="@drawable/widget_chip"
+        android:backgroundTint="@color/widget_avatar_bg"
+        android:gravity="center"
+        android:maxLines="1"
+        android:textColor="@color/widget_text"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 
       <TextView
         android:id="@+id/tk_name1"
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:layout_weight="1"
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/widget_text"
@@ -98,43 +172,68 @@
 
       <TextView
         android:id="@+id/tk_due1"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:fontFeatureSettings="tnum"
         android:maxLines="1"
         android:textColor="@color/widget_muted"
         android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+      <TextView
+        android:id="@+id/tk_badge1"
+        android:layout_width="wrap_content"
+        android:layout_height="22dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/widget_pill"
+        android:fontFeatureSettings="tnum"
+        android:gravity="center"
+        android:minWidth="22dp"
+        android:paddingHorizontal="6dp"
+        android:textSize="12sp"
+        android:textStyle="bold"
         android:visibility="gone" />
     </LinearLayout>
-  </LinearLayout>
-
-  <LinearLayout
-    android:id="@+id/tk_row2"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:visibility="gone">
-
-    <TextView
-      android:id="@+id/tk_tick2"
-      android:layout_width="44dp"
-      android:layout_height="44dp"
-      android:gravity="center"
-      android:text="○"
-      android:textColor="@color/widget_text"
-      android:textSize="22sp" />
 
     <LinearLayout
-      android:id="@+id/tk_text2"
-      android:layout_width="0dp"
+      android:id="@+id/tk_row2"
+      android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:layout_weight="1"
-      android:orientation="vertical">
+      android:gravity="center_vertical"
+      android:minHeight="32dp"
+      android:orientation="horizontal"
+      android:visibility="gone">
+
+      <ImageView
+        android:id="@+id/tk_tick2"
+        android:layout_width="26dp"
+        android:layout_height="26dp"
+        android:padding="4dp"
+        android:src="@drawable/widget_ring"
+        android:tint="@color/widget_red_accent" />
+
+      <TextView
+        android:id="@+id/tk_avatar2"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:layout_marginEnd="6dp"
+        android:background="@drawable/widget_chip"
+        android:backgroundTint="@color/widget_avatar_bg"
+        android:gravity="center"
+        android:maxLines="1"
+        android:textColor="@color/widget_text"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 
       <TextView
         android:id="@+id/tk_name2"
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:layout_weight="1"
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/widget_text"
@@ -142,43 +241,68 @@
 
       <TextView
         android:id="@+id/tk_due2"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:fontFeatureSettings="tnum"
         android:maxLines="1"
         android:textColor="@color/widget_muted"
         android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+      <TextView
+        android:id="@+id/tk_badge2"
+        android:layout_width="wrap_content"
+        android:layout_height="22dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/widget_pill"
+        android:fontFeatureSettings="tnum"
+        android:gravity="center"
+        android:minWidth="22dp"
+        android:paddingHorizontal="6dp"
+        android:textSize="12sp"
+        android:textStyle="bold"
         android:visibility="gone" />
     </LinearLayout>
-  </LinearLayout>
-
-  <LinearLayout
-    android:id="@+id/tk_row3"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:visibility="gone">
-
-    <TextView
-      android:id="@+id/tk_tick3"
-      android:layout_width="44dp"
-      android:layout_height="44dp"
-      android:gravity="center"
-      android:text="○"
-      android:textColor="@color/widget_text"
-      android:textSize="22sp" />
 
     <LinearLayout
-      android:id="@+id/tk_text3"
-      android:layout_width="0dp"
+      android:id="@+id/tk_row3"
+      android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:layout_weight="1"
-      android:orientation="vertical">
+      android:gravity="center_vertical"
+      android:minHeight="32dp"
+      android:orientation="horizontal"
+      android:visibility="gone">
+
+      <ImageView
+        android:id="@+id/tk_tick3"
+        android:layout_width="26dp"
+        android:layout_height="26dp"
+        android:padding="4dp"
+        android:src="@drawable/widget_ring"
+        android:tint="@color/widget_red_accent" />
+
+      <TextView
+        android:id="@+id/tk_avatar3"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:layout_marginEnd="6dp"
+        android:background="@drawable/widget_chip"
+        android:backgroundTint="@color/widget_avatar_bg"
+        android:gravity="center"
+        android:maxLines="1"
+        android:textColor="@color/widget_text"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 
       <TextView
         android:id="@+id/tk_name3"
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:layout_weight="1"
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/widget_text"
@@ -186,12 +310,56 @@
 
       <TextView
         android:id="@+id/tk_due3"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:fontFeatureSettings="tnum"
         android:maxLines="1"
         android:textColor="@color/widget_muted"
         android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+      <TextView
+        android:id="@+id/tk_badge3"
+        android:layout_width="wrap_content"
+        android:layout_height="22dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/widget_pill"
+        android:fontFeatureSettings="tnum"
+        android:gravity="center"
+        android:minWidth="22dp"
+        android:paddingHorizontal="6dp"
+        android:textSize="12sp"
+        android:textStyle="bold"
         android:visibility="gone" />
     </LinearLayout>
+
+    <TextView
+      android:id="@+id/tk_offer"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="26dp"
+      android:layout_marginTop="3dp"
+      android:background="@drawable/widget_offer_box"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:paddingHorizontal="8dp"
+      android:paddingVertical="4dp"
+      android:textColor="@color/widget_purple_text"
+      android:textSize="12sp"
+      android:visibility="gone" />
+
+    <TextView
+      android:id="@+id/tk_footer"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="26dp"
+      android:layout_marginTop="3dp"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:textColor="@color/widget_muted"
+      android:textSize="12sp"
+      android:visibility="gone" />
   </LinearLayout>
-</LinearLayout>
+</FrameLayout>

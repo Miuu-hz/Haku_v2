@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- white on purpose: the widget tints it per widget settings (setBackgroundTintList) -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-  <solid android:color="@color/widget_white" />
-  <corners android:radius="8dp" />
+  <solid android:color="#FFFFFFFF" />
+  <corners android:radius="12dp" />
 </shape>
