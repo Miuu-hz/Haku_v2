@@ -323,7 +323,8 @@ fun HakuTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable (
       surfaceVariant = palette.SurfaceSubtle,
       onSurface = palette.Ink,
       onSurfaceVariant = palette.Muted,
-      outline = palette.Line,
+      // outline draws unchecked Switch/field borders: Grey keeps them at 3:1+ on white, as on dark (Line vanished)
+      outline = palette.Grey,
       error = palette.RedInk,
     )
   }
