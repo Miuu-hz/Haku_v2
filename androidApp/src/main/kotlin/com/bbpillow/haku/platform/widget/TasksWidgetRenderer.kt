@@ -196,7 +196,7 @@ internal object TasksWidgetRenderer {
 
       views.setOnClickPendingIntent(
         ROW_IDS[i],
-        activityIntent(app, widgetId * 10 + 1 + i, MainActivity.intent(app, TAB_FOLLOW)),
+        activityIntent(app, widgetId * 10 + 1 + i, MainActivity.taskIntent(app, TAB_FOLLOW, task.id)),
       )
     }
 
@@ -251,7 +251,7 @@ internal object TasksWidgetRenderer {
       p.textColor(views, NAME_IDS[i]) { it.text }
       views.setOnClickPendingIntent(
         NAME_IDS[i],
-        activityIntent(app, widgetId * 10 + 1 + i, MainActivity.intent(app, TAB_PLAN)),
+        activityIntent(app, widgetId * 10 + 1 + i, MainActivity.taskIntent(app, TAB_PLAN, task.id)),
       )
 
       val due = WidgetText.taskDueDisplay(task.dueUtcMs, task.hasDueTime, now, tz)

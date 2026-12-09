@@ -189,6 +189,8 @@ class AppGraph(val app: Application) {
 
   /** The tab a notification tap asks for; the shell takes it once it is on screen (so after the app lock). */
   val openTab = MutableStateFlow<Int?>(null)
+  /** A widget row tap: the task whose edit page opens, after [openTab] has switched the tab. */
+  val openTaskId = MutableStateFlow<String?>(null)
 
   /** P4.7: what another app shared; the chat takes it once it is on screen (so after the app lock). */
   val sharedIn = MutableStateFlow<SharedIn?>(null)
