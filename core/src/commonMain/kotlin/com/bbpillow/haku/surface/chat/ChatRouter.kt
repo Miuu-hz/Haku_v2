@@ -44,6 +44,8 @@ object ChatRouter {
   private val PERSONAL_PAST_CUE = Regex(
     """เมื่อวาน|เมื่อเช้า|เมื่อคืน|วันนี้(?:ฉัน|ผม)|ไปไหนมา|กี่โมงที่|(?:ฉัน|(?<![ก-๛])ผม(?!ร่วง|หงอก|แห้ง|มัน|เสีย)).*(?:เคย|เพิ่ง|แล้ว|ไว้|มา)""",
   )
+  // T4: "เกรงใจ ภาษาอังกฤษว่าอะไร" asks for a translation (the "ของคำว่า"/"แปลว่า" forms are already KNOWLEDGE cues)
+  private val TRANSLATION_ASK = Regex("""ภาษา(?:อังกฤษ|ไทย|จีน|ญี่ปุ่น|เกาหลี|ฝรั่งเศส|เยอรมัน|สเปน)ว่า""")
   private val ASSISTANT_SELF = Regex(
     """^(?:(?:สวัสดี|หวัดดี|เฮ้|นี่|แล้ว|เอ่อ)\s*)*(?:คุณ|haku|ฮากุ)\s*(?:นี่|น่ะ)?\s*(?:ชื่อ(?:ว่า)?อะไร|คือ(?:อะไร|ใคร)|เป็น\s*(?:ใคร|อะไร|ตัวอะไร|เอไอ|ai\b|บอท)|(?:สามารถ)?(?:ทำ|ช่วย)(?:อะไร|ไร)ได้|มี(?:หน้าที่|ความสามารถ)อะไร|ทำงาน(?:ยังไง|อย่างไร))""",
     RegexOption.IGNORE_CASE,
@@ -100,7 +102,7 @@ object ChatRouter {
     // a follow-up stays where the chat already is, also with a cue that only points back ("แล้วทำไมถึงไป"); "แล้วสูตรต้มยำล่ะ" names a new topic
     val knowledge = KNOWLEDGE.filter { it in trimmed }
     val comparison = COMPARISON_ADVICE.containsMatchIn(trimmed)
-    val aboutAssistant = ASSISTANT_SELF.containsMatchIn(trimmed)
+    val aboutAssistant = ASSISTANT_SELF.containsMatchIn(trimmed) || TRANSLATION_ASK.containsMatchIn(trimmed)
     val task = ARITHMETIC_REGEX.containsMatchIn(trimmed) ||
       (ENGLISH_REQUEST.containsMatchIn(trimmed) && !ENGLISH_SELF.containsMatchIn(trimmed))
     if (previous != null && isFollowUp(trimmed) && !task && !comparison && !aboutAssistant && knowledge.all { it in POINTS_BACK }) {
