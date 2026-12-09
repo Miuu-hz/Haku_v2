@@ -366,6 +366,49 @@ class ChatRouterTest {
     }
   }
 
+  // T4: the four sentences that went the wrong way on a real device, each with real diary sentences that must stay diary
+  @Test fun `english question without mark or capital is a question and goes general`() {
+    for (q in listOf("what is the capital of australia", "who wrote hamlet", "how do airplanes fly", "is the earth round")) {
+      assertTrue(ChatPresenter.isQuestion(q), q)
+      assertEquals(ChatRoute.GENERAL, ChatRouter.route(q, isQuestion = true, hasTimeWord = false, hasWordHit = false), q)
+    }
+    // a diary question in English reaches the records through a time word or a word the records hold
+    for (q in listOf("what did I eat yesterday", "where is my passport", "when did I last see the dentist")) {
+      assertEquals(ChatRoute.DIARY, ChatRouter.route(q, isQuestion = true, hasTimeWord = q.contains("yesterday"), hasWordHit = !q.contains("yesterday")), q)
+    }
+    // "I" alone is no diary cue: how-to questions stay general
+    for (q in listOf("how do I cook rice", "can I use a comma before and")) {
+      assertEquals(ChatRoute.GENERAL, ChatRouter.route(q, isQuestion = true, hasTimeWord = false, hasWordHit = false), q)
+    }
+    for (q in listOf("I ate pad thai for lunch", "my cat is sick today", "today was a good day")) {
+      assertFalse(ChatPresenter.isQuestion(q), q)
+    }
+  }
+
+  @Test fun `translation phrasings count as questions`() {
+    for (q in listOf("ภาษาอังกฤษของคำว่าเกรงใจ", "เกรงใจ ภาษาอังกฤษว่าอะไร", "เกรงใจแปลว่า")) {
+      assertTrue(ChatPresenter.isQuestion(q), q)
+      assertEquals(ChatRoute.GENERAL, ChatRouter.route(q, isQuestion = true, hasTimeWord = false, hasWordHit = true), q)
+    }
+    for (q in listOf("ฉันไปตลาดมา", "วันนี้กินข้าวกับเพื่อน", "ประชุมเสร็จแล้ว")) {
+      assertFalse(ChatPresenter.isQuestion(q), q)
+    }
+  }
+
+  @Test fun `introduce yourself goes general but real diary questions stay diary`() {
+    assertEquals(ChatRoute.GENERAL, ChatRouter.route("แนะนำตัวหน่อย", isQuestion = true, hasTimeWord = false, hasWordHit = false))
+    assertEquals(ChatRoute.GENERAL, ChatRouter.route("คุณเป็นใคร", isQuestion = true, hasTimeWord = false, hasWordHit = true))
+    for (q in listOf("เมื่อวานฉันกินอะไร", "เมื่อเช้ากินอะไร", "เบอร์หมอฟันคืออะไร".replace("คืออะไร", "เบอร์อะไร"))) {
+      assertEquals(ChatRoute.DIARY, ChatRouter.route(q, isQuestion = true, hasTimeWord = !q.startsWith("เบอร์"), hasWordHit = q.startsWith("เบอร์")), q)
+    }
+  }
+
+  @Test fun `diary questions with a part-of-day word stay diary`() {
+    for (q in listOf("เมื่อเช้ากินอะไร", "ตอนเช้าไปไหนมา", "เมื่อวานตอนเย็นอยู่ที่ไหน")) {
+      assertEquals(ChatRoute.DIARY, ChatRouter.route(q, isQuestion = true, hasTimeWord = true, hasWordHit = false), q)
+    }
+  }
+
   @Test fun `regression - diary queries still route diary`() {
     assertEquals(ChatRoute.DIARY, ChatRouter.route("วันนี้ไปไหนมาบ้าง", isQuestion = true, hasTimeWord = true, hasWordHit = false))
     assertEquals(ChatRoute.DIARY, ChatRouter.route("เมื่อวานกินข้าวที่ไหน", isQuestion = true, hasTimeWord = true, hasWordHit = false))
