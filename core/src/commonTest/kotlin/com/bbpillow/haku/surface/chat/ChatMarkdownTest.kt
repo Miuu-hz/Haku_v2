@@ -238,4 +238,62 @@ class ChatMarkdownTest {
     val p = blocks[0] as MdBlock.Paragraph
     assertEquals("บรรทัดที่ 1\nบรรทัดที่ 2", p.spans.joinToString("") { it.text })
   }
+
+  private fun para(t: String, partial: Boolean = true) = ChatMarkdown.parse(t, partial)
+
+  @Test
+  fun testPartialUnclosedBold() {
+    assertEquals(listOf<MdBlock>(MdBlock.Paragraph(listOf(MdSpan("ตัว", bold = true)))), para("**ตัว"))
+    assertEquals(
+      listOf<MdBlock>(MdBlock.Paragraph(listOf(MdSpan("ข้อความ "), MdSpan("ตัวหนา", bold = true)))),
+      para("ข้อความ **ตัวหนา"),
+    )
+    assertEquals(listOf<MdBlock>(MdBlock.Paragraph(listOf(MdSpan("ก")))), para("ก**"))
+  }
+
+  @Test
+  fun testPartialCodeAndItalic() {
+    assertEquals(listOf<MdBlock>(MdBlock.Paragraph(listOf(MdSpan("โค้ด", code = true)))), para("`โค้ด"))
+    assertEquals(
+      listOf<MdBlock>(MdBlock.Paragraph(listOf(MdSpan("a "), MdSpan("เอียง", italic = true)))),
+      para("a *เอียง"),
+    )
+  }
+
+  @Test
+  fun testPartialListDividerMathUntouched() {
+    assertEquals(listOf<MdBlock>(MdBlock.ListItem("•", 0, listOf(MdSpan("รายการ")))), para("* รายการ"))
+    assertEquals(listOf<MdBlock>(MdBlock.Divider), para("***"))
+    assertEquals(listOf<MdBlock>(MdBlock.Paragraph(listOf(MdSpan("2*3")))), para("$2*3$"))
+    assertEquals(listOf<MdBlock>(MdBlock.Paragraph(listOf(MdSpan("\$2*3")))), para("\$2*3"))
+    assertEquals(
+      listOf<MdBlock>(MdBlock.ListItem("•", 0, listOf(MdSpan("หัว", bold = true)))),
+      para("- **หัว"),
+    )
+  }
+
+  @Test
+  fun testPartialCodeFenceUntouched() {
+    assertEquals(listOf<MdBlock>(MdBlock.Code("**x")), para("```\n**x"))
+  }
+
+  @Test
+  fun testPartialOnlyLastBlock() {
+    val blocks = para("**ก\n\nข **ค")
+    assertEquals(MdBlock.Paragraph(listOf(MdSpan("**ก"))), blocks[0])
+    assertEquals(MdBlock.Paragraph(listOf(MdSpan("ข "), MdSpan("ค", bold = true))), blocks[1])
+  }
+
+  @Test
+  fun testNotPartialKeepsOld() {
+    assertEquals(ChatMarkdown.parse("**ตัว"), ChatMarkdown.parse("**ตัว", partial = false))
+    assertEquals(listOf<MdBlock>(MdBlock.Paragraph(listOf(MdSpan("**ตัว")))), ChatMarkdown.parse("**ตัว"))
+    assertEquals(listOf<MdBlock>(MdBlock.Paragraph(listOf(MdSpan("`โค้ด")))), ChatMarkdown.parse("`โค้ด"))
+  }
+
+  @Test
+  fun testPartialBalancedEqualsFinal() {
+    val t = "สวัสดี **ตัวหนา** และ *เอียง* กับ `โค้ด`\n- ข้อ\n\n1. หนึ่ง"
+    assertEquals(ChatMarkdown.parse(t), ChatMarkdown.parse(t, partial = true))
+  }
 }
