@@ -334,10 +334,10 @@ class KtorMcpClient(
       val readOnly = tool.annotations?.readOnlyHint == true
       val choice = McpToolSlots.choose(stringSlots, props.size, props.keys.count { it in requiredSet }, readOnly)
       val baseDesc = tool.description.orEmpty().replace('\r', ' ').replace('\n', ' ').trim().take(SkillRecord.MAX_INSTRUCTION_CHARS).ifEmpty { title }
-      val description = if (choice.tooMany) {
-        "${McpServerStore.TOO_MANY_SLOTS_PREFIX}$baseDesc"
-      } else {
-        baseDesc
+      val description = when (choice.refusal) {
+        McpToolSlots.McpToolRefusal.TOO_MANY -> "${McpServerStore.TOO_MANY_SLOTS_PREFIX}$baseDesc"
+        McpToolSlots.McpToolRefusal.UNFILLABLE_REQUIRED -> "${McpServerStore.UNFILLABLE_PREFIX}$baseDesc"
+        null -> baseDesc
       }
       return SkillRecord(
         name = name,

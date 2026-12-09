@@ -2,8 +2,20 @@ package com.bbpillow.haku.skill
 
 /** Which of an MCP tool's inputs a 2–4B model is asked to fill. */
 object McpToolSlots {
-  /** [tooMany] = the tool cannot be enabled. */
-  data class Choice(val slots: List<SkillSlot>, val tooMany: Boolean)
+  /** Why a tool cannot be enabled. */
+  enum class McpToolRefusal {
+    /** More inputs than a small model can be asked for. */
+    TOO_MANY,
+
+    /** A required input (a list or group, say) that the model cannot fill: the server would fail every call. */
+    UNFILLABLE_REQUIRED,
+  }
+
+  /** [refusal] non-null = the tool cannot be enabled. */
+  data class Choice(val slots: List<SkillSlot>, val refusal: McpToolRefusal? = null) {
+    val tooMany: Boolean get() = refusal == McpToolRefusal.TOO_MANY
+    val refused: Boolean get() = refusal != null
+  }
 
   /**
    * A tool within [SkillRecord.MAX_SLOTS] keeps its inputs as they are. Over the limit, a read-only tool can still work
@@ -16,12 +28,13 @@ object McpToolSlots {
    */
   fun choose(stringSlots: List<SkillSlot>, inputCount: Int, requiredCount: Int, readOnly: Boolean): Choice {
     val max = SkillRecord.MAX_SLOTS
-    if (inputCount <= max && stringSlots.size <= max) return Choice(stringSlots, tooMany = false)
     val required = stringSlots.filter { it.required }
-    // a required input the model cannot fill (say a boolean) would fail on the server every time
-    if (readOnly && required.size == requiredCount && required.size <= max) {
-      return Choice(required + stringSlots.filterNot { it.required }.take(max - required.size), tooMany = false)
+    // a required input the model cannot fill (an array or object) would fail on the server every time
+    if (required.size < requiredCount) return Choice(stringSlots.take(max), McpToolRefusal.UNFILLABLE_REQUIRED)
+    if (inputCount <= max && stringSlots.size <= max) return Choice(stringSlots)
+    if (readOnly && required.size <= max) {
+      return Choice(required + stringSlots.filterNot { it.required }.take(max - required.size))
     }
-    return Choice(stringSlots.take(max), tooMany = true)
+    return Choice(stringSlots.take(max), McpToolRefusal.TOO_MANY)
   }
 }
