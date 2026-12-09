@@ -226,7 +226,8 @@ class AsrEvalActivity : ComponentActivity() {
         var error: String? = null
         try {
           text = withTimeout(GEMMA_CLIP_TIMEOUT_MS) {
-            client.generate(GenerateInput(GEMMA_PROMPT, audio = wavBytes))
+            // --es prompt "…" overrides the Thai transcription prompt (speaker-label experiments)
+            client.generate(GenerateInput(intent.getStringExtra("prompt") ?: GEMMA_PROMPT, audio = wavBytes))
               .filterIsInstance<GenerateEvent.Finished>()
               .first()
               .output.text
