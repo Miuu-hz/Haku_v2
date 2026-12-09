@@ -272,6 +272,19 @@ fun MainShell(
     chatOpen = false // the conversation itself stays, and so does an answer being written
     switchTab(next)
   }
+  val requestedTaskId by graph.openTaskId.collectAsState()
+  LaunchedEffect(requestedTaskId) {
+    val id = requestedTaskId ?: return@LaunchedEffect
+    graph.openTaskId.value = null
+    plusOpen = false
+    modelsOpen = false
+    closeSettings()
+    a2aOpen = false
+    chatOpen = false
+    // switchTab clears editingTaskId, so the page is set last; the tab (if one came along) is applied by the effect above
+    graph.openTab.value?.let { graph.openTab.value = null; switchTab(it) }
+    editingTaskId = id
+  }
   val shared by graph.sharedIn.collectAsState()
   LaunchedEffect(shared) {
     if (shared == null) return@LaunchedEffect
@@ -1087,6 +1100,7 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
       // the form is read once; a reply arriving later only refreshes the reply part, so typing is never wiped
       if (!ready) {
         initial = graph.safeIo { tasksPresenter.draftOf(id) }
+        if (initial == null) { onBack(); return@LaunchedEffect } // deleted since the widget drew it: back out, not a blank form
         reply = TaskReplyState.of(initial)
       } else {
         reloadReply()

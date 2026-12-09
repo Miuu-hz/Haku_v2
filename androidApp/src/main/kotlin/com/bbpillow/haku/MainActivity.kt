@@ -82,7 +82,11 @@ class MainActivity : FragmentActivity() {
   /** Another app can send this too: it only ever picks one of the four tabs, behind the app lock. */
   private fun openRequestedTab(intent: Intent) {
     val tab = runCatching { intent.getIntExtra(EXTRA_TAB, NO_TAB) }.getOrDefault(NO_TAB) // extras from another app may not unparcel
-    if (tab in TAB_NOTES..TAB_FOLLOW) (application as HakuApplication).graph.openTab.value = tab
+    val graph = (application as HakuApplication).graph
+    if (tab in TAB_NOTES..TAB_FOLLOW) graph.openTab.value = tab
+    // untrusted like the tab: capped, trimmed, blank means none. A made-up id only opens nothing (the edit page closes on an unknown id)
+    val taskId = runCatching { intent.getStringExtra(EXTRA_TASK_ID) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_TASK_ID_CHARS }
+    if (taskId != null) graph.openTaskId.value = taskId
   }
 
   /** P4.7 share sheet. Untrusted: text is capped, a picture is decoded here while its read grant lasts; the chat shows it after the app lock. */
@@ -115,11 +119,16 @@ class MainActivity : FragmentActivity() {
   companion object {
     private const val EXTRA_TAB = "tab"
     private const val NO_TAB = -1
+    private const val EXTRA_TASK_ID = "task_id"
+    private const val MAX_TASK_ID_CHARS = 64
 
     /** A notification's tap: the app as it is (a chat being answered goes on), on [tab]. */
     fun intent(context: Context, tab: Int): Intent = Intent(context, MainActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .putExtra(EXTRA_TAB, tab)
+
+    /** A widget row's tap: [tab] first, then that task's edit page. */
+    fun taskIntent(context: Context, tab: Int, taskId: String): Intent = intent(context, tab).putExtra(EXTRA_TASK_ID, taskId)
   }
 }
 
