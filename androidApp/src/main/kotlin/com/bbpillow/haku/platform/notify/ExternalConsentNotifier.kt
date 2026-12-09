@@ -50,7 +50,7 @@ class ExternalConsentNotifier(private val context: Context) {
       .addAction(0, "อนุญาต 1 ชม.", actionIntent(ACTION_ALLOW_HOUR, prompt.requestId))
       .addAction(0, "ไม่อนุญาต", actionIntent(ACTION_DENY, prompt.requestId))
       .build()
-    NotificationManagerCompat.from(context).notify(notificationId(prompt.requestId), notification)
+    NotificationManagerCompat.from(context).notify(prompt.requestId, NOTIFICATION_ID, notification)
   }
 
   /** Explicit to our own non-exported receiver; the data URI and request code keep one PendingIntent per (request, button). */
@@ -74,10 +74,10 @@ class ExternalConsentNotifier(private val context: Context) {
     internal const val ACTION_DENY = "com.bbpillow.haku.external.DENY"
     internal const val EXTRA_REQUEST_ID = "requestId"
 
-    /** Stable per request id; a rare hash collision only replaces another pending prompt, which then shows again on the next ask. */
-    fun notificationId(requestId: String): Int = NOTIFICATION_BASE_ID + (requestId.hashCode() and 0xFFFF)
+    /** One fixed id, tagged with the request id: (tag, id) is unique per request, so two pending prompts never replace each other. */
+    private const val NOTIFICATION_ID = NOTIFICATION_BASE_ID
 
-    fun cancel(context: Context, requestId: String) = NotificationManagerCompat.from(context).cancel(notificationId(requestId))
+    fun cancel(context: Context, requestId: String) = NotificationManagerCompat.from(context).cancel(requestId, NOTIFICATION_ID)
 
     private fun canPost(context: Context): Boolean {
       val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH).apply {
