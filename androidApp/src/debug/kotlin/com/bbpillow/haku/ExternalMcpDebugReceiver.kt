@@ -8,6 +8,7 @@ import com.bbpillow.haku.memory.CoreCategories
 import com.bbpillow.haku.network.external.ExternalAccess
 import com.bbpillow.haku.network.external.ExternalConnectionRecord
 import com.bbpillow.haku.network.external.ExternalProjectRecord
+import com.bbpillow.haku.platform.notify.ExternalConsentNotifier
 import kotlinx.coroutines.runBlocking
 
 /** Debug-side holder of the one running server (never in main sources). */
@@ -82,15 +83,17 @@ class ExternalMcpDebugReceiver : BroadcastReceiver() {
             if (rid == null) Log.w(TAG, "no pending request") else {
               val once = intent.getBooleanExtra("once", false)
               val ms = intent.getLongExtra("ms", 3_600_000L)
-              graph.io { externalGateway.allow(rid, once, ms) }
-              Log.i(TAG, "allowed $rid once=$once ms=$ms")
+              val answered = graph.io { externalGateway.allow(rid, once, ms) }
+              if (answered) ExternalConsentNotifier.cancel(context, rid)
+              Log.i(TAG, "allowed $rid once=$once ms=$ms answered=$answered")
             }
           }
           ACTION_DENY -> {
             val rid = pendingId(graph, intent.getStringExtra("id"))
             if (rid == null) Log.w(TAG, "no pending request") else {
-              graph.io { externalGateway.deny(rid) }
-              Log.i(TAG, "denied $rid")
+              val answered = graph.io { externalGateway.deny(rid) }
+              if (answered) ExternalConsentNotifier.cancel(context, rid)
+              Log.i(TAG, "denied $rid answered=$answered")
             }
           }
           ACTION_LOG -> {

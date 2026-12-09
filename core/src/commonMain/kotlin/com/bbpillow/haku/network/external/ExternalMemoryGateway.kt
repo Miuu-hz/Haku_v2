@@ -12,6 +12,8 @@ class ExternalMemoryGateway(
   private val source: ExternalMemorySource,
   private val clock: () -> Long,
   private val maxCharsPerResult: Int = 6000,
+  /** Called when a consent request is stored (the phone shows its notification): a new one, or a pending one asked again after [REMIND_AFTER_MS]. */
+  private val onConsentRequested: (ExternalConsentPromptOutput) -> Unit = {},
 ) {
   private var noteSeq = 0
 
@@ -57,14 +59,26 @@ class ExternalMemoryGateway(
     return out
   }
 
-  /** The user allowed a pending request on the phone. [once] grants one call; both kinds expire after [durationMs]. */
-  fun allow(requestId: String, once: Boolean, durationMs: Long) {
-    val req = repo.consentRequests().firstOrNull { it.id == requestId } ?: return
+  /** The user allowed a pending request on the phone. [once] grants one call; both kinds expire after [durationMs]. False = unknown or already answered. */
+  fun allow(requestId: String, once: Boolean, durationMs: Long): Boolean {
+    val req = repo.consentRequests().firstOrNull { it.id == requestId } ?: return false
     repo.putGrant(ExternalGrantRecord(req.connectionId, req.projectId, clock() + durationMs, once))
     repo.removeConsentRequest(requestId)
+    return true
   }
 
-  fun deny(requestId: String) = repo.removeConsentRequest(requestId)
+  /** "Allow once": one call, within [ONCE_WINDOW_MS]. */
+  fun allowOnce(requestId: String): Boolean = allow(requestId, once = true, durationMs = ONCE_WINDOW_MS)
+
+  /** "Allow for a while": any number of calls until [durationMs] has passed. */
+  fun allowFor(requestId: String, durationMs: Long): Boolean = allow(requestId, once = false, durationMs = durationMs)
+
+  /** False = unknown or already answered. */
+  fun deny(requestId: String): Boolean {
+    if (repo.consentRequests().none { it.id == requestId }) return false
+    repo.removeConsentRequest(requestId)
+    return true
+  }
 
   private fun listProjects(conn: ExternalConnectionRecord): ExternalToolOutput {
     val mine = repo.projects().filter { it.id in conn.projectIds }
@@ -97,8 +111,9 @@ class ExternalMemoryGateway(
     args: ExternalToolArgs,
     now: Long,
   ): ExternalToolOutput {
-    val pending = repo.consentRequests().any { it.connectionId == conn.id && it.projectId == project.id }
-    if (!pending) {
+    val pending = repo.consentRequests().firstOrNull { it.connectionId == conn.id && it.projectId == project.id }
+    // a new request, or one left unanswered (its notification may have been swiped away): store it fresh and prompt again
+    if (pending == null || now - pending.atEpochMs >= REMIND_AFTER_MS) {
       val what = if (tool == ExternalTool.SEARCH) "${tool.toolName} \"${args.query?.trim()}\"" else tool.toolName
       repo.addConsentRequest(
         ExternalConsentRequestRecord(
@@ -106,6 +121,7 @@ class ExternalMemoryGateway(
           "${conn.label} wants to use $what in project \"${project.name}\"", now,
         ),
       )
+      onConsentRequested(ExternalConsentText.prompt("${conn.id}:${project.id}", conn.label, project.name, tool, args.query?.trim().orEmpty()))
     }
     return ExternalToolOutput(
       ExternalOutcome.NEEDS_CONSENT,
@@ -130,12 +146,18 @@ class ExternalMemoryGateway(
   private fun denied(text: String) = ExternalToolOutput(ExternalOutcome.DENIED, text)
   private fun bad(text: String) = ExternalToolOutput(ExternalOutcome.BAD_REQUEST, text)
 
-  private companion object {
-    const val DEFAULT_LIMIT = 8
-    const val MAX_LIMIT = 20
-    const val MAX_NOTE_CHARS = 4000
+  companion object {
+    /** How long an "allow once" stays usable if the outside AI does not come back. */
+    const val ONCE_WINDOW_MS = 10 * 60 * 1000L
+
+    /** A still-pending request prompts again when the outside AI asks after this long, not on every retry. */
+    const val REMIND_AFTER_MS = 2 * 60 * 1000L
+
+    private const val DEFAULT_LIMIT = 8
+    private const val MAX_LIMIT = 20
+    private const val MAX_NOTE_CHARS = 4000
     /** Caller-supplied names are logged; a hostile client must not grow the log with them. */
-    const val MAX_ID_CHARS = 64
-    const val TRUNCATED = "…(truncated)"
+    private const val MAX_ID_CHARS = 64
+    private const val TRUNCATED = "…(truncated)"
   }
 }

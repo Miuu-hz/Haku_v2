@@ -186,4 +186,86 @@ class ExternalMemoryGatewayTest {
     assertFalse(ExternalTool.PROPOSE_NOTE.readOnly)
     assertTrue(ExternalTool.SEARCH.description.contains("cite", ignoreCase = true))
   }
+
+  private fun gatewayWithPrompts(into: MutableList<ExternalConsentPromptOutput>) =
+    ExternalMemoryGateway(store, rig.source, { rig.now }, onConsentRequested = { into += it })
+
+  @Test fun promptCallbackFiresOnceForNewRequestNotForDuplicate() {
+    setup()
+    val seen = mutableListOf<ExternalConsentPromptOutput>()
+    val g = gatewayWithPrompts(seen)
+    search(g)
+    search(g)
+    assertEquals(1, seen.size)
+    assertEquals("c1:p1", seen.single().requestId)
+    assertEquals("Claude ขอเข้าถึงข้อมูลของคุณ", seen.single().title)
+    assertEquals(
+      "ขอค้นหา \"กาแฟ\" ในโปรเจกต์ \"งานกาแฟ\"\nอนุญาตแล้วให้ถามใหม่อีกครั้งใน Claude",
+      seen.single().body,
+    )
+    assertEquals("มีคำขอเข้าถึงข้อมูล Haku รอคุณตัดสินใจ", seen.single().publicBody)
+    g.deny("c1:p1")
+    search(g)
+    assertEquals(2, seen.size)
+  }
+
+  @Test fun unansweredRequestPromptsAgainAfterAWhileNotOnEveryRetry() {
+    setup()
+    val seen = mutableListOf<ExternalConsentPromptOutput>()
+    val g = gatewayWithPrompts(seen)
+    search(g)
+    rig.now += ExternalMemoryGateway.REMIND_AFTER_MS - 1
+    search(g)
+    assertEquals(1, seen.size) // a quick retry does not buzz again
+    rig.now += 1
+    search(g)
+    assertEquals(2, seen.size) // the notification may have been swiped away: prompt again
+    assertEquals(1, store.consentRequests().size)
+    assertEquals(rig.now, store.consentRequests().single().atEpochMs)
+  }
+
+  @Test fun textsForEachToolAndQueryTruncation() {
+    val read = ExternalConsentText.prompt("r", "Claude", "P", ExternalTool.READ_ITEM, "")
+    assertEquals("ขออ่านโน้ตในโปรเจกต์ \"P\"\nอนุญาตแล้วให้ถามใหม่อีกครั้งใน Claude", read.body)
+    val propose = ExternalConsentText.prompt("r", "Claude", "P", ExternalTool.PROPOSE_NOTE, "")
+    assertEquals("ขอเสนอโน้ตใหม่ในโปรเจกต์ \"P\" (คุณตรวจก่อนเข้าความจำ)\nอนุญาตแล้วให้ถามใหม่อีกครั้งใน Claude", propose.body)
+    val exact = "ก".repeat(80)
+    assertTrue(ExternalConsentText.prompt("r", "C", "P", ExternalTool.SEARCH, exact).body.contains("\"$exact\""))
+    val cut = ExternalConsentText.prompt("r", "C", "P", ExternalTool.SEARCH, "ก".repeat(81)).body
+    assertTrue(cut.contains("\"" + "ก".repeat(80) + "…\""))
+    val emoji = ExternalConsentText.prompt("r", "C", "P", ExternalTool.SEARCH, "ก".repeat(79) + "\uD83D\uDE00x").body
+    assertTrue(emoji.contains("\"" + "ก".repeat(79) + "…\""))
+  }
+
+  @Test fun allowOnceGrantsOneCallThatExpiresAfterTenMinutes() {
+    setup()
+    coffee()
+    search()
+    assertTrue(rig.gateway.allowOnce("c1:p1"))
+    val grant = store.activeGrant("c1", "p1", rig.now)!!
+    assertTrue(grant.once)
+    assertEquals(rig.now + 10 * 60 * 1000L, grant.untilEpochMs)
+    rig.now += 10 * 60 * 1000L + 1
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, search().outcome)
+  }
+
+  @Test fun allowForGivesRepeatableGrant() {
+    setup()
+    search()
+    assertTrue(rig.gateway.allowFor("c1:p1", hour))
+    assertFalse(store.activeGrant("c1", "p1", rig.now)!!.once)
+  }
+
+  @Test fun answeringTwiceOrUnknownReturnsFalse() {
+    setup()
+    search()
+    assertTrue(rig.gateway.allowOnce("c1:p1"))
+    assertFalse(rig.gateway.allowOnce("c1:p1"))
+    assertFalse(rig.gateway.deny("c1:p1"))
+    assertFalse(rig.gateway.allow("nope", false, hour))
+    search() // uses up the once grant
+    search() // asks again
+    assertTrue(rig.gateway.deny("c1:p1"))
+    assertFalse(rig.gateway.deny("c1:p1"))
+  }
 }

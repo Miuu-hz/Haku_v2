@@ -352,6 +352,7 @@ class AppGraph(val app: Application) {
     /** X1: the one door for outside AIs; the debug-only MCP server calls it on the [io] thread. */
     val externalGateway = com.bbpillow.haku.network.external.ExternalMemoryGateway(
       externalMemory, com.bbpillow.haku.network.external.CoreMemorySource(memory, index), System::currentTimeMillis,
+      onConsentRequested = { p -> com.bbpillow.haku.platform.notify.ExternalConsentNotifier(app).show(p) },
     )
     val expenses = ExpenseStore(db)
     /** Goals, life areas and minimums (the user's own answers): gone with forget-everything. */
