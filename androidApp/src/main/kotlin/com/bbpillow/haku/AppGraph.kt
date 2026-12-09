@@ -347,6 +347,8 @@ class AppGraph(val app: Application) {
     val health = HealthStore(db)
     val routingStats = RoutingStatsStore(db)
     val routeExamples = RouteExampleStore(db)
+    /** X0: projects shared with outside AIs, their grants, proposed notes and access log. */
+    val externalMemory = com.bbpillow.haku.network.external.ExternalMemoryStore(db)
     val expenses = ExpenseStore(db)
     /** Goals, life areas and minimums (the user's own answers): gone with forget-everything. */
     val goals = GoalStore(db)
@@ -384,8 +386,8 @@ class AppGraph(val app: Application) {
     /** P3.5 widget / lock-screen / notification-reply notes (write-only). */
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
-      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs), connections, tz,
-      diary, places, tasks, chatHistory, routeExamples, goals, System::currentTimeMillis,
+      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory), connections, tz,
+      diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, System::currentTimeMillis,
     )
     val onboarding = OnboardingPresenter(profile, places)
     val modelManager = ModelManagerPresenter(profile)

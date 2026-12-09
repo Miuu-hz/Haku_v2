@@ -23,6 +23,14 @@ import com.bbpillow.haku.memory.index.DictionarySegmenter
 import com.bbpillow.haku.memory.index.IndexedMemoryRepository
 import com.bbpillow.haku.memory.index.SearchIndexStore
 import com.bbpillow.haku.network.ConnectionStore
+import com.bbpillow.haku.network.external.ExternalAccessLogRecord
+import com.bbpillow.haku.network.external.ExternalConnectionRecord
+import com.bbpillow.haku.network.external.ExternalMemoryStore
+import com.bbpillow.haku.network.external.ExternalNoteRecord
+import com.bbpillow.haku.network.external.ExternalOutcome
+import com.bbpillow.haku.network.external.ExternalAccess
+import com.bbpillow.haku.network.external.ExternalProjectRecord
+import com.bbpillow.haku.network.external.ExternalGrantRecord
 import com.bbpillow.haku.surface.onboarding.ProfileRecord
 import com.bbpillow.haku.surface.onboarding.ProfileStore
 import com.bbpillow.haku.surface.widget.WidgetBackground
@@ -91,5 +99,20 @@ class ForgetGoalsTest {
     assertNull(after.quietFromMinute)
     assertNull(after.quietToMinute)
     assertEquals(emptyList(), after.mutedKinds)
+  }
+
+  @Test fun forgetEverythingClearsExternalAiTables() {
+    val external = ExternalMemoryStore(db)
+    external.putProject(ExternalProjectRecord("p1", "n", setOf("you"), ExternalAccess.READ, at))
+    external.putConnection(ExternalConnectionRecord("c1", "Claude", setOf("p1"), at))
+    external.putGrant(ExternalGrantRecord("c1", "p1", at + 1, once = false))
+    external.addNote(ExternalNoteRecord("n1", "c1", "p1", "t", at))
+    external.appendLog(ExternalAccessLogRecord(at, "c1", "p1", "search", ExternalOutcome.OK, 5))
+
+    ForgetEverything(events, places, ledger, summaries, memory, profile, connections, external = external).run()
+
+    assertTrue(external.projects().isEmpty() && external.connections().isEmpty())
+    assertTrue(external.notes().isEmpty() && external.log(10).isEmpty())
+    assertNull(external.activeGrant("c1", "p1", at))
   }
 }
