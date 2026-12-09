@@ -34,9 +34,36 @@ class McpToolSlotsTest {
     assertTrue(McpToolSlots.choose(slots, inputCount = 4, requiredCount = 4, readOnly = true).tooMany)
   }
 
-  @Test fun readOnlyToolWithARequiredInputTheModelCannotFillIsRefused() {
+  @Test fun `required input the model cannot fill is refused for read-only and other tools`() {
     val slots = listOf(slot("a"), slot("b"), slot("c"))
-    assertTrue(McpToolSlots.choose(slots, inputCount = 4, requiredCount = 1, readOnly = true).tooMany)
+    for (readOnly in listOf(true, false)) {
+      val choice = McpToolSlots.choose(slots, inputCount = 4, requiredCount = 1, readOnly = readOnly)
+      assertEquals(McpToolSlots.McpToolRefusal.UNFILLABLE_REQUIRED, choice.refusal)
+    }
+  }
+
+  @Test fun `required array within the limit is refused as unfillable`() {
+    for (readOnly in listOf(true, false)) {
+      val choice = McpToolSlots.choose(listOf(slot("q")), inputCount = 2, requiredCount = 1, readOnly = readOnly)
+      assertEquals(McpToolSlots.McpToolRefusal.UNFILLABLE_REQUIRED, choice.refusal)
+    }
+  }
+
+  @Test fun `optional array is no reason to refuse`() {
+    val choice = McpToolSlots.choose(listOf(slot("q", required = true)), inputCount = 2, requiredCount = 1, readOnly = false)
+    assertEquals(null, choice.refusal)
+    assertEquals(listOf("q"), choice.slots.map { it.name })
+  }
+
+  @Test fun `tool with no inputs is usable`() {
+    val choice = McpToolSlots.choose(emptyList(), inputCount = 0, requiredCount = 0, readOnly = false)
+    assertEquals(null, choice.refusal)
+    assertTrue(choice.slots.isEmpty())
+  }
+
+  @Test fun `too many inputs reports TOO_MANY`() {
+    val choice = McpToolSlots.choose(searchSlots, inputCount = 4, requiredCount = 1, readOnly = false)
+    assertEquals(McpToolSlots.McpToolRefusal.TOO_MANY, choice.refusal)
   }
 
   @Test fun toolWithinTheLimitIsLeftAlone() {
