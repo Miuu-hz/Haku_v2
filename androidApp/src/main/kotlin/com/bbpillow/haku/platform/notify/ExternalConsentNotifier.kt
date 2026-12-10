@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.bbpillow.haku.MainActivity
@@ -23,7 +24,10 @@ class ExternalConsentNotifier(private val context: Context) {
   /** Silently does nothing when notifications are not allowed; the request stays pending. */
   @SuppressLint("MissingPermission") // checked in canPost
   fun show(prompt: ExternalConsentPromptOutput) {
-    if (!canPost(context)) return
+    if (!canPost(context)) {
+      Log.w("ExternalConsent", "consent notification not shown: notifications not permitted or channel muted")
+      return
+    }
     val lockScreen = NotificationCompat.Builder(context, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_stat_haku)
       .setContentTitle(prompt.title)

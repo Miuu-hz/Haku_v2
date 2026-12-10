@@ -302,6 +302,13 @@ fun MainShell(
     graph.needNotifications.value = false
     if (!NotifyAccess.granted(activity)) notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
   }
+  // Ask once on first launch (Android 13+); a denial is not repeated here, later features re-ask via needNotifications.
+  LaunchedEffect(Unit) {
+    val prefs = activity.getSharedPreferences("haku_permission_prompts", android.content.Context.MODE_PRIVATE)
+    if (prefs.getBoolean("notifications_asked", false) || NotifyAccess.granted(activity)) return@LaunchedEffect
+    prefs.edit().putBoolean("notifications_asked", true).apply()
+    notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+  }
   val requestedTab by graph.openTab.collectAsState()
   LaunchedEffect(requestedTab) {
     val next = requestedTab ?: return@LaunchedEffect
