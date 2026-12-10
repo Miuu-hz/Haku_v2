@@ -66,7 +66,7 @@ import kotlin.coroutines.resume
 //
 // Whole-file mode (Gemma only): split one long recording at silences, transcribe each clip, then refine
 // (context-correct + summarize) with the same loaded Gemma. File is under <externalFilesDir>/asr-eval/ or absolute.
-// adb shell am start -n com.bbpillow.haku/.AsrEvalActivity --es whole meeting.wav --ei max_sec 12 --ez refine true \
+// adb shell am start -n com.bbpillow.haku/.AsrEvalActivity --es whole meeting.wav --ei max_sec 12 --ez refine true [--ez correct true] \
 //   [--es glossary "a,b"] [--es model <path>] [--es prompt "..."]
 // Thai text via adb is mangled on Windows: put UTF-8 files asr-eval/prompt.txt and asr-eval/glossary.txt (one term per line).
 // Output in asr-eval/out/: whole-clips.jsonl, whole-raw.txt, whole-cleaned.txt, whole-corrected.txt,
@@ -301,11 +301,12 @@ class AsrEvalActivity : ComponentActivity() {
     val wavFile = File(wholeName).takeIf { it.isAbsolute } ?: File(evalDir, wholeName)
     val maxSec = intent.getIntExtra("max_sec", WHOLE_MAX_SEC).coerceAtLeast(3)
     val refine = intent.getBooleanExtra("refine", true)
+    val correct = intent.getBooleanExtra("correct", false)
     val glossary = (
       intent.getStringExtra("glossary")?.split(',')
         ?: File(evalDir, "glossary.txt").takeIf { it.isFile }?.readLines(Charsets.UTF_8).orEmpty()
       ).map { it.trim() }.filter { it.isNotEmpty() }
-    Log.i(TAG, "WHOLE start file=${wavFile.name} maxSec=$maxSec refine=$refine glossary=${glossary.size}")
+    Log.i(TAG, "WHOLE start file=${wavFile.name} maxSec=$maxSec refine=$refine correct=$correct glossary=${glossary.size}")
 
     val pcm = try {
       withContext(Dispatchers.IO) { Wav.decode(wavFile.readBytes()) }
@@ -370,7 +371,7 @@ class AsrEvalActivity : ComponentActivity() {
       withContext(Dispatchers.IO) { File(outDir, "whole-raw.txt").writeText(texts.joinToString("\n"), Charsets.UTF_8) }
 
       if (refine) {
-        onProgress(speech.size, speech.size, "refining (correct + summarize)...")
+        onProgress(speech.size, speech.size, if (correct) "refining (correct + summarize)..." else "summarizing...")
         val r0 = SystemClock.elapsedRealtime()
         val result = TranscriptRefiner(generate = { p ->
           try {
@@ -380,7 +381,7 @@ class AsrEvalActivity : ComponentActivity() {
             // a plain error, so the refiner keeps this window raw instead of cancelling the whole pass
             throw IllegalStateException("timeout after ${GEMMA_CLIP_TIMEOUT_MS} ms")
           }
-        }).refine(texts, glossary)
+        }).refine(texts, glossary, correct)
         val refineMs = SystemClock.elapsedRealtime() - r0
         val accepted = result.windows.count { it.accepted }
         val rejects = result.windows.filter { !it.accepted }.groupingBy { it.reason ?: "?" }.eachCount()
