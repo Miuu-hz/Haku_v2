@@ -10,6 +10,7 @@ import com.bbpillow.haku.memory.Provenance
 import com.bbpillow.haku.network.external.ExternalAccess
 import com.bbpillow.haku.network.external.ExternalConnectionRecord
 import com.bbpillow.haku.network.external.ExternalProjectRecord
+import com.bbpillow.haku.platform.network.ExternalMcpHttpServer
 import com.bbpillow.haku.platform.notify.ExternalConsentNotifier
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject

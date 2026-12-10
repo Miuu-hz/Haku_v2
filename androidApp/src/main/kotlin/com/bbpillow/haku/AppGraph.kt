@@ -113,6 +113,7 @@ import com.bbpillow.haku.platform.LiteRtTextEmbedder
 import com.bbpillow.haku.platform.LlmSettingsPrefs
 import com.bbpillow.haku.platform.SharedEngines
 import com.bbpillow.haku.platform.voice.MeetingRecorderController
+import com.bbpillow.haku.platform.network.PcConnectController
 import com.google.ai.edge.litertlm.Engine
 import com.bbpillow.haku.platform.ModelDownloader
 import com.bbpillow.haku.platform.ModelImporter
@@ -216,9 +217,13 @@ class AppGraph(val app: Application) {
   val openMeeting = MutableStateFlow(false)
   /** Meeting completion notification tap: opens that meeting page once on screen (after the app lock). */
   val openPageId = MutableStateFlow<String?>(null)
+  /** PC-connect notification tap: opens Settings -> เชื่อมคอม once on screen (after the app lock). */
+  val openPcConnect = MutableStateFlow(false)
 
   /** On-device meeting recording & transcription controller (foreground service + pending PCM state). */
   val meetingRecorder by lazy { MeetingRecorderController(app) }
+  /** Local Wi-Fi MCP server controller for pairing with Haku Desktop. */
+  val pcConnect by lazy { PcConnectController(app) }
 
   /** P4.7: what another app shared; the chat takes it once it is on screen (so after the app lock). */
   val sharedIn = MutableStateFlow<SharedIn?>(null)
@@ -396,10 +401,13 @@ class AppGraph(val app: Application) {
     val routeExamples = RouteExampleStore(db)
     /** X0: projects shared with outside AIs, their grants, proposed notes and access log. */
     val externalMemory = com.bbpillow.haku.network.external.ExternalMemoryStore(db)
-    /** X1: the one door for outside AIs; the debug-only MCP server calls it on the [io] thread. */
+    /** X1: the one door for outside AIs; the local MCP server calls it on the [io] thread. */
     val externalGateway = com.bbpillow.haku.network.external.ExternalMemoryGateway(
-      externalMemory, com.bbpillow.haku.network.external.CoreMemorySource(memory, index), System::currentTimeMillis,
-      onConsentRequested = { p -> com.bbpillow.haku.platform.notify.ExternalConsentNotifier(app).show(p) },
+      externalMemory, com.bbpillow.haku.network.external.CoreMemorySource(memory, index, pages), System::currentTimeMillis,
+      onConsentRequested = { p ->
+        externalDataVersion.update { it + 1 }
+        com.bbpillow.haku.platform.notify.ExternalConsentNotifier(app).show(p)
+      },
     )
     val expenses = ExpenseStore(db)
     /** Goals, life areas and minimums (the user's own answers): gone with forget-everything. */
@@ -563,6 +571,8 @@ class AppGraph(val app: Application) {
 
   /** Goes up whenever a kept offer changes, so an open Home screen reloads. */
   val offersVersion = MutableStateFlow(0)
+  /** Goes up whenever external-AI consent requests or access logs change, so an open "เชื่อมคอม" screen reloads. */
+  val externalDataVersion = MutableStateFlow(0)
 
   /** One decision at a time: a double tap after the process died must not submit the same appointment twice. */
   private val offerLock = Mutex()
@@ -630,6 +640,7 @@ class AppGraph(val app: Application) {
     }
     deletedPages.clear() // an undo must not bring a page back after "forget everything"
     meetingRecorder.purgeAllForForget()
+    pcConnect.stop()
     val state = safeIo { transparency.forgetEverything() } ?: return null
     actionGate.clear()
     lastContext.clear()
@@ -637,6 +648,7 @@ class AppGraph(val app: Application) {
     NotificationManagerCompat.from(app).cancelAll() // includes the "task-reminders" channel
     TaskReminderWorker.sync(app) // tasks are gone: cancels the pending reminder run
     offersVersion.update { it + 1 }
+    externalDataVersion.update { it + 1 }
     HakuWidget.refresh(app)
     return state
   }

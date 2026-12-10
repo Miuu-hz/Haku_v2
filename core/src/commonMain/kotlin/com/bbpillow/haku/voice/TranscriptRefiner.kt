@@ -7,7 +7,7 @@ import kotlin.math.min
 
 /** Strips junk (refusals, echoed prompt) from a raw per-clip transcript. */
 object TranscriptCleaner {
-  private const val MAX_REFUSAL_CHARS = 200
+  private const val MAX_REFUSAL_CHARS = 400
 
   // Whitespace is allowed between any words because the model sometimes inserts spaces.
   private val ECHO = Regex(
@@ -15,8 +15,40 @@ object TranscriptCleaner {
     RegexOption.DOT_MATCHES_ALL,
   )
   private val REFUSAL_PHRASES = listOf(
-    "ไม่สามารถถอดเสียง", "ไม่สามารถดำเนินการตามคำขอ", "อัปโหลดไฟล์เสียง", "อัพโหลดไฟล์เสียง",
-    "แนบไฟล์เสียง", "ระบุไฟล์เสียง", "ไม่ได้รับไฟล์เสียง",
+    "ไม่สามารถถอดเสียง",
+    "ไม่สามารถถอดความ",
+    "ไม่สามารถฟังเสียง",
+    "ไม่สามารถแปลงเสียง",
+    "ไม่สามารถประมวลผลไฟล์เสียง",
+    "ไม่สามารถเข้าถึงไฟล์เสียง",
+    "ไม่สามารถเล่นไฟล์เสียง",
+    "ไม่สามารถรับฟัง",
+    "ไม่สามารถดำเนินการตามคำขอ",
+    "ไม่สามารถทำตามคำขอ",
+    "อัปโหลดไฟล์เสียง",
+    "อัพโหลดไฟล์เสียง",
+    "แนบไฟล์เสียง",
+    "ระบุไฟล์เสียง",
+    "ไม่ได้รับไฟล์เสียง",
+    "ไม่มีไฟล์เสียง",
+    "เป็นโมเดลภาษา",
+    "ในฐานะai",
+    "ในฐานะเอไอ",
+  )
+  private val THAI_REFUSAL_REGEX = Regex("ขออภัย.{0,60}ไม่สามารถ", RegexOption.DOT_MATCHES_ALL)
+  private val ENGLISH_REFUSAL_REGEXES = listOf(
+    Regex(
+      """\bi\s*(?:can'?t|cannot|am\s+unable\s+to|do\s+not\s+have\s+the\s+ability\s+to)\s+(?:transcribe|listen|hear|process|access)\b""",
+      setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    ),
+    Regex(
+      """\bsorry.{0,60}(?:can'?t|cannot|unable\s+to)\s+(?:transcribe|listen|hear|process|access)\b""",
+      setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    ),
+    Regex("""\bas\s+an\s+ai\b""", RegexOption.IGNORE_CASE),
+    Regex("""\bas\s+a\s+language\s+model\b""", RegexOption.IGNORE_CASE),
+    Regex("""\bplease\s+(?:provide|upload|attach)\s+(?:an?\s+)?audio\b""", RegexOption.IGNORE_CASE),
+    Regex("""\bno\s+audio\s+(?:file|provided|attached|detected)\b""", RegexOption.IGNORE_CASE),
   )
 
   fun clean(text: String): String {
@@ -26,11 +58,25 @@ object TranscriptCleaner {
     return if (isRefusal(out)) "" else out
   }
 
-  // ponytail: a refusal is only short text containing a phrase; long real speech that mentions "ไฟล์เสียง" survives.
-  private fun isRefusal(t: String): Boolean {
-    val compact = t.filterNot { it.isWhitespace() }
-    return compact.length <= MAX_REFUSAL_CHARS && REFUSAL_PHRASES.any { compact.contains(it) }
+  // A refusal opens with the phrase and talks about the audio itself. Real speech such as
+  // "ขออภัยครับ วันนี้ไม่สามารถมาประชุมได้" or "I can't access the server" has no audio cue, so it survives.
+  private const val MAX_REFUSAL_START = 40
+  private val AUDIO_CUE = Regex("""เสียง|ถอด|คำขอ|โมเดลภาษา|ไม่สามารถตอบ|audio|transcri|listen|hear|request|languagemodel""", RegexOption.IGNORE_CASE)
+
+  fun isRefusal(text: String): Boolean {
+    val compact = text.filterNot { it.isWhitespace() }
+    if (compact.isEmpty() || compact.length > MAX_REFUSAL_CHARS) return false
+    if (!AUDIO_CUE.containsMatchIn(compact)) return false
+    val compactLower = compact.lowercase()
+    val starts = buildList {
+      REFUSAL_PHRASES.forEach { p -> compactLower.indexOf(p).takeIf { it >= 0 }?.let(::add) }
+      THAI_REFUSAL_REGEX.find(compact)?.let { add(it.range.first) }
+      ENGLISH_REFUSAL_REGEXES.forEach { r -> r.find(text)?.let { m -> add(compactIndex(text, m.range.first)) } }
+    }
+    return starts.any { it <= MAX_REFUSAL_START }
   }
+
+  private fun compactIndex(text: String, rawIndex: Int): Int = text.substring(0, rawIndex).count { !it.isWhitespace() }
 }
 
 data class RefineWindow(val raw: String, val output: String, val accepted: Boolean, val reason: String?)
@@ -57,7 +103,7 @@ class TranscriptRefiner(
 
     fun topicPrompt(sample: String) =
       "ข้อความด้านล่างเป็นบทสนทนา/การประชุมที่ถอดเสียงมา อาจมีคำผิดบ้าง\n" +
-        "บอกหัวข้อและบริบทของบทสนทนาใน 1-2 บรรทัด ตอบเฉพาะหัวข้อ ไม่ต้องอธิบายเพิ่ม\n" +
+        "บอกชื่อหัวข้อสั้น ๆ ของบทสนทนาใน 1 บรรทัด ตอบเฉพาะชื่อหัวข้อ ไม่ต้องใส่คำว่าหัวข้อหรือบริบท ไม่ต้องอธิบายเพิ่ม\n" +
         "--- ข้อความ ---\n$sample\n--- จบข้อความ ---"
 
     fun refinePrompt(topic: String, glossary: List<String>, prevTail: String, raw: String): String =
