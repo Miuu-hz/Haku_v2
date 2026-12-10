@@ -112,6 +112,7 @@ import com.bbpillow.haku.platform.IcuWordSegmenter
 import com.bbpillow.haku.platform.LiteRtTextEmbedder
 import com.bbpillow.haku.platform.LlmSettingsPrefs
 import com.bbpillow.haku.platform.SharedEngines
+import com.bbpillow.haku.platform.voice.MeetingRecorderController
 import com.google.ai.edge.litertlm.Engine
 import com.bbpillow.haku.platform.ModelDownloader
 import com.bbpillow.haku.platform.ModelImporter
@@ -211,6 +212,13 @@ class AppGraph(val app: Application) {
   val openTab = MutableStateFlow<Int?>(null)
   /** A widget row tap: the task whose edit page opens, after [openTab] has switched the tab. */
   val openTaskId = MutableStateFlow<String?>(null)
+  /** Meeting notification tap: opens [MeetingHost] once on screen (after the app lock). */
+  val openMeeting = MutableStateFlow(false)
+  /** Meeting completion notification tap: opens that meeting page once on screen (after the app lock). */
+  val openPageId = MutableStateFlow<String?>(null)
+
+  /** On-device meeting recording & transcription controller (foreground service + pending PCM state). */
+  val meetingRecorder by lazy { MeetingRecorderController(app) }
 
   /** P4.7: what another app shared; the chat takes it once it is on screen (so after the app lock). */
   val sharedIn = MutableStateFlow<SharedIn?>(null)
@@ -621,6 +629,7 @@ class AppGraph(val app: Application) {
       pageReindexJobs.clear()
     }
     deletedPages.clear() // an undo must not bring a page back after "forget everything"
+    meetingRecorder.purgeAllForForget()
     val state = safeIo { transparency.forgetEverything() } ?: return null
     actionGate.clear()
     lastContext.clear()
@@ -964,11 +973,13 @@ class AppGraph(val app: Application) {
    * warm-up tries the same size again. Upgrade path: a "loading" flag saved before acquire, read at start.
    */
   private suspend fun warmLlm(): Boolean {
+    if (meetingRecorder.isAudioModelBusy) return false
     if (io { profile.load().model } == ActiveModel.GeminiNano) return true
     while (true) {
       val config = modelConfig() ?: return true
       try {
         val start = SystemClock.elapsedRealtime()
+        if (meetingRecorder.isAudioModelBusy) return false // re-check after the suspensions above: acquire would wait out the whole transcription
         warmEngine = SharedEngines.acquire(config)
         llmMetrics.update { it.copy(loadMillis = SystemClock.elapsedRealtime() - start, ramMb = pssMb()) }
         return true

@@ -21,6 +21,11 @@
   <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
   <!-- P4.4 set an alarm or timer in the clock app; no runtime dialog -->
   <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+  <!-- Meeting recording: microphone asked only on tap; stays on-device; foreground service + wake lock keep recording/transcription alive with screen off -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
 
   <queries>
     <!-- P4.4 "เปิดแอป …": launcher entries only, never QUERY_ALL_PACKAGES -->
@@ -259,5 +264,10 @@
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
       </intent-filter>
     </receiver>
+    <!-- Meeting recording and on-device transcription foreground service -->
+    <service
+      android:name=".platform.voice.MeetingRecorderService"
+      android:exported="false"
+      android:foregroundServiceType="microphone" />
   </application>
 </manifest>

@@ -52,6 +52,9 @@ import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.SectionLabel
 import com.bbpillow.haku.surface.components.SurfaceCard
+import com.bbpillow.haku.surface.meeting.MeetingPhase
+import com.bbpillow.haku.surface.meeting.MeetingRecorderUiState
+import com.bbpillow.haku.surface.meeting.formatMeetingDuration
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 
@@ -89,6 +92,8 @@ fun WorkspaceScreen(
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
   /** Page ids the full-text index matched (body text, tags); added after the title/category matches. */
   contentMatchIds: Set<String> = emptySet(),
+  onOpenMeeting: (() -> Unit)? = null,
+  meetingState: MeetingRecorderUiState? = null,
 ) {
   var addCategoryOpen by rememberSaveable { mutableStateOf(false) }
   var renamingCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -113,6 +118,18 @@ fun WorkspaceScreen(
         onOpenStats = onOpenStats,
         onOpenSettings = onOpenSettings,
       )
+    }
+
+    if (meetingState != null &&
+      onOpenMeeting != null &&
+      (meetingState.phase != MeetingPhase.IDLE || meetingState.hasPendingRecording)
+    ) {
+      item(key = "ws/meeting_banner") {
+        MeetingStatusBanner(
+          state = meetingState,
+          onClick = onOpenMeeting,
+        )
+      }
     }
 
     item(key = "ws/search") {
@@ -212,6 +229,7 @@ fun WorkspaceScreen(
         onOpenTasks = onOpenTasks,
         onOpenPlan = onOpenPlan,
         onNewPage = onNewPage,
+        onOpenMeeting = onOpenMeeting,
       )
     }
 
@@ -591,6 +609,80 @@ private fun RecentPageSmallCard(
 }
 
 @Composable
+private fun MeetingStatusBanner(
+  state: MeetingRecorderUiState,
+  onClick: () -> Unit,
+) {
+  val label = when (state.phase) {
+    MeetingPhase.RECORDING -> "กำลังอัดประชุม · ${formatMeetingDuration(state.elapsedSec)}"
+    MeetingPhase.LOADING_MODEL -> "กำลังเตรียมโมเดล AI…"
+    MeetingPhase.TRANSCRIBING -> if (state.totalClips > 0) {
+      "กำลังถอดความ ${state.doneClips}/${state.totalClips}…"
+    } else {
+      "กำลังถอดความ…"
+    }
+    MeetingPhase.SUMMARIZING -> "กำลังสรุปประชุม…"
+    MeetingPhase.SAVING -> "กำลังบันทึกหน้าประชุม…"
+    MeetingPhase.DONE -> "บันทึกประชุมแล้ว · แตะเพื่อเปิด"
+    MeetingPhase.FAILED -> "ถอดความไม่สำเร็จ · แตะเพื่อลองใหม่"
+    MeetingPhase.IDLE -> "มีไฟล์เสียงค้างอยู่ · แตะเพื่อถอดความ"
+  }
+  SurfaceCard(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(HakuRadius.Card)
+      .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+    padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      when (state.phase) {
+        MeetingPhase.RECORDING -> Box(
+          modifier = Modifier
+            .size(10.dp)
+            .clip(CircleShape)
+            .background(HakuColors.Red),
+        )
+        MeetingPhase.DONE -> Icon(
+          HakuIcons.Check,
+          contentDescription = null,
+          tint = HakuColors.Green,
+          modifier = Modifier.size(20.dp),
+        )
+        MeetingPhase.FAILED, MeetingPhase.IDLE -> Icon(
+          HakuIcons.Mic,
+          contentDescription = null,
+          tint = HakuColors.Orange,
+          modifier = Modifier.size(20.dp),
+        )
+        MeetingPhase.LOADING_MODEL,
+        MeetingPhase.TRANSCRIBING,
+        MeetingPhase.SUMMARIZING,
+        MeetingPhase.SAVING,
+        -> Icon(
+          HakuIcons.Mic,
+          contentDescription = null,
+          tint = HakuColors.Blue,
+          modifier = Modifier.size(20.dp),
+        )
+      }
+      Text(
+        text = label,
+        style = MaterialTheme.typography.titleSmall,
+        color = HakuColors.Ink,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      Icon(HakuIcons.Chevron, contentDescription = null, tint = HakuColors.Muted, modifier = Modifier.size(16.dp))
+    }
+  }
+}
+
+@Composable
 private fun DatabasesBlock(
   openTaskCount: Int,
   importantNotUrgentCount: Int,
@@ -598,6 +690,7 @@ private fun DatabasesBlock(
   onOpenTasks: () -> Unit,
   onOpenPlan: () -> Unit,
   onNewPage: () -> Unit,
+  onOpenMeeting: (() -> Unit)? = null,
 ) {
   Column(Modifier.fillMaxWidth()) {
     DatabaseRow(
@@ -612,6 +705,15 @@ private fun DatabasesBlock(
       trailing = "สัปดาห์นี้ $weekAppointmentCount นัด",
       onClick = onOpenPlan,
     )
+    if (onOpenMeeting != null) {
+      DatabaseRow(
+        icon = HakuIcons.Mic,
+        title = "อัดประชุม",
+        trailing = null,
+        onClick = onOpenMeeting,
+        onClickLabel = "อัดประชุม",
+      )
+    }
     DatabaseRow(
       icon = HakuIcons.Plus,
       title = "หน้าใหม่",

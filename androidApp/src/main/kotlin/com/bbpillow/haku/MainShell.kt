@@ -231,6 +231,7 @@ fun MainShell(
   var openPageId by rememberSaveable { mutableStateOf<String?>(null) }
   var openPageIsNew by rememberSaveable { mutableStateOf(false) }
   var pagesVersion by rememberSaveable { mutableIntStateOf(0) }
+  var meetingOpen by rememberSaveable { mutableStateOf(false) }
   var notesSub by rememberSaveable { mutableStateOf<NotesSub?>(null) }
   var timelineDay by rememberSaveable { mutableStateOf<String?>(null) }
   var homeStatsOpen by rememberSaveable { mutableStateOf(false) }
@@ -281,8 +282,12 @@ fun MainShell(
   BackHandler(enabled = !plusOpen && !modelsOpen && settingsOpen) { closeSettings() }
   BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && a2aOpen) { a2aOpen = false }
   BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId != null) { editingTaskId = null }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && chatOpen) { chatOpen = false }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && !chatOpen && tab == TAB_TODAY && homeStatsOpen) { homeStatsOpen = false }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && meetingOpen) {
+    meetingOpen = false
+    pagesVersion++
+  }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && !meetingOpen && chatOpen) { chatOpen = false }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && !meetingOpen && !chatOpen && tab == TAB_TODAY && homeStatsOpen) { homeStatsOpen = false }
 
   val switchTab = { next: Int ->
     if (next != tab) tabStateHolder.removeState(tab)
@@ -292,6 +297,7 @@ fun MainShell(
     editingTaskId = null
     openPageId = null
     openPageIsNew = false
+    meetingOpen = false
   }
   val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     if (!granted) Toast.makeText(activity, "Haku จะเตือนไม่ได้จนกว่าจะอนุญาตการแจ้งเตือน เปิดได้ในการตั้งค่าเครื่อง", Toast.LENGTH_LONG).show()
@@ -328,11 +334,46 @@ fun MainShell(
     modelsOpen = false
     closeSettings()
     a2aOpen = false
+    meetingOpen = false
     chatOpen = false
     // switchTab clears editingTaskId, so the page is set last; the tab (if one came along) is applied by the effect above
     graph.openTab.value?.let { graph.openTab.value = null; switchTab(it) }
     editingTaskId = id
   }
+  val requestedMeeting by graph.openMeeting.collectAsState()
+  LaunchedEffect(requestedMeeting) {
+    if (!requestedMeeting) return@LaunchedEffect
+    graph.openMeeting.value = false
+    plusOpen = false
+    modelsOpen = false
+    closeSettings()
+    a2aOpen = false
+    editingTaskId = null
+    openPageId = null
+    openPageIsNew = false
+    chatOpen = false
+    meetingOpen = true
+  }
+  val requestedPageId by graph.openPageId.collectAsState()
+  LaunchedEffect(requestedPageId) {
+    val id = requestedPageId ?: return@LaunchedEffect
+    graph.openPageId.value = null
+    plusOpen = false
+    modelsOpen = false
+    closeSettings()
+    a2aOpen = false
+    editingTaskId = null
+    meetingOpen = false
+    chatOpen = false
+    if (graph.safeIo { pages.page(id) } == null) {
+      Toast.makeText(graph.app, "หน้านี้ถูกลบไปแล้ว", Toast.LENGTH_SHORT).show()
+    } else {
+      openPageIsNew = false
+      openPageId = id
+    }
+  }
+  val meetingState by graph.meetingRecorder.state.collectAsState()
+  LaunchedEffect(Unit) { graph.meetingRecorder.refreshPending() }
   val shared by graph.sharedIn.collectAsState()
   LaunchedEffect(shared) {
     if (shared == null) return@LaunchedEffect
@@ -343,19 +384,21 @@ fun MainShell(
     editingTaskId = null // as a notification tap does
     openPageId = null
     openPageIsNew = false
+    meetingOpen = false
     chatOpen = true // the chat takes it from there
   }
   val openDay = { d: String ->
     if (tab != TAB_NOTES) tabStateHolder.removeState(tab)
     openPageId = null
     openPageIsNew = false
+    meetingOpen = false
     chatOpen = false
     timelineDay = d
     notesSub = NotesSub.TIMELINE
     tab = TAB_NOTES
   }
 
-  val showTabs = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null
+  val showTabs = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && !meetingOpen
   val contentModifier = if (showTabs && tab == TAB_PLAN) {
     Modifier.fillMaxSize()
   } else {
@@ -407,6 +450,12 @@ fun MainShell(
           },
           onBack = { openPageId = null; openPageIsNew = false; pagesVersion++; tasksVersion++ },
         )
+        meetingOpen -> MeetingHost(
+          graph = graph,
+          activity = activity,
+          onOpenPage = { id -> meetingOpen = false; openPageIsNew = false; openPageId = id; pagesVersion++ },
+          onBack = { meetingOpen = false; pagesVersion++ },
+        )
         else -> {
           tabStateHolder.SaveableStateProvider(tab) {
             when (tab) {
@@ -432,6 +481,8 @@ fun MainShell(
                 pagesVersion = pagesVersion,
                 onNewPage = { openPageIsNew = true; openPageId = UUID.randomUUID().toString() },
                 onOpenPage = { openPageIsNew = false; openPageId = it },
+                onOpenMeeting = { meetingOpen = true },
+                meetingState = meetingState,
               )
               TAB_TODAY -> if (homeStatsOpen) {
                 StatsTab(graph, { plusOpen = true }, onBack = { homeStatsOpen = false }, contentPadding = TabPadding)
@@ -494,7 +545,7 @@ fun MainShell(
       }
       // the sheet floats over the tab; another full-screen page (settings from the model chip, A2A, plus) takes over from it
       // a full-screen page (settings, models, A2A, plus) takes over from the sheet, the page-pinned one too
-      if (chatOpen && (showTabs || (askPage != null && !settingsOpen && !modelsOpen && !a2aOpen && !plusOpen))) {
+      if (chatOpen && (showTabs || (askPage != null && !settingsOpen && !modelsOpen && !a2aOpen && !plusOpen && !meetingOpen))) {
         AskHakuSheet(onClose = { chatOpen = false }) {
           ChatTab(
             graph = graph,

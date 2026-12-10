@@ -242,7 +242,7 @@ class AsrEvalActivity : ComponentActivity() {
         try {
           text = withTimeout(GEMMA_CLIP_TIMEOUT_MS) { client.generateText(GenerateInput(prompt, audio = wavBytes)) }
         } catch (_: TimeoutCancellationException) {
-          client.cancel()
+          // no client.cancel(): withTimeout already stopped the native run; cancel() here would end the next clip at its first token
           error = "timeout"
         } catch (ce: CancellationException) {
           throw ce
@@ -344,7 +344,6 @@ class AsrEvalActivity : ComponentActivity() {
         try {
           text = withTimeout(GEMMA_CLIP_TIMEOUT_MS) { client.generateText(GenerateInput(prompt, audio = wav)) }
         } catch (_: TimeoutCancellationException) {
-          client.cancel()
           error = "timeout"
         } catch (ce: CancellationException) {
           throw ce
@@ -377,7 +376,6 @@ class AsrEvalActivity : ComponentActivity() {
           try {
             withTimeout(GEMMA_CLIP_TIMEOUT_MS) { client.generateText(GenerateInput(p)) }
           } catch (_: TimeoutCancellationException) {
-            client.cancel()
             // a plain error, so the refiner keeps this window raw instead of cancelling the whole pass
             throw IllegalStateException("timeout after ${GEMMA_CLIP_TIMEOUT_MS} ms")
           }
