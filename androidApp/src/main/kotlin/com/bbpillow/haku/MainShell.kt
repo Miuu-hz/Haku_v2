@@ -1,5 +1,10 @@
 package com.bbpillow.haku
 
+import com.bbpillow.haku.page.CategoryRecord
+import com.bbpillow.haku.agent.AgentFolder
+import com.bbpillow.haku.agent.AgentFormat
+import com.bbpillow.haku.agent.AgentStore
+import com.bbpillow.haku.agent.AgentTools
 import com.bbpillow.haku.action.chartAsText
 import com.bbpillow.haku.action.ScriptRunOutput
 import com.bbpillow.haku.thinking.routing.RoutingLayer
@@ -13,8 +18,11 @@ import com.bbpillow.haku.action.WikipediaActionHandler
 import com.bbpillow.haku.action.SummarizeTextActionHandler
 import com.bbpillow.haku.action.FollowUpListActionHandler
 import com.bbpillow.haku.action.NotesSearchActionHandler
+import com.bbpillow.haku.surface.plan.PlanView
 import com.bbpillow.haku.action.ExpenseAddActionHandler
 import com.bbpillow.haku.surface.chat.ChatRoute
+import com.bbpillow.haku.surface.chat.ChatSuggestions
+import com.bbpillow.haku.surface.chat.PageChatSuggestions
 import com.bbpillow.haku.surface.chat.ContextInspectorScreen
 import com.bbpillow.haku.surface.onboarding.PermissionKind
 import com.bbpillow.haku.surface.onboarding.AppStart
@@ -80,6 +88,7 @@ import com.bbpillow.haku.capture.stats.PeriodKind
 import com.bbpillow.haku.thinking.summary.SummaryPromptBuilder
 import com.bbpillow.haku.platform.BiometricLock
 import com.bbpillow.haku.platform.LiteRtLocalModel
+import com.bbpillow.haku.platform.NanoFallbackLocalModel
 import com.bbpillow.haku.platform.capture.CaptureController
 import com.bbpillow.haku.platform.signals.CalendarWriter
 import com.bbpillow.haku.skill.McpServerRecord
@@ -141,11 +150,22 @@ import com.bbpillow.haku.surface.tasks.TaskReplyState
 import com.bbpillow.haku.platform.notify.TaskReminderWorker
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRules
+import com.bbpillow.haku.page.CategoryAsk
+import com.bbpillow.haku.page.HakuBlocks
+import com.bbpillow.haku.page.PageAsk
+import com.bbpillow.haku.page.PageProperties
+import com.bbpillow.haku.surface.chat.ChatScopeOption
+import com.bbpillow.haku.thinking.ChatBackendInput
+import com.bbpillow.haku.thinking.ChatBackendKind
+import com.bbpillow.haku.thinking.ChatBackendOutput
+import com.bbpillow.haku.thinking.ChatBackendPolicy
+import com.bbpillow.haku.thinking.GeminiNanoStatus
 import com.bbpillow.haku.thinking.GenerateEvent
 import com.bbpillow.haku.thinking.GenerateInput
 import com.bbpillow.haku.thinking.GenerateOutput
 import com.bbpillow.haku.thinking.LlmDefaults
 import com.bbpillow.haku.thinking.LlmSettings
+import com.bbpillow.haku.thinking.LocalModel
 import com.bbpillow.haku.thinking.LocalModelClient
 import com.bbpillow.haku.thinking.ModelLoadPolicy
 import com.bbpillow.haku.thinking.ModelConfig
@@ -159,6 +179,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import kotlin.coroutines.resume
 
 private val NavItems = listOf(
@@ -201,10 +222,15 @@ fun MainShell(
 ) {
   val tabStateHolder = rememberSaveableStateHolder()
   val noteDraft = rememberSaveable { mutableStateOf("") }
-  var tab by rememberSaveable { mutableIntStateOf(TAB_TODAY) }
+  var tab by rememberSaveable { mutableIntStateOf(TAB_NOTES) }
+  // which Plan view the next entry into the Plan tab opens on (calendar from นัด/ปฏิทิน, table from งาน)
+  var planView by rememberSaveable { mutableStateOf(PlanView.TABLE.name) }
   var chatOpen by rememberSaveable { mutableStateOf(false) }
   var editingTaskId by rememberSaveable { mutableStateOf<String?>(null) }
   var tasksVersion by rememberSaveable { mutableIntStateOf(0) }
+  var openPageId by rememberSaveable { mutableStateOf<String?>(null) }
+  var openPageIsNew by rememberSaveable { mutableStateOf(false) }
+  var pagesVersion by rememberSaveable { mutableIntStateOf(0) }
   var notesSub by rememberSaveable { mutableStateOf<NotesSub?>(null) }
   var timelineDay by rememberSaveable { mutableStateOf<String?>(null) }
   var homeStatsOpen by rememberSaveable { mutableStateOf(false) }
@@ -222,6 +248,18 @@ fun MainShell(
   // the conversation lives as long as the shell, so opening/closing chat or switching tabs keeps it
   var chatTurns by remember { mutableStateOf(listOf<ChatTurn>()) }
   var chatSession by remember { mutableStateOf(ChatSessionState(System.currentTimeMillis())) }
+  // "ถามเกี่ยวกับหน้านี้": the page the sheet is pinned to (null = the ordinary chat)
+  var askPage by remember { mutableStateOf<PageAsk?>(null) }
+  fun resetChat() {
+    chatTurns = emptyList()
+    chatSession = ChatSessionState(System.currentTimeMillis())
+  }
+  LaunchedEffect(chatOpen) {
+    if (!chatOpen && askPage != null) {
+      askPage = null
+      resetChat()
+    }
+  }
   val chatStop = remember { ChatStop() }
   val shellScope = rememberCoroutineScope() // an answer still lands if the user closes chat while it is being written
   val dl by graph.downloader.state.collectAsState()
@@ -231,9 +269,10 @@ fun MainShell(
     val imported = imp?.takeIf { it.done }?.fileName
     if (choice == null && imported == null) return@LaunchedEffect
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
+    val nanoStatus = activeNanoStatus(graph)
     graph.safeIo {
-      if (choice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(choice), installed)
-      if (imported != null) modelManager.activateIfNoneReady(ActiveModel.Imported(imported), installed)
+      if (choice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(choice), installed, nanoStatus)
+      if (imported != null) modelManager.activateIfNoneReady(ActiveModel.Imported(imported), installed, nanoStatus)
       profile.load()
     }?.let(onProfileChanged)
   }
@@ -242,8 +281,8 @@ fun MainShell(
   BackHandler(enabled = !plusOpen && !modelsOpen && settingsOpen) { closeSettings() }
   BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && a2aOpen) { a2aOpen = false }
   BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId != null) { editingTaskId = null }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && chatOpen) { chatOpen = false }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && !chatOpen && tab == TAB_TODAY && homeStatsOpen) { homeStatsOpen = false }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && chatOpen) { chatOpen = false }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && !chatOpen && tab == TAB_TODAY && homeStatsOpen) { homeStatsOpen = false }
 
   val switchTab = { next: Int ->
     if (next != tab) tabStateHolder.removeState(tab)
@@ -251,6 +290,8 @@ fun MainShell(
     notesSub = null
     homeStatsOpen = false
     editingTaskId = null
+    openPageId = null
+    openPageIsNew = false
   }
   val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     if (!granted) Toast.makeText(activity, "Haku จะเตือนไม่ได้จนกว่าจะอนุญาตการแจ้งเตือน เปิดได้ในการตั้งค่าเครื่อง", Toast.LENGTH_LONG).show()
@@ -293,18 +334,29 @@ fun MainShell(
     closeSettings()
     a2aOpen = false
     editingTaskId = null // as a notification tap does
+    openPageId = null
+    openPageIsNew = false
     chatOpen = true // the chat takes it from there
   }
   val openDay = { d: String ->
     if (tab != TAB_NOTES) tabStateHolder.removeState(tab)
+    openPageId = null
+    openPageIsNew = false
     chatOpen = false
     timelineDay = d
     notesSub = NotesSub.TIMELINE
     tab = TAB_NOTES
   }
 
+  val showTabs = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null
+  val contentModifier = if (showTabs && tab == TAB_PLAN) {
+    Modifier.fillMaxSize()
+  } else {
+    Modifier.widthIn(max = 640.dp).fillMaxSize()
+  }
+
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    Box(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
+    Box(contentModifier) {
       when {
         plusOpen -> PlusTab(graph, activity) { plusOpen = false }
         modelsOpen -> ModelManagerTab(graph, activity, onProfileChanged) { modelsOpen = false }
@@ -331,6 +383,23 @@ fun MainShell(
           onClosed = { editingTaskId = null; tasksVersion++ },
           onBack = { editingTaskId = null },
         )
+        openPageId != null -> PageHost(
+          graph = graph,
+          pageId = openPageId!!,
+          isNew = openPageIsNew,
+          onOpenTaskEditor = { editingTaskId = it },
+          onAskAboutPage = { id ->
+            shellScope.launch {
+              val ask = graph.safeIo { HakuBlocks.askContext(pages, id, tasks = tasks, tzOffsetMinutes = graph.tzOffsetMinutes) }
+              if (ask != null) {
+                resetChat()
+                askPage = ask
+                chatOpen = true
+              }
+            }
+          },
+          onBack = { openPageId = null; openPageIsNew = false; pagesVersion++; tasksVersion++ },
+        )
         else -> {
           tabStateHolder.SaveableStateProvider(tab) {
             when (tab) {
@@ -347,14 +416,15 @@ fun MainShell(
                 onForgotEverything = {
                   chatStop.discard()
                   noteDraft.value = ""
-                  chatTurns = emptyList()
-                  chatSession = ChatSessionState(System.currentTimeMillis())
+                  resetChat()
                 },
                 contentPadding = TabPadding,
                 draft = noteDraft,
-                // ponytail: both land on the Plan tab's default view; pass the view in when the calendar should open directly
-                onOpenTasks = { switchTab(TAB_PLAN) },
-                onOpenPlan = { switchTab(TAB_PLAN) },
+                onOpenTasks = { planView = PlanView.TABLE.name; switchTab(TAB_PLAN) },
+                onOpenPlan = { planView = PlanView.CALENDAR.name; switchTab(TAB_PLAN) },
+                pagesVersion = pagesVersion,
+                onNewPage = { openPageIsNew = true; openPageId = UUID.randomUUID().toString() },
+                onOpenPage = { openPageIsNew = false; openPageId = it },
               )
               TAB_TODAY -> if (homeStatsOpen) {
                 StatsTab(graph, { plusOpen = true }, onBack = { homeStatsOpen = false }, contentPadding = TabPadding)
@@ -366,14 +436,23 @@ fun MainShell(
                   onOpenDay = openDay,
                   onOpenPlus = { plusOpen = true },
                   onOpenStats = { homeStatsOpen = true },
-                  onOpenTasks = { switchTab(TAB_PLAN) },
+                  onOpenTasks = { planView = PlanView.TABLE.name; switchTab(TAB_PLAN) },
+                  onOpenBoard = { switchTab(TAB_FOLLOW) },
+                  onOpenCalendar = { planView = PlanView.CALENDAR.name; switchTab(TAB_PLAN) },
                   onOpenTask = { editingTaskId = it },
                 )
               }
               TAB_PLAN -> PlanTab(
+                initialView = PlanView.valueOf(planView),
                 graph = graph,
                 tasksVersion = tasksVersion,
-                onOpenTask = { editingTaskId = it },
+                // the list opens the task as a page (created on first open); the full editor stays one tap away on that page
+                onOpenTask = { taskId ->
+                  shellScope.launch {
+                    val pageId = graph.safeIo { taskPages.openTaskPage(taskId)?.id }
+                    if (pageId != null) { openPageIsNew = false; openPageId = pageId } else editingTaskId = taskId
+                  }
+                },
                 onAddTask = { editingTaskId = NEW_TASK },
                 onTasksChanged = { tasksVersion++ },
                 contentPadding = TabPadding,
@@ -389,23 +468,26 @@ fun MainShell(
           }
           val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
           if (!imeVisible) {
-            AskHakuFab(
-              onClick = { chatOpen = true },
-              modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = NavMargin + FloatingNavHeight + 12.dp),
-            )
-            FloatingNav(
-              NavItems,
-              tab,
-              switchTab,
-              Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = NavMargin),
-            )
+            Box(Modifier.widthIn(max = 640.dp).fillMaxSize().align(Alignment.TopCenter)) {
+              AskHakuFab(
+                onClick = { chatOpen = true },
+                modifier = Modifier
+                  .align(Alignment.BottomEnd)
+                  .padding(end = 20.dp, bottom = NavMargin + FloatingNavHeight + 12.dp),
+              )
+              FloatingNav(
+                NavItems,
+                tab,
+                { next -> if (next == TAB_PLAN) planView = PlanView.TABLE.name; switchTab(next) },
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = NavMargin),
+              )
+            }
           }
         }
       }
       // the sheet floats over the tab; another full-screen page (settings from the model chip, A2A, plus) takes over from it
-      if (chatOpen && !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null) {
+      // a full-screen page (settings, models, A2A, plus) takes over from the sheet, the page-pinned one too
+      if (chatOpen && (showTabs || (askPage != null && !settingsOpen && !modelsOpen && !a2aOpen && !plusOpen))) {
         AskHakuSheet(onClose = { chatOpen = false }) {
           ChatTab(
             graph = graph,
@@ -416,11 +498,19 @@ fun MainShell(
             onSession = { chatSession = it },
             chatStop = chatStop,
             onOpenDay = openDay,
+            onOpenPage = { id ->
+              // a chat reopened from history can cite a page deleted since: opening that id would start a blank page
+              shellScope.launch {
+                if (graph.safeIo { pages.page(id) } == null) Toast.makeText(graph.app, "หน้านี้ถูกลบไปแล้ว", Toast.LENGTH_SHORT).show()
+                else { chatOpen = false; openPageIsNew = false; openPageId = id }
+              }
+            },
             onOpenLlmSettings = { llmFromChat = true; settingsPage.value = SettingsPage.LLM; settingsOpen = true },
             mode = chatMode,
             // A2A has nowhere to send work until a PC is paired, so it explains itself and the chat keeps its mode
             onSelectMode = { if (it == ChatMode.A2A) { pairingNotice = null; a2aOpen = true } else chatMode = it },
-            contextLabel = NavItems[tab].label,
+            contextLabel = askPage?.title?.ifBlank { "หน้าไม่มีชื่อ" } ?: NavItems[tab].label,
+            pinnedPage = askPage,
             onBack = { chatOpen = false },
           )
         }
@@ -464,18 +554,20 @@ private fun SettingsTab(
     val choice = dl?.takeIf { it.done }?.choice
     val imported = imp?.takeIf { it.done }?.fileName
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
+    val nanoStatus = activeNanoStatus(graph)
     val loaded = graph.safeIo {
-      if (choice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(choice), installed)
-      if (imported != null) modelManager.activateIfNoneReady(ActiveModel.Imported(imported), installed)
-      modelManager.loadSettings(installed)
+      if (choice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(choice), installed, nanoStatus)
+      if (imported != null) modelManager.activateIfNoneReady(ActiveModel.Imported(imported), installed, nanoStatus)
+      modelManager.loadSettings(installed, nanoStatus = nanoStatus)
     } ?: return@LaunchedEffect
     state = state?.copy(activeModelLabel = loaded.activeModelLabel) ?: loaded
   }
 
-  fun update(then: (ProfileRecord) -> Unit = {}, block: ModelManagerPresenter.(List<InstalledModelRecord>) -> SettingsUiState) {
+  fun update(then: (ProfileRecord) -> Unit = {}, block: ModelManagerPresenter.(List<InstalledModelRecord>, GeminiNanoStatus) -> SettingsUiState) {
     scope.launch {
       val installed = withContext(Dispatchers.IO) { graph.installedModels() }
-      graph.safeIo { modelManager.block(installed) to profile.load() }?.let { (ui, rec) ->
+      val nanoStatus = activeNanoStatus(graph)
+      graph.safeIo { modelManager.block(installed, nanoStatus) to profile.load() }?.let { (ui, rec) ->
         state = ui
         onProfileChanged(rec)
         then(rec)
@@ -489,7 +581,7 @@ private fun SettingsTab(
   val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     val kind = askingBrief ?: return@rememberLauncherForActivityResult
     askingBrief = null
-    if (granted) update(syncBriefs) { setBrief(kind, true, it) }
+    if (granted) update(syncBriefs) { installed, nano -> setBrief(kind, true, installed, nano) }
     else Toast.makeText(activity, "ต้องอนุญาตการแจ้งเตือนก่อน เปิดได้ในการตั้งค่าเครื่อง", Toast.LENGTH_LONG).show()
   }
 
@@ -531,6 +623,7 @@ private fun SettingsTab(
       contentPadding = FullScreenPadding,
     )
     SettingsPage.NOTIFICATION_APPS -> return NotificationAppsHost(graph, activity, notifOn) { page = SettingsPage.MAIN }
+    SettingsPage.BACKUP -> return BackupHost(graph, activity) { page = SettingsPage.MAIN }
     SettingsPage.MAIN, SettingsPage.STYLE, SettingsPage.BRIEF -> Unit
   }
 
@@ -551,21 +644,21 @@ private fun SettingsTab(
       askingBrief = kind
       notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     } else {
-      update(syncBriefs) { setBrief(kind, on, it) }
+      update(syncBriefs) { installed, nano -> setBrief(kind, on, installed, nano) }
     }
   }
   val onPickBriefTime = { kind: com.bbpillow.haku.surface.settings.BriefKind ->
     val current = com.bbpillow.haku.surface.settings.DailyBrief.parseMinute(
       if (kind == com.bbpillow.haku.surface.settings.BriefKind.MORNING) s.morningBriefTime else s.eveningBriefTime,
     ) ?: 0
-    android.app.TimePickerDialog(activity, { _, h, m -> update(syncBriefs) { setBriefTime(kind, h * 60 + m, it) } }, current / 60, current % 60, true).show()
+    android.app.TimePickerDialog(activity, { _, h, m -> update(syncBriefs) { installed, nano -> setBriefTime(kind, h * 60 + m, installed, nano) } }, current / 60, current % 60, true).show()
   }
   val backToMain = { page = SettingsPage.MAIN }
   when (page) {
     SettingsPage.STYLE -> return StyleSettingsScreen(
       s, backToMain,
-      onParticle = { p -> update { setParticle(p, it) } },
-      onAddress = { a -> update { setAddress(a, it) } },
+      onParticle = { p -> update { installed, nano -> setParticle(p, installed, nano) } },
+      onAddress = { a -> update { installed, nano -> setAddress(a, installed, nano) } },
       onNickname = onNickname,
       contentPadding = FullScreenPadding,
     )
@@ -587,6 +680,7 @@ private fun SettingsTab(
     onOpenStyle = { page = SettingsPage.STYLE },
     onOpenBrief = { page = SettingsPage.BRIEF },
     onOpenMyData = onOpenMyData,
+    onOpenBackup = { page = SettingsPage.BACKUP },
     onOpenPlus = onOpenPlus,
     planLabel = if (entitlements.plan == com.bbpillow.haku.capture.stats.Plan.PLUS) "Plus" else "ระดับฟรี",
     onBack = onClose,
@@ -596,10 +690,10 @@ private fun SettingsTab(
         if (!BiometricLock.available(activity)) {
           Toast.makeText(activity, "ตั้งล็อกหน้าจอหรือสแกนนิ้วในการตั้งค่าเครื่องก่อน", Toast.LENGTH_LONG).show()
         } else {
-          BiometricLock.prompt(activity, "เปิดล็อก Haku") { ok -> if (ok) update { setLock(true, it) } }
+          BiometricLock.prompt(activity, "เปิดล็อก Haku") { ok -> if (ok) update { installed, nano -> setLock(true, installed, nano) } }
         }
       } else {
-        update { setLock(false, it) }
+        update { installed, nano -> setLock(false, installed, nano) }
       }
     },
     captureOn = capturing,
@@ -616,7 +710,7 @@ private fun SettingsTab(
 
 private val CAPTURE_KINDS = listOf(PermissionKind.LOCATION, PermissionKind.ACTIVITY, PermissionKind.CALENDAR)
 
-private enum class SettingsPage { MAIN, STYLE, BRIEF, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS }
+private enum class SettingsPage { MAIN, STYLE, BRIEF, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS, BACKUP }
 
 /** P5.8: one switch per chat app, each saved at once. The listener reads the same store. */
 @Composable
@@ -660,7 +754,8 @@ private fun LlmSettingsHost(graph: AppGraph, onOpenModels: () -> Unit, onBack: (
   var modelLabel by remember { mutableStateOf(ModelManagerPresenter.NO_MODEL_LABEL) }
   LaunchedEffect(Unit) {
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
-    modelLabel = graph.safeIo { modelManager.activeModelLabel(installed) } ?: ModelManagerPresenter.NO_MODEL_LABEL
+    val nanoStatus = activeNanoStatus(graph)
+    modelLabel = graph.safeIo { modelManager.activeModelLabel(installed, nanoStatus = nanoStatus) } ?: ModelManagerPresenter.NO_MODEL_LABEL
   }
   val apply = { new: LlmSettings -> settings = new; graph.applyLlmSettings(new) }
   LlmSettingsScreen(
@@ -875,30 +970,63 @@ private fun ModelManagerTab(
   val scope = rememberCoroutineScope()
   val dl by graph.downloader.state.collectAsState()
   val imp by graph.importer.state.collectAsState()
+  val nano by graph.nanoAvailability.state.collectAsState()
   var state by remember { mutableStateOf<ModelManagerUiState?>(null) }
   var message by remember { mutableStateOf<String?>(null) }
+  var ask by remember { mutableStateOf<DownloadAsk?>(null) }
 
-  suspend fun refresh(activateChoice: ModelChoice? = null, activateImport: String? = null) {
+  suspend fun refresh(activateChoice: ModelChoice? = null, activateImport: String? = null, activateNano: Boolean = false) {
     val ram = graph.ramGb()
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
+    val nanoStatus = graph.nanoStatus()
+    val nanoInput = graph.nanoAvailability.state.value.let {
+      if (it.status == nanoStatus) it else it.copy(status = nanoStatus)
+    }
     val currentDl = graph.downloader.state.value
     val dlInput = currentDl?.let { DownloadProgressInput(it.choice, it.fraction, it.paused, it.done, it.error) }
     val currentImp = graph.importer.state.value
     graph.safeIo {
-      if (activateChoice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(activateChoice), installed)
-      if (activateImport != null) modelManager.activateIfNoneReady(ActiveModel.Imported(activateImport), installed)
+      if (activateChoice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(activateChoice), installed, nanoStatus)
+      if (activateImport != null) modelManager.activateIfNoneReady(ActiveModel.Imported(activateImport), installed, nanoStatus)
+      if (activateNano) modelManager.activateIfNoneReady(ActiveModel.GeminiNano, installed, nanoStatus)
       modelManager.load(
         ramGb = ram,
         installed = installed,
         download = dlInput,
         importingFileName = currentImp?.takeIf { !it.done && it.error == null }?.fileName,
         importFraction = currentImp?.takeIf { !it.done && it.error == null }?.fraction ?: 0f,
-        message = message ?: currentImp?.error ?: currentDl?.error,
+        message = message ?: currentImp?.error ?: currentDl?.error ?: nanoInput.error,
+        geminiNano = nanoInput,
       ) to profile.load()
     }?.let { (ui, rec) ->
       state = ui
       onProfileChanged(rec)
     }
+  }
+
+  var prevNanoStatus by remember { mutableStateOf<GeminiNanoStatus?>(null) }
+  LaunchedEffect(nano.status, nano.error) {
+    val wasDownloading = prevNanoStatus == GeminiNanoStatus.DOWNLOADING
+    prevNanoStatus = nano.status
+    if (nano.error != null) {
+      message = nano.error
+      Toast.makeText(activity, nano.error, Toast.LENGTH_LONG).show()
+      graph.nanoAvailability.clearError()
+    }
+    refresh(activateNano = wasDownloading && nano.status == GeminiNanoStatus.AVAILABLE)
+  }
+
+  LaunchedEffect(nano.fraction) {
+    val s = state ?: return@LaunchedEffect
+    state = s.copy(
+      models = s.models.map { card ->
+        if (card.isBuiltInSystem && card.status == ModelStatus.DOWNLOADING) {
+          card.copy(downloadFraction = nano.fraction)
+        } else {
+          card
+        }
+      },
+    )
   }
 
   LaunchedEffect(dl?.choice, dl?.paused, dl?.done, dl?.error) {
@@ -946,6 +1074,7 @@ private fun ModelManagerTab(
     message = null
     graph.downloader.clearError()
     graph.importer.clearError()
+    graph.nanoAvailability.clearError()
   }
 
   val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -958,29 +1087,26 @@ private fun ModelManagerTab(
   }
 
   val s = state ?: return
+  fun startDownload(choice: ModelChoice, allowMetered: Boolean) {
+    clearErrors()
+    if (!graph.downloader.start(choice, allowMetered)) {
+      message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT
+      state = s.copy(message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT)
+      Toast.makeText(activity, ModelManagerPresenter.BUSY_DOWNLOAD_TEXT, Toast.LENGTH_SHORT).show()
+    } else {
+      scope.launch { refresh() }
+    }
+  }
+  DownloadConfirmDialog(ask, onConfirm = { choice, allowMetered -> ask = null; startDownload(choice, allowMetered) }, onDismiss = { ask = null })
   ModelManagerScreen(
     state = s,
     onBack = onClose,
-    onDownload = { choice ->
-      clearErrors()
-      if (!graph.downloader.start(choice)) {
-        message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT
-        state = s.copy(message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT)
-        Toast.makeText(activity, ModelManagerPresenter.BUSY_DOWNLOAD_TEXT, Toast.LENGTH_SHORT).show()
-      } else {
-        scope.launch { refresh() }
-      }
-    },
+    onDownload = { choice -> ask = DownloadAsk(choice, isMeteredNetwork(activity)) },
     onPauseResume = { choice, pause ->
-      if (pause) {
-        graph.downloader.pause()
-      } else {
-        clearErrors()
-        if (!graph.downloader.start(choice)) {
-          message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT
-          state = s.copy(message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT)
-          Toast.makeText(activity, ModelManagerPresenter.BUSY_DOWNLOAD_TEXT, Toast.LENGTH_SHORT).show()
-        }
+      when {
+        pause -> graph.downloader.pause()
+        isMeteredNetwork(activity) -> ask = DownloadAsk(choice, metered = true)
+        else -> startDownload(choice, allowMetered = false)
       }
     },
     onSetActive = { target ->
@@ -990,8 +1116,10 @@ private fun ModelManagerTab(
         val installed = withContext(Dispatchers.IO) { graph.installedModels() }
         val currentDl = graph.downloader.state.value
         val dlInput = currentDl?.let { DownloadProgressInput(it.choice, it.fraction, it.paused, it.done, it.error) }
+        val nanoInput = graph.nanoAvailability.state.value
+        if (target == ActiveModel.GeminiNano) graph.warmth.stop()
         graph.safeIo {
-          modelManager.setActive(target, ram, installed, dlInput) to profile.load()
+          modelManager.setActive(target, ram, installed, dlInput, nanoInput) to profile.load()
         }?.let { (ui, rec) ->
           state = ui
           onProfileChanged(rec)
@@ -1002,7 +1130,7 @@ private fun ModelManagerTab(
       clearErrors()
       scope.launch {
         val choice = card.choice
-        if (choice != null) graph.downloader.delete(choice) else graph.importer.delete(card.fileName)
+        if (choice != null) graph.downloader.delete(choice) else if (!card.isBuiltInSystem) graph.importer.delete(card.fileName)
         // the vectors are derived from the user's diary by this model: they go with it (PDPA review stage 3, finding 3)
         if (choice?.kind == ModelKind.EMBEDDING) {
           graph.safeIo { vectors.clear() }
@@ -1012,8 +1140,9 @@ private fun ModelManagerTab(
         val installed = withContext(Dispatchers.IO) { graph.installedModels() }
         val currentDl = graph.downloader.state.value
         val dlInput = currentDl?.let { DownloadProgressInput(it.choice, it.fraction, it.paused, it.done, it.error) }
+        val nanoInput = graph.nanoAvailability.state.value
         graph.safeIo {
-          modelManager.deleteModel(card.ref, ram, installed, dlInput) to profile.load()
+          modelManager.deleteModel(card.ref, ram, installed, dlInput, nanoInput) to profile.load()
         }?.let { (ui, rec) ->
           state = ui
           onProfileChanged(rec)
@@ -1023,6 +1152,10 @@ private fun ModelManagerTab(
     onImport = {
       clearErrors()
       importPicker.launch(arrayOf("*/*"))
+    },
+    onDownloadNano = {
+      clearErrors()
+      graph.nanoAvailability.startDownload()
     },
     contentPadding = FullScreenPadding,
   )
@@ -1037,17 +1170,13 @@ private fun HomeTab(
   onOpenPlus: () -> Unit,
   onOpenStats: () -> Unit,
   onOpenTasks: () -> Unit,
+  onOpenBoard: () -> Unit,
+  onOpenCalendar: () -> Unit,
   onOpenTask: (String) -> Unit,
 ) {
   var state by remember { mutableStateOf<HomeBriefUiState?>(null) }
-  var modelLine by remember { mutableStateOf<String?>(null) }
   val offersVersion by graph.offersVersion.collectAsState()
   val decisionsHandler = rememberOfferDecisionHandler(graph)
-  LaunchedEffect(Unit) {
-    val installed = withContext(Dispatchers.IO) { graph.installedModels() }
-    val label = graph.safeIo { modelManager.activeModelLabel(installed) } ?: ModelManagerPresenter.NO_MODEL_LABEL
-    modelLine = (if (label == ModelManagerPresenter.NO_MODEL_LABEL) label else "$label พร้อม") + " · ย่อยความจำคืนนี้ตอนชาร์จ"
-  }
   // back in the foreground: the greeting, the next appointment and the counts all follow the clock
   var resumes by remember { mutableIntStateOf(0) }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -1076,8 +1205,9 @@ private fun HomeTab(
     contentPadding = TabPadding,
     onOpenPlus = onOpenPlus,
     onOpenStats = onOpenStats,
-    modelLine = modelLine,
     onOpenTasks = onOpenTasks,
+    onOpenBoard = onOpenBoard,
+    onOpenCalendar = onOpenCalendar,
     onOpenTask = onOpenTask,
     onConfirmDecision = decisionsHandler.onConfirm,
     onDismissDecision = decisionsHandler.onDismiss,
@@ -1222,26 +1352,91 @@ private fun ChatTab(
   onSession: (ChatSessionState) -> Unit,
   chatStop: ChatStop,
   onOpenDay: (String) -> Unit,
+  onOpenPage: (String) -> Unit,
   onOpenLlmSettings: () -> Unit,
   mode: ChatMode,
   onSelectMode: (ChatMode) -> Unit,
   contextLabel: String,
+  pinnedPage: PageAsk? = null,
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
   // read once per visit: the LLM page replaces this tab, so a changed context size re-reads on the way back
   val contextTokens = remember { graph.llmSettings.load().contextTokens }
   val activeMode = ChatModes.effective(mode, contextTokens)
+  // "ถามจากหมวด" (plan M1): never on a page-pinned sheet, which already answers from its one page
+  var askScope by remember { mutableStateOf(emptySet<String>()) }
+  var scopeOptions by remember { mutableStateOf(emptyList<ChatScopeOption>()) }
+  // agent folders (P3.9): a folder's `memory: category:` picks those chips, its standing prompt shapes general answers
+  var categories by remember { mutableStateOf(emptyList<CategoryRecord>()) }
+  var folders by remember { mutableStateOf(emptyList<AgentFolder>()) }
+  var folderId by remember { mutableStateOf(AgentStore.DIARY) }
+  var foldersLoaded by remember { mutableStateOf(false) }
+  val folder = folders.firstOrNull { it.id == folderId }
+  // fail closed: until the selected folder is known (or if reading it failed) no question may reach the diary
+  val allowDiary = foldersLoaded && folder?.let(AgentTools::allowsDiary) == true
+  val startNewChat = { onTurns(emptyList()); onSession(ChatSessionState(System.currentTimeMillis())) }
+  fun folderScope(f: AgentFolder?) = f?.let { AgentFormat.resolveCategories(it.agent.memory, categories).first }.orEmpty()
+  val pickAgent = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri == null) return@rememberLauncherForActivityResult
+    scope.launch {
+      try {
+        val (made, imported) = graph.importAgent(withContext(Dispatchers.IO) { readSkillFile(context, uri) })
+        folders = graph.safeIo { agents.all() } ?: folders
+        categories = graph.safeIo { pages.categories() } ?: categories
+        folderId = made.id
+        askScope = folderScope(made)
+        startNewChat()
+        Toast.makeText(context, AgentFormat.importNote(imported.copy(agent = made.agent), AgentFormat.resolveCategories(made.agent.memory, categories).second), Toast.LENGTH_LONG).show()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Toast.makeText(context, e.message ?: "นำเข้าแฟ้มไม่สำเร็จ", Toast.LENGTH_LONG).show()
+      }
+    }
+  }
+  var exportingFolder by remember { mutableStateOf<AgentFolder?>(null) }
+  val exportAgent = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+    val target = exportingFolder
+    exportingFolder = null
+    if (uri == null || target == null) return@rememberLauncherForActivityResult
+    scope.launch {
+      val text = AgentFormat.write(target.agent)
+      val written = withContext(Dispatchers.IO) {
+        // the place the user picked can be gone, full or refuse writing (a cloud drive offline)
+        runCatching { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } != null }.getOrDefault(false)
+      }
+      Toast.makeText(
+        context,
+        if (written) "ส่งออกไฟล์แล้ว" else "ส่งออกไม่สำเร็จ ลองเลือกที่เก็บอื่น",
+        Toast.LENGTH_SHORT,
+      ).show()
+    }
+  }
+  LaunchedEffect(pinnedPage) {
+    if (pinnedPage != null) {
+      foldersLoaded = false
+      return@LaunchedEffect
+    }
+    val (cats, all, selected) = graph.safeIo { Triple(pages.categories(), agents.all(), agents.selectedId()) } ?: return@LaunchedEffect
+    categories = cats
+    scopeOptions = PageProperties.pickerItems(cats).map { ChatScopeOption(it.id, PageProperties.breadcrumb(it.id, cats)) }
+    folders = all
+    folderId = selected
+    askScope = folderScope(all.firstOrNull { it.id == selected })
+    foldersLoaded = true
+  }
   var modelLabel by remember { mutableStateOf(ModelManagerPresenter.NO_MODEL_LABEL) }
   // the calendar insert finishes after recomposition; read the latest turns so a question asked meanwhile is kept
   val latestTurns by rememberUpdatedState(turns)
   val latestSession by rememberUpdatedState(session)
-  val startNewChat = { onTurns(emptyList()); onSession(ChatSessionState(System.currentTimeMillis())) }
   var savedChats by remember { mutableStateOf(emptyList<ChatSessionSummary>()) }
   var historyOpen by rememberSaveable { mutableStateOf(false) }
-  // re-read whenever the empty chat shows or the list closes: a chat just left must appear in "ต่อเรื่องเมื่อกี้"
-  LaunchedEffect(turns.isEmpty(), historyOpen) {
-    savedChats = graph.safeIo { chatHistory.purge(System.currentTimeMillis()); chatHistory.sessions() } ?: emptyList()
+  // re-read after the real folder is loaded so DIARY never flashes before another selected folder loads
+  LaunchedEffect(folderId, foldersLoaded, turns.isEmpty(), historyOpen) {
+    if (!foldersLoaded) return@LaunchedEffect
+    val activeFolderId = folderId
+    savedChats = graph.safeIo { chatHistory.purge(System.currentTimeMillis()); chatHistory.sessions(activeFolderId) } ?: emptyList()
   }
   val openChat: (Long) -> Unit = { id ->
     scope.launch {
@@ -1271,10 +1466,11 @@ private fun ChatTab(
     val choice = dl?.takeIf { it.done }?.choice
     val imported = imp?.takeIf { it.done }?.fileName
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
+    val nanoStatus = activeNanoStatus(graph)
     modelLabel = graph.safeIo {
-      if (choice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(choice), installed)
-      if (imported != null) modelManager.activateIfNoneReady(ActiveModel.Imported(imported), installed)
-      modelManager.activeModelLabel(installed)
+      if (choice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(choice), installed, nanoStatus)
+      if (imported != null) modelManager.activateIfNoneReady(ActiveModel.Imported(imported), installed, nanoStatus)
+      modelManager.activeModelLabel(installed, nanoStatus = nanoStatus)
     } ?: ModelManagerPresenter.NO_MODEL_LABEL
   }
 
@@ -1318,12 +1514,13 @@ private fun ChatTab(
   }
 
   val proposals by graph.actionGate.proposals.collectAsState()
-  var mentionSkills by remember { mutableStateOf(BuiltInSkills.ALL) }
+  var allSkills by remember { mutableStateOf(BuiltInSkills.ALL) }
   var mentionServiceNames by remember { mutableStateOf(emptyMap<String, String>()) }
   LaunchedEffect(Unit) { // re-read each time the chat tab opens
-    mentionSkills = availableSkills(graph)
+    allSkills = availableSkills(graph)
     mentionServiceNames = graph.safeIo { mcpServers.all().associate { it.host to it.name } } ?: emptyMap()
   }
+  val mentionSkills = if (pinnedPage != null) emptyList() else folder?.let { AgentTools.filter(it, allSkills) } ?: emptyList()
   val sharedIn by graph.sharedIn.collectAsState()
   LaunchedEffect(sharedIn) { if (sharedIn != null) historyOpen = false }
   if (historyOpen) {
@@ -1335,14 +1532,16 @@ private fun ChatTab(
       onOpen = openChat,
       onDelete = { id ->
         scope.launch {
-          savedChats = graph.safeIo { chatHistory.delete(id); chatHistory.sessions() } ?: savedChats
+          val activeFolderId = folderId
+          savedChats = graph.safeIo { chatHistory.delete(id); chatHistory.sessions(activeFolderId) } ?: savedChats
           if (session.id == id) startNewChat() // the chat on screen was just deleted: its text must not stay up
         }
       },
       onTogglePin = { id ->
         scope.launch {
           val pinned = savedChats.firstOrNull { it.id == id }?.pinned ?: return@launch
-          savedChats = graph.safeIo { chatHistory.setPinned(id, !pinned); chatHistory.sessions() } ?: savedChats
+          val activeFolderId = folderId
+          savedChats = graph.safeIo { chatHistory.setPinned(id, !pinned); chatHistory.sessions(activeFolderId) } ?: savedChats
         }
       },
       contentPadding = FullScreenPadding,
@@ -1351,6 +1550,7 @@ private fun ChatTab(
   }
   /** One question and its answer; [answerOf] gets the fitted session and where to show progress and partial text. */
   fun submit(q: String, answerOf: suspend (ChatSessionState, (String) -> Unit, (String) -> Unit) -> ChatAnswerOutput?) {
+      val activeFolderId = folderId
       val asked = latestTurns + ChatTurn(q, null)
       onTurns(asked)
       chatStop.reset()
@@ -1366,7 +1566,8 @@ private fun ChatTab(
         ) ?: ChatAnswerOutput(q, "ค้นบันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
         if (chatStop.discarded) return@launch // forget-everything ran meanwhile: this answer must not bring the chat back
         val at = System.currentTimeMillis()
-        graph.safeIo { chatHistory.append(fitted.id, at, answer) }
+        // a page-pinned chat is thrown away on close; saved, it would come back as "ต่อเรื่องเมื่อกี้" without its page
+        if (pinnedPage == null) graph.safeIo { chatHistory.append(fitted.id, at, answer, activeFolderId) }
         onSession(fitted.after(answer).copy(lastAtMs = at))
         show(ChatTurn(q, answer))
       }
@@ -1380,11 +1581,21 @@ private fun ChatTab(
   ChatScreen(
     turns,
     engineLabel = modelLabel,
-    onAsk = { q -> submit(q) { fitted, progress, partial -> askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial) } },
+    onAsk = { q ->
+      val chosen = askScope
+      val activeFolder = folder
+      val diaryAllowed = allowDiary
+      submit(q) { fitted, progress, partial ->
+        if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, partial)
+        else askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage, instructions = if (pinnedPage == null) activeFolder?.agent?.instructions.orEmpty() else "", allowDiary = diaryAllowed, folder = if (pinnedPage == null) activeFolder else null)
+      }
+    },
     onSwitchRoute = { q, target ->
+      val activeFolder = folder
+      val diaryAllowed = allowDiary
       submit(q) { fitted, progress, partial ->
         graph.saveRouteExample(q, target)
-        askHaku(graph, q, activeMode, fitted, chatStop, forcedRoute = target, onProgress = progress, onPartial = partial)
+        askHaku(graph, q, activeMode, fitted, chatStop, forcedRoute = target, onProgress = progress, onPartial = partial, instructions = activeFolder?.agent?.instructions.orEmpty(), allowDiary = diaryAllowed, folder = activeFolder)
       }
     },
     onStop = chatStop::stop,
@@ -1466,6 +1677,47 @@ private fun ChatTab(
     mentionSkills = mentionSkills,
     mentionServiceNames = mentionServiceNames,
     contextLabel = contextLabel,
+    // the examples are diary questions: a folder that cannot read the diary would only get the gated notice
+    suggestions = if (pinnedPage != null) PageChatSuggestions else if (allowDiary) ChatSuggestions else emptyList(),
+    scopeOptions = if (pinnedPage != null) emptyList() else scopeOptions,
+    scope = askScope,
+    onToggleScope = { id -> askScope = if (id in askScope) askScope - id else askScope + id },
+    onOpenPage = onOpenPage,
+    folders = if (pinnedPage != null) emptyList() else folders.map { ChatScopeOption(it.id, it.agent.name) },
+    folderId = folderId,
+    onSelectFolder = { id ->
+      if (id != folderId) {
+        folderId = id
+        askScope = folderScope(folders.firstOrNull { it.id == id })
+        startNewChat()
+        scope.launch { graph.safeIo { agents.select(id) } }
+      }
+    },
+    onImportFolder = { pickAgent.launch(arrayOf("text/*", "application/octet-stream")) },
+    onExportFolder = folder?.let { current ->
+      {
+        exportingFolder = current
+        exportAgent.launch(AgentFormat.exportFileName(current.agent.name))
+      }
+    },
+    deletableFolders = folders.filterNot { it.builtIn }.map { it.id }.toSet(),
+    onDeleteFolder = { id ->
+      scope.launch {
+        val (all, selected, sessions) = graph.safeIo {
+          // folder first: if removing it fails, its chats must still be there
+          agents.remove(id)
+          chatHistory.deleteFolder(id)
+          val remaining = agents.all()
+          val nextId = agents.selectedId()
+          Triple(remaining, nextId, chatHistory.sessions(nextId))
+        } ?: return@launch
+        folders = all
+        folderId = selected
+        askScope = folderScope(all.firstOrNull { it.id == selected })
+        savedChats = sessions
+        startNewChat()
+      }
+    },
     contentPadding = FullScreenPadding,
     onBack = onBack,
   )
@@ -1495,15 +1747,145 @@ internal suspend fun askHaku(
   session: ChatSessionState? = null,
   stop: ChatStop? = null,
   forcedRoute: ChatRoute? = null,
+  /** "ถามเกี่ยวกับหน้านี้": answer from this page only, on the on-device model (an external provider is never used here). */
+  pinned: PageAsk? = null,
+  /** The chosen agent folder's standing prompt (P3.9). */
+  instructions: String = "",
+  allowDiary: Boolean = true,
+  folder: AgentFolder? = null,
   onProgress: (String) -> Unit = {},
   onPartial: (String) -> Unit = {},
 ): ChatAnswerOutput? {
-  val skills = availableSkills(graph)
+  if (pinned != null) return askPinned(graph, question, pinned, stop, onPartial)
+  val skills = availableSkills(graph).let { all -> folder?.let { AgentTools.filter(it, all) } ?: all }
   val mention = MentionParser.parse(question, skills)
   if (forcedRoute == null) {
-    answerWithoutModel(graph, question, mention)?.let { graph.safeIo { routingStats.increment(RoutingLayer.RULE) }; return it }
+    answerWithoutModel(graph, question, mention, allowDiary)?.let { graph.safeIo { routingStats.increment(RoutingLayer.RULE) }; return it }
   }
-  return graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, forcedRoute, onProgress, onPartial) }
+  return graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, forcedRoute, onProgress, onPartial, instructions, allowDiary) }
+}
+
+/** [askHaku] pinned to one page: only that page's text goes in the prompt, and only to the on-device model. */
+private suspend fun askPinned(
+  graph: AppGraph,
+  question: String,
+  pinned: PageAsk,
+  stop: ChatStop?,
+  onPartial: (String) -> Unit,
+  prompt: String = HakuBlocks.askPrompt(pinned, question),
+): ChatAnswerOutput? {
+  val plan = chatBackendOrNull(graph)
+  plan.decision.notice?.let { graph.llmNotice.value = it }
+  val noModelMsg = plan.decision.errorMessage ?: "ยังไม่มีโมเดลในเครื่อง ต้องมีโมเดลก่อนถึงจะถามเกี่ยวกับหน้านี้ได้"
+  val failed = ChatAnswerOutput(question, "ตอบไม่ได้ ลองถามใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
+  return when (plan.decision.kind) {
+    ChatBackendKind.NONE -> ChatAnswerOutput(question, noModelMsg, emptyList(), ChatAnswerSource.RETRIEVAL)
+    ChatBackendKind.LITERT -> {
+      val config = plan.gemmaConfig
+        ?: return ChatAnswerOutput(question, noModelMsg, emptyList(), ChatAnswerSource.RETRIEVAL)
+      graph.warmth.use {
+        withLocalModel(config, "page ask failed", failed, graph::recordAnswerMetrics) { client ->
+          collectPinned(question, prompt, stop, onPartial, client, failed)
+        }
+      }
+    }
+    ChatBackendKind.GEMINI_NANO -> {
+      val nanoModel = NanoFallbackLocalModel(
+        gemmaConfig = plan.gemmaConfig,
+        onNotice = { graph.llmNotice.value = it },
+        onNanoSuccess = { graph.llmNotice.compareAndSet(ChatBackendPolicy.NANO_FALLBACK_NOTICE, null) },
+        onNanoUnavailable = { graph.nanoAvailability.markUnavailable() },
+      )
+      val config = plan.gemmaConfig ?: nanoDummyConfig(graph)
+      val run: suspend () -> ChatAnswerOutput = {
+        withCustomLocalModel(nanoModel, config, "page ask failed", failed, graph::recordAnswerMetrics) { client ->
+          collectPinned(question, prompt, stop, onPartial, client, failed)
+        }
+      }
+      val answer = if (plan.gemmaConfig != null) graph.warmth.use { run() } else run()
+      val err = nanoModel.terminalError
+      if (err != null && answer === failed) answer.copy(text = err) else answer
+    }
+  }
+}
+
+private suspend fun collectPinned(
+  question: String,
+  prompt: String,
+  stop: ChatStop?,
+  onPartial: (String) -> Unit,
+  client: LocalModelClient,
+  failed: ChatAnswerOutput,
+): ChatAnswerOutput {
+  stop?.attach(client)
+  val streamed = StringBuilder()
+  var finished = ""
+  client.generate(GenerateInput(prompt)).collect { event ->
+    when (event) {
+      is GenerateEvent.Token -> { streamed.append(event.text); onPartial(streamed.toString()) }
+      is GenerateEvent.Finished -> finished = event.output.text
+    }
+  }
+  val text = finished.trim().ifBlank { streamed.toString().trim() }.ifBlank { failed.text }
+  return ChatAnswerOutput(question, text, emptyList(), ChatAnswerSource.MODEL)
+}
+
+/** "ถามจากหมวด" (plan M1): only the NOTE pages of [categoryIds] go in, only to the on-device model, and the answer cites them. */
+internal suspend fun askCategories(
+  graph: AppGraph,
+  question: String,
+  categoryIds: Set<String>,
+  contextTokens: Int,
+  stop: ChatStop?,
+  instructions: String = "",
+  folder: AgentFolder? = null,
+  onPartial: (String) -> Unit,
+): ChatAnswerOutput? {
+  val skills = availableSkills(graph).let { all -> folder?.let { AgentTools.filter(it, all) } ?: all }
+  val allowDiary = folder?.let(AgentTools::allowsDiary) ?: true
+  // a picked chip must not swallow "เปิดไวไฟ" or "นัดหมอพรุ่งนี้ 10 โมง": rule answers go first, as in askHaku
+  answerWithoutModel(graph, question, MentionParser.parse(question, skills), allowDiary)?.let { return it }
+  val budget = minOf(CategoryAsk.DEFAULT_BUDGET_TOKENS, contextTokens * 3 / 10)
+  val ctx = graph.safeIo { categoryAsk.context(categoryIds, question, budget, tzOffsetMinutes = graph.tzOffsetMinutes) }
+    ?: return ChatAnswerOutput(question, "อ่านหน้าในหมวดไม่ได้ ลองใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
+  // counts only, never page text
+  Log.d("HakuAsk", "category ask: ${ctx.pageCount} pages in scope, ${ctx.sources.size} sent, ${ctx.text.length} chars, budget $budget")
+  if (ctx.sources.isEmpty()) return ChatAnswerOutput(question, CategoryAsk.emptyAnswer(ctx), emptyList(), ChatAnswerSource.RETRIEVAL)
+  val pinned = PageAsk(pageId = "", title = ctx.scopeLabel, text = ctx.text)
+  val answer = askPinned(graph, question, pinned, stop, onPartial, prompt = CategoryAsk.prompt(ctx, question, instructions)) ?: return null
+  val text = CategoryAsk.cleanAnswer(answer.text, question)
+  return answer.copy(text = text, citations = CategoryAsk.citations(text, ctx))
+}
+
+/** Loads the on-device model for [block] and always unloads it after; a failure is logged as [what] and gives [fallback]. */
+private suspend fun <T> withLocalModel(
+  config: ModelConfig,
+  what: String,
+  fallback: T,
+  onFinished: (GenerateOutput) -> Unit = {},
+  block: suspend (LocalModelClient) -> T,
+): T = withCustomLocalModel(LiteRtLocalModel(), config, what, fallback, onFinished, block)
+
+private suspend fun <T> withCustomLocalModel(
+  model: LocalModel,
+  config: ModelConfig,
+  what: String,
+  fallback: T,
+  onFinished: (GenerateOutput) -> Unit = {},
+  block: suspend (LocalModelClient) -> T,
+): T {
+  return try {
+    val client = LocalModelClient(model, onFinished = onFinished)
+    client.load(config)
+    block(client)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    logFailure("HakuShell", what, e)
+    fallback
+  } finally {
+    withContext(NonCancellable) { runCatching { model.unload() } }
+  }
 }
 
 /** Past 60% of the context: the older part of [session] as a summary, or forgotten when there is no model to write one. */
@@ -1513,19 +1895,7 @@ internal suspend fun compactChat(graph: AppGraph, session: ChatSessionState, max
   val config = modelConfigOrNull(graph) ?: return forgotten
   val presenter = graph.safeIo { chat } ?: return forgotten
   return graph.warmth.use {
-    val model = LiteRtLocalModel()
-    try {
-      val client = LocalModelClient(model)
-      client.load(config)
-      presenter.compact(session, client, maxTokens)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      logFailure("HakuShell", "chat summary failed, forgetting the older turns", e)
-      forgotten
-    } finally {
-      withContext(NonCancellable) { runCatching { model.unload() } }
-    }
+    withLocalModel(config, "chat summary failed, forgetting the older turns", forgotten) { presenter.compact(session, it, maxTokens) }
   }
 }
 
@@ -1550,7 +1920,7 @@ internal class ChatStop {
  * The rule-only answers (appointment card, "ถ้า … ให้เตือน …", unknown @name). No model is used, so these never wait for
  * the warm-up (a cold load is ~18 s). Null = the question needs the model.
  */
-private suspend fun answerWithoutModel(graph: AppGraph, question: String, mention: Mention?): ChatAnswerOutput? = when (mention) {
+private suspend fun answerWithoutModel(graph: AppGraph, question: String, mention: Mention?, allowDiary: Boolean = true): ChatAnswerOutput? = when (mention) {
   // "@ปฏิทิน พรุ่งนี้ 10 โมง ทำฟัน": the pick itself is the appointment cue, so "นัด" is put in front for the parser
   is Mention.Skill ->
     if (mention.skill.action == CalendarAddArgs.ACTION && mention.rest.isNotBlank()) proposeAppointment(graph, "นัด ${mention.rest}")
@@ -1562,8 +1932,10 @@ private suspend fun answerWithoutModel(graph: AppGraph, question: String, mentio
   }
   null -> graph.deviceCommand.tryHandle(question) // P4.4: "เปิดไฟฉาย" never waits for a model
     ?: proposeAppointment(graph, question)
-    ?: graph.safeIo { intentCommand.tryHandle(question, System.currentTimeMillis()) } // P5.3 "ถ้า … ให้เตือน …"
-      ?.also { if (it.text != IntentCommand.UNCLEAR) graph.needNotifications.value = true }
+    ?: if (allowDiary) {
+      graph.safeIo { intentCommand.tryHandle(question, System.currentTimeMillis()) } // P5.3 "ถ้า … ให้เตือน …"
+        ?.also { if (it.text != IntentCommand.UNCLEAR) graph.needNotifications.value = true }
+    } else null
 }
 
 /** `@ค้นบันทึก หมอฟัน`: the skills whose slots the typed text fills by itself, so no model is needed. Null = let the model fill them. */
@@ -1615,6 +1987,8 @@ private suspend fun askOnce(
   forcedRoute: ChatRoute? = null,
   onProgress: (String) -> Unit,
   onPartial: (String) -> Unit,
+  instructions: String = "",
+  allowDiary: Boolean = true,
 ): ChatAnswerOutput? {
   if (forcedRoute == null) {
     // "@ปฏิทิน …" / "@host …" (popup pick) = use exactly that, no picker; the gate card still asks before anything runs
@@ -1625,33 +1999,52 @@ private suspend fun askOnce(
     }
     if (ChatModes.picksToolsByItself(mode)) {
       val pickable = skills.filter { it.source != SkillSource.BUILT_IN || it.name in BuiltInSkills.AUTO_PICKED }
-      graph.pickSkill(question, pickable)?.let { graph.safeIo { routingStats.increment(RoutingLayer.EMBEDDING) }; if (BuildConfig.DEBUG) Log.d("HakuSkill", "picked ${it.name}"); return runSkill(graph, question, question, listOf(it), onProgress = onProgress) }
+      if (pickable.isNotEmpty()) {
+        graph.pickSkill(question, pickable)?.let { graph.safeIo { routingStats.increment(RoutingLayer.EMBEDDING) }; if (BuildConfig.DEBUG) Log.d("HakuSkill", "picked ${it.name}"); return runSkill(graph, question, question, listOf(it), onProgress = onProgress) }
+      }
     }
   }
   val now = System.currentTimeMillis()
-  val embedRoute = if (forcedRoute == null && ChatPresenter.shouldRunEmbedRoute(question, now, graph.tzOffsetMinutes, session)) graph.routeQuestion(question) else null
-  val semantic = graph.questionSemantic(question) // words-only while the embedder is cold or absent
-  val categories = graph.questionCategories(question)
-  val (presenter, retrieval) = graph.safeIo { composeRecent(now); chat to chat.retrieve(ChatQuestionInput(question, now, profile.load().style, session), semantic, categories, embedVerdict = embedRoute, forcedRoute = forcedRoute) } ?: return null
+  val embedRoute = if (allowDiary && forcedRoute == null && ChatPresenter.shouldRunEmbedRoute(question, now, graph.tzOffsetMinutes, session)) graph.routeQuestion(question) else null
+  val semantic = if (allowDiary) graph.questionSemantic(question) else null // words-only while the embedder is cold or absent
+  val categories = if (allowDiary) graph.questionCategories(question) else null
+  val (presenter, retrieval) = graph.safeIo {
+    if (allowDiary) composeRecent(now)
+    chat to chat.retrieve(ChatQuestionInput(question, now, profile.load().style, session, instructions, allowDiary = allowDiary), semantic, categories, embedVerdict = embedRoute, forcedRoute = forcedRoute)
+  } ?: return null
   // numbers only, no question text: the evidence the router saw (tuning the retrieval gate on device)
   if (BuildConfig.DEBUG) Log.d("HakuRoute", "route=${retrieval.route} layer=${retrieval.routeLayer} margin=${retrieval.routeMargin?.let { "%.4f".format(it) } ?: "null"} wordHit=${retrieval.wordHit} topCos=${retrieval.context.topSemanticCosine} semantic=${semantic != null}")
-  val config = modelConfigOrNull(graph) ?: return retrieval.fallback
-  graph.safeIo { routingStats.increment(RoutingLayer.MODEL) }
-  // general chat, a statement and a question with no matching record send none, so there is nothing to inspect
-  if (presenter.sendsRecords(retrieval)) graph.lastContext.record(retrieval.context) else graph.lastContext.clear()
-  val model = LiteRtLocalModel()
-  return try {
-    val client = LocalModelClient(model, onFinished = graph::recordAnswerMetrics)
-    client.load(config)
-    stop?.attach(client)
-    presenter.answer(retrieval, client, onPartial)
-  } catch (e: CancellationException) {
-    throw e
-  } catch (e: Exception) {
-    logFailure("HakuShell", "chat model failed, showing the retrieval answer", e)
-    retrieval.fallback
-  } finally {
-    withContext(NonCancellable) { runCatching { model.unload() } }
+  val plan = chatBackendOrNull(graph)
+  plan.decision.notice?.let { graph.llmNotice.value = it }
+  return when (plan.decision.kind) {
+    ChatBackendKind.NONE -> plan.decision.errorMessage?.let { retrieval.fallback.copy(text = it) } ?: retrieval.fallback
+    ChatBackendKind.LITERT -> {
+      val config = plan.gemmaConfig ?: return retrieval.fallback
+      graph.safeIo { routingStats.increment(RoutingLayer.MODEL) }
+      // general chat, a statement and a question with no matching record send none, so there is nothing to inspect
+      if (presenter.sendsRecords(retrieval)) graph.lastContext.record(retrieval.context) else graph.lastContext.clear()
+      withLocalModel(config, "chat model failed, showing the retrieval answer", retrieval.fallback, graph::recordAnswerMetrics) { client ->
+        stop?.attach(client)
+        presenter.answer(retrieval, client, onPartial)
+      }
+    }
+    ChatBackendKind.GEMINI_NANO -> {
+      graph.safeIo { routingStats.increment(RoutingLayer.MODEL) }
+      if (presenter.sendsRecords(retrieval)) graph.lastContext.record(retrieval.context) else graph.lastContext.clear()
+      val nanoModel = NanoFallbackLocalModel(
+        gemmaConfig = plan.gemmaConfig,
+        onNotice = { graph.llmNotice.value = it },
+        onNanoSuccess = { graph.llmNotice.compareAndSet(ChatBackendPolicy.NANO_FALLBACK_NOTICE, null) },
+        onNanoUnavailable = { graph.nanoAvailability.markUnavailable() },
+      )
+      val config = plan.gemmaConfig ?: nanoDummyConfig(graph)
+      val answer = withCustomLocalModel(nanoModel, config, "chat model failed, showing the retrieval answer", retrieval.fallback, graph::recordAnswerMetrics) { client ->
+        stop?.attach(client)
+        presenter.answer(retrieval, client, onPartial)
+      }
+      val err = nanoModel.terminalError
+      if (err != null && answer.rejectedReasons.any { it.startsWith("model-error:") }) answer.copy(text = err) else answer
+    }
   }
 }
 
@@ -1791,19 +2184,9 @@ private suspend fun summarizeToolText(graph: AppGraph, question: String, title: 
   val particle = graph.safeIo { profile.load().style.particle } ?: EndingParticle.NONE
   val config = modelConfigOrNull(graph) ?: return McpResultSummary.FALLBACK
   val prompt = McpResultSummary.prompt(question, title, raw, particle)
-  val model = LiteRtLocalModel()
-  return try {
-    val client = LocalModelClient(model)
-    client.load(config)
+  return withLocalModel(config, "mcp summary failed, showing the fallback line", McpResultSummary.FALLBACK) { client ->
     val out = client.generate(GenerateInput(prompt)).filterIsInstance<GenerateEvent.Finished>().first().output.text
     McpResultSummary.finish(out, particle)
-  } catch (e: CancellationException) {
-    throw e
-  } catch (e: Exception) {
-    logFailure("HakuShell", "mcp summary failed, showing the fallback line", e)
-    McpResultSummary.FALLBACK
-  } finally {
-    withContext(NonCancellable) { runCatching { model.unload() } }
   }
 }
 
@@ -1816,3 +2199,19 @@ private suspend fun modelConfigOrNull(graph: AppGraph): ModelConfig? = try {
   logFailure("HakuShell", "model config unavailable", e)
   null
 }
+
+private suspend fun chatBackendOrNull(graph: AppGraph): AppGraph.ChatBackendPlan = try {
+  graph.chatBackend()
+} catch (e: CancellationException) {
+  throw e
+} catch (e: Exception) {
+  logFailure("HakuShell", "chat backend unavailable", e)
+  AppGraph.ChatBackendPlan(ChatBackendOutput(ChatBackendKind.NONE), null)
+}
+
+private fun nanoDummyConfig(graph: AppGraph): ModelConfig =
+  graph.llmSettings.load().toModelConfig("", graph.app.cacheDir.path)
+
+private suspend fun activeNanoStatus(graph: AppGraph): GeminiNanoStatus =
+  if (graph.safeIo { profile.load().model } == ActiveModel.GeminiNano) graph.nanoStatus()
+  else GeminiNanoStatus.UNAVAILABLE

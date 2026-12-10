@@ -10,9 +10,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
@@ -29,6 +33,7 @@ import com.bbpillow.haku.surface.components.DatePill
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.components.TimelineRow
 import com.bbpillow.haku.surface.components.timelineBadge
+import com.bbpillow.haku.surface.note.QuickNote
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 
@@ -51,6 +56,11 @@ fun TimelineScreen(
   onUndoDelete: (() -> Unit)? = null,
   /** A save or delete that failed, in Thai; null = nothing to say. */
   message: String? = null,
+  draft: String = "",
+  onDraftChange: (String) -> Unit = {},
+  onSaveQuickNote: (() -> Unit)? = null,
+  savingNote: Boolean = false,
+  noteMessage: String? = null,
 ) {
   var editing by remember { mutableStateOf<TimelineLine?>(null) }
   var deleting by remember { mutableStateOf<TimelineLine?>(null) }
@@ -58,6 +68,18 @@ fun TimelineScreen(
   LazyColumn(modifier.fillMaxWidth(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
     item { BackTitle("บันทึกประจำวัน", onBack = onBack, eyebrow = state.header) }
     item { DateStrip(state, onSelectDay) }
+    // quick notes always go to today's diary, so the box shows only on today
+    if (onSaveQuickNote != null && state.day == state.today) {
+      item(key = "quick_note") {
+        QuickNoteBox(
+          draft = draft,
+          onDraftChange = onDraftChange,
+          onSaveQuickNote = onSaveQuickNote,
+          savingNote = savingNote,
+          noteMessage = noteMessage,
+        )
+      }
+    }
     if (message != null || onUndoDelete != null) {
       item {
         SurfaceCard(Modifier.fillMaxWidth()) {
@@ -161,4 +183,52 @@ private fun EditLineDialog(line: TimelineLine, onSave: (String) -> Unit, onDelet
     containerColor = HakuColors.Surface,
     shape = HakuRadius.Card,
   )
+}
+
+@Composable
+private fun QuickNoteBox(
+  draft: String,
+  onDraftChange: (String) -> Unit,
+  onSaveQuickNote: () -> Unit,
+  savingNote: Boolean,
+  noteMessage: String?,
+) {
+  val canSave = !savingNote && QuickNote.clean(draft) != null
+  val submit = { if (canSave) onSaveQuickNote() }
+  SurfaceCard(Modifier.fillMaxWidth()) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      OutlinedTextField(
+        value = draft,
+        onValueChange = { onDraftChange(it.take(QuickNote.MAX_CHARS)) },
+        modifier = Modifier.weight(1f),
+        placeholder = { Text("จดอะไรสั้น ๆ…", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted) },
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = HakuColors.Ink),
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { submit() }),
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = HakuColors.Ink,
+          unfocusedBorderColor = HakuColors.Line,
+        ),
+      )
+      CapsuleButton(
+        text = "จด",
+        onClick = submit,
+        enabled = canSave,
+      )
+    }
+    if (noteMessage != null) {
+      val isError = noteMessage.contains("ไม่สำเร็จ") || noteMessage.contains("ไม่ได้")
+      Text(
+        text = noteMessage,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (isError) HakuColors.RedInk else HakuColors.Muted,
+        modifier = Modifier.padding(top = 8.dp),
+      )
+    }
+  }
 }

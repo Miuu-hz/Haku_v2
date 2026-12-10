@@ -8,6 +8,7 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.AlarmClock
+import android.provider.ContactsContract
 import android.provider.Settings
 import com.bbpillow.haku.action.ActionHandler
 import com.bbpillow.haku.action.ActionResultOutput
@@ -16,7 +17,7 @@ import com.bbpillow.haku.thinking.device.DeviceActionIds
 import kotlin.math.roundToInt
 
 /**
- * P4.4 Android [ActionHandler] implementations for the 10 platform device actions
+ * P4.4 Android [ActionHandler] implementations for the 13 platform device actions
  * (`checkin` is handled in core by [com.bbpillow.haku.action.CheckInActionHandler]).
  * Never uses `CALL_PHONE`, `SEND_SMS`, `CAMERA`, `QUERY_ALL_PACKAGES`, or DND policy access.
  */
@@ -32,6 +33,9 @@ object DeviceActionHandlers {
     SmsHandler(context),
     OpenLinkHandler(context),
     OpenSettingsHandler(context),
+    AddContactHandler(context),
+    ComposeEmailHandler(context),
+    ShowMapHandler(context),
   )
 
   private fun startActivitySafely(context: Context, intent: Intent): Boolean = try {
@@ -330,6 +334,67 @@ object DeviceActionHandlers {
         ActionResultOutput(ok = true, message = "เปิดลิงก์ ${uri.host} แล้ว")
       } else {
         ActionResultOutput(ok = false, message = "ไม่พบเบราว์เซอร์สำหรับเปิดลิงก์")
+      }
+    }
+  }
+
+  /** Opens the system "new contact" screen prefilled; never writes to Contacts itself (no WRITE_CONTACTS). */
+  private class AddContactHandler(private val context: Context) : ActionHandler {
+    override val action: String = DeviceActionIds.ADD_CONTACT
+    override val level: PermissionLevel = PermissionLevel.CONFIRM
+
+    override suspend fun run(arguments: Map<String, String>): ActionResultOutput {
+      val name = arguments["name"]?.trim()?.takeIf { it.isNotEmpty() }
+        ?: return ActionResultOutput(ok = false, message = "กรุณาระบุชื่อผู้ติดต่อ")
+      val phone = sanitizePhone(arguments["phone"])
+      val email = arguments["email"]?.trim()?.takeIf { it.isNotEmpty() }
+      val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+        type = ContactsContract.RawContacts.CONTENT_TYPE
+        putExtra(ContactsContract.Intents.Insert.NAME, name)
+        phone?.let { putExtra(ContactsContract.Intents.Insert.PHONE, it) }
+        email?.let { putExtra(ContactsContract.Intents.Insert.EMAIL, it) }
+      }
+      return if (startActivitySafely(context, intent)) {
+        ActionResultOutput(ok = true, message = "เปิดหน้าเพิ่มผู้ติดต่อ $name แล้ว กดบันทึกเอง")
+      } else {
+        ActionResultOutput(ok = false, message = "ไม่พบแอปรายชื่อผู้ติดต่อ")
+      }
+    }
+  }
+
+  /** mailto: draft only; the user presses send in the mail app. */
+  private class ComposeEmailHandler(private val context: Context) : ActionHandler {
+    override val action: String = DeviceActionIds.COMPOSE_EMAIL
+    override val level: PermissionLevel = PermissionLevel.CONFIRM
+
+    override suspend fun run(arguments: Map<String, String>): ActionResultOutput {
+      val to = arguments["to"]?.trim()?.takeIf { it.contains('@') && it.none(Char::isWhitespace) }
+        ?: return ActionResultOutput(ok = false, message = "อีเมลผู้รับไม่ถูกต้อง")
+      val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).apply {
+        putExtra(Intent.EXTRA_EMAIL, arrayOf(to))
+        arguments["subject"]?.trim()?.takeIf { it.isNotEmpty() }?.let { putExtra(Intent.EXTRA_SUBJECT, it) }
+        arguments["body"]?.trim()?.takeIf { it.isNotEmpty() }?.let { putExtra(Intent.EXTRA_TEXT, it) }
+      }
+      return if (startActivitySafely(context, intent)) {
+        ActionResultOutput(ok = true, message = "เปิดหน้าเขียนอีเมลถึง $to แล้ว กดส่งเอง")
+      } else {
+        ActionResultOutput(ok = false, message = "ไม่พบแอปอีเมล")
+      }
+    }
+  }
+
+  private class ShowMapHandler(private val context: Context) : ActionHandler {
+    override val action: String = DeviceActionIds.SHOW_MAP
+    override val level: PermissionLevel = PermissionLevel.CONFIRM // the place name leaves the phone to the maps app
+
+    override suspend fun run(arguments: Map<String, String>): ActionResultOutput {
+      val query = arguments["query"]?.trim()?.takeIf { it.isNotEmpty() }
+        ?: return ActionResultOutput(ok = false, message = "กรุณาระบุสถานที่")
+      val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(query)}"))
+      return if (startActivitySafely(context, intent)) {
+        ActionResultOutput(ok = true, message = "เปิดแผนที่ $query แล้ว")
+      } else {
+        ActionResultOutput(ok = false, message = "ไม่พบแอปแผนที่")
       }
     }
   }

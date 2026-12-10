@@ -11,6 +11,7 @@ import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.DailyEventInput
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.memory.MemoryLevel
+import com.bbpillow.haku.page.PageContextSource
 import com.bbpillow.haku.memory.MemoryRecord
 import com.bbpillow.haku.memory.MemoryRepository
 import com.bbpillow.haku.memory.Provenance
@@ -103,6 +104,8 @@ class NotesSearchActionHandler(
   private val search: SearchRepository,
   private val clock: () -> Long,
   private val tzOffsetMinutes: Int = DEFAULT_TZ_OFFSET_MINUTES,
+  /** Single lock rule for page hits (PageContextSource.filterExternalHits); null = page hits dropped (fail-closed). */
+  private val pageContext: PageContextSource? = null,
 ) : ActionHandler {
   override val action: String = ACTION
   override val level: PermissionLevel = PermissionLevel.AUTO
@@ -146,7 +149,8 @@ class NotesSearchActionHandler(
           toEpochMs = range?.toEpochMs,
         ),
       )
-      val filtered = hits.filter { hit ->
+      val allowed = pageContext?.filterExternalHits(hits) ?: hits.filter { it.memory?.ref?.level != MemoryLevel.PAGE }
+      val filtered = allowed.filter { hit ->
         val mem = hit.memory
         val groupOk = filter.coreSlug == null ||
           (mem != null && mem.ref.level == MemoryLevel.CORE && mem.ref.group.equals(filter.coreSlug, ignoreCase = true))

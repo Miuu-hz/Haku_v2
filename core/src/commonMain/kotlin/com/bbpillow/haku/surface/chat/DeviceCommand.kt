@@ -143,6 +143,36 @@ class DeviceCommandHandler(private val gate: ActionGate) {
       detail = settingsLabel(command.page),
       origin = ActionOrigin.CHAT_RULE,
     )
+    is DeviceCommand.AddContact -> ActionRequestInput(
+      action = DeviceActionIds.ADD_CONTACT,
+      arguments = buildMap {
+        put("name", command.name)
+        command.phone?.let { put("phone", it) }
+        command.email?.let { put("email", it) }
+      },
+      title = "เพิ่มผู้ติดต่อ ${command.name}",
+      detail = listOfNotNull(command.phone, command.email).joinToString(" · ") + " (เปิดหน้าเพิ่มรายชื่อ กดบันทึกเอง)",
+      origin = ActionOrigin.CHAT_RULE,
+    )
+    is DeviceCommand.ComposeEmail -> ActionRequestInput(
+      action = DeviceActionIds.COMPOSE_EMAIL,
+      arguments = buildMap {
+        put("to", command.to)
+        command.subject?.let { put("subject", it) }
+        command.body?.let { put("body", it) }
+      },
+      title = "เขียนอีเมลถึง ${command.to}",
+      detail = listOfNotNull(command.subject?.let { "เรื่อง: $it" }, command.body).joinToString("\n")
+        .ifEmpty { "เปิดแอปอีเมล (กดส่งเอง)" },
+      origin = ActionOrigin.CHAT_RULE,
+    )
+    is DeviceCommand.ShowMap -> ActionRequestInput(
+      action = DeviceActionIds.SHOW_MAP,
+      arguments = mapOf("query" to command.query),
+      title = "ดูแผนที่ ${command.query}",
+      detail = "เปิดแอปแผนที่ค้นหา \"${command.query}\"",
+      origin = ActionOrigin.CHAT_RULE,
+    )
     is DeviceCommand.CheckIn -> ActionRequestInput(
       action = DeviceActionIds.CHECK_IN,
       arguments = buildMap { command.placeName?.let { put("placeName", it) } },

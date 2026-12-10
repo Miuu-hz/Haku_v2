@@ -4,8 +4,27 @@ import com.bbpillow.haku.memory.MemoryLevel
 import com.bbpillow.haku.memory.MemoryRef
 import com.bbpillow.haku.memory.Provenance
 
-/** Link from an index row back to its memory record, plus the stamps a filter needs (P1.4/P1.7). */
-data class IndexedMemory(val ref: MemoryRef, val provenance: Provenance, val atEpochMs: Long)
+/**
+ * Link from an index row back to its memory record, plus the stamps a filter needs (P1.4/P1.7).
+ * [aiExternal] is persisted via the `provenance` column suffix for [MemoryLevel.PAGE] without altering index schema.
+ */
+data class IndexedMemory(
+  val ref: MemoryRef,
+  val provenance: Provenance,
+  val atEpochMs: Long,
+  val aiExternal: Boolean = false,
+)
+
+internal const val EXT_PROVENANCE_SUFFIX = "|ext"
+
+internal fun IndexedMemory.encodedProvenance(): String =
+  if (ref.level == MemoryLevel.PAGE && aiExternal) "${provenance.key}$EXT_PROVENANCE_SUFFIX" else provenance.key
+
+internal fun decodeProvenanceFlag(raw: String): Pair<Provenance, Boolean> {
+  val aiExternal = raw.endsWith(EXT_PROVENANCE_SUFFIX)
+  val key = if (aiExternal) raw.removeSuffix(EXT_PROVENANCE_SUFFIX) else raw
+  return (Provenance.fromKey(key) ?: Provenance.EXTERNAL) to aiExternal
+}
 
 /** One record to index. [text] is stored untouched and returned as-is in hits (D13). [memory] is null for bare benchmark rows. */
 data class IndexRecordInput(

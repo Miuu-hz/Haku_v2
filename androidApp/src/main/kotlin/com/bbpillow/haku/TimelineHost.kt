@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -19,6 +21,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.bbpillow.haku.platform.map.GoogleMapsPin
 import com.bbpillow.haku.platform.map.OfflineDayMap
 import com.bbpillow.haku.platform.map.OfflineMaps
+import com.bbpillow.haku.platform.widget.HakuWidget
+import com.bbpillow.haku.surface.note.QuickNote
 import com.bbpillow.haku.surface.timeline.PlainDayMap
 import com.bbpillow.haku.surface.timeline.TimelinePresenter
 import com.bbpillow.haku.surface.timeline.TimelineScreen
@@ -39,6 +43,7 @@ internal fun TimelineTab(
   onSelectDay: (String) -> Unit,
   onBack: () -> Unit,
   contentPadding: PaddingValues,
+  draft: MutableState<String>? = null,
 ) {
   var today by remember { mutableStateOf(graph.today(System.currentTimeMillis())) }
   // stale after midnight if the app stayed open: recompute whenever it comes back to the foreground
@@ -51,10 +56,13 @@ internal fun TimelineTab(
   val day = selected ?: today
   val scope = rememberCoroutineScope()
   var state by remember { mutableStateOf<TimelineUiState?>(null) }
+  var reload by remember { mutableIntStateOf(0) }
+  var savingNote by remember { mutableStateOf(false) }
+  var noteMessage by remember { mutableStateOf<String?>(null) }
   // the presenter keeps the last deleted line; another day or another change ends the offer to bring it back
   var canUndo by remember { mutableStateOf(false) }
   var message by remember { mutableStateOf<String?>(null) }
-  LaunchedEffect(day, today) {
+  LaunchedEffect(day, today, reload) {
     canUndo = false
     message = null
     state = graph.safeIo { compose(day); timeline.load(day, today) }
@@ -89,5 +97,27 @@ internal fun TimelineTab(
     contentPadding = contentPadding,
     onUndoDelete = if (canUndo) ({ change(undoAfter = false) { undoDelete(s) } }) else null,
     message = message,
+    draft = draft?.value.orEmpty(),
+    onDraftChange = { draft?.value = it },
+    onSaveQuickNote = if (draft != null) ({
+      val submitted = draft.value
+      if (!savingNote && QuickNote.clean(submitted) != null) {
+        savingNote = true
+        noteMessage = null
+        graph.scope.launch {
+          val ok = HakuWidget.saveNote(context, submitted)
+          withContext(Dispatchers.Main) {
+            savingNote = false
+            noteMessage = if (ok) "จดแล้ว" else "จดไม่สำเร็จ ลองอีกครั้ง"
+            if (ok) {
+              if (draft.value == submitted) draft.value = ""
+              if (day != today) onSelectDay(today) else reload++
+            }
+          }
+        }
+      }
+    }) else null,
+    savingNote = savingNote,
+    noteMessage = noteMessage,
   )
 }

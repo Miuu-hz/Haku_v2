@@ -1,5 +1,6 @@
 package com.bbpillow.haku.surface.chat
 
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,13 +24,18 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +75,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.memory.MemoryLevel
 import com.bbpillow.haku.action.ActionProposalRecord
 import com.bbpillow.haku.action.CalendarAddArgs
 import com.bbpillow.haku.memory.MemoryFormat
@@ -95,6 +102,9 @@ data class ChatTurn(val question: String, val answer: ChatAnswerOutput?, val par
 
 /** Questions offered on an empty chat: each one is answerable from the diary alone. */
 val ChatSuggestions = listOf("ครั้งล่าสุดที่ไปร้านกาแฟคือเมื่อไร", "เมื่อวานไปไหนมา", "อาทิตย์ที่แล้วไปไหนบ้าง")
+
+/** "ลองถาม" for a chat pinned to one page: questions about the page, not the diary. */
+val PageChatSuggestions = listOf("สรุปหน้านี้", "มีงานอะไรค้างบ้าง", "ใครต้องทำอะไร")
 
 /**
  * Screen 3 of haku-mockup.html: black question bubbles, white answer cards whose source lines carry a date chip
@@ -133,6 +143,24 @@ fun ChatScreen(
   nowUtcMs: () -> Long = { 0L },
   /** Name of the tab the sheet floats over ("โน้ต", "วันนี้"…); shown as "หน้านี้: …". */
   contextLabel: String? = null,
+  suggestions: List<String> = ChatSuggestions,
+  /** "ถามจากหมวด" chips (plan M1); empty hides the row. Picked ones answer from those categories' pages only. */
+  scopeOptions: List<ChatScopeOption> = emptyList(),
+  scope: Set<String> = emptySet(),
+  onToggleScope: (String) -> Unit = {},
+  /** A page cited as `[n]` was tapped. */
+  onOpenPage: (String) -> Unit = {},
+  /** Agent folders (P3.9) for the header switcher; empty hides it. */
+  folders: List<ChatScopeOption> = emptyList(),
+  folderId: String? = null,
+  onSelectFolder: (String) -> Unit = {},
+  /** "นำเข้าไฟล์ AGENT.md" in the switcher; null hides it. */
+  onImportFolder: (() -> Unit)? = null,
+  /** "ส่งออกไฟล์ AGENT.md" for the active folder in the switcher; null hides it. */
+  onExportFolder: (() -> Unit)? = null,
+  /** Folders the user added (built-ins cannot be deleted); the switcher offers "ลบแฟ้มนี้" on the current one. */
+  deletableFolders: Set<String> = emptySet(),
+  onDeleteFolder: (String) -> Unit = {},
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
   onBack: () -> Unit,
@@ -141,7 +169,9 @@ fun ChatScreen(
   // TextFieldValue, not String: a picked mention must leave the cursor after it
   var draft by remember { mutableStateOf(TextFieldValue("")) }
   val busy = turns.lastOrNull()?.answer == null && turns.isNotEmpty()
-  val send = { if (draft.text.isNotBlank() && !busy) { onAsk(draft.text.trim()); draft = TextFieldValue("") } }
+  val keyboard = LocalSoftwareKeyboardController.current
+  // keyboard closes on send: with it open the turn list is squeezed to nothing and the answer would stay hidden
+  val send = { if (draft.text.isNotBlank() && !busy) { keyboard?.hide(); onAsk(draft.text.trim()); draft = TextFieldValue("") } }
   val mentions = remember(draft.text, mentionSkills, mentionServiceNames) { MentionParser.options(draft.text, mentionSkills, mentionServiceNames) }
   val list = rememberLazyListState()
   // Follow the answer until the user scrolls away; reaching the end again, or asking again, resumes it. A long answer is
@@ -171,6 +201,7 @@ fun ChatScreen(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
+        if (folders.isNotEmpty()) FolderPicker(folders, folderId, enabled = !busy, onSelect = onSelectFolder, onImport = onImportFolder, onExport = onExportFolder, canDelete = { it in deletableFolders }, onDelete = onDeleteFolder)
         if (turns.isNotEmpty() && !busy) {
           CapsuleButton(
             text = "เรื่องใหม่",
@@ -209,7 +240,7 @@ fun ChatScreen(
               }
             }
           }
-          item { Suggestions { if (!busy) onAsk(it) } }
+          if (suggestions.isNotEmpty()) item { Suggestions(suggestions) { if (!busy) onAsk(it) } }
           if (hasHistory) {
             item {
               Box(
@@ -270,7 +301,7 @@ fun ChatScreen(
             val appointment = turn.answer?.appointment
             if (appointment != null) {
               if (turn.answer?.text?.isNotBlank() == true) {
-                AnswerCard(turn.answer, "", onOpenDay)
+                AnswerCard(turn.answer, "", onOpenDay, onOpenPage)
               }
               AppointmentCard(
                 proposal = appointment,
@@ -278,7 +309,7 @@ fun ChatScreen(
                 onDismiss = { onDismissAppointment(i) },
               )
             } else {
-              AnswerCard(turn.answer, turn.partial, onOpenDay)
+              AnswerCard(turn.answer, turn.partial, onOpenDay, onOpenPage)
               turn.answer?.actionId?.let(actions::get)?.let { p ->
                 ActionCard(p, onConfirm = { onConfirmAction(p.id) }, onDismiss = { onDismissAction(p.id) })
               }
@@ -305,6 +336,7 @@ fun ChatScreen(
         draft = TextFieldValue(filled, TextRange(filled.length))
       }
     }
+    if (scopeOptions.isNotEmpty()) ScopeRow(scopeOptions, scope, onToggleScope, Modifier.padding(top = 10.dp))
     InputPill(draft, { draft = it }, send, busy, onStop, Modifier.padding(top = 12.dp))
     ModeBar(
       mode = mode,
@@ -395,10 +427,10 @@ private fun mentionHighlight(color: Color) = VisualTransformation { t ->
 private val LEADING_MENTION = Regex("""^\s*[@/]\S+""")
 
 @Composable
-private fun Suggestions(onAsk: (String) -> Unit) {
+private fun Suggestions(items: List<String>, onAsk: (String) -> Unit) {
   Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
     Text("ลองถาม", style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted, modifier = Modifier.padding(start = 4.dp))
-    ChatSuggestions.forEach { q ->
+    items.forEach { q ->
       SurfaceCard(
         Modifier.fillMaxWidth().clip(HakuRadius.Card).clickable(role = Role.Button) { onAsk(q) },
         padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -411,7 +443,7 @@ private fun Suggestions(onAsk: (String) -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (String) -> Unit) {
+private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (String) -> Unit, onOpenPage: (String) -> Unit) {
   val clipboard = LocalClipboardManager.current
   var copied by remember { mutableStateOf(false) }
   if (copied) {
@@ -484,7 +516,13 @@ private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (S
       Row(
         Modifier.fillMaxWidth()
           .defaultMinSize(minHeight = 44.dp)
-          .then(if (c.day != null) Modifier.clickable(role = Role.Button, onClickLabel = "เปิดวันนี้ในไทม์ไลน์") { onOpenDay(c.day!!) } else Modifier)
+          .then(
+            when {
+              c.day != null -> Modifier.clickable(role = Role.Button, onClickLabel = "เปิดวันนี้ในไทม์ไลน์") { onOpenDay(c.day!!) }
+              c.source.level == MemoryLevel.PAGE -> Modifier.clickable(role = Role.Button, onClickLabel = "เปิดหน้านี้") { onOpenPage(c.source.group) }
+              else -> Modifier
+            },
+          )
           .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -631,6 +669,74 @@ private fun InputPill(
         Icon(HakuIcons.Send, "ส่ง", tint = HakuColors.Surface, modifier = Modifier.size(20.dp))
       }
     }
+  }
+}
+
+/** One "ถามจากหมวด" chip: [label] is the category path ("ธุรกิจ › การตลาด"). */
+data class ChatScopeOption(val id: String, val label: String)
+
+private const val DELETE_FOLDER_CONFIRM = "แฟ้ม คำสั่งประจำ และประวัติแชทในแฟ้มนี้จะถูกลบ หน้าโน้ตและบันทึกในไดอารีไม่ถูกลบ"
+
+@Composable
+private fun FolderPicker(
+  folders: List<ChatScopeOption>,
+  selected: String?,
+  enabled: Boolean,
+  onSelect: (String) -> Unit,
+  onImport: (() -> Unit)?,
+  onExport: (() -> Unit)?,
+  canDelete: (String) -> Boolean,
+  onDelete: (String) -> Unit,
+) {
+  var open by remember { mutableStateOf(false) }
+  var confirmDelete by remember { mutableStateOf(false) }
+  val current = folders.firstOrNull { it.id == selected } ?: folders.first()
+  Box {
+    CapsuleButton(text = "${current.label} ▾", onClick = { open = true }, outline = true, enabled = enabled, onClickLabel = "สลับแฟ้ม")
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      folders.forEach { f ->
+        DropdownMenuItem(
+          text = { Text(if (f.id == current.id) "✓ ${f.label}" else f.label) },
+          onClick = { open = false; if (f.id != current.id) onSelect(f.id) },
+          modifier = Modifier.semantics { this.selected = f.id == current.id },
+        )
+      }
+      if (onImport != null || onExport != null || canDelete(current.id)) {
+        HorizontalDivider()
+      }
+      if (onImport != null) {
+        DropdownMenuItem(text = { Text("＋ นำเข้าไฟล์ AGENT.md") }, onClick = { open = false; onImport() })
+      }
+      if (onExport != null) {
+        DropdownMenuItem(text = { Text("ส่งออกไฟล์ AGENT.md") }, onClick = { open = false; onExport() })
+      }
+      if (canDelete(current.id)) {
+        DropdownMenuItem(text = { Text("ลบแฟ้ม \"${current.label}\"", color = HakuColors.Red) }, onClick = { open = false; confirmDelete = true })
+      }
+    }
+    if (confirmDelete) {
+      AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("ลบแฟ้ม \"${current.label}\"", style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink) },
+        text = { Text(DELETE_FOLDER_CONFIRM, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body) },
+        confirmButton = { CapsuleButton(text = "ลบแฟ้ม", onClick = { confirmDelete = false; onDelete(current.id) }) },
+        dismissButton = { CapsuleButton(text = "ไม่ลบ", onClick = { confirmDelete = false }, outline = true) },
+        containerColor = HakuColors.Surface,
+        shape = HakuRadius.Card,
+      )
+    }
+  }
+}
+
+@Composable
+private fun ScopeRow(options: List<ChatScopeOption>, scope: Set<String>, onToggle: (String) -> Unit, modifier: Modifier = Modifier) {
+  Row(
+    modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text("ถามจากหมวด", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+    options.forEach { o -> FilterChip(text = o.label, selected = o.id in scope, onClick = { onToggle(o.id) }, role = Role.Checkbox) }
   }
 }
 

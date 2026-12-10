@@ -91,6 +91,9 @@ class DeviceCommandTest {
       DeviceActionIds.DIAL,
       DeviceActionIds.SMS,
       DeviceActionIds.OPEN_LINK,
+      DeviceActionIds.ADD_CONTACT,
+      DeviceActionIds.COMPOSE_EMAIL,
+      DeviceActionIds.SHOW_MAP,
     )
     val stubs = (notifyIds.map { StubDeviceHandler(it, PermissionLevel.NOTIFY) } +
       confirmIds.map { StubDeviceHandler(it, PermissionLevel.CONFIRM) }).associateBy { it.action }
@@ -127,6 +130,9 @@ class DeviceCommandTest {
       "โทรหา 081-234-5678" to DeviceActionIds.DIAL,
       "ส่งข้อความหา 0812345678 ว่า สวัสดี" to DeviceActionIds.SMS,
       "เปิดลิงก์ https://example.com/path" to DeviceActionIds.OPEN_LINK,
+      "เพิ่มเบอร์ สมชาย 0812345678" to DeviceActionIds.ADD_CONTACT,
+      "เขียนอีเมลถึง a@b.com เรื่อง ประชุม" to DeviceActionIds.COMPOSE_EMAIL,
+      "เปิดแผนที่ สยามพารากอน" to DeviceActionIds.SHOW_MAP,
     )
     for ((text, id) in confirmInputs) {
       val out = assertNotNull(handler.tryHandle(text), "Expected output for $text")

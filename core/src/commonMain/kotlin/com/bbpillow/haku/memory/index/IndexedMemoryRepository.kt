@@ -107,6 +107,7 @@ class MemoryIndexer(private val memory: MemoryRepository, private val index: Sea
       MemoryLevel.CORE -> memory.readCategory(group)
       MemoryLevel.STANDING -> memory.readStanding()
       MemoryLevel.INTENTION -> memory.readIntentions()
+      MemoryLevel.PAGE -> emptyList() // block pages are indexed by PageIndexer from PageRepository
     }
     val longTerm = level == MemoryLevel.CORE || level == MemoryLevel.STANDING
     for (r in records) {

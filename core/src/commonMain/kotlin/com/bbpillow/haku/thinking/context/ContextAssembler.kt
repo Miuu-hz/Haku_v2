@@ -301,10 +301,7 @@ class ContextAssembler(
   }
 
   /** Time phrases are cut out before segmenting: "วันนี้ตอนเช้า" must not search for "นี้" or "ตอน". */
-  internal fun contentWords(question: String, lang: String = "th"): List<String> {
-    val rest = TimeWords.all.fold(question) { q, w -> q.replace(w, " ") }
-    return pipeline.process(TextInput(rest, lang)).tokens.map { it.text }.filter { it !in STOP }.distinct()
-  }
+  internal fun contentWords(question: String, lang: String = "th"): List<String> = contentWords(pipeline, question, lang)
 
   // --- items and budget ---
   private fun toItem(c: Candidate, offsetMin: Int): ContextItem {
@@ -348,6 +345,11 @@ class ContextAssembler(
   }
 
   companion object {
+    internal fun contentWords(pipeline: TextPipeline, question: String, lang: String = "th"): List<String> {
+      val rest = TimeWords.all.fold(question) { q, w -> q.replace(w, " ") }
+      return pipeline.process(TextInput(rest, lang)).tokens.map { it.text }.filter { it !in STOP }.distinct()
+    }
+
     // ponytail: fixed 3-day window for wordless/dateless questions; widen or scan last non-empty days if users ask after a quiet gap
     const val RECENT_FALLBACK_DAYS = 3
     private const val DAY_MS = 86_400_000L

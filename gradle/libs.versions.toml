@@ -24,8 +24,11 @@ mapsforge = "0.25.0"
 androidsvg = "1.4"
 healthConnect = "1.1.0"
 javascriptEngine = "1.1.1"
+bcprov = "1.87"
+mlkitGenaiPrompt = "1.0.0"
 
 [libraries]
+bcprov-jdk18on = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bcprov" }
 health-connect-client = { module = "androidx.health.connect:connect-client", version.ref = "healthConnect" }
 javascript-engine = { module = "androidx.javascriptengine:javascriptengine", version.ref = "javascriptEngine" }
 mapsforge-map-android = { module = "org.mapsforge:mapsforge-map-android", version.ref = "mapsforge" }
@@ -53,6 +56,7 @@ mcp-kotlin-sdk = { module = "io.modelcontextprotocol:kotlin-sdk", version.ref = 
 ktor-client-android = { module = "io.ktor:ktor-client-android", version.ref = "ktor" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serializationJson" }
+mlkit-genai-prompt = { module = "com.google.mlkit:genai-prompt", version.ref = "mlkitGenaiPrompt" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

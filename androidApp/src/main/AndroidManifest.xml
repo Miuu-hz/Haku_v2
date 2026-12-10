@@ -11,6 +11,8 @@
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <!-- P3.6: only the one-time model download (Hugging Face). No user data is sent; see docs/permissions.md -->
   <uses-permission android:name="android.permission.INTERNET" />
+  <!-- P3.6: only to ask "Wi-Fi or mobile data?" before and during that download; no runtime dialog -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <!-- P5.2 morning/evening brief, asked only when the user turns one on in Settings; see docs/permissions.md -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <!-- P2.9 read only, one type at a time, each asked for only after its own switch in Settings (PDPA s.26) -->
@@ -91,6 +93,14 @@
       android:taskAffinity=""
       android:theme="@style/QuickNoteTheme"
       android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+    <activity
+      android:name=".platform.backup.RestartActivity"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:noHistory="true"
+      android:process=":phoenix"
+      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
     <!-- Home-screen widgets (P3.5 + ui3). None shows diary, task or calendar text while the app lock is on, unless that
          widget's own "show when locked" is on. -->
     <receiver

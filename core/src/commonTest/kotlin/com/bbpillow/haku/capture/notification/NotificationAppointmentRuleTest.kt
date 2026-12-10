@@ -231,4 +231,63 @@ class NotificationAppointmentRuleTest {
     assertTrue(NotificationAppointmentRule.isSameTitle(first.title, "$names 1 ก"))
     assertFalse(NotificationAppointmentRule.isSameTitle("นัดหมอฟัน", "นัดหมอตา"))
   }
+
+  @Test fun `committee invitation with mismatched weekday gives explicit date offer`() {
+    val decPosted = utc("2026-12-01T03:00:00.000Z")
+    val decRule = NotificationAppointmentRule { decPosted }
+    val offer = decRule.offer(
+      chat("เลขาคณะกรรมการ\nเรียนเชิญคณะกรรมการทุกท่านเข้าร่วมประชุม วันอังคารที่ 2 ธันวาคม 2569 เวลา 13.30 น. ขอบคุณค่ะ", at = decPosted),
+      tz,
+    )
+    assertNotNull(offer)
+    assertEquals(utc("2026-12-02T06:30:00.000Z").toString(), offer.arguments["startUtcMs"])
+    assertEquals(utc("2026-12-02T07:30:00.000Z").toString(), offer.arguments["endUtcMs"])
+    assertFalse("ที่ 2" in offer.title)
+    assertFalse("ธันวาคม" in offer.title)
+    assertTrue(offer.detail.endsWith(" · 13:30–14:30"), offer.detail)
+  }
+
+  @Test fun `committee invitation with two-digit BE year and time range gives offer`() {
+    val decPosted = utc("2026-12-01T03:00:00.000Z")
+    val decRule = NotificationAppointmentRule { decPosted }
+    val offer = decRule.offer(
+      chat("เลขาคณะกรรมการ\nเรียนเชิญ คณะกรรมการเข้าร่วมประชุมในวันที่ 2 ธ.ค. 69 เวลา 09.00-12.00 น.", at = decPosted),
+      tz,
+    )
+    assertNotNull(offer)
+    assertEquals("เรียนเชิญ คณะกรรมการเข้าร่วมประชุม", offer.title)
+    assertEquals(utc("2026-12-02T02:00:00.000Z").toString(), offer.arguments["startUtcMs"])
+    assertEquals(utc("2026-12-02T05:00:00.000Z").toString(), offer.arguments["endUtcMs"])
+    assertTrue(offer.detail.endsWith(" · 09:00–12:00"), offer.detail)
+  }
+
+  @Test fun `committee invitations with question or past word and explicit date give offers while past date is dropped`() {
+    val decPosted = utc("2026-12-01T03:00:00.000Z")
+
+    val qOffer = NotificationAppointmentRule { decPosted }.offer(
+      chat("เลขาคณะกรรมการ\nเรียนเชิญ คณะกรรมการเข้าร่วมประชุมในวันที่ 2 ธันวาคม 2569 สะดวกไหมคะ", at = decPosted),
+      tz,
+    )
+    assertNotNull(qOffer)
+    assertEquals("true", qOffer.arguments["allDay"])
+    assertEquals(utc("2026-12-01T17:00:00.000Z").toString(), qOffer.arguments["startUtcMs"])
+    assertEquals(utc("2026-12-02T17:00:00.000Z").toString(), qOffer.arguments["endUtcMs"])
+    assertTrue(qOffer.title.startsWith("เรียนเชิญ คณะกรรมการเข้าร่วมประชุม"), qOffer.title)
+
+    val pastWordOffer = NotificationAppointmentRule { decPosted }.offer(
+      chat("เลขาคณะกรรมการ\nเรียนเชิญ คณะกรรมการเข้าร่วมประชุมในวันที่ 2 ธันวาคม 2569 แจ้งผลการประชุมครั้งที่แล้ว", at = decPosted),
+      tz,
+    )
+    assertNotNull(pastWordOffer)
+    assertEquals("true", pastWordOffer.arguments["allDay"])
+    assertEquals(utc("2026-12-01T17:00:00.000Z").toString(), pastWordOffer.arguments["startUtcMs"])
+    assertEquals(utc("2026-12-02T17:00:00.000Z").toString(), pastWordOffer.arguments["endUtcMs"])
+    assertTrue(pastWordOffer.title.startsWith("เรียนเชิญ คณะกรรมการเข้าร่วมประชุม"), pastWordOffer.title)
+
+    val pastDateOffer = NotificationAppointmentRule { decPosted }.offer(
+      chat("เลขาคณะกรรมการ\nเรียนเชิญ คณะกรรมการเข้าร่วมประชุมในวันที่ 1 พฤศจิกายน 2569 แจ้งผลการประชุมครั้งที่แล้ว", at = decPosted),
+      tz,
+    )
+    assertNull(pastDateOffer)
+  }
 }

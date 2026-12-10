@@ -54,39 +54,42 @@ internal fun PlanCalendarMonthSection(
   monthState: PlanMonthUiState,
   onChangeMonth: (Int) -> Unit,
   onSelectDay: (String) -> Unit,
+  showNavigation: Boolean = true,
 ) {
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
-  ) {
-    Box(
-      modifier = Modifier
-        .size(44.dp)
-        .clip(HakuRadius.Button)
-        .clickable(role = Role.Button, onClickLabel = "เดือนก่อน") { onChangeMonth(monthState.monthOffset - 1) },
-      contentAlignment = Alignment.Center,
+  if (showNavigation) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      Icon(HakuIcons.Back, contentDescription = "เดือนก่อน", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
-    }
-    Text(
-      text = monthState.monthLabel,
-      style = MaterialTheme.typography.titleSmall,
-      fontWeight = FontWeight.SemiBold,
-      color = HakuColors.Ink,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      textAlign = TextAlign.Center,
-      modifier = Modifier.weight(1f),
-    )
-    Box(
-      modifier = Modifier
-        .size(44.dp)
-        .clip(HakuRadius.Button)
-        .clickable(role = Role.Button, onClickLabel = "เดือนถัดไป") { onChangeMonth(monthState.monthOffset + 1) },
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(HakuIcons.Chevron, contentDescription = "เดือนถัดไป", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
+      Box(
+        modifier = Modifier
+          .size(44.dp)
+          .clip(HakuRadius.Button)
+          .clickable(role = Role.Button, onClickLabel = "เดือนก่อน") { onChangeMonth(monthState.monthOffset - 1) },
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(HakuIcons.Back, contentDescription = "เดือนก่อน", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
+      }
+      Text(
+        text = monthState.monthLabel,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = HakuColors.Ink,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.weight(1f),
+      )
+      Box(
+        modifier = Modifier
+          .size(44.dp)
+          .clip(HakuRadius.Button)
+          .clickable(role = Role.Button, onClickLabel = "เดือนถัดไป") { onChangeMonth(monthState.monthOffset + 1) },
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(HakuIcons.Chevron, contentDescription = "เดือนถัดไป", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
+      }
     }
   }
 
@@ -228,13 +231,13 @@ private fun PlanMonthDayCell(
 private fun MonthItemPill(item: PlanCalendarItem) {
   val isOffer = item.kind == PlanItemKind.OFFER || item.tone == PlanItemTone.OFFERED
   val tone = monthToneOf(item.tone)
+  val colors = itemColors(item, tone)
   val violet = HakuColors.Violet
-  val barColor = tone.strong
   Box(
     modifier = Modifier
       .fillMaxWidth()
       .clip(MonthPillRadius)
-      .background(if (isOffer) HakuColors.VioletSoft else tone.soft, MonthPillRadius)
+      .background(if (isOffer) HakuColors.VioletSoft else colors.soft, MonthPillRadius)
       .drawBehind {
         if (isOffer) {
           val strokePx = 1.dp.toPx()
@@ -251,7 +254,7 @@ private fun MonthItemPill(item: PlanCalendarItem) {
             ),
           )
         } else {
-          drawRect(barColor, topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
+          drawRect(colors.strong, topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
         }
       }
       .padding(start = if (isOffer) 4.dp else 5.dp, end = 3.dp, top = 1.dp, bottom = 1.dp),
@@ -260,7 +263,7 @@ private fun MonthItemPill(item: PlanCalendarItem) {
       text = item.title,
       style = HakuText.micro,
       fontWeight = FontWeight.Medium,
-      color = if (isOffer) HakuColors.VioletInk else tone.ink,
+      color = if (isOffer) HakuColors.VioletInk else colors.ink,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )
@@ -271,6 +274,7 @@ private fun MonthItemPill(item: PlanCalendarItem) {
 private fun MonthToneDot(item: PlanCalendarItem) {
   val isOffer = item.kind == PlanItemKind.OFFER || item.tone == PlanItemTone.OFFERED
   val tone = monthToneOf(item.tone)
+  val colors = itemColors(item, tone)
   if (isOffer) {
     val violet = HakuColors.Violet
     Box(
@@ -287,7 +291,7 @@ private fun MonthToneDot(item: PlanCalendarItem) {
     Box(
       modifier = Modifier
         .size(6.dp)
-        .background(tone.strong, CircleShape),
+        .background(colors.strong, CircleShape),
     )
   }
 }

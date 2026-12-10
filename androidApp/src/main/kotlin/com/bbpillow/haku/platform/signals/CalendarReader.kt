@@ -19,6 +19,7 @@ object CalendarReader {
     CalendarContract.Instances.STATUS,
     CalendarContract.Instances.SELF_ATTENDEE_STATUS,
     CalendarContract.Instances.EVENT_LOCATION,
+    CalendarContract.Instances.DISPLAY_COLOR,
   )
 
   /** Yesterday through tomorrow in local time; also the replace window for rescheduled/cancelled events. */
@@ -45,6 +46,7 @@ object CalendarReader {
               canceled = c.getInt(5) == CalendarContract.Events.STATUS_CANCELED,
               declined = c.getInt(6) == CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED,
               location = c.getString(7),
+              colorArgb = if (c.isNull(8)) null else c.getInt(8),
             ),
           )
         }

@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.theme.HakuColors
@@ -31,6 +32,7 @@ fun StatusChip(
   tone: SemanticTone = SemanticTone.GREY,
   modifier: Modifier = Modifier,
   showCheck: Boolean = false,
+  icon: ImageVector? = null,
 ) {
   Row(
     modifier
@@ -39,8 +41,9 @@ fun StatusChip(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(4.dp),
   ) {
-    if (showCheck) {
-      Icon(HakuIcons.Check, contentDescription = null, tint = tone.ink, modifier = Modifier.size(13.dp))
+    val leadingIcon = icon ?: if (showCheck) HakuIcons.Check else null
+    if (leadingIcon != null) {
+      Icon(leadingIcon, contentDescription = null, tint = tone.ink, modifier = Modifier.size(13.dp))
     }
     Text(text, style = MaterialTheme.typography.labelMedium, color = tone.ink)
   }
