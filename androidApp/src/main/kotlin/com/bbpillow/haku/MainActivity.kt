@@ -93,6 +93,10 @@ class MainActivity : FragmentActivity() {
     // untrusted like the tab: capped, trimmed, blank means none. A made-up id only opens nothing (the edit page closes on an unknown id)
     val taskId = runCatching { intent.getStringExtra(EXTRA_TASK_ID) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_TASK_ID_CHARS }
     if (taskId != null) graph.openTaskId.value = taskId
+    val openMeeting = runCatching { intent.getBooleanExtra(EXTRA_OPEN_MEETING, false) }.getOrDefault(false)
+    if (openMeeting) graph.openMeeting.value = true
+    val pageId = runCatching { intent.getStringExtra(EXTRA_PAGE_ID) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_PAGE_ID_CHARS }
+    if (pageId != null) graph.openPageId.value = pageId
   }
 
   /** P4.7 share sheet. Untrusted: text is capped, a picture is decoded here while its read grant lasts; the chat shows it after the app lock. */
@@ -127,6 +131,9 @@ class MainActivity : FragmentActivity() {
     private const val NO_TAB = -1
     private const val EXTRA_TASK_ID = "task_id"
     private const val MAX_TASK_ID_CHARS = 64
+    private const val EXTRA_OPEN_MEETING = "open_meeting"
+    private const val EXTRA_PAGE_ID = "page_id"
+    private const val MAX_PAGE_ID_CHARS = 64
 
     /** A notification's tap: the app as it is (a chat being answered goes on), on [tab]. */
     fun intent(context: Context, tab: Int): Intent = Intent(context, MainActivity::class.java)
@@ -135,6 +142,16 @@ class MainActivity : FragmentActivity() {
 
     /** A widget row's tap: [tab] first, then that task's edit page. */
     fun taskIntent(context: Context, tab: Int, taskId: String): Intent = intent(context, tab).putExtra(EXTRA_TASK_ID, taskId)
+
+    /** Meeting notification tap: brings up [MainActivity] and routes to the meeting recorder screen. */
+    fun meetingIntent(context: Context): Intent = Intent(context, MainActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      .putExtra(EXTRA_OPEN_MEETING, true)
+
+    /** Meeting completion notification tap: brings up [MainActivity] and opens the saved [pageId]. */
+    fun pageIntent(context: Context, pageId: String): Intent = Intent(context, MainActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      .putExtra(EXTRA_PAGE_ID, pageId)
   }
 }
 

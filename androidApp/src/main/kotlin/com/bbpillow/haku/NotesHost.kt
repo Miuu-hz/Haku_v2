@@ -45,6 +45,8 @@ import com.bbpillow.haku.surface.note.DiaryDaysScreen
 import com.bbpillow.haku.surface.note.NotesUiState
 import com.bbpillow.haku.surface.note.WorkspaceScreen
 import com.bbpillow.haku.surface.note.WorkspaceUiState
+import com.bbpillow.haku.surface.meeting.MeetingPhase
+import com.bbpillow.haku.surface.meeting.MeetingRecorderUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -75,6 +77,8 @@ internal fun NotesTab(
   pagesVersion: Int = 0,
   onNewPage: () -> Unit = {},
   onOpenPage: (String) -> Unit = {},
+  onOpenMeeting: () -> Unit = {},
+  meetingState: MeetingRecorderUiState? = null,
 ) {
   var returnToDiaryDays by rememberSaveable { mutableStateOf(false) }
   LaunchedEffect(sub) {
@@ -116,6 +120,10 @@ internal fun NotesTab(
         .mapNotNull { it.memory?.ref?.group }
         .toSet()
     } ?: emptySet()
+  }
+
+  LaunchedEffect(meetingState?.phase) {
+    if (meetingState?.phase == MeetingPhase.DONE) reload++
   }
 
   LaunchedEffect(resumes, reload, sub, pagesVersion) {
@@ -257,6 +265,8 @@ internal fun NotesTab(
     onOpenStats = { onOpenSub(NotesSub.STATS) },
     onOpenSettings = onOpenSettings,
     contentPadding = contentPadding,
+    onOpenMeeting = onOpenMeeting,
+    meetingState = meetingState,
   )
   undoSnapshot?.let {
     UndoBar(

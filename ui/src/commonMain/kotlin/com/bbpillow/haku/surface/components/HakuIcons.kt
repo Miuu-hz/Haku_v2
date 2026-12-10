@@ -55,6 +55,12 @@ object HakuIcons {
   val Search = icon("Search", circle(11f, 11f, 6.5f), "M16 16l4.5 4.5")
   val Plus = icon("Plus", "M12 5v14M5 12h14")
   val Target = icon("Target", circle(12f, 12f, 8.5f), circle(12f, 12f, 4.5f), circle(12f, 12f, 0.8f))
+  val Mic = icon(
+    "Mic",
+    rect(9.5f, 3.5f, 5f, 10.5f, 2.5f),
+    "M6.5 11.5a5.5 5.5 0 0 0 11 0",
+    "M12 17v3.5M8.5 20.5h7",
+  )
   val Unlock = icon("Unlock", rect(5f, 10.5f, 14f, 9.5f, 2.5f), "M8.5 10.5V8a3.5 3.5 0 0 1 6.6-1.7", "M12 14.5v2")
   val Flag: ImageVector = ImageVector.Builder("Flag", 24.dp, 24.dp, 24f, 24f).apply {
     addPath(
