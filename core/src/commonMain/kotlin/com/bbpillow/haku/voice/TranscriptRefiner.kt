@@ -77,13 +77,15 @@ class TranscriptRefiner(
         "--- ข้อความ ---\n$text\n--- จบข้อความ ---"
   }
 
-  suspend fun refine(clips: List<String>, glossary: List<String> = emptyList()): RefineResult {
+  // correct=false skips the per-window word fix: on E2B it moved CER by ~0.2 points and cost ~4 min per 13 min of audio.
+  suspend fun refine(clips: List<String>, glossary: List<String> = emptyList(), correct: Boolean = true): RefineResult {
     val cleaned = clips.map(TranscriptCleaner::clean)
     val parts = cleaned.filter { it.isNotEmpty() }
     if (parts.isEmpty()) return RefineResult(cleaned, "", "", "", emptyList())
 
     val topic = safe { generate(topicPrompt(parts.joinToString(" ").take(TOPIC_SAMPLE_CHARS))) }
       ?.let { TranscriptCleaner.clean(it).take(MAX_TOPIC_CHARS) }.orEmpty()
+    if (!correct) return RefineResult(cleaned, topic, parts.joinToString(" "), summarize(parts), emptyList())
 
     val windows = ArrayList<RefineWindow>()
     var prevTail = ""

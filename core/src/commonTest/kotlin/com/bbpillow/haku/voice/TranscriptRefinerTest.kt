@@ -81,4 +81,20 @@ class TranscriptRefinerTest {
     assertTrue(prompts[1].contains("บริบทก่อนหน้า"))
     assertTrue(prompts[1].contains("ก".repeat(TranscriptRefiner.CONTEXT_TAIL_CHARS)))
   }
+
+  @Test fun correctFalseSkipsWordFixButSummarizes() = runTest {
+    var refineCalls = 0
+    val r = TranscriptRefiner({ p ->
+      when {
+        isRefine(p) -> { refineCalls++; rawOf(p) }
+        isTopic(p) -> "ประชุม"
+        else -> "- สรุป"
+      }
+    }).refine(listOf("เปิดแอปหากู้", "", "จบ"), correct = false)
+    assertEquals(0, refineCalls)
+    assertTrue(r.windows.isEmpty())
+    assertEquals("เปิดแอปหากู้ จบ", r.corrected)
+    assertEquals("ประชุม", r.topic)
+    assertEquals("- สรุป", r.summary)
+  }
 }
