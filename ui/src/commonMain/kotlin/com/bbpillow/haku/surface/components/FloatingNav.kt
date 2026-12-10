@@ -80,18 +80,15 @@ fun AskHakuFab(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  Row(
+  Box(
     modifier = modifier
-      .height(AskHakuFabSize)
+      .size(AskHakuFabSize)
       .hakuShadow(CircleShape, elevation = 8.dp)
       .clip(CircleShape)
       .background(HakuColors.Ink, CircleShape)
-      .clickable(role = Role.Button, onClickLabel = "ถาม Haku", onClick = onClick)
-      .padding(horizontal = 20.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+      .clickable(role = Role.Button, onClickLabel = "ถาม Haku", onClick = onClick),
+    contentAlignment = Alignment.Center,
   ) {
-    Icon(imageVector = HakuIcons.Chat, contentDescription = null, tint = HakuColors.Surface, modifier = Modifier.size(22.dp))
-    Text("ถาม Haku", style = MaterialTheme.typography.labelLarge, color = HakuColors.Surface, maxLines = 1)
+    Icon(imageVector = HakuIcons.Chat, contentDescription = "ถาม Haku", tint = HakuColors.Surface, modifier = Modifier.size(24.dp))
   }
 }

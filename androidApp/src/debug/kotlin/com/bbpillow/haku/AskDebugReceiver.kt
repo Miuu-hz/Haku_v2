@@ -7,6 +7,8 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Debug
 import android.util.Log
+import com.bbpillow.haku.agent.AgentFormat
+import com.bbpillow.haku.agent.AgentMemory
 import com.bbpillow.haku.platform.LiteRtLocalModel
 import com.bbpillow.haku.surface.chat.ChatAnswerOutput
 import com.bbpillow.haku.surface.chat.ChatAnswerSource
@@ -39,6 +41,9 @@ import org.json.JSONObject
  * question to logcat tag `HakuAsk`:
  * `adb shell am broadcast -n com.bbpillow.haku/.AskDebugReceiver -a com.bbpillow.haku.debug.ASK --es q "<question>" [--es id "<tag>"] [--ez warm true]`
  * `adb shell am broadcast -n com.bbpillow.haku/.AskDebugReceiver -a com.bbpillow.haku.debug.ASK_UNLOAD`
+ * ASK_FULL `--es scope "ธุรกิจ/บริหาร;ชีวิต"` asks as the "ถามจากหมวด" chips do (category paths from the top, `;` between).
+ * ASK_FULL `--es instructions "ตอบเป็นข้อ ๆ"` = an agent folder's standing prompt (P3.9), as the folder switcher passes it.
+ * ASK_FULL `--ez no_diary true` = a folder without diary:read ("งานของคุณ").
  * `-a com.bbpillow.haku.debug.WARM` warms the chat's models as opening the chat tab does (AppGraph.warmth, 60 s idle).
  */
 class AskDebugReceiver : BroadcastReceiver() {
@@ -79,10 +84,21 @@ class AskDebugReceiver : BroadcastReceiver() {
             val stopMs = intent.getIntExtra("stop_ms", 0).toLong()
             val stop = ChatStop()
             var streamedPieces = 0
+            val instructions = intent.getStringExtra("instructions").orEmpty()
+            val allowDiary = !intent.getBooleanExtra("no_diary", false) // a folder without diary:read
+            val scopePaths = intent.getStringExtra("scope")?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
             val a = mutex.withLock {
-              if (!chat) return@withLock askHaku(app.graph, question)
+              if (scopePaths.isNotEmpty()) {
+                val cats = app.graph.safeIo { pages.categories() }.orEmpty()
+                val (ids, missing) = AgentFormat.resolveCategories(scopePaths.map { AgentMemory.Category(it.split('/').map(String::trim)) }, cats)
+                if (missing.isNotEmpty()) Log.w(TAG, "scope: no category for $missing")
+                // debug build only: the exact page text the chips would send, to judge the answer against
+                if (intent.getBooleanExtra("show_context", false)) Log.i(TAG, "scope context: " + app.graph.safeIo { categoryAsk.context(ids, question) }?.text)
+                return@withLock askCategories(app.graph, question, ids, app.graph.llmSettings.load().contextTokens, stop, instructions) { streamedPieces++ }
+              }
+              if (!chat) return@withLock askHaku(app.graph, question, instructions = instructions, allowDiary = allowDiary)
               val fitted = compactChat(app.graph, chatSession ?: ChatSessionState(System.currentTimeMillis()), app.graph.llmSettings.load().contextTokens)
-              askHaku(app.graph, question, ChatMode.GENERAL, fitted, stop) {
+              askHaku(app.graph, question, ChatMode.GENERAL, fitted, stop, instructions = instructions) {
                 if (streamedPieces++ == 0 && stopMs > 0) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(stop::stop, stopMs)
               }.also { answer ->
                 chatSession = answer?.let(fitted::after) ?: fitted
@@ -92,7 +108,7 @@ class AskDebugReceiver : BroadcastReceiver() {
             val p = a?.actionId?.let { id -> app.graph.actionGate.proposals.value.firstOrNull { it.id == id } }
             Log.i(TAG, org.json.JSONObject().put("q", question).put("ms", System.currentTimeMillis() - t0)
               .put("first", app.graph.llmMetrics.value.firstTokenMillis).put("pieces", streamedPieces).put("stopped", a?.stopped).put("text", a?.text)
-              .put("source", a?.source?.name).put("citations", a?.citations?.size).put("appointment", a?.appointment?.let { "${it.title} ${it.dayLabel} ${it.timeLabel}" })
+              .put("source", a?.source?.name).put("citations", a?.citations?.size).put("cited", a?.citations?.joinToString(" | ") { "${it.label} ${it.text}" }).put("appointment", a?.appointment?.let { "${it.title} ${it.dayLabel} ${it.timeLabel}" })
               .put("card", p?.let { "${it.request.action} | ${it.request.title} | ${it.request.detail} | ${it.request.origin} | ${it.status}" })
               .put("fromMemory", a?.toolSource?.fromMemory)
               .toString())
@@ -102,6 +118,17 @@ class AskDebugReceiver : BroadcastReceiver() {
         }
       }
       ACTION_WARM -> DebugJob.start(context) { app.graph.warmth.use { } } // as opening the chat tab, but awake until warm
+      // M1 test data under its own "ZZ-M1" categories, so a scoped ask never needs the user's pages; UNSEED removes all of it
+      ACTION_SEED_M1 -> DebugJob.start(context) { app.graph.safeIo { seedM1(this) }; Log.i(TAG, "seeded M1 test pages") }
+      ACTION_UNSEED_M1 -> DebugJob.start(context) { app.graph.safeIo { unseedM1(this) }; Log.i(TAG, "removed M1 test pages") }
+      // B3 on-device check: PAGE-index search for --es q, forExternal and export, naming only ZZ test pages (others are counted)
+      ACTION_PAGE_CHECK -> {
+        val q = intent.getStringExtra("q").orEmpty()
+        DebugJob.start(context) {
+          val line = app.graph.safeIo { pageCheck(this, q) }
+          Log.i(TAG, "page check: $line")
+        }
+      }
       else -> Unit
     }
   }
@@ -247,6 +274,50 @@ class AskDebugReceiver : BroadcastReceiver() {
 
   private companion object {
     @Volatile var chatSession: ChatSessionState? = null
+
+    const val ACTION_SEED_M1 = "com.bbpillow.haku.debug.SEED_M1"
+    const val ACTION_UNSEED_M1 = "com.bbpillow.haku.debug.UNSEED_M1"
+    const val ACTION_PAGE_CHECK = "com.bbpillow.haku.debug.PAGE_CHECK"
+    private val M1_CATEGORIES = listOf(Triple("zz-m1", null, "ZZ-M1"), Triple("zz-m1-mkt", "zz-m1", "การตลาด"), Triple("zz-other", null, "ZZ-อื่น"))
+    private val M1_PAGES = listOf(
+      Triple("zz-p-cost", "zz-m1", "ต้นทุนร้านกาแฟ" to listOf("ต้นทุนลาเต้แก้วละ 32 บาท ขายแก้วละ 65 บาท", "ค่าเช่าร้านเดือนละ 18,000 บาท")),
+      Triple("zz-p-mkt", "zz-m1-mkt", "แผนการตลาดธันวาคม" to listOf("ลูกค้าหลักคือนักศึกษาและพนักงานออฟฟิศแถวสยาม", "งบโฆษณา Facebook เดือนนี้ 5,000 บาท")),
+      Triple("zz-p-other", "zz-other", "ร้านคู่แข่ง" to listOf("ร้านคู่แข่งขายลาเต้แก้วละ 40 บาท ต้นทุนไม่รู้")),
+    )
+
+    fun seedM1(g: AppGraph.Data) {
+      val now = System.currentTimeMillis()
+      M1_CATEGORIES.forEachIndexed { i, (id, parent, name) -> g.pages.putCategory(com.bbpillow.haku.page.CategoryRecord(id, parentId = parent, name = name, sort = 9_000.0 + i, createdUtcMs = now)) }
+      for ((id, cat, content) in M1_PAGES) {
+        g.pages.putPage(com.bbpillow.haku.page.PageRecord(id, categoryId = cat, title = content.first, createdUtcMs = now, updatedUtcMs = now))
+        g.pages.putBlocks(id, content.second.mapIndexed { i, text ->
+          com.bbpillow.haku.page.BlockWriteOp.Upsert(com.bbpillow.haku.page.BlockRecord("$id-$i", id, sort = 1024.0 * (i + 1), type = com.bbpillow.haku.page.BlockType.TEXT, text = text, updatedUtcMs = now))
+        })
+        g.pageIndexer.reindex(id)
+      }
+    }
+
+    fun pageCheck(g: AppGraph.Data, q: String): String {
+      val hitPages = if (q.isBlank()) emptyList() else g.searchIndex.search(
+        com.bbpillow.haku.memory.index.SearchQueryInput(text = q, limit = 50, levels = setOf(com.bbpillow.haku.memory.MemoryLevel.PAGE)),
+      ).mapNotNull { it.memory?.ref?.group }.distinct()
+      val zzIds = g.pages.pages(null).map { it.id }.filter { it.startsWith("zz-") }
+      val external = g.pageContext.forExternal(zzIds)
+      val export = g.transparency.exportMarkdown()
+      return JSONObject().put("q", q)
+        .put("zzHits", JSONArray(hitPages.filter { it.startsWith("zz-") }))
+        .put("otherHits", hitPages.count { !it.startsWith("zz-") })
+        .put("zzPages", JSONArray(zzIds))
+        .put("zzExternal", JSONArray(external.pages.map { it.pageId }))
+        .put("zzLocked", external.lockedExcludedCount)
+        .put("zzInExport", JSONArray(M1_PAGES.filter { export.contains(it.third.first) }.map { it.first }))
+        .toString()
+    }
+
+    fun unseedM1(g: AppGraph.Data) {
+      for ((id, _, _) in M1_PAGES) { g.pageIndexer.remove(id); g.pages.deletePage(id) }
+      M1_CATEGORIES.reversed().forEach { g.pages.deleteCategory(it.first) }
+    }
 
     const val TAG = "HakuAsk"
     const val ACTION_ASK = "com.bbpillow.haku.debug.ASK"

@@ -30,6 +30,10 @@ import com.bbpillow.haku.thinking.device.DeviceActionIds
 import com.bbpillow.haku.surface.chat.LastContextHolder
 import com.bbpillow.haku.surface.chat.DeviceCommandHandler
 import com.bbpillow.haku.skill.SkillStore
+import com.bbpillow.haku.agent.AgentFolder
+import com.bbpillow.haku.agent.AgentFormat
+import com.bbpillow.haku.agent.AgentImport
+import com.bbpillow.haku.agent.AgentStore
 import com.bbpillow.haku.skill.SkillImportValidator
 import com.bbpillow.haku.skill.BuiltInSkills
 import com.bbpillow.haku.platform.skill.SkillUrlFetcher
@@ -103,6 +107,7 @@ import com.bbpillow.haku.memory.index.SearchIndexStore
 import com.bbpillow.haku.memory.index.VectorStore
 import com.bbpillow.haku.network.ConnectionStore
 import com.bbpillow.haku.platform.DataKeys
+import com.bbpillow.haku.platform.GeminiNanoAvailability
 import com.bbpillow.haku.platform.IcuWordSegmenter
 import com.bbpillow.haku.platform.LiteRtTextEmbedder
 import com.bbpillow.haku.platform.LlmSettingsPrefs
@@ -129,13 +134,17 @@ import com.bbpillow.haku.surface.chat.RouteEmbedOutput
 import com.bbpillow.haku.surface.chat.RouteExampleRecord
 import com.bbpillow.haku.surface.chat.RouteExampleStore
 import com.bbpillow.haku.platform.notify.TaskReminderWorker
+import com.bbpillow.haku.platform.backup.BackupManager
+import com.bbpillow.haku.security.backup.RecoveryCodeStore
 import com.bbpillow.haku.surface.memory.ForgetEverything
 import com.bbpillow.haku.surface.memory.TransparencyPresenter
 import com.bbpillow.haku.surface.note.NotesPresenter
 import com.bbpillow.haku.surface.note.QuickNote
+import com.bbpillow.haku.surface.note.WorkspacePresenter
 import com.bbpillow.haku.surface.plan.PlanWeekPresenter
 import com.bbpillow.haku.surface.onboarding.ActiveModel
 import com.bbpillow.haku.surface.onboarding.ModelChoice
+import com.bbpillow.haku.surface.onboarding.ModelKind
 import com.bbpillow.haku.surface.onboarding.OnboardingPresenter
 import com.bbpillow.haku.surface.onboarding.ProfileStore
 import com.bbpillow.haku.surface.plus.EntitlementStore
@@ -145,7 +154,16 @@ import com.bbpillow.haku.surface.settings.LlmSettingsPresenter
 import com.bbpillow.haku.surface.settings.ModelManagerPresenter
 import com.bbpillow.haku.surface.tasks.TasksPresenter
 import com.bbpillow.haku.surface.timeline.TimelinePresenter
+import com.bbpillow.haku.page.CategoryAsk
+import com.bbpillow.haku.page.PageContextSource
+import com.bbpillow.haku.page.PageIndexer
+import com.bbpillow.haku.page.PageStore
+import com.bbpillow.haku.page.TaskPageBridge
 import com.bbpillow.haku.task.TaskStore
+import com.bbpillow.haku.thinking.ChatBackendInput
+import com.bbpillow.haku.thinking.ChatBackendOutput
+import com.bbpillow.haku.thinking.ChatBackendPolicy
+import com.bbpillow.haku.thinking.GeminiNanoStatus
 import com.bbpillow.haku.thinking.LlmDefaults
 import com.bbpillow.haku.thinking.LlmSettings
 import com.bbpillow.haku.thinking.ModelLoadPolicy
@@ -165,7 +183,9 @@ import android.os.SystemClock
 import android.util.Log
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -203,12 +223,15 @@ class AppGraph(val app: Application) {
     PlayBilling(app, EntitlementStore(DataKeys.files, app.filesDir.resolve("entitlement.txt").path.toPath()), CaptureController.dispatcher, scope)
   }
 
+  /** Encrypted `.hakubak` backup and staged restore coordinator. */
+  val backup by lazy { BackupManager(this) }
+
   /** What the stats gate asks; follows [PlayBilling.entitlements], so a purchase or an expired grace shows on the next load. */
   val entitlements = object : Entitlements { override val plan: Plan get() = billing.entitlements.value.plan }
 
   private val modelsDir by lazy { requireNotNull(app.getExternalFilesDir("models")) { "no app-specific storage" } }
   /** Every connection it opens goes into the E3 connection log (Transparency screen). */
-  val downloader by lazy { ModelDownloader(modelsDir, scope) { record -> io { connections.add(record) } } }
+  val downloader by lazy { ModelDownloader(modelsDir, scope, { isMeteredNetwork(app) }) { record -> io { connections.add(record) } } }
   val importer by lazy { ModelImporter(app, modelsDir, scope) }
   val mcpClient by lazy { KtorMcpClient { record -> io { connections.add(record) } } }
 
@@ -220,6 +243,13 @@ class AppGraph(val app: Application) {
     val needed = IMPORTABLE_ACTIONS.getValue(skill.action)
     require(skill.slots.filter { it.required }.map { it.name }.containsAll(needed)) { "ทักษะนี้ต้องมีช่อง ${needed.joinToString()}" }
     io { skills.put(skill) }
+  }
+
+  /** An AGENT.md the user picked (P3.9): a new folder, now selected. Throws with a Thai message. */
+  suspend fun importAgent(markdown: String): Pair<AgentFolder, AgentImport> {
+    val tools = io { (BuiltInSkills.ALL + EXTERNAL_AI_SKILL + skills.all()).flatMap { listOf(it.name, it.action) }.toSet() } + IMPORTABLE_ACTIONS.keys
+    val imported = AgentFormat.import(markdown, tools)
+    return io { agents.create(imported.agent).also { agents.select(it.id) } } to imported
   }
 
   suspend fun importSkillFrom(url: String) = importSkill(withContext(Dispatchers.IO) { skillFetcher.fetch(url, System.currentTimeMillis()) })
@@ -262,7 +292,7 @@ class AppGraph(val app: Application) {
     OnDataThread(ExpenseAddActionHandler.ACTION, PermissionLevel.CONFIRM) {
       ExpenseAddActionHandler(expenses, memory, System::currentTimeMillis, { UUID.randomUUID().toString() }, tz)
     },
-    OnDataThread(NotesSearchActionHandler.ACTION, PermissionLevel.AUTO) { NotesSearchActionHandler(memory, searchIndex, System::currentTimeMillis, tz) },
+    OnDataThread(NotesSearchActionHandler.ACTION, PermissionLevel.AUTO) { NotesSearchActionHandler(memory, searchIndex, System::currentTimeMillis, tz, pageContext) },
     OnDataThread(FollowUpListActionHandler.ACTION, PermissionLevel.AUTO) { FollowUpListActionHandler(tasks, pendingOffers, memory, System::currentTimeMillis, tz) },
     SummarizeTextActionHandler(summarizer = { text -> summarizeShared(this, text) }),
     WikipediaActionHandler(wikipedia),
@@ -313,12 +343,16 @@ class AppGraph(val app: Application) {
     }
 
     val profile = ProfileStore(DataKeys.files, app.filesDir.resolve("profile.txt").path.toPath())
+    /** Device backup recovery code (sealed in noBackupFilesDir; excluded from backups, cleared by ForgetEverything). */
+    val recoveryCode = RecoveryCodeStore(DataKeys.files, app.noBackupFilesDir.resolve("backup.code").path.toPath())
     /** MCP servers are settings (D11 encrypted), not personal memory: untouched by ForgetEverything. */
     val mcpServers = McpServerStore(DataKeys.files, app.filesDir.resolve("mcp").path.toPath())
     /** Keys servers ask for: sealed like the server list, and like it not personal memory, so forget-everything leaves them. */
     val mcpKeys = McpKeyStore(DataKeys.files, app.filesDir.resolve("mcp-keys").path.toPath())
     /** Skills the user imported: settings, like the MCP servers. */
     val skills = SkillStore(DataKeys.files, app.filesDir.resolve("skills").path.toPath())
+    /** Agent folders (P3.9 AGENT.md): settings like skills. */
+    val agents = AgentStore(DataKeys.files, app.filesDir.resolve("agents").path.toPath())
     val events = CaptureEventStore(db)
     val places = PlaceStore(db)
     private val pipeline = TextPipeline(IcuWordSegmenter())
@@ -340,6 +374,11 @@ class AppGraph(val app: Application) {
     val pendingOffers = PendingOfferStore(db)
     /** P3.7 the user's tasks: done ones go after 30 days, all of them with forget-everything. */
     val tasks = TaskStore(db)
+    val pages = PageStore(db)
+    val pageIndexer = PageIndexer(pages, index, vectors)
+    val pageContext = PageContextSource(pages)
+    val categoryAsk = CategoryAsk(pages, index, pipeline, tasks)
+    val taskPages = TaskPageBridge(tasks, pages, tz, System::currentTimeMillis) { UUID.randomUUID().toString() }
     val dailySteps = DailyStepStore(db)
     /** Category totals only; stays empty until the user gives usage access, which the release manifest does not ask for yet. */
     val screenTime = ScreenTimeStore(db)
@@ -370,8 +409,9 @@ class AppGraph(val app: Application) {
     val diary = DiaryComposer(events, places, memory, ledger)
     /** P2.7 evening summaries, one file per local day (written by NightlyWorker, read by Home). */
     val summaries = EveningSummaryStore(DataKeys.files, app.filesDir.resolve("summaries").path.toPath())
-    val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks)
+    val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks, goals)
     val notes = NotesPresenter(diary, tz, tasks, events)
+    val workspace = WorkspacePresenter(pages, diary, tz, tasks, events, goals, newId = { UUID.randomUUID().toString() })
     val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz) { from, to ->
       if (CaptureController.isEnabled(app)) runCatching { CalendarReader.read(app, from, to) }.getOrDefault(emptyList()) else emptyList()
     }
@@ -391,8 +431,10 @@ class AppGraph(val app: Application) {
     /** P3.5 widget / lock-screen / notification-reply notes (write-only). */
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
-      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory), connections, tz,
-      diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, System::currentTimeMillis,
+      memory,
+      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode),
+      connections, tz,
+      diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, System::currentTimeMillis,
     )
     val onboarding = OnboardingPresenter(profile, places)
     val modelManager = ModelManagerPresenter(profile)
@@ -444,8 +486,13 @@ class AppGraph(val app: Application) {
      * haku.db recreated (cleared, restored) while `filesDir/memory` survived: the FTS index would stay empty forever.
      * Null when nothing to do. ponytail: only the empty-index case; a partial desync needs a file-vs-index diff.
      */
-    fun rebuildIndexIfEmpty(): RebuildReport? =
-      if (index.count() == 0 && (memory.listDays().isNotEmpty() || memory.listCategories().isNotEmpty())) MemoryIndexer(memory, index).rebuild() else null
+    fun rebuildIndexIfEmpty(): RebuildReport? {
+      if (index.count() != 0) return null
+      val hasMemory = memory.listDays().isNotEmpty() || memory.listCategories().isNotEmpty()
+      val report = if (hasMemory) MemoryIndexer(memory, index).rebuild() else null
+      if (pages.pages(null).isNotEmpty()) pageIndexer.reindexAll()
+      return report
+    }
 
     /**
      * A fresh engine per run on purpose: it caches Dream's ledger at construction, and forget-everything must not be
@@ -534,11 +581,46 @@ class AppGraph(val app: Application) {
     record
   }
 
+  /** The page the user just deleted, in RAM for 10 s so "ยกเลิก" works; never persisted (PDPA). */
+  val deletedPages = com.bbpillow.haku.page.DeletedPageHolder()
+
+  private val pageReindexLock = Any()
+  private val pageReindexJobs = mutableMapOf<String, Job>()
+
+  /** Debounces reindexing of [pageId] on the DB thread so typing bursts do not hammer FTS5. */
+  fun schedulePageReindex(pageId: String) {
+    synchronized(pageReindexLock) {
+      pageReindexJobs.remove(pageId)?.cancel()
+      pageReindexJobs[pageId] = scope.launch {
+        try {
+          delay(PAGE_REINDEX_DEBOUNCE_MS)
+          safeIo { pageIndexer.reindex(pageId) }
+        } finally {
+          val self = coroutineContext[Job]
+          synchronized(pageReindexLock) {
+            if (pageReindexJobs[pageId] === self) pageReindexJobs.remove(pageId)
+          }
+        }
+      }
+    }
+  }
+
+  /** Drops [pageId] from the page search index and vector store on page deletion. */
+  suspend fun removePageIndex(pageId: String) {
+    synchronized(pageReindexLock) { pageReindexJobs.remove(pageId)?.cancel() }
+    safeIo { pageIndexer.remove(pageId) }
+  }
+
   /**
    * Forget everything, beyond the stores: cards in RAM, notifications still on screen and the widget show the same data.
    * Null = it did not finish; asking again goes on from there.
    */
   suspend fun forgetEverything(): TransparencyUiState? {
+    synchronized(pageReindexLock) {
+      pageReindexJobs.values.forEach { it.cancel() }
+      pageReindexJobs.clear()
+    }
+    deletedPages.clear() // an undo must not bring a page back after "forget everything"
     val state = safeIo { transparency.forgetEverything() } ?: return null
     actionGate.clear()
     lastContext.clear()
@@ -641,6 +723,11 @@ class AppGraph(val app: Application) {
   /** P3.8 step 0: the one source of [modelConfig]'s engine and sampler values and of [warmth]'s idle time. */
   val llmSettings = LlmSettingsPrefs(app)
 
+  /** Process-cached availability and system download state for built-in Gemini Nano (AICore). */
+  val nanoAvailability by lazy { GeminiNanoAvailability(scope) }
+
+  suspend fun nanoStatus(forceRefresh: Boolean = false): GeminiNanoStatus = nanoAvailability.status(forceRefresh)
+
   /** The LLM settings screen's figures: the last warm-up's load and the last chat answer's speed, this process only. */
   val llmMetrics = MutableStateFlow(LlmMetrics())
 
@@ -650,15 +737,45 @@ class AppGraph(val app: Application) {
   /** This process's PSS in MB (the model's native and GPU-mapped memory included as far as Android counts it). */
   fun pssMb(): Int = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss / 1024
 
+  private fun fallbackGemmaFile(): File? {
+    val catalog = ModelChoice.entries.firstNotNullOfOrNull { c ->
+      if (c.kind == ModelKind.CHAT) downloader.file(c).takeIf { it.exists() && it.length() > 0L } else null
+    }
+    if (catalog != null) return catalog
+    return importer.listInstalled().firstNotNullOfOrNull { rec ->
+      importer.file(rec.fileName)?.takeIf { it.exists() && it.length() > 0L }
+    }
+  }
+
   /** Where a LiteRtLocalModel loads from (debug spikes, NightlyWorker, Chat), once the active model is on disk; null before that. */
   suspend fun modelConfig(): ModelConfig? {
     val file = when (val active = io { profile.load().model }) {
       is ActiveModel.Catalog -> downloader.file(active.choice)
       is ActiveModel.Imported -> importer.file(active.fileName)
+      ActiveModel.GeminiNano -> fallbackGemmaFile()
       ActiveModel.None -> null
     }?.takeIf { it.exists() && it.length() > 0L } ?: return null
     // P3.8: context, backend and sampler from the LLM settings screen
     return llmSettings.load().toModelConfig(file.path, app.cacheDir.path)
+  }
+
+  data class ChatBackendPlan(val decision: ChatBackendOutput, val gemmaConfig: ModelConfig?)
+
+  /** Interactive chat backend selection: Nano when active & AVAILABLE, else Gemma or none. */
+  suspend fun chatBackend(): ChatBackendPlan {
+    val active = io { profile.load().model }
+    val gemma = modelConfig()
+    if (active != ActiveModel.GeminiNano) {
+      return ChatBackendPlan(
+        ChatBackendPolicy.select(ChatBackendInput(active, GeminiNanoStatus.UNAVAILABLE, gemma != null)),
+        gemma,
+      )
+    }
+    val status = nanoStatus()
+    return ChatBackendPlan(
+      ChatBackendPolicy.select(ChatBackendInput(active, status, gemma != null)),
+      gemma,
+    )
   }
 
   /** EmbeddingGemma for the semantic tier: the model manager's download; debug builds also take the adb-pushed spike copy. */
@@ -787,6 +904,7 @@ class AppGraph(val app: Application) {
    * is cold this returns null ([warmth] is loading it) so a first question never waits on the engine.
    */
   suspend fun pickSkill(text: String, skills: List<com.bbpillow.haku.skill.SkillRecord>): com.bbpillow.haku.skill.SkillRecord? = try {
+    if (skills.isEmpty()) return null
     val e = embedder()
     when {
       e == null -> null
@@ -846,6 +964,7 @@ class AppGraph(val app: Application) {
    * warm-up tries the same size again. Upgrade path: a "loading" flag saved before acquire, read at start.
    */
   private suspend fun warmLlm(): Boolean {
+    if (io { profile.load().model } == ActiveModel.GeminiNano) return true
     while (true) {
       val config = modelConfig() ?: return true
       try {
@@ -893,6 +1012,7 @@ class AppGraph(val app: Application) {
       NotesSearchActionHandler.ACTION to setOf("query"),
     )
     const val HEALTH_DAYS = 30
+    const val PAGE_REINDEX_DEBOUNCE_MS = 2_000L
     const val SEMANTIC_CHAT = true
     const val RELOADING_NOTICE = "กำลังโหลดโมเดลใหม่"
     const val LOAD_FAILED_NOTICE = "โหลดโมเดลไม่สำเร็จ ลองเปลี่ยนตัวประมวลผลหรือโมเดล"

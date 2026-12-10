@@ -22,6 +22,15 @@ import com.bbpillow.haku.capture.diary.FakePlaces
 import com.bbpillow.haku.capture.stats.Entitlements
 import com.bbpillow.haku.capture.stats.Plan
 import com.bbpillow.haku.capture.stats.StatsSummarizer
+import com.bbpillow.haku.goal.GoalKind
+import com.bbpillow.haku.goal.GoalRecord
+import com.bbpillow.haku.goal.GoalRepository
+import com.bbpillow.haku.goal.GoalStatus
+import com.bbpillow.haku.goal.GoalStepRecord
+import com.bbpillow.haku.goal.LifeAreaRecord
+import com.bbpillow.haku.goal.MinimumHitRecord
+import com.bbpillow.haku.goal.MinimumRecord
+import com.bbpillow.haku.goal.WeeklyReviewRecord
 import com.bbpillow.haku.memory.MemoryStore
 import com.bbpillow.haku.task.TaskQuadrant
 import com.bbpillow.haku.task.TaskRecord
@@ -82,6 +91,29 @@ private class FakeTasks(records: List<TaskRecord> = emptyList()) : TaskRepositor
   override fun clear() { rows.clear() }
 }
 
+private class FakeGoals(private val items: List<GoalRecord> = emptyList()) : GoalRepository {
+  override fun goals(): List<GoalRecord> = items
+  override fun putGoal(record: GoalRecord) {}
+  override fun deleteGoal(id: String) {}
+  override fun steps(goalId: String): List<GoalStepRecord> = emptyList()
+  override fun putStep(record: GoalStepRecord) {}
+  override fun deleteStep(id: String) {}
+  override fun areas(): List<LifeAreaRecord> = emptyList()
+  override fun putArea(record: LifeAreaRecord) {}
+  override fun deleteArea(id: String) {}
+  override fun minimums(areaId: String): List<MinimumRecord> = emptyList()
+  override fun putMinimum(record: MinimumRecord) {}
+  override fun deleteMinimum(id: String) {}
+  override fun hits(minimumId: String): List<MinimumHitRecord> = emptyList()
+  override fun putHit(record: MinimumHitRecord) {}
+  override fun deleteHit(minimumId: String, day: String) {}
+  override fun weekHitCount(minimumId: String, dayInWeek: String): Int = 0
+  override fun reviews(): List<WeeklyReviewRecord> = emptyList()
+  override fun putReview(record: WeeklyReviewRecord) {}
+  override fun deleteReview(weekKey: String) {}
+  override fun clear() {}
+}
+
 private fun offer(
   id: String,
   title: String,
@@ -136,11 +168,12 @@ class HomeBriefPresenterTest {
     plan: Plan = Plan.FREE,
     offers: PendingOfferRepository? = null,
     tasks: TaskRepository? = null,
+    goals: GoalRepository? = null,
   ): HomeBriefPresenter {
     val composer = DiaryComposer(events, FakePlaces(places), memory, FakeLedger())
     if (compose) composer.compose(DiaryComposeInput(tuesday, tz))
     val entitlements = object : Entitlements { override val plan = plan }
-    return HomeBriefPresenter(composer, events, FakePlaces(places), tz, summaries, StatsSummarizer(entitlements), offers, tasks)
+    return HomeBriefPresenter(composer, events, FakePlaces(places), tz, summaries, StatsSummarizer(entitlements), offers, tasks, goals)
   }
 
   private fun withConfirmedHome(): List<PlaceRecord> {
@@ -421,14 +454,75 @@ class HomeBriefPresenterTest {
     assertTrue(s.storyLines.isEmpty())
   }
 
-  @Test fun appointmentsStillAheadTodayCountAsUrgentWork() {
-    val events = withAppointments(appt("over", at(1, 9), at(1, 10)), appt("now", at(1, 11), at(1, 13)), appt("later", at(1, 15), null))
-    val tomorrow = appt("tomorrow", at(2, 9), null)
-    events.append(tomorrow)
-    val tasks = FakeTasks(listOf(task("t1", dueUtcMs = at(1, 12) + 1000L)))
-    val counts = presenter(events = events, compose = false, tasks = tasks).load(at(1, 12)).taskCounts
-    assertEquals(3, counts.urgent) // the task, "now", "later"
-    assertEquals(3, counts.total)
+  @Test fun appointmentsDoNotCountAsOpenTasks() {
+    val events = FakeEvents(
+      listOf(
+        appt("over", at(1, 9), at(1, 10)),
+        appt("now", at(1, 11), at(1, 13)),
+        appt("later", at(1, 15), null),
+        appt("tomorrow", at(2, 9), null),
+      ),
+    )
+    val state = presenter(places = emptyList(), events = events, compose = false, tasks = FakeTasks()).load(at(1, 12))
+    assertNotNull(state.appointments)
+    assertEquals(0, state.taskCounts.urgent)
+    assertEquals(0, state.taskCounts.total)
+    assertTrue(state.topTasks.isEmpty())
+    assertFalse(state.isDayOne)
+  }
+
+  @Test fun taskCountsAndTopTasksUseSameOpenTasksSource() {
+    val now = at(1, 12)
+    val events = withAppointments(
+      appt("now", at(1, 11), at(1, 13)),
+      appt("later", at(1, 15), null),
+    )
+    val smallTasks = FakeTasks(
+      listOf(
+        task("iu", "Important urgent", dueUtcMs = now + 1000L, important = true),
+        task("u", "Urgent only", dueUtcMs = now + 2000L, important = false),
+        task("i", "Important only", dueUtcMs = null, important = true),
+        task("s", "Someday", dueUtcMs = null, important = false),
+        task("done", "Done task", dueUtcMs = now + 1000L, important = true, doneUtcMs = now - 1000L),
+      ),
+    )
+    val state = presenter(events = events, compose = false, tasks = smallTasks).load(now)
+    assertEquals(1, state.taskCounts.importantUrgent)
+    assertEquals(1, state.taskCounts.urgent)
+    assertEquals(1, state.taskCounts.important)
+    assertEquals(1, state.taskCounts.someday)
+    assertEquals(4, state.taskCounts.total)
+    assertEquals(state.taskCounts.total, state.topTasks.size)
+    assertEquals(state.taskCounts.importantUrgent + state.taskCounts.urgent, state.topTasks.count { it.isUrgent })
+    assertEquals(state.taskCounts.important, state.topTasks.count { !it.isUrgent && it.important })
+    assertEquals(state.taskCounts.someday, state.topTasks.count { !it.isUrgent && !it.important })
+
+    val moreThanCap = FakeTasks((1..7).map { idx -> task("t$idx", "Task $idx", dueUtcMs = now + idx * 1000L) })
+    val cappedState = presenter(events = events, compose = false, tasks = moreThanCap).load(now)
+    assertEquals(7, cappedState.taskCounts.total)
+    assertEquals(HomeBriefPresenter.TOP_TASKS, cappedState.topTasks.size)
+  }
+
+  @Test fun yesterdayLinesAlwaysReadYesterdayEvenInEvening() {
+    val state = presenter().load(at(2, 19))
+    assertEquals(BriefPeriod.EVENING, state.period)
+    assertEquals(tuesday, state.yesterdayDay)
+    assertEquals(HomeBriefPresenter.STORY_LINES, state.yesterdayLines.size)
+    assertEquals(8, state.yesterdayLineCount)
+    assertTrue(state.yesterdayLines.first().startsWith("08:15"), state.yesterdayLines.first())
+  }
+
+  @Test fun activeGoalsIncludesOnlyActiveGoals() {
+    val goals = FakeGoals(
+      listOf(
+        GoalRecord("g1", GoalKind.WORK, "เปิดสาขาใหม่", "2026Q3", "2026-07-01", "2026-09-30", 1L, 1L, status = GoalStatus.ACTIVE),
+        GoalRecord("g2", GoalKind.LIFE, "ออกกำลังกาย", "2026Q3", "2026-07-01", "2026-09-30", 2L, 2L, status = GoalStatus.ACTIVE),
+        GoalRecord("g3", GoalKind.WORK, "พักไว้ก่อน", "2026Q3", "2026-07-01", "2026-09-30", 3L, 3L, status = GoalStatus.PARKED),
+        GoalRecord("g4", GoalKind.LIFE, "ทำเสร็จแล้ว", "2026Q3", "2026-07-01", "2026-09-30", 4L, 4L, status = GoalStatus.DONE),
+      ),
+    )
+    val state = presenter(compose = false, goals = goals).load(at(1, 12))
+    assertEquals(listOf("เปิดสาขาใหม่", "ออกกำลังกาย"), state.activeGoals)
   }
 
   @Test fun headlineShowsRemainingAppointmentsOrPeriodHeadline() {

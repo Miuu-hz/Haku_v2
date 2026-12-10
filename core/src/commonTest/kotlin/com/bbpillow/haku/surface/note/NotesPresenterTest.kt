@@ -129,15 +129,4 @@ class NotesPresenterTest {
     memory.appendDaily(DailyEventInput("09:00 ประชุม", Provenance.USER_TYPED, utc("2026-11-25T02:00:00.000Z")))
     assertEquals(2, presenter.load(now).todayLineCount)
   }
-
-  @Test fun searchFindsMatchingDiaryLinesAndNothingElse() {
-    val now = utc("2026-11-25T05:00:00.000Z")
-    memory.appendDaily(DailyEventInput("08:00 กินข้าวเช้า", Provenance.USER_TYPED, utc("2026-11-24T01:00:00.000Z")))
-    memory.appendDaily(DailyEventInput("09:00 ประชุมทีม", Provenance.USER_TYPED, utc("2026-11-25T02:00:00.000Z")))
-    val hits = presenter.search("ประชุม", now)
-    assertEquals(listOf("2026-11-25"), hits.map { it.day })
-    assertEquals("09:00 ประชุมทีม", hits.single().line)
-    assertTrue(presenter.search("ไม่มีคำนี้", now).isEmpty())
-    assertTrue(presenter.search("  ", now).isEmpty())
-  }
 }

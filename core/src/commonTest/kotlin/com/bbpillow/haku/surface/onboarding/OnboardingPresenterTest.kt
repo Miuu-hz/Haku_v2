@@ -167,10 +167,21 @@ class OnboardingPresenterTest {
     assertEquals(ActiveModel.Catalog(ModelChoice.E2B), rawModel("import:"))
     assertEquals(ActiveModel.Catalog(ModelChoice.E2B), rawModel("garbage"))
     assertEquals(ActiveModel.None, rawModel("none"))
+    assertEquals(ActiveModel.GeminiNano, rawModel("gemini_nano"))
 
-    // Round-trip imported and none
+    // Old profile without new keys still loads cleanly
+    fs.write(file) { writeUtf8("particle=KA\nmodel=E4B\nonboarded=true\n") }
+    val legacy = store.load()
+    assertEquals(EndingParticle.KA, legacy.style.particle)
+    assertEquals(ActiveModel.Catalog(ModelChoice.E4B), legacy.model)
+    assertTrue(legacy.onboarded)
+
+    // Round-trip imported, none, and gemini_nano
     store.save(ProfileRecord(model = ActiveModel.Imported("custom-model.litertlm"), onboarded = true))
     assertEquals(ActiveModel.Imported("custom-model.litertlm"), store.load().model)
+
+    store.save(ProfileRecord(model = ActiveModel.GeminiNano, onboarded = true))
+    assertEquals(ActiveModel.GeminiNano, store.load().model)
 
     store.save(ProfileRecord(model = ActiveModel.None, onboarded = true))
     assertEquals(ActiveModel.None, store.load().model)

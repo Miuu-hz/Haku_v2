@@ -85,6 +85,7 @@ class ChatRouterTest {
       "ไปคลินิกทันตกรรมวันไหน",
       "เพื่อนชวนไปเที่ยวเชียงใหม่เดือนไหน",
       "เดือนที่แล้วบินไปเที่ยวญี่ปุ่นกับใคร",
+      "แวะร้านหนังสือ สยาม ได้หนังสืออะไรมา",
     )
     for (q in questions) {
       assertEquals(ChatRoute.DIARY, ChatRouter.route(q, isQuestion = true, hasTimeWord = false, hasWordHit = false), q)

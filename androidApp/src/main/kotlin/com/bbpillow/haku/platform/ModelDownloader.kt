@@ -43,10 +43,15 @@ data class DownloadState(
  * another while one is running returns false instead of queueing).
  *
  * Every HTTP request it opens is handed to [onConnection] (E3 connection log), redirect hops included.
+ *
+ * Mobile data: a download only runs on a metered network when the user said so for that start ([allowMetered]).
+ * Otherwise it stops before connecting, or mid-file when Wi-Fi drops, and keeps the `.part` (a 3.7 GB file over
+ * mobile data cost ~570 mAh on the Fold8, 2026-12-01).
  */
 class ModelDownloader(
   private val dir: File,
   private val scope: CoroutineScope,
+  private val isMetered: () -> Boolean,
   private val onConnection: suspend (ConnectionRecord) -> Unit,
 ) {
   private val _state = MutableStateFlow<DownloadState?>(null)
@@ -56,8 +61,8 @@ class ModelDownloader(
 
   fun file(choice: ModelChoice) = File(dir, choice.fileName)
 
-  /** Starts or resumes [choice]. Returns false when another model is actively downloading right now. */
-  fun start(choice: ModelChoice): Boolean {
+  /** Starts or resumes [choice]; [allowMetered] = the user agreed to mobile data. False when another model is downloading. */
+  fun start(choice: ModelChoice, allowMetered: Boolean = false): Boolean {
     val previous = job
     val current = _state.value
     if (previous?.isActive == true && !previous.isCancelled) {
@@ -69,7 +74,7 @@ class ModelDownloader(
     job = scope.launch(Dispatchers.IO) {
       try {
         previous?.cancelAndJoin() // a paused job may still be writing its last chunk: never two writers on the .part file
-        download(choice)
+        download(choice, allowMetered)
       } catch (e: CancellationException) {
         if (job === coroutineContext[Job]) {
           _state.value = _state.value?.takeIf { it.choice == choice && !it.done }?.copy(paused = true) ?: _state.value
@@ -123,9 +128,9 @@ class ModelDownloader(
     }
   }
 
-  /** App start after onboarding: continue a download the process lost. No-op when nothing was started. */
+  /** App start after onboarding: continue a download the process lost, on Wi-Fi only. No-op when nothing was started. */
   fun resumeIfPartial(choice: ModelChoice) {
-    if (_state.value?.paused == true || choice in pausedChoices) return
+    if (_state.value?.paused == true || choice in pausedChoices || isMetered()) return
     val previous = job
     if (previous?.isActive == true && !previous.isCancelled) return
     scope.launch(Dispatchers.IO) {
@@ -134,10 +139,11 @@ class ModelDownloader(
     }
   }
 
-  private suspend fun download(choice: ModelChoice) {
+  private suspend fun download(choice: ModelChoice, allowMetered: Boolean) {
     val out = file(choice)
     val part = partOf(choice)
     if (out.exists()) return finished(choice)
+    if (!allowMetered && isMetered()) throw IOException(WAIT_WIFI)
     dir.mkdirs()
     // one retry from zero when the partial file turns out to belong to another version of the file
     repeat(2) {
@@ -173,7 +179,7 @@ class ModelDownloader(
             throw IOException("HTTP ${decision.status}")
           }
           is ResumeDecision.Write -> {
-            write(choice, conn, part, decision) { received += it }
+            write(choice, conn, part, decision, allowMetered) { received += it }
             if (!DownloadResume.isComplete(part.length(), decision.totalBytes)) throw IOException("ไฟล์ไม่ครบ")
             rename(choice, part, out)
             result = OK
@@ -203,9 +209,17 @@ class ModelDownloader(
     }
   }
 
-  private suspend fun write(choice: ModelChoice, conn: HttpURLConnection, part: File, decision: ResumeDecision.Write, onBytes: (Int) -> Unit) {
+  private suspend fun write(
+    choice: ModelChoice,
+    conn: HttpURLConnection,
+    part: File,
+    decision: ResumeDecision.Write,
+    allowMetered: Boolean,
+    onBytes: (Int) -> Unit,
+  ) {
     var have = decision.fromByte
     var lastReported = -1
+    var chunks = 0
     conn.inputStream.use { input ->
       FileOutputStream(part, decision.fromByte > 0).use { output ->
         val buf = ByteArray(BUFFER)
@@ -216,6 +230,8 @@ class ModelDownloader(
           output.write(buf, 0, n)
           have += n
           onBytes(n)
+          // ponytail: polls every ~16 MB instead of a NetworkCallback; at most 16 MB more leaks onto mobile data
+          if (!allowMetered && ++chunks % NETWORK_CHECK_CHUNKS == 0 && isMetered()) throw IOException(WAIT_WIFI)
           coroutineContext.ensureActive()
           val fraction = DownloadResume.fraction(have, decision.totalBytes)
           val permille = (fraction * 1000).toInt()
@@ -245,5 +261,7 @@ class ModelDownloader(
     const val FAILED = "ไม่สำเร็จ"
     const val TIMEOUT_MS = 30_000
     const val BUFFER = 256 * 1024
+    const val NETWORK_CHECK_CHUNKS = 64
+    const val WAIT_WIFI = "ไม่ได้ต่อ Wi-Fi หยุดรอไว้ก่อน กดโหลดต่อเมื่อต่อ Wi-Fi แล้ว"
   }
 }

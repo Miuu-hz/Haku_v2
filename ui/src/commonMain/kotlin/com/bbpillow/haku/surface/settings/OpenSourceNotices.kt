@@ -9,6 +9,7 @@ val OpenSourceNotices: List<OpenSourceNotice> = listOf(
   OpenSourceNotice("ข้อความ GPL-3.0", "ส่วนที่ LGPL-3.0 อ้างถึง", "GPL-3.0", "GPL-3.0.txt"),
   OpenSourceNotice("ข้อมูลแผนที่ OpenStreetMap", "© OpenStreetMap contributors · openstreetmap.org/copyright", "ODbL 1.0"),
   OpenSourceNotice("SQLCipher", "เข้ารหัสฐานข้อมูลในเครื่อง", "BSD-style (Zetetic)", "SQLCipher.txt"),
+  OpenSourceNotice("Bouncy Castle", "สร้างกุญแจเข้ารหัสไฟล์สำรอง (Argon2id)", "MIT (Bouncy Castle Licence)", "BouncyCastle.txt"),
   OpenSourceNotice("MCP Kotlin SDK", "เชื่อมต่อบริการภายนอก", "Apache-2.0 / MIT", "MCP-Kotlin-SDK.txt"),
   OpenSourceNotice("LiteRT-LM", "รันโมเดล AI ในเครื่อง", "Apache-2.0", "Apache-2.0.txt"),
   OpenSourceNotice("Google AI Edge Gallery", "โค้ดบางส่วนดัดแปลงมาจากโครงการนี้", "Apache-2.0", "Apache-2.0.txt"),

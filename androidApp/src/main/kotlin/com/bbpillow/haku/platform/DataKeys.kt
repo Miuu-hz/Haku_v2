@@ -147,6 +147,61 @@ object DataKeys {
   private fun driver(passphrase: ByteArray) = SQLCipherDriver(passphrase, null, keepFile)
 
   /** Raw-key form `x'<64 hex>'` skips SQLCipher's PBKDF2, so opening stays instant; the key is already random. */
+  internal fun formatRawKeyPassphrase(rawKey: ByteArray): ByteArray {
+    require(rawKey.size == 32) { "Expected 32-byte raw SQLCipher key, got ${rawKey.size}" }
+    return "x'${rawKey.joinToString("") { "%02x".format(it) }}'".encodeToByteArray()
+  }
+
+  /** Verifies that [dbFile] opens with [rawKey], can query `sqlite_master`, and passes `PRAGMA quick_check(1)`. */
+  internal fun verifyEncryptedDatabase(dbFile: File, rawKey: ByteArray): Boolean {
+    if (!dbFile.isFile) return false
+    System.loadLibrary("sqlcipher")
+    val passphrase = formatRawKeyPassphrase(rawKey)
+    return try {
+      driver(passphrase).open(dbFile.path).use { conn ->
+        // An empty file opens as a new empty DB and passes quick_check, so also require the capture table every install has.
+        conn.prepare("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'events'").use { st ->
+          check(st.step() && st.getLong(0) == 1L)
+        }
+        conn.prepare("PRAGMA quick_check(1)").use { st ->
+          check(st.step())
+          check(st.getText(0).equals("ok", ignoreCase = true))
+        }
+      }
+      true
+    } catch (_: Throwable) {
+      false
+    } finally {
+      passphrase.fill(0)
+      listOf("-wal", "-shm", "-journal").forEach { s -> File(dbFile.path + s).delete() }
+    }
+  }
+
+  /** Exports the live encrypted [conn] into a fresh SQLCipher database at [destFile] keyed with [rawKey]. */
+  internal fun exportEncryptedSnapshot(conn: SQLiteConnection, destFile: File, rawKey: ByteArray) {
+    listOf("", "-wal", "-shm", "-journal").forEach { s -> File(destFile.path + s).delete() }
+    val passphrase = formatRawKeyPassphrase(rawKey)
+    val alias = "backup_enc_${System.nanoTime()}" // unique: a failed DETACH must not block the next backup's ATTACH
+    var attached = false
+    try {
+      val userVersion = conn.prepare("PRAGMA user_version").use { st ->
+        if (st.step()) st.getLong(0) else 0L
+      }
+      conn.execSQL("ATTACH DATABASE '${destFile.path.replace("'", "''")}' AS $alias KEY \"${passphrase.decodeToString()}\"")
+      attached = true
+      conn.prepare("SELECT sqlcipher_export('$alias')").use { it.step() }
+      if (userVersion != 0L) {
+        conn.execSQL("PRAGMA $alias.user_version = $userVersion")
+      }
+    } finally {
+      if (attached) {
+        runCatching { conn.execSQL("DETACH DATABASE $alias") }
+          .onFailure { android.util.Log.w("HakuBackup", "detach failed: ${it::class.simpleName}") }
+      }
+      passphrase.fill(0)
+    }
+  }
+
   private fun dbPassphrase(context: Context): ByteArray {
     val f = File(context.noBackupFilesDir, DB_KEY_FILE)
     val raw = if (f.exists()) cipher.open(f.readBytes()) else ByteArray(32).also {
@@ -155,7 +210,11 @@ object DataKeys {
       FileOutputStream(tmp).use { out -> out.write(cipher.seal(it)); out.fd.sync() } // durable before any DB uses it
       check(tmp.renameTo(f)) { "could not store the database key" }
     }
-    return "x'${raw.joinToString("") { "%02x".format(it) }}'".encodeToByteArray()
+    return try {
+      formatRawKeyPassphrase(raw)
+    } finally {
+      raw.fill(0)
+    }
   }
 
   private fun isPlaintextSqlite(db: File): Boolean = db.exists() && db.length() >= 16 &&

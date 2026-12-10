@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.android)
@@ -13,9 +15,23 @@ android {
     applicationId = "com.bbpillow.haku"
     minSdk = 31
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.0.1"
+    versionCode = 5
+    versionName = "0.0.5"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  // Play upload key lives outside git, next to the repos: D:\code\Haku Project\haku-signing.properties.
+  // ponytail: absent file = unsigned release, same as before
+  val signingProps = rootProject.file("../haku-signing.properties")
+  if (signingProps.exists()) {
+    val p = Properties().apply { signingProps.inputStream().use { load(it) } }
+    signingConfigs.create("upload") {
+      storeFile = file(p.getProperty("storeFile"))
+      storePassword = p.getProperty("storePassword")
+      keyAlias = p.getProperty("keyAlias")
+      keyPassword = p.getProperty("keyPassword")
+    }
+    buildTypes.getByName("release").signingConfig = signingConfigs.getByName("upload")
   }
 
   // BuildConfig.DEBUG gates logs that carry personal data (presence times, event ids) out of release builds
@@ -53,6 +69,7 @@ dependencies {
   implementation(libs.ktor.client.android)
   implementation(libs.ktor.client.core)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.mlkit.genai.prompt)
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.ext.junit)
 }

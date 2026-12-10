@@ -17,6 +17,7 @@ import com.bbpillow.haku.memory.ExportGoalRecord
 import com.bbpillow.haku.memory.ExportGoalStepRecord
 import com.bbpillow.haku.memory.ExportLifeAreaRecord
 import com.bbpillow.haku.memory.ExportMinimumRecord
+import com.bbpillow.haku.memory.ExportPageRecord
 import com.bbpillow.haku.memory.ExportPlaceRecord
 import com.bbpillow.haku.memory.ExportRouteExampleRecord
 import com.bbpillow.haku.memory.ExportWeeklyReviewRecord
@@ -28,6 +29,8 @@ import com.bbpillow.haku.memory.Provenance
 import com.bbpillow.haku.network.ConnectionRecord
 import com.bbpillow.haku.network.ConnectionRepository
 import com.bbpillow.haku.network.external.ExternalMemoryRepository
+import com.bbpillow.haku.page.CategoryRecord
+import com.bbpillow.haku.page.PageRepository
 import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import com.bbpillow.haku.surface.chat.ChatRoute
 import com.bbpillow.haku.surface.chat.RouteExampleRepository
@@ -89,6 +92,9 @@ data class TransparencyUiState(
   val connectionsTotal: String = "",
   val standing: List<StandingItem> = emptyList(),
   val stoppedLines: List<StoppedLine> = emptyList(),
+  val pageCount: Int = 0,
+  val blockCount: Int = 0,
+  val pagesSummary: String = "หน้า $pageCount · บล็อก $blockCount",
 )
 
 /** "What Haku remembers about you" (P3.4, assets E1/E2/E3): core memory by category, forget per fact, connections. Stateless. */
@@ -106,6 +112,8 @@ class TransparencyPresenter(
   private val goals: GoalRepository? = null,
   /** Outside-AI projects, connections, proposed notes and access log for the export; null only in older tests. */
   private val external: ExternalMemoryRepository? = null,
+  /** Block pages for transparency counts and export; null only in older tests. */
+  private val pages: PageRepository? = null,
   private val nowMs: () -> Long,
 ) {
   fun load(): TransparencyUiState {
@@ -121,23 +129,31 @@ class TransparencyPresenter(
     )
   }
 
-  private fun state(egressToday: Int, connections: List<ConnectionItem>, connectionsTotal: String) = TransparencyUiState(
-    categories = memory.listCategories().map { c ->
-      val facts = memory.readCategory(c.slug).map {
-        MemoryFact(c.slug, it.id, it.text, ThaiDateFormat.shortDate(MemoryFormat.dayOf(it.atEpochMs + tzOffsetMinutes * 60_000L)), it.provenance)
-      }
-      val (title, description) = thaiNames[c.slug] ?: (c.slug to c.description)
-      MemoryCategoryItem(c.slug, title, description, facts.size, facts)
-    },
-    egressToday = egressToday,
-    dreamReports = memory.listDreamDays().takeLast(MAX_DREAM_REPORTS).reversed().mapNotNull { d ->
-      memory.readDreamReport(d)?.let { DreamReportItem(d, ThaiDateFormat.shortDate(d), it.trim()) }
-    },
-    connections = connections,
-    connectionsTotal = connectionsTotal,
-    standing = memory.readStanding().map { StandingItem(it.id, it.text) },
-    stoppedLines = stoppedLines(),
-  )
+  private fun state(egressToday: Int, connections: List<ConnectionItem>, connectionsTotal: String): TransparencyUiState {
+    val allPages = pages?.pages(null).orEmpty()
+    val pageCount = allPages.size
+    val blockCount = if (pages == null) 0 else allPages.sumOf { pages.blocks(it.id).size }
+    return TransparencyUiState(
+      categories = memory.listCategories().map { c ->
+        val facts = memory.readCategory(c.slug).map {
+          MemoryFact(c.slug, it.id, it.text, ThaiDateFormat.shortDate(MemoryFormat.dayOf(it.atEpochMs + tzOffsetMinutes * 60_000L)), it.provenance)
+        }
+        val (title, description) = thaiNames[c.slug] ?: (c.slug to c.description)
+        MemoryCategoryItem(c.slug, title, description, facts.size, facts)
+      },
+      egressToday = egressToday,
+      dreamReports = memory.listDreamDays().takeLast(MAX_DREAM_REPORTS).reversed().mapNotNull { d ->
+        memory.readDreamReport(d)?.let { DreamReportItem(d, ThaiDateFormat.shortDate(d), it.trim()) }
+      },
+      connections = connections,
+      connectionsTotal = connectionsTotal,
+      standing = memory.readStanding().map { StandingItem(it.id, it.text) },
+      stoppedLines = stoppedLines(),
+      pageCount = pageCount,
+      blockCount = blockCount,
+      pagesSummary = "หน้า $pageCount · บล็อก $blockCount",
+    )
+  }
 
   private fun stoppedLines(): List<StoppedLine> {
     val names = places.list().associate { p -> p.id to (p.label.takeIf { p.confirmed } ?: p.autoName) }
@@ -230,7 +246,35 @@ class TransparencyPresenter(
     places = places.list().filter { it.lifeArea != null || it.arrivalNudge != ArrivalNudge.OFF }.map { p ->
       ExportPlaceRecord(p.label ?: p.autoName ?: UNNAMED_PLACE, p.lifeArea, p.arrivalNudge)
     },
+    pages = exportPages(),
   )
+
+  private fun exportPages(): List<ExportPageRecord> {
+    val store = pages ?: return emptyList()
+    val categoryById = store.categories().associateBy { it.id }
+    return store.pages(null).map { page ->
+      ExportPageRecord(
+        title = page.title,
+        categoryPath = categoryPath(page.categoryId, categoryById),
+        tags = page.tags,
+        aiExternal = page.aiExternal,
+        blocks = store.blocks(page.id),
+      )
+    }
+  }
+
+  private fun categoryPath(categoryId: String?, categoryById: Map<String, CategoryRecord>): List<String> {
+    if (categoryId == null) return emptyList()
+    val names = mutableListOf<String>()
+    val seen = mutableSetOf<String>()
+    var curId: String? = categoryId
+    while (curId != null && seen.add(curId)) {
+      val cat = categoryById[curId] ?: break
+      names += cat.name
+      curId = cat.parentId
+    }
+    return names.asReversed()
+  }
 
   private fun exportGoals(): List<ExportGoalRecord> {
     val store = goals ?: return emptyList()

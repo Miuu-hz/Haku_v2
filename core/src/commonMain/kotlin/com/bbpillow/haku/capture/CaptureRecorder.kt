@@ -10,6 +10,8 @@ data class CalendarRowInput(
   val canceled: Boolean = false,
   val declined: Boolean = false,
   val location: String? = null,
+  /** Event colour, else its calendar's colour, as the device calendar app shows it (ARGB). */
+  val colorArgb: Int? = null,
 )
 
 /**

@@ -42,6 +42,7 @@ class MemoryStore(
     MemoryLevel.CORE -> readCategory(ref.group)
     MemoryLevel.STANDING -> readStanding()
     MemoryLevel.INTENTION -> readIntentions()
+    MemoryLevel.PAGE -> emptyList() // block pages live in PageRepository, not MemoryStore
   }.firstOrNull { it.id == ref.id }
 
   override fun promote(from: MemoryRef, to: PromotionTarget): MemoryRecord? {
