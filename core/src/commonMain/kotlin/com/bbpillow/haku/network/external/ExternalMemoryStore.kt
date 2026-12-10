@@ -71,7 +71,12 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     args,
   ) { st -> ExternalConnectionRecord(st.getText(0), st.getText(1), split(st.getText(2)), st.getLong(3), st.getLong(4) != 0L) }
 
-  override fun revokeConnection(id: String) = exec("UPDATE ext_connections SET revoked = 1 WHERE id = ?", listOf(id))
+  // Drop grants and pending consent requests too, so a re-added connection with the same id must ask again.
+  override fun revokeConnection(id: String) = inTransaction {
+    exec("UPDATE ext_connections SET revoked = 1 WHERE id = ?", listOf(id))
+    exec("DELETE FROM ext_grants WHERE connection_id = ?", listOf(id))
+    exec("DELETE FROM ext_consent_requests WHERE connection_id = ?", listOf(id))
+  }
 
   override fun putGrant(record: ExternalGrantRecord) = exec(
     "INSERT OR REPLACE INTO ext_grants(connection_id, project_id, until_ms, once) VALUES(?, ?, ?, ?)",

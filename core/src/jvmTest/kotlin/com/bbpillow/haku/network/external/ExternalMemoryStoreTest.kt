@@ -64,6 +64,16 @@ class ExternalMemoryStoreTest {
     assertEquals(3, store.log(3).size)
   }
 
+  @Test fun `revoke drops grants so a re-added connection must ask again`() {
+    store.putProject(ExternalProjectRecord("p1", "n", setOf("you"), ExternalAccess.READ, 1L))
+    store.putConnection(ExternalConnectionRecord("c1", "l", setOf("p1"), 1L))
+    store.putGrant(ExternalGrantRecord("c1", "p1", 99L, false))
+    assertTrue(store.activeGrant("c1", "p1", 0L) != null)
+    store.revokeConnection("c1")
+    store.putConnection(ExternalConnectionRecord("c1", "l", setOf("p1"), 2L))
+    assertNull(store.activeGrant("c1", "p1", 0L))
+  }
+
   @Test fun clearWipesEverything() {
     store.putProject(ExternalProjectRecord("p1", "n", setOf("you"), ExternalAccess.READ, 1L))
     store.putConnection(ExternalConnectionRecord("c1", "l", setOf("p1"), 1L))
