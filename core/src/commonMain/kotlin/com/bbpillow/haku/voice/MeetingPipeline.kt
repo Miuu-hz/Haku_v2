@@ -179,7 +179,12 @@ class MeetingPipeline(
         failedClips++
         ""
       }
-      rawClips += raw
+      if (raw.isNotEmpty() && TranscriptCleaner.isRefusal(raw)) {
+        failedClips++
+        rawClips += ""
+      } else {
+        rawClips += TranscriptCleaner.clean(raw)
+      }
       onProgress(MeetingProgressEvent.Transcribing(idx + 1, speechSpans.size))
     }
 
@@ -236,6 +241,15 @@ class MeetingPipeline(
 object MeetingPageBuilder {
   private const val MIN_MS = 60_000L
   private val WHITESPACE = Regex("\\s+")
+  private val INLINE_CONTEXT = Regex(
+    """(?:[\s*·|\-–—]+)?(?:บริบท|context)\s*[:：]""",
+    RegexOption.IGNORE_CASE,
+  )
+  private val LEADING_PREFIX = Regex("""^[\s#*_\-•>]+""")
+  private val LEADING_LABEL = Regex(
+    """^(?:หัวข้อการประชุม|หัวข้อ|ชื่อเรื่อง|เรื่อง|topic|title|subject)\s*[:：]\s*""",
+    RegexOption.IGNORE_CASE,
+  )
 
   /** Decodes [byteCount] little-endian 16-bit PCM bytes into [dest] at [destOffset]. Returns samples written. */
   fun decodePcm16LeInto(bytes: ByteArray, byteCount: Int, dest: ShortArray, destOffset: Int): Int {
@@ -266,12 +280,53 @@ object MeetingPageBuilder {
     return "ประชุม ${ThaiDateFormat.shortDate(day)} $hhmm"
   }
 
-  /** Collapses line breaks/whitespace, truncates at [GraphemeBoundary] to [PageRules.MAX_TITLE_CHARS], or falls back. */
+  /** Takes the first non-blank line, strips context/labels/markdown/quotes, truncates at [GraphemeBoundary], or falls back. */
   fun sanitizeTitle(rawTopic: String, startedUtcMs: Long, tzOffsetMinutes: Int): String {
-    val collapsed = rawTopic.replace(WHITESPACE, " ").trim()
+    val firstLine = rawTopic.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    if (firstLine.isEmpty()) return fallbackTitle(startedUtcMs, tzOffsetMinutes)
+
+    val beforeContext = INLINE_CONTEXT.find(firstLine)
+      ?.let { firstLine.substring(0, it.range.first) }
+      ?: firstLine
+
+    var current = stripPrefixesAndLabels(beforeContext)
+    var prev: String
+    do {
+      prev = current
+      current = current
+        .replace("**", "")
+        .replace("__", "")
+        .replace("`", "")
+        .trim()
+      current = stripMatchingOuterQuotes(current).trim()
+      current = stripPrefixesAndLabels(current)
+    } while (current != prev)
+
+    val collapsed = current.replace(WHITESPACE, " ").trim()
     if (collapsed.isEmpty()) return fallbackTitle(startedUtcMs, tzOffsetMinutes)
     val truncated = truncateAtGrapheme(collapsed, PageRules.MAX_TITLE_CHARS)
     return truncated.ifEmpty { fallbackTitle(startedUtcMs, tzOffsetMinutes) }
+  }
+
+  private fun stripPrefixesAndLabels(text: String): String {
+    var current = text
+    while (true) {
+      val afterPrefix = LEADING_PREFIX.replace(current, "")
+      val afterLabel = LEADING_LABEL.replace(afterPrefix, "")
+      if (afterLabel == current) return current.trim()
+      current = afterLabel
+    }
+  }
+
+  private fun stripMatchingOuterQuotes(text: String): String {
+    if (text.length < 2) return text
+    val first = text.first()
+    val last = text.last()
+    val isPair = (first == '"' && last == '"') ||
+      (first == '\'' && last == '\'') ||
+      (first == '“' && last == '”') ||
+      (first == '‘' && last == '’')
+    return if (isPair) text.substring(1, text.length - 1) else text
   }
 
   /** Builds a [PageKind.MEETING] page and ordered [BlockRecord]s complying with [PageRules]. */

@@ -32,6 +32,71 @@ class TranscriptRefinerTest {
     assertEquals("ไฟล์งบอยู่ในโฟลเดอร์", TranscriptCleaner.clean("ไฟล์งบอยู่ในโฟลเดอร์"))
   }
 
+  @Test fun cleanDropsThaiAndEnglishRefusalsAndMetaAnswers() {
+    listOf(
+      "ผมไม่สามารถถอดเสียงพูดจากไฟล์เสียงได้ครับ",
+      "ขออภัยครับ ผมไม่สามารถถอดเสียงนี้ได้",
+      "ขออภัยค่ะ ดิฉันไม่สามารถถอดความจากไฟล์เสียงได้",
+      "ไม่สามารถฟังเสียงและไม่สามารถแปลงเสียงในไฟล์นี้ได้",
+      "ไม่สามารถประมวลผลไฟล์เสียงได้ในขณะนี้",
+      "ไม่สามารถเข้าถึงไฟล์เสียงหรือเล่นไฟล์เสียงได้",
+      "ไม่สามารถรับฟังและไม่สามารถทำตามคำขอได้",
+      "ไม่มีไฟล์เสียงให้ประมวลผล",
+      "ในฐานะโมเดลภาษา ฉันเป็นโมเดลภาษาจึงช่วยเรื่องนี้ไม่ได้",
+      "ในฐานะ AI ไม่สามารถตอบได้",
+      "ในฐานะเอไอ ไม่สามารถถอดความได้",
+      "I cannot transcribe this audio",
+      "As an AI language model, I can't listen to audio",
+      "I'm sorry, I am unable to process or access this audio.",
+      "I do not have the ability to hear audio clips.",
+      "Please provide an audio file to continue.",
+      "No audio file detected in this message.",
+      "I cannot transcribe this audio ถอดเสียงพูดภาษาไทยในไฟล์เสียงนี้เป็นข้อความ",
+    ).forEach {
+      assertTrue(TranscriptCleaner.isRefusal(it), "expected refusal: $it")
+      assertEquals("", TranscriptCleaner.clean(it), "expected empty clean: $it")
+    }
+    assertFalse(TranscriptCleaner.isRefusal(""))
+    assertFalse(TranscriptCleaner.isRefusal("   \n\t "))
+  }
+
+  @Test fun isRefusalDetectsVerboseRefusalsWithoutDroppingRealSpeech() {
+    val verboseRefusal =
+      "ขออภัยค่ะ เนื่องจากฉันเป็นโมเดลภาษา จึงไม่สามารถถอดเสียงหรือเข้าถึงไฟล์เสียงที่คุณส่งมาได้ในขณะนี้ " +
+        "กรุณาตรวจสอบและอัปโหลดไฟล์เสียงใหม่อีกครั้งเพื่อให้ระบบสามารถดำเนินการต่อไปได้อย่างถูกต้องครบถ้วน " +
+        "ขออภัยในความไม่สะดวกมา ณ ที่นี้ด้วยค่ะ"
+    val verboseLen = verboseRefusal.filterNot { it.isWhitespace() }.length
+    assertTrue(verboseLen in 201..400, "expected verbose refusal compact length in 201..400, got $verboseLen")
+    assertTrue(TranscriptCleaner.isRefusal(verboseRefusal))
+    assertEquals("", TranscriptCleaner.clean(verboseRefusal))
+
+    val longSpeech =
+      "วันนี้ทีมวิศวกรรมประชุมเรื่องระบบบันทึกเสียงและอัปโหลดไฟล์เสียงขึ้นเซิร์ฟเวอร์ในโปรเจกต์ใหม่ " +
+        "เราวางแผนทดสอบการถอดเสียงและปรับปรุงคุณภาพเสียงให้ดีขึ้นในไตรมาสหน้า ".repeat(6)
+    val longLen = longSpeech.filterNot { it.isWhitespace() }.length
+    assertTrue(longLen > 400, "expected long speech compact length > 400, got $longLen")
+    assertFalse(TranscriptCleaner.isRefusal(longSpeech))
+    assertEquals(longSpeech.trim(), TranscriptCleaner.clean(longSpeech))
+
+    val shortSpeech = "ไฟล์เสียงประชุมเมื่อเช้าอยู่ในโฟลเดอร์โปรเจกต์แล้ว"
+    assertFalse(TranscriptCleaner.isRefusal(shortSpeech))
+    assertEquals(shortSpeech, TranscriptCleaner.clean(shortSpeech))
+  }
+
+  @Test fun isRefusalKeepsRealMeetingSpeech() {
+    listOf(
+      "ขออภัยครับ วันนี้ไม่สามารถมาประชุมได้",
+      "ลูกค้าบอกว่าไม่สามารถรับฟังข้อเสนอนี้ได้ในตอนนี้",
+      "I can't access the server from home today",
+      "As an AI team we ship weekly",
+      "ทีมเราในฐานะ AI ทีมต้องส่งงานทุกสัปดาห์",
+    ).forEach { assertFalse(TranscriptCleaner.isRefusal(it), it) }
+    // a refusal phrase deep inside real speech about audio is still speech
+    val speech = "วันนี้คุยเรื่องระบบอัดเสียงในห้องประชุมกันนานมากเลยครับ แล้วพบว่าเครื่องเก่าไม่สามารถแปลงเสียงได้"
+    assertFalse(TranscriptCleaner.isRefusal(speech))
+    assertTrue(TranscriptCleaner.isRefusal("ผมไม่สามารถถอดเสียงพูดจากไฟล์เสียงได้ครับ"))
+  }
+
   @Test fun acceptsSmallCorrection() = runTest {
     val r = TranscriptRefiner({ p ->
       when {

@@ -61,6 +61,8 @@ fun SettingsScreen(
   planLabel: String = "ระดับฟรี",
   captureOn: Boolean = false,
   onToggleCapture: (Boolean) -> Unit = {},
+  pcConnectOn: Boolean = false,
+  onOpenPcConnect: () -> Unit = {},
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
   Column(
@@ -73,6 +75,12 @@ fun SettingsScreen(
     NavRow(HakuIcons.Box, "AI ในเครื่อง", state.activeModelLabel, onOpenLlmSettings)
     NavRow(HakuIcons.Spark, "ความสามารถเสริม", "ทักษะในเครื่องและบริการภายนอก (MCP)", onOpenExtensions)
     NavRow(HakuIcons.Spark, "AI ภายนอก (กุญแจของคุณเอง)", "ส่งเฉพาะข้อความที่คุณกดยืนยันทีละครั้ง", onOpenExternalAi)
+    NavRow(
+      HakuIcons.Route,
+      "เชื่อมคอม",
+      if (pcConnectOn) "เปิดอยู่ · คอมในวง Wi-Fi เดียวกันเชื่อมได้" else "ปิดอยู่ · ค้นและอ่านความจำจากคอมผ่าน Wi-Fi",
+      onOpenPcConnect,
+    )
     NavRow(HakuIcons.Grid, "ประวัติการทำงาน", "ทุกคำสั่งที่ Haku ทำแทนคุณ และปุ่มหยุดทั้งหมด", onOpenAudit)
     NavRow(HakuIcons.Spark, "ตรวจบริบทล่าสุด", "สิ่งที่ส่งให้โมเดลในคำถามล่าสุด", onOpenInspector)
 

@@ -13,7 +13,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.bbpillow.haku.MainActivity
 import com.bbpillow.haku.R
-import com.bbpillow.haku.TAB_FOLLOW
 import com.bbpillow.haku.network.external.ExternalConsentPromptOutput
 
 /**
@@ -36,7 +35,7 @@ class ExternalConsentNotifier(private val context: Context) {
     val open = PendingIntent.getActivity(
       context,
       NOTIFICATION_BASE_ID,
-      MainActivity.intent(context, TAB_FOLLOW),
+      MainActivity.pcConnectIntent(context),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
     val notification = NotificationCompat.Builder(context, CHANNEL_ID)

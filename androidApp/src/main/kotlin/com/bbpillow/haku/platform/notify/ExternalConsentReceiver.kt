@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.bbpillow.haku.HakuApplication
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** X1b: the three buttons of [ExternalConsentNotifier], answered through the gateway. An unknown or already answered request just clears the notification. */
@@ -25,6 +26,7 @@ class ExternalConsentReceiver : BroadcastReceiver() {
           }
         }
         ExternalConsentNotifier.cancel(app, id)
+        graph.externalDataVersion.update { it + 1 }
       } finally {
         pending.finish()
       }

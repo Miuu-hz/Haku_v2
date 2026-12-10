@@ -372,6 +372,22 @@ fun MainShell(
       openPageId = id
     }
   }
+  val requestedPcConnect by graph.openPcConnect.collectAsState()
+  LaunchedEffect(requestedPcConnect) {
+    if (!requestedPcConnect) return@LaunchedEffect
+    graph.openPcConnect.value = false
+    plusOpen = false
+    modelsOpen = false
+    a2aOpen = false
+    editingTaskId = null
+    openPageId = null
+    openPageIsNew = false
+    meetingOpen = false
+    chatOpen = false
+    llmFromChat = false
+    settingsPage.value = SettingsPage.PC_CONNECT
+    settingsOpen = true
+  }
   val meetingState by graph.meetingRecorder.state.collectAsState()
   LaunchedEffect(Unit) { graph.meetingRecorder.refreshPending() }
   val shared by graph.sharedIn.collectAsState()
@@ -670,6 +686,7 @@ private fun SettingsTab(
     SettingsPage.LLM -> return LlmSettingsHost(graph, onOpenModels, onLlmBack)
     SettingsPage.AUDIT -> return AuditTab(graph) { page = SettingsPage.MAIN }
     SettingsPage.EXTERNAL_AI -> return ExternalAiHost(graph) { page = SettingsPage.MAIN }
+    SettingsPage.PC_CONNECT -> return PcConnectHost(graph, activity) { page = SettingsPage.MAIN }
     SettingsPage.HEALTH -> return HealthHost(graph, FullScreenPadding) { page = SettingsPage.MAIN }
     SettingsPage.INSPECTOR -> return ContextInspectorScreen(graph.lastContext.last.collectAsState().value, onBack = { page = SettingsPage.MAIN }, contentPadding = FullScreenPadding)
     SettingsPage.PRIVACY -> return PrivacyNoticeScreen(onBack = { page = SettingsPage.MAIN }, contentPadding = FullScreenPadding)
@@ -732,6 +749,8 @@ private fun SettingsTab(
     onOpenAudit = { page = SettingsPage.AUDIT },
     onOpenInspector = { page = SettingsPage.INSPECTOR },
     onOpenExternalAi = { page = SettingsPage.EXTERNAL_AI },
+    pcConnectOn = graph.pcConnect.state.collectAsState().value.running,
+    onOpenPcConnect = { page = SettingsPage.PC_CONNECT },
     onOpenHealth = { page = SettingsPage.HEALTH },
     onOpenPrivacyNotice = { page = SettingsPage.PRIVACY },
     onOpenLicenses = { page = SettingsPage.LICENSES },
@@ -768,7 +787,7 @@ private fun SettingsTab(
 
 private val CAPTURE_KINDS = listOf(PermissionKind.LOCATION, PermissionKind.ACTIVITY, PermissionKind.CALENDAR)
 
-private enum class SettingsPage { MAIN, STYLE, BRIEF, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS, BACKUP }
+private enum class SettingsPage { MAIN, STYLE, BRIEF, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, PC_CONNECT, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS, BACKUP }
 
 /** P5.8: one switch per chat app, each saved at once. The listener reads the same store. */
 @Composable

@@ -1,12 +1,14 @@
-package com.bbpillow.haku
+package com.bbpillow.haku.platform.network
 
 import android.util.Log
 import com.bbpillow.haku.network.external.ExternalOutcome
 import com.bbpillow.haku.network.external.ExternalTool
 import com.bbpillow.haku.network.external.ExternalToolArgs
 import com.bbpillow.haku.network.external.ExternalToolOutput
+import com.bbpillow.haku.network.external.LanIpPolicy
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -16,6 +18,9 @@ import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -24,12 +29,14 @@ import org.json.JSONObject
 class McpHttpResponse(val status: Int, val body: String = "", val headers: Map<String, String> = emptyMap())
 
 /**
- * Debug-only MCP server (Streamable HTTP, JSON response mode, no SSE) so Claude Code can reach Haku's external memory
- * tools over `adb forward`. Transport only: JSON-RPC in, [callTool] (the gateway), JSON-RPC out.
+ * Local MCP server (Streamable HTTP, JSON response mode, no SSE) so Haku Desktop (or `adb forward` in debug builds)
+ * can reach Haku's external memory tools. Transport only: JSON-RPC in, [callTool] (the gateway), JSON-RPC out.
  *
- * Security: binds 127.0.0.1 only; other apps can still reach loopback, so every request needs `Authorization: Bearer <token>`
- * (random per [start], memory only, compared in constant time). A foreign `Origin` gets 403. Bodies are capped, reads time out.
- * Request bodies, queries and results are never logged: only method, tool, outcome, ms and sizes.
+ * Security: binds only to a validated private LAN IPv4 (or `127.0.0.1` when [allowLoopback] is true), rejects
+ * non-private peer source IPs before reading any request bytes, requires `Authorization: Bearer <token>` (256-bit
+ * random per [start], RAM-only, compared in constant time), and rejects foreign browser `Origin`s with 403.
+ * Plain HTTP over private LAN is an explicit accepted tradeoff for phase 1 (transport encryption is a later phase).
+ * Tokens, IP addresses, queries, and note bodies are never logged: only method, tool, outcome, duration, and sizes.
  *
  * [callTool] is blocking and must hop onto the DB thread itself (the SQLite connection is not thread-safe).
  */
@@ -39,15 +46,30 @@ class ExternalMcpHttpServer {
 
   val running: Boolean get() = socket?.isClosed == false
 
-  /** Starts (restarts, if running) on loopback [port] (0 = any free one). Returns the bearer token and the bound port. */
+  /**
+   * Starts (restarts, if running) on [bindAddress]:[port] (`0` = any free port).
+   * Returns the fresh 256-bit random hex bearer token and the bound port.
+   */
   @Synchronized
-  fun start(port: Int, versionName: String, callTool: (String, ExternalToolArgs) -> ExternalToolOutput): Pair<String, Int> {
+  fun start(
+    port: Int,
+    versionName: String,
+    bindAddress: InetAddress = InetAddress.getByName("127.0.0.1"),
+    allowLoopback: Boolean = true,
+    onActivity: () -> Unit = {},
+    callTool: (String, ExternalToolArgs) -> ExternalToolOutput,
+  ): Pair<String, Int> {
+    require(bindAddress is Inet4Address && LanIpPolicy.isValidBindIpv4(bindAddress.address, allowLoopback)) {
+      "refused non-private bind address"
+    }
     stop()
     val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
     val token = bytes.joinToString("") { "%02x".format(it) }
-    val server = ServerSocket(port, 8, InetAddress.getByName("127.0.0.1"))
-    val pool = Executors.newFixedThreadPool(
-      MAX_CONNECTIONS,
+    val server = ServerSocket(port, 8, bindAddress)
+    // Bounded queue: a LAN host opening many idle sockets gets refused instead of starving Desktop and consent.
+    val pool = ThreadPoolExecutor(
+      MAX_CONNECTIONS, MAX_CONNECTIONS, 0L, TimeUnit.MILLISECONDS,
+      ArrayBlockingQueue(MAX_CONNECTIONS),
       ThreadFactory { r -> Thread(r, "HakuMcpConn").apply { isDaemon = true } },
     )
     socket = server
@@ -55,26 +77,48 @@ class ExternalMcpHttpServer {
     Thread({
       while (!server.isClosed) {
         val client = try { server.accept() } catch (_: java.io.IOException) { break }
-        try { pool.execute { serve(client, token, versionName, callTool) } } catch (_: Exception) { client.close() }
+        val peer = client.inetAddress
+        if (peer !is Inet4Address || !LanIpPolicy.isAllowedPeerIpv4(peer.address, allowLoopback)) {
+          runCatching { client.close() } // never queue a socket from outside the private LAN
+          continue
+        }
+        runCatching { client.soTimeout = READ_TIMEOUT_MS }
+        try {
+          pool.execute { serve(client, token, versionName, allowLoopback, onActivity, callTool) }
+        } catch (_: Exception) {
+          runCatching { client.close() }
+        }
       }
     }, "HakuMcpAccept").apply { isDaemon = true }.start()
-    Log.i(TAG, "listening on 127.0.0.1:${server.localPort}")
+    Log.i(TAG, "listening port=${server.localPort} loopback=$allowLoopback")
     return token to server.localPort
   }
 
   @Synchronized
   fun stop() {
-    socket?.close()
+    runCatching { socket?.close() }
     executor?.shutdownNow()
     socket = null
     executor = null
   }
 
-  private fun serve(client: Socket, token: String, versionName: String, callTool: (String, ExternalToolArgs) -> ExternalToolOutput) {
+  private fun serve(
+    client: Socket,
+    token: String,
+    versionName: String,
+    allowLoopback: Boolean,
+    onActivity: () -> Unit,
+    callTool: (String, ExternalToolArgs) -> ExternalToolOutput,
+  ) {
     client.use { c ->
       val response = try {
         c.soTimeout = READ_TIMEOUT_MS
-        readAndHandle(c, token, versionName, callTool)
+        val peer = c.inetAddress
+        if (peer !is Inet4Address || !LanIpPolicy.isAllowedPeerIpv4(peer.address, allowLoopback)) {
+          McpHttpResponse(403, "forbidden peer")
+        } else {
+          readAndHandle(c, token, versionName, onActivity, callTool)
+        }
       } catch (_: SocketTimeoutException) {
         McpHttpResponse(408, "request timeout")
       } catch (t: Throwable) {
@@ -85,7 +129,13 @@ class ExternalMcpHttpServer {
     }
   }
 
-  private fun readAndHandle(c: Socket, token: String, versionName: String, callTool: (String, ExternalToolArgs) -> ExternalToolOutput): McpHttpResponse {
+  private fun readAndHandle(
+    c: Socket,
+    token: String,
+    versionName: String,
+    onActivity: () -> Unit,
+    callTool: (String, ExternalToolArgs) -> ExternalToolOutput,
+  ): McpHttpResponse {
     val input = BufferedInputStream(c.getInputStream())
     val deadline = System.currentTimeMillis() + TOTAL_TIMEOUT_MS
     val head = readHeaderBlock(input, deadline) ?: return McpHttpResponse(431, "headers too large")
@@ -99,9 +149,10 @@ class ExternalMcpHttpServer {
     }
     val method = request[0]
     val path = request[1].substringBefore('?')
-    // gate everything that needs no body first, so an unauthenticated peer never makes us read a body
+    // Gate everything that needs no body first, so an unauthenticated peer never makes us read a body.
     val early = checkRequestLine(method, path, headers, token)
     if (early != null) return early
+    onActivity()
     var body = ByteArray(0)
     if (method == "POST") {
       if ("transfer-encoding" in headers) return McpHttpResponse(411, "Content-Length required, chunked is not supported")
@@ -191,8 +242,13 @@ class ExternalMcpHttpServer {
    * with -32600; Streamable HTTP 2025-06-18 removed batching anyway.
    */
   internal fun handle(
-    method: String, path: String, headers: Map<String, String>, body: ByteArray,
-    token: String, versionName: String, callTool: (String, ExternalToolArgs) -> ExternalToolOutput,
+    method: String,
+    path: String,
+    headers: Map<String, String>,
+    body: ByteArray,
+    token: String,
+    versionName: String,
+    callTool: (String, ExternalToolArgs) -> ExternalToolOutput,
   ): McpHttpResponse {
     checkRequestLine(method, path, headers, token)?.let { return it }
     val msg = try {
@@ -229,7 +285,7 @@ class ExternalMcpHttpServer {
         val out = callTool(name.take(MAX_NAME), toArgs(args))
         val text = if (out.outcome == ExternalOutcome.OK) out.text else "${out.outcome.name}: ${out.text}"
         Log.i(TAG, "tools/call tool=${name.take(MAX_NAME)} outcome=${out.outcome} chars=${out.text.length} ms=${System.currentTimeMillis() - t0}")
-        if (out.outcome == ExternalOutcome.NEEDS_CONSENT) Log.i(TAG, "consent pending: allow it with EXT_PENDING / EXT_ALLOW")
+        if (out.outcome == ExternalOutcome.NEEDS_CONSENT) Log.i(TAG, "consent pending")
         val result = JSONObject()
           .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
           .put("isError", out.outcome != ExternalOutcome.OK)

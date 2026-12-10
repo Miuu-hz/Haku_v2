@@ -277,12 +277,12 @@ class MeetingPipelineTest {
   }
 
   @Test
-  fun allClipsRefusalsOrEchoesReturnsNoSpeech() = runTest {
+  fun allClipsEchoesReturnsNoSpeech() = runTest {
     val audio = tone(10.0) + silence(0.3) + tone(8.0)
     var idx = 0
     val responses = listOf(
-      "ขออภัยค่ะ ฉันไม่สามารถถอดเสียงพูดภาษาไทยจากไฟล์เสียงได้",
       "ถอดเสียงพูดภาษาไทยในไฟล์เสียงนี้เป็นข้อความ ตอบเฉพาะข้อความที่ได้ยิน",
+      "ตอบ เฉพาะ ข้อความ ที่ ได้ ยิน",
     )
     var generateCalled = false
     val pipeline = MeetingPipeline(
@@ -294,6 +294,56 @@ class MeetingPipelineTest {
     val out = pipeline.run(inputOf(audio))
     assertEquals(MeetingPipelineOutput.NoSpeech, out)
     assertFalse(generateCalled)
+  }
+
+  @Test
+  fun allClipsRefusalsReturnsAllClipsFailed() = runTest {
+    val audio = tone(10.0) + silence(0.3) + tone(8.0)
+    var idx = 0
+    val responses = listOf(
+      "ขออภัยครับ ผมไม่สามารถถอดเสียงนี้ได้",
+      "As an AI language model, I can't listen to audio",
+    )
+    var generateCalled = false
+    val pipeline = MeetingPipeline(
+      transcribe = { responses[idx++ % responses.size] },
+      generateText = { generateCalled = true; "หัวข้อ" },
+      newBlockId = ::newId,
+    )
+
+    val out = pipeline.run(inputOf(audio))
+    assertEquals(MeetingPipelineOutput.Failed(MeetingFailureReason.ALL_CLIPS_FAILED), out)
+    assertFalse(generateCalled)
+  }
+
+  @Test
+  fun refusalClipsDroppedBeforeTranscriptAndSummaryAndCountedAsFailed() = runTest {
+    val audio = tone(10.0) + silence(0.3) + tone(10.7) + silence(0.3) + tone(8.7)
+    var call = 0
+    val prompts = mutableListOf<String>()
+    val pipeline = MeetingPipeline(
+      transcribe = {
+        call++
+        when (call) {
+          1 -> "วันนี้อัปเดตความคืบหน้างานออกแบบหน้าจอ"
+          2 -> "ผมไม่สามารถถอดเสียงพูดจากไฟล์เสียงได้ครับ"
+          else -> "ส่วนระบบเครือข่ายจะทดสอบพรุ่งนี้"
+        }
+      },
+      generateText = { p ->
+        prompts += p
+        if (isTopicPrompt(p)) "อัปเดตงานออกแบบ" else "- สรุปงาน"
+      },
+      newBlockId = ::newId,
+    )
+
+    val out = assertIs<MeetingPipelineOutput.SavedDraft>(pipeline.run(inputOf(audio)))
+    assertEquals(3, out.totalClips)
+    assertEquals(1, out.failedClips)
+    assertTrue(prompts.none { it.contains("ไม่สามารถถอดเสียง") })
+    assertTrue(out.blocks.none { it.text.contains("ไม่สามารถถอดเสียง") })
+    val transcript = out.blocks.dropWhile { it.text != "ถอดความ" }.drop(1).joinToString(" ") { it.text }
+    assertEquals("วันนี้อัปเดตความคืบหน้างานออกแบบหน้าจอ ส่วนระบบเครือข่ายจะทดสอบพรุ่งนี้", transcript)
   }
 
   @Test
@@ -337,7 +387,7 @@ class MeetingPipelineTest {
   @Test
   fun topicSanitationCollapsesWhitespaceAndPreservesThaiGraphemesWithinMaxLength() {
     // Each "กั้" is 3 UTF-16 code units (base + vowel + tone mark), 50 clusters = 150 chars > 120.
-    val rawTopic = "  ประชุม\nแผน\r\n" + "กั้".repeat(50)
+    val rawTopic = "  ประชุม\tแผน   " + "กั้".repeat(50)
     val sanitized = MeetingPageBuilder.sanitizeTitle(rawTopic, startedMs, tzBangkok)
     assertFalse(sanitized.contains('\n'))
     assertFalse(sanitized.contains('\r'))
@@ -354,6 +404,32 @@ class MeetingPipelineTest {
         updatedUtcMs = startedMs,
       ),
     )
+  }
+
+  @Test
+  fun sanitizeTitleStripsLabelsMarkdownQuotesAndCutsContextOrNewline() {
+    val cases = listOf(
+      "หัวข้อ: การนำเสนอแผนงานประจำไตรมาส บริบท: การสนทนาในทีมผลิตภัณฑ์" to "การนำเสนอแผนงานประจำไตรมาส",
+      "**หัวข้อ:** \"แผนงาน\"\nบริบท: ทีม" to "แผนงาน",
+      "# Topic: Q4 Review Context: Eng sync" to "Q4 Review",
+      "- Title: 'Roadmap 2027' | Context : Weekly sync" to "Roadmap 2027",
+      "> **ชื่อเรื่อง：** “สรุปประชุม”\r\nรายละเอียดเพิ่มเติม" to "สรุปประชุม",
+      "  \n\n  Subject: `Release` **บริบท:** details" to "Release",
+      "หัวข้อ:\nบริบท: ทีม" to MeetingPageBuilder.fallbackTitle(startedMs, tzBangkok),
+    )
+    for ((raw, expected) in cases) {
+      val sanitized = MeetingPageBuilder.sanitizeTitle(raw, startedMs, tzBangkok)
+      assertEquals(expected, sanitized, "raw: $raw")
+      PageRules.validatePage(
+        PageRecord(
+          id = "p-clean",
+          kind = PageKind.MEETING,
+          title = sanitized,
+          createdUtcMs = startedMs,
+          updatedUtcMs = startedMs,
+        ),
+      )
+    }
   }
 
   @Test

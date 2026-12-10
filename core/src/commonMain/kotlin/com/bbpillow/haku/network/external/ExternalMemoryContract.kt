@@ -10,7 +10,12 @@ data class ExternalProjectRecord(
   val categories: Set<String>,
   val access: ExternalAccess,
   val createdEpochMs: Long,
-)
+) {
+  companion object {
+    /** Sentinel category slug meaning all non-locked memory: all CORE categories, DAILY diary, and unlocked PAGEs. */
+    const val ALL_UNLOCKED = "*"
+  }
+}
 
 /** One outside AI client (paired by the user) and the projects attached to it. */
 data class ExternalConnectionRecord(
