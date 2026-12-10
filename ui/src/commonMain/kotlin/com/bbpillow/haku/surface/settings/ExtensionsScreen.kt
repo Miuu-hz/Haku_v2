@@ -264,7 +264,7 @@ fun ExtensionsScreen(
               Text("เซิร์ฟเวอร์นี้ไม่มีเครื่องมือให้เรียกใช้", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
             }
             server.tools.forEachIndexed { idx, tool ->
-              val tooManySlots = McpServerStore.isTooManySlots(tool.description)
+              val tooManySlots = McpServerStore.isRefused(tool.description)
               Row(
                 Modifier.fillMaxWidth().padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -557,7 +557,7 @@ private fun AddMcpServerDialog(
             Text(
               "• ${tool.title}: ${tool.description}",
               style = MaterialTheme.typography.bodySmall,
-              color = if (McpServerStore.isTooManySlots(tool.description)) HakuColors.OrangeInk else HakuColors.Ink,
+              color = if (McpServerStore.isRefused(tool.description)) HakuColors.OrangeInk else HakuColors.Ink,
             )
           }
         }

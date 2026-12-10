@@ -54,7 +54,7 @@ class McpServerStore(
     val path = pathOf(url)
     val existing = read(path) ?: return
     val updatedTools = existing.tools.map { t ->
-      if (t.name == tool) t.copy(enabled = enabled && !isTooManySlots(t.description)) else t
+      if (t.name == tool) t.copy(enabled = enabled && !isRefused(t.description)) else t
     }
     val updatedAlways = if (enabled) existing.alwaysAllowedTools else existing.alwaysAllowedTools - tool
     write(path, existing.copy(tools = updatedTools, alwaysAllowedTools = updatedAlways))
@@ -64,7 +64,7 @@ class McpServerStore(
     val path = pathOf(url)
     val existing = read(path) ?: return
     val target = existing.tools.firstOrNull { it.name == tool } ?: return
-    if (allow && (!target.readOnly || !target.enabled || isTooManySlots(target.description))) return
+    if (allow && (!target.readOnly || !target.enabled || isRefused(target.description))) return
     val updated = if (allow) existing.alwaysAllowedTools + tool else existing.alwaysAllowedTools - tool
     if (updated == existing.alwaysAllowedTools) return
     write(path, existing.copy(alwaysAllowedTools = updated))
@@ -74,7 +74,7 @@ class McpServerStore(
     val server = all().firstOrNull { it.host.equals(host, ignoreCase = true) } ?: return false
     if (tool !in server.alwaysAllowedTools) return false
     val record = server.tools.firstOrNull { it.name == tool } ?: return false
-    return record.readOnly && record.enabled && !isTooManySlots(record.description)
+    return record.readOnly && record.enabled && !isRefused(record.description)
   }
 
   private fun pathOf(url: String): Path = root / "${url.encodeUtf8().sha256().hex()}$EXT"
@@ -102,7 +102,7 @@ class McpServerStore(
     }
     append("addedUtcMs: ${server.addedUtcMs}")
     for (tool in server.tools) {
-      val allowed = tool.enabled && !isTooManySlots(tool.description)
+      val allowed = tool.enabled && !isRefused(tool.description)
       append("\n$SEPARATOR\n")
       append("enabled: $allowed\n")
       append(SkillFormat.write(tool).replace("\r", "").replace("\n$SEPARATOR", "\n $SEPARATOR")) // server text must not start a block
@@ -126,7 +126,7 @@ class McpServerStore(
       .filter { it.isNotEmpty() }
       .filter { toolName ->
         val t = tools.firstOrNull { it.name == toolName }
-        t != null && t.readOnly && t.enabled && !isTooManySlots(t.description)
+        t != null && t.readOnly && t.enabled && !isRefused(t.description)
       }
       .toSet()
     return McpServerRecord(
@@ -161,7 +161,7 @@ class McpServerStore(
       action = SkillActions.MCP_ACTION,
       description = finalDesc,
       slots = if (emptySlots) emptyList() else skill.slots,
-      enabled = enabled && !isTooManySlots(finalDesc),
+      enabled = enabled && !isRefused(finalDesc),
       server = host,
     )
   }
@@ -173,6 +173,10 @@ class McpServerStore(
     private const val SEPARATOR = "====="
     const val TOO_MANY_SLOTS_PREFIX = "(ใช้ไม่ได้: ต้องการข้อมูลเกิน 3 ช่อง) "
 
-    fun isTooManySlots(description: String): Boolean = description.startsWith(TOO_MANY_SLOTS_PREFIX)
+    const val UNFILLABLE_PREFIX = "(ใช้ไม่ได้: ต้องการข้อมูลแบบรายการหรือกลุ่มที่ Haku กรอกให้ไม่ได้) "
+
+    /** True when the description carries either "cannot be used" prefix (also for files saved with the old one). */
+    fun isRefused(description: String): Boolean =
+      description.startsWith(TOO_MANY_SLOTS_PREFIX) || description.startsWith(UNFILLABLE_PREFIX)
   }
 }

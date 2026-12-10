@@ -189,6 +189,8 @@ class AppGraph(val app: Application) {
 
   /** The tab a notification tap asks for; the shell takes it once it is on screen (so after the app lock). */
   val openTab = MutableStateFlow<Int?>(null)
+  /** A widget row tap: the task whose edit page opens, after [openTab] has switched the tab. */
+  val openTaskId = MutableStateFlow<String?>(null)
 
   /** P4.7: what another app shared; the chat takes it once it is on screen (so after the app lock). */
   val sharedIn = MutableStateFlow<SharedIn?>(null)
@@ -345,6 +347,13 @@ class AppGraph(val app: Application) {
     val health = HealthStore(db)
     val routingStats = RoutingStatsStore(db)
     val routeExamples = RouteExampleStore(db)
+    /** X0: projects shared with outside AIs, their grants, proposed notes and access log. */
+    val externalMemory = com.bbpillow.haku.network.external.ExternalMemoryStore(db)
+    /** X1: the one door for outside AIs; the debug-only MCP server calls it on the [io] thread. */
+    val externalGateway = com.bbpillow.haku.network.external.ExternalMemoryGateway(
+      externalMemory, com.bbpillow.haku.network.external.CoreMemorySource(memory, index), System::currentTimeMillis,
+      onConsentRequested = { p -> com.bbpillow.haku.platform.notify.ExternalConsentNotifier(app).show(p) },
+    )
     val expenses = ExpenseStore(db)
     /** Goals, life areas and minimums (the user's own answers): gone with forget-everything. */
     val goals = GoalStore(db)
@@ -382,8 +391,8 @@ class AppGraph(val app: Application) {
     /** P3.5 widget / lock-screen / notification-reply notes (write-only). */
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
-      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs), connections, tz,
-      diary, places, tasks, chatHistory, routeExamples, goals, System::currentTimeMillis,
+      memory, ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory), connections, tz,
+      diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, System::currentTimeMillis,
     )
     val onboarding = OnboardingPresenter(profile, places)
     val modelManager = ModelManagerPresenter(profile)

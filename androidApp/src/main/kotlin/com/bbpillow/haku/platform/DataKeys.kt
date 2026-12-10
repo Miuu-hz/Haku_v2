@@ -6,11 +6,17 @@ import android.security.keystore.KeyProperties
 import android.util.Log
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
+import com.bbpillow.haku.security.DataKeyInput
+import com.bbpillow.haku.security.DataKeyPolicy
+import com.bbpillow.haku.security.DataKeyStatus
 import com.bbpillow.haku.security.FileCipher
 import com.bbpillow.haku.security.SealedFileSystem
 import java.io.File
 import java.io.FileOutputStream
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
+import javax.crypto.AEADBadTagException
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -30,6 +36,9 @@ import okio.Path.Companion.toPath
  * background with the phone locked. The app lock ([BiometricLock]) stays a UI gate.
  * ponytail: no StrongBox (slow per call, many files); add for the DB key wrap only if a threat model needs it.
  */
+/** The database key cannot be unwrapped (Keystore key gone). No message on purpose: nothing about the data goes to a log. */
+class DataKeyLostException : IllegalStateException("data key lost")
+
 object DataKeys {
   private const val ALIAS = "haku-d11"
   private const val DB_KEY_FILE = "haku.dbkey"
@@ -69,10 +78,11 @@ object DataKeys {
    * Opens `noBackupFilesDir/haku.db` with SQLCipher. A pre-D11 plaintext DB is converted first, so a dev install
    * keeps its data. Conversion is crash-safe: export to `.enc`, move the plaintext aside to `.plain`, move `.enc` in,
    * and drop `.plain` only after the encrypted DB opened. A crash at any step is finished on the next launch.
-   * ponytail: a missing/invalidated Keystore key throws here (app can't start); a "data unreadable, reset?" screen
-   * comes with the onboarding work, keys don't get invalidated without user-auth binding.
+   * A lost Keystore key throws [DataKeyLostException] before anything is created or opened (never a silent new key);
+   * the UI asks [inspect] first and shows the key-lost screen.
    */
   fun openDatabase(context: Context, db: File = File(context.noBackupFilesDir, "haku.db")): SQLiteConnection {
+    if (inspect(context, db) == DataKeyStatus.KEY_LOST) throw DataKeyLostException()
     System.loadLibrary("sqlcipher")
     val passphrase = dbPassphrase(context)
     val enc = File(db.path + ".enc")
@@ -82,6 +92,52 @@ object DataKeys {
     return driver(passphrase).open(db.path).also {
       if (plain.exists()) listOf("", "-wal", "-shm", "-journal").forEach { s -> File(plain.path + s).delete() }
     }
+  }
+
+  /**
+   * Looks without writing: never creates the Keystore key or the key file. Only a definite loss is KEY_LOST (key alias
+   * gone, [UnrecoverableKeyException], [KeyPermanentlyInvalidatedException], [AEADBadTagException], a key file too short
+   * to be one). Any other failure (Keystore busy, I/O) is rethrown: that may pass, so it must not offer a reset.
+   */
+  fun inspect(context: Context, db: File = File(context.noBackupFilesDir, "haku.db")): DataKeyStatus {
+    val keyFile = File(context.noBackupFilesDir, DB_KEY_FILE)
+    val keystorePresent = existingKey() != null
+    val opens = keyFile.exists() && keystorePresent && keyFileOpens(keyFile)
+    return DataKeyPolicy.status(DataKeyInput(db.exists(), isPlaintextSqlite(db), keyFile.exists(), keystorePresent, opens))
+  }
+
+  private fun existingKey(): SecretKey? = try {
+    KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(ALIAS, null) as SecretKey?
+  } catch (e: UnrecoverableKeyException) {
+    null
+  }
+
+  private fun keyFileOpens(f: File): Boolean {
+    val bytes = f.readBytes()
+    if (bytes.size < DataKeyPolicy.MIN_SEALED_KEY_BYTES) return false
+    return try {
+      cipher.open(bytes)
+      true
+    } catch (e: Exception) {
+      if (isKeyLost(e)) false else throw e
+    }
+  }
+
+  private fun isKeyLost(e: Throwable): Boolean = generateSequence(e) { it.cause }.take(5).any {
+    it is KeyPermanentlyInvalidatedException || it is UnrecoverableKeyException || it is AEADBadTagException
+  }
+
+  /**
+   * The user's "start over" after a lost key: deletes the database, its key file, the sealed files (unreadable too) and
+   * the Keystore alias, so the next start is a fresh install. Callers must have asked twice; nothing here asks.
+   */
+  fun wipeAfterKeyLoss(context: Context) {
+    val dir = context.noBackupFilesDir
+    dir.listFiles()?.filter { it.name.startsWith("haku.db") || it.name.startsWith(DB_KEY_FILE) || it.name == "d11.sealed" }
+      ?.forEach { it.delete() }
+    listOf("memory", "summaries", "profile.txt", "entitlement.txt", "mcp", "mcp-keys", "skills", "external-ai")
+      .forEach { context.filesDir.resolve(it).deleteRecursively() }
+    runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) }
   }
 
   // SQLCipher's default handler deletes the file on "corruption", which is also what a wrong key looks like.

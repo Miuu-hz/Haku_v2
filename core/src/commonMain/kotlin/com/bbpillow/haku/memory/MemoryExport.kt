@@ -23,6 +23,24 @@ data class ExportChatConversationRecord(
 /** One saved routing example exported under PDPA s.30. */
 data class ExportRouteExampleRecord(val question: String, val route: String, val atEpochMs: Long)
 
+/** One project shared with outside AIs (PDPA s.30). */
+data class ExportExternalProjectRecord(val name: String, val categories: List<String>, val access: String)
+
+data class ExportExternalConnectionRecord(val label: String, val projectNames: List<String>, val revoked: Boolean, val createdEpochMs: Long)
+
+/** A note an outside AI proposed, still waiting for the user. */
+data class ExportExternalNoteRecord(val connectionLabel: String, val projectName: String, val text: String, val atEpochMs: Long)
+
+/** One access-log row: sizes and outcomes only. */
+data class ExportExternalAccessRecord(
+  val atEpochMs: Long,
+  val connectionLabel: String,
+  val projectName: String?,
+  val tool: String,
+  val outcome: String,
+  val charsSent: Int,
+)
+
 /** One goal with its steps, for the export. */
 data class ExportGoalRecord(
   val title: String,
@@ -65,6 +83,10 @@ object MemoryExport {
     lifeAreas: List<ExportLifeAreaRecord> = emptyList(),
     places: List<ExportPlaceRecord> = emptyList(),
     reviews: List<ExportWeeklyReviewRecord> = emptyList(),
+    externalProjects: List<ExportExternalProjectRecord> = emptyList(),
+    externalConnections: List<ExportExternalConnectionRecord> = emptyList(),
+    externalNotes: List<ExportExternalNoteRecord> = emptyList(),
+    externalAccess: List<ExportExternalAccessRecord> = emptyList(),
   ): String = buildString {
     appendLine("# Haku: ความจำทั้งหมดของคุณ")
     section("คำสั่งถาวร", memory.readStanding())
@@ -78,6 +100,7 @@ object MemoryExport {
     placesSection(places)
     for (chat in chats) chatSection(chat)
     routeExamplesSection(routeExamples)
+    externalSection(externalProjects, externalConnections, externalNotes, externalAccess)
     if (tasks.isNotEmpty()) {
       appendLine("\n## งานและการติดตาม")
       for (raw in tasks) {
@@ -159,6 +182,35 @@ object MemoryExport {
     val pin = if (chat.pinned) " (ปักหมุด)" else ""
     appendLine("\n## ประวัติการสนทนา: $heading$pin")
     for (m in chat.messages) appendLine("\n### ${MemoryFormat.formatUtc(m.atEpochMs)} (${m.role})\n\n${m.text}")
+  }
+
+  private fun StringBuilder.externalSection(
+    projects: List<ExportExternalProjectRecord>,
+    connections: List<ExportExternalConnectionRecord>,
+    notes: List<ExportExternalNoteRecord>,
+    access: List<ExportExternalAccessRecord>,
+  ) {
+    if (projects.isNotEmpty()) {
+      appendLine("\n## โปรเจกต์ที่แชร์ให้ AI ภายนอก")
+      for (p in projects) appendLine("- ${p.name}: หมวด ${p.categories.joinToString(", ")} · สิทธิ์ ${p.access}")
+    }
+    if (connections.isNotEmpty()) {
+      appendLine("\n## การเชื่อมต่อ AI ภายนอก")
+      for (c in connections) {
+        val state = if (c.revoked) "ยกเลิกแล้ว" else "ใช้งานอยู่"
+        appendLine("- ${c.label} (${MemoryFormat.formatUtc(c.createdEpochMs)}) · $state · โปรเจกต์: ${c.projectNames.joinToString(", ")}")
+      }
+    }
+    if (notes.isNotEmpty()) {
+      appendLine("\n## โน้ตที่ AI ภายนอกเสนอ (รอการตัดสินใจ)")
+      for (n in notes) appendLine("\n### ${MemoryFormat.formatUtc(n.atEpochMs)} (${n.connectionLabel} · ${n.projectName})\n\n${n.text}")
+    }
+    if (access.isNotEmpty()) {
+      appendLine("\n## บันทึกการเข้าถึงของ AI ภายนอก")
+      for (a in access) {
+        appendLine("- ${MemoryFormat.formatUtc(a.atEpochMs)} · ${a.connectionLabel} · ${a.projectName ?: "-"} · ${a.tool} · ${a.outcome} · ${a.charsSent} ตัวอักษร")
+      }
+    }
   }
 
   private fun StringBuilder.routeExamplesSection(examples: List<ExportRouteExampleRecord>) {

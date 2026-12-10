@@ -22,6 +22,9 @@
 
 package com.bbpillow.haku.platform.mcp
 
+import com.bbpillow.haku.skill.McpArgType
+import com.bbpillow.haku.skill.McpArgTypes
+import com.bbpillow.haku.skill.McpArgValue
 import com.bbpillow.haku.skill.McpToolNames
 import android.util.Log
 import com.bbpillow.haku.BuildConfig
@@ -66,6 +69,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -93,6 +97,9 @@ class KtorMcpClient(
   // Maps (serverUrl, sanitizedSkillName) -> original MCP tool name for servers that use underscores/caps.
   private val rawToolNames = ConcurrentHashMap<Pair<String, String>, String>()
 
+  // Same key: the JSON type each input of that tool declares, so "5" goes out as 5. RAM only, refilled by a re-list.
+  private val argTypes = ConcurrentHashMap<Pair<String, String>, Map<String, McpArgType>>()
+
   override suspend fun describe(url: String, nowUtcMs: Long, apiKey: String?): McpServerRecord {
     val uri = validateMcpUrl(url, allowLoopbackHttp)
     val cleanUrl = uri.toString()
@@ -107,6 +114,7 @@ class KtorMcpClient(
         val tools = toolsResponse.tools.take(MAX_TOOLS)
         val mapped = tools.zip(McpToolNames.assign(tools.map { it.name })) { tool, name ->
           rawToolNames[cleanUrl to name] = tool.name
+          argTypes[cleanUrl to name] = argTypesOf(tool)
           mapMcpTool(tool, name, host)
         }
         val serverName = client.serverVersion?.name?.trim()?.take(MAX_TITLE_CHARS)?.takeIf { it.isNotEmpty() } ?: host
@@ -157,11 +165,18 @@ class KtorMcpClient(
       withTimeout(CALL_TIMEOUT_MS.toLong()) {
         client.connect(transport(cleanUrl, apiKey))
         // the name map lives in RAM: after a restart, re-list once so "get_weather" is not called as "get-weather"
+        if (rawToolNames[cleanUrl to tool] == null || argTypes[cleanUrl to tool] == null) {
+          val tools = client.listTools().tools.take(MAX_TOOLS)
+          val names = McpToolNames.assign(tools.map { it.name })
+          val i = names.indexOf(tool)
+          if (i >= 0) {
+            rawToolNames[cleanUrl to tool] = tools[i].name
+            argTypes[cleanUrl to tool] = argTypesOf(tools[i])
+          }
+        }
         val remoteName = rawToolNames[cleanUrl to tool]
-          ?: McpToolNames.rawFor(client.listTools().tools.take(MAX_TOOLS).map { it.name }, tool)
-            ?.also { rawToolNames[cleanUrl to tool] = it }
           ?: throw IOException("บริการนี้เปลี่ยนเครื่องมือแล้ว ลบแล้วเพิ่มบริการใหม่อีกครั้ง") // never a lookalike
-        val jsonArgs = JsonObject(arguments.mapValues { (_, v) -> JsonPrimitive(v) })
+        val jsonArgs = jsonArguments(arguments, argTypes[cleanUrl to tool].orEmpty())
         val callResult = client.callTool(
           request = CallToolRequest(CallToolRequestParams(name = remoteName, arguments = jsonArgs)),
         )
@@ -265,6 +280,35 @@ class KtorMcpClient(
       return uri
     }
 
+    /** Each input's declared type by slot name (the name the model fills); `type` may be one name or a list. */
+    internal fun argTypesOf(tool: Tool): Map<String, McpArgType> {
+      val props = tool.inputSchema.properties ?: return emptyMap()
+      return props.entries.mapNotNull { (propName, element) ->
+        val slotName = slotNameOf(propName).takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val declared = when (val t = (element as? JsonObject)?.get("type")) {
+          is JsonPrimitive -> listOfNotNull(t.contentOrNull)
+          is JsonArray -> t.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+          else -> emptyList()
+        }
+        slotName to McpArgTypes.typeOf(declared)
+      }.toMap()
+    }
+
+    /** The one place arguments become JSON before tools/call: numbers and booleans by the schema, the rest as text. */
+    internal fun jsonArguments(arguments: Map<String, String>, types: Map<String, McpArgType>): JsonObject =
+      JsonObject(
+        McpArgTypes.coerceAll(arguments, types).mapValues { (_, v): Map.Entry<String, McpArgValue> ->
+          when (v) {
+            is McpArgValue.Text -> JsonPrimitive(v.value)
+            is McpArgValue.Whole -> JsonPrimitive(v.value)
+            is McpArgValue.Decimal -> JsonPrimitive(v.value)
+            is McpArgValue.Flag -> JsonPrimitive(v.value)
+          }
+        },
+      )
+
+    private fun slotNameOf(propName: String) = propName.replace(';', '_').replace('=', '_').replace("?", "").trim()
+
     internal fun mapMcpTool(tool: Tool, name: String, host: String): SkillRecord {
       // the server's human title (MCP `title`, or annotations.title) when it sends one, else the raw name
       val title = (tool.title?.takeIf { it.isNotBlank() } ?: tool.annotations?.title?.takeIf { it.isNotBlank() } ?: tool.name)
@@ -275,7 +319,7 @@ class KtorMcpClient(
         val obj = element as? JsonObject
         val type = obj?.get("type")?.let { (it as? JsonPrimitive)?.contentOrNull }?.lowercase()
         if (type != null && type !in STRING_ISH_TYPES) return@mapNotNull null
-        val slotName = propName.replace(';', '_').replace('=', '_').replace("?", "").trim()
+        val slotName = slotNameOf(propName)
         if (slotName.isEmpty()) return@mapNotNull null
         val slotDesc = obj?.get("description")?.let { (it as? JsonPrimitive)?.contentOrNull }
           ?.replace(';', ',')
@@ -290,10 +334,10 @@ class KtorMcpClient(
       val readOnly = tool.annotations?.readOnlyHint == true
       val choice = McpToolSlots.choose(stringSlots, props.size, props.keys.count { it in requiredSet }, readOnly)
       val baseDesc = tool.description.orEmpty().replace('\r', ' ').replace('\n', ' ').trim().take(SkillRecord.MAX_INSTRUCTION_CHARS).ifEmpty { title }
-      val description = if (choice.tooMany) {
-        "${McpServerStore.TOO_MANY_SLOTS_PREFIX}$baseDesc"
-      } else {
-        baseDesc
+      val description = when (choice.refusal) {
+        McpToolSlots.McpToolRefusal.TOO_MANY -> "${McpServerStore.TOO_MANY_SLOTS_PREFIX}$baseDesc"
+        McpToolSlots.McpToolRefusal.UNFILLABLE_REQUIRED -> "${McpServerStore.UNFILLABLE_PREFIX}$baseDesc"
+        null -> baseDesc
       }
       return SkillRecord(
         name = name,
