@@ -37,6 +37,9 @@ import com.bbpillow.haku.thinking.GenerateEvent
 import com.bbpillow.haku.thinking.GenerateInput
 import com.bbpillow.haku.thinking.LocalModelClient
 import com.bbpillow.haku.thinking.WavPcm
+import com.bbpillow.haku.voice.SilenceChunker
+import com.bbpillow.haku.voice.TranscriptRefiner
+import com.bbpillow.haku.voice.Wav
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -60,6 +63,14 @@ import kotlin.coroutines.resume
 
 // P6.1 debug-only Thai ASR eval runner (measurement only, not product UI).
 // adb shell am start -n com.bbpillow.haku/.AsrEvalActivity --es engine gemma|android --ei limit 50 --ei offset 0
+//
+// Whole-file mode (Gemma only): split one long recording at silences, transcribe each clip, then refine
+// (context-correct + summarize) with the same loaded Gemma. File is under <externalFilesDir>/asr-eval/ or absolute.
+// adb shell am start -n com.bbpillow.haku/.AsrEvalActivity --es whole meeting.wav --ei max_sec 12 --ez refine true \
+//   [--es glossary "a,b"] [--es model <path>] [--es prompt "..."]
+// Thai text via adb is mangled on Windows: put UTF-8 files asr-eval/prompt.txt and asr-eval/glossary.txt (one term per line).
+// Output in asr-eval/out/: whole-clips.jsonl, whole-raw.txt, whole-cleaned.txt, whole-corrected.txt,
+// whole-summary.txt, whole-topic.txt, whole-windows.jsonl. Logcat: adb logcat -s HakuAsr  (ends with "HakuAsr WHOLE DONE").
 class AsrEvalActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -88,6 +99,23 @@ class AsrEvalActivity : ComponentActivity() {
           val msg = "external files dir unavailable"
           Log.e(TAG, msg)
           status = "ERROR: $msg"
+          return@LaunchedEffect
+        }
+
+        val wholeName = intent.getStringExtra("whole")?.trim()?.takeIf { it.isNotEmpty() }
+        if (wholeName != null) {
+          try {
+            runWholeMode(
+              baseDir = baseDir,
+              wholeName = wholeName,
+              onProgress = { d, t, st -> done = d; total = t; status = st },
+            )
+          } catch (ce: CancellationException) {
+            throw ce
+          } catch (t: Throwable) {
+            Log.e(TAG, "whole mode failed", t)
+            status = "ERROR: ${t::class.simpleName}: ${t.message}"
+          }
           return@LaunchedEffect
         }
 
@@ -194,32 +222,11 @@ class AsrEvalActivity : ComponentActivity() {
     onSkip: () -> Unit,
     onClip: (id: String, text: String, ms: Long, error: String?) -> Unit,
   ): String? {
-    val graph = (application as HakuApplication).graph
-    graph.warmth.stop()
-    withTimeoutOrNull(WAIT_ENGINE_MS) { while (!SharedEngines.noneOpen()) delay(200) }
-      ?: return "ERROR: existing Gemma engine did not release within ${WAIT_ENGINE_MS}ms"
-
-    val baseConfig = graph.modelConfig() ?: return "ERROR: no active model in AppGraph.modelConfig()"
-    // --es model <path> tries another .litertlm without changing the app's active model
-    val modelPath = intent.getStringExtra("model")?.takeIf { File(it).isFile } ?: baseConfig.modelPath
-    Log.i(TAG, "model=${File(modelPath).name}")
-    // --es prompt "…" or, for Thai text that adb mangles on Windows, a UTF-8 file asr-eval/prompt.txt
-    val promptFile = File(outFile.parentFile?.parentFile, "prompt.txt")
-    val prompt = intent.getStringExtra("prompt") ?: promptFile.takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null } ?: GEMMA_PROMPT
-    Log.i(TAG, "prompt=${if (prompt == GEMMA_PROMPT) "default" else "custom ${prompt.length} chars"}")
-    val config = baseConfig.copy(
-      modelPath = modelPath,
-      audio = true,
-      vision = false,
-      speculativeDecoding = false,
-      maxTokens = maxOf(baseConfig.maxTokens, GEMMA_MIN_TOKENS),
-      temperature = GEMMA_TEMPERATURE,
-    )
-
-    val model = LiteRtLocalModel()
-    val client = LocalModelClient(model)
-    val loadOut = client.load(config)
-    Log.i(TAG, "loaded Gemma audio engine in ${loadOut.loadMillis} ms")
+    val (client, prompt) = try {
+      openGemma(File(outFile.parentFile?.parentFile, "prompt.txt"))
+    } catch (e: IllegalStateException) {
+      return e.message
+    }
 
     try {
       for (file in files) {
@@ -233,13 +240,7 @@ class AsrEvalActivity : ComponentActivity() {
         var text = ""
         var error: String? = null
         try {
-          text = withTimeout(GEMMA_CLIP_TIMEOUT_MS) {
-            client.generate(GenerateInput(prompt, audio = wavBytes))
-              .filterIsInstance<GenerateEvent.Finished>()
-              .first()
-              .output.text
-              .trim()
-          }
+          text = withTimeout(GEMMA_CLIP_TIMEOUT_MS) { client.generateText(GenerateInput(prompt, audio = wavBytes)) }
         } catch (_: TimeoutCancellationException) {
           client.cancel()
           error = "timeout"
@@ -256,6 +257,159 @@ class AsrEvalActivity : ComponentActivity() {
       withContext(NonCancellable) { runCatching { client.unload() } }
     }
     return null
+  }
+
+  /** Stops warm engines, loads Gemma with audio on, returns the client + prompt. Throws IllegalStateException with a message. */
+  private suspend fun openGemma(promptFile: File): Pair<LocalModelClient, String> {
+    val graph = (application as HakuApplication).graph
+    graph.warmth.stop()
+    withTimeoutOrNull(WAIT_ENGINE_MS) { while (!SharedEngines.noneOpen()) delay(200) }
+      ?: throw IllegalStateException("ERROR: existing Gemma engine did not release within ${WAIT_ENGINE_MS}ms")
+
+    val baseConfig = graph.modelConfig() ?: throw IllegalStateException("ERROR: no active model in AppGraph.modelConfig()")
+    // --es model <path> tries another .litertlm without changing the app's active model
+    val modelPath = intent.getStringExtra("model")?.takeIf { File(it).isFile } ?: baseConfig.modelPath
+    Log.i(TAG, "model=${File(modelPath).name}")
+    // --es prompt "…" or, for Thai text that adb mangles on Windows, a UTF-8 file asr-eval/prompt.txt
+    val prompt = intent.getStringExtra("prompt") ?: promptFile.takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null } ?: GEMMA_PROMPT
+    Log.i(TAG, "prompt=${if (prompt == GEMMA_PROMPT) "default" else "custom ${prompt.length} chars"}")
+    val config = baseConfig.copy(
+      modelPath = modelPath,
+      audio = true,
+      vision = false,
+      speculativeDecoding = false,
+      maxTokens = maxOf(baseConfig.maxTokens, GEMMA_MIN_TOKENS),
+      temperature = GEMMA_TEMPERATURE,
+    )
+    val client = LocalModelClient(LiteRtLocalModel())
+    val loadOut = client.load(config)
+    Log.i(TAG, "loaded Gemma audio engine in ${loadOut.loadMillis} ms")
+    return client to prompt
+  }
+
+  private suspend fun LocalModelClient.generateText(input: GenerateInput): String =
+    generate(input).filterIsInstance<GenerateEvent.Finished>().first().output.text.trim()
+
+  /** Long-recording pipeline: silence-split -> Gemma per clip -> TranscriptRefiner on the same engine. */
+  private suspend fun runWholeMode(
+    baseDir: File,
+    wholeName: String,
+    onProgress: (done: Int, total: Int, status: String) -> Unit,
+  ) {
+    val evalDir = File(baseDir, "asr-eval")
+    val outDir = File(evalDir, "out").apply { mkdirs() }
+    val wavFile = File(wholeName).takeIf { it.isAbsolute } ?: File(evalDir, wholeName)
+    val maxSec = intent.getIntExtra("max_sec", WHOLE_MAX_SEC).coerceAtLeast(3)
+    val refine = intent.getBooleanExtra("refine", true)
+    val glossary = (
+      intent.getStringExtra("glossary")?.split(',')
+        ?: File(evalDir, "glossary.txt").takeIf { it.isFile }?.readLines(Charsets.UTF_8).orEmpty()
+      ).map { it.trim() }.filter { it.isNotEmpty() }
+    Log.i(TAG, "WHOLE start file=${wavFile.name} maxSec=$maxSec refine=$refine glossary=${glossary.size}")
+
+    val pcm = try {
+      withContext(Dispatchers.IO) { Wav.decode(wavFile.readBytes()) }
+    } catch (t: Throwable) {
+      val msg = "cannot read/decode ${wavFile.absolutePath}: ${t::class.simpleName}: ${t.message}"
+      Log.e(TAG, msg, t)
+      onProgress(0, 0, "ERROR: $msg")
+      return
+    }
+    val audioSec = pcm.samples.size.toDouble() / pcm.sampleRate
+    val spans = SilenceChunker.split(pcm.samples, pcm.sampleRate, maxSec.toDouble())
+    val speech = spans.filter { !it.silent }
+    Log.i(TAG, "WHOLE audio=${"%.1f".format(audioSec)}s clips=${speech.size} silentSkipped=${spans.size - speech.size}")
+
+    onProgress(0, speech.size, "releasing chat engine & loading Gemma...")
+    val (client, prompt) = try {
+      openGemma(File(evalDir, "prompt.txt"))
+    } catch (e: IllegalStateException) {
+      Log.e(TAG, e.message.orEmpty())
+      onProgress(0, speech.size, e.message.orEmpty())
+      return
+    }
+
+    try {
+      val clipsFile = File(outDir, "whole-clips.jsonl")
+      withContext(Dispatchers.IO) { clipsFile.writeText("", Charsets.UTF_8) }
+      val texts = ArrayList<String>()
+      val t0 = SystemClock.elapsedRealtime()
+      var clipErrors = 0
+      speech.forEachIndexed { idx, span ->
+        val wav = Wav.encode(pcm.samples, pcm.sampleRate, span.start, span.end)
+        val c0 = SystemClock.elapsedRealtime()
+        var text = ""
+        var error: String? = null
+        try {
+          text = withTimeout(GEMMA_CLIP_TIMEOUT_MS) { client.generateText(GenerateInput(prompt, audio = wav)) }
+        } catch (_: TimeoutCancellationException) {
+          client.cancel()
+          error = "timeout"
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (t: Throwable) {
+          error = "${t::class.simpleName}: ${t.message}"
+        }
+        val ms = SystemClock.elapsedRealtime() - c0
+        if (error != null) clipErrors++
+        texts.add(text)
+        val line = buildJsonObject {
+          put("idx", JsonPrimitive(idx))
+          put("start_ms", JsonPrimitive(span.start * 1000L / pcm.sampleRate))
+          put("end_ms", JsonPrimitive(span.end * 1000L / pcm.sampleRate))
+          put("ms", JsonPrimitive(ms))
+          put("text", JsonPrimitive(text))
+          put("error", error?.let(::JsonPrimitive) ?: JsonNull)
+        }.toString()
+        withContext(Dispatchers.IO) { clipsFile.appendText("$line\n", Charsets.UTF_8) }
+        Log.i(TAG, "[${idx + 1}/${speech.size}] ms=$ms err=$error text=${text.take(80)}")
+        onProgress(idx + 1, speech.size, "transcribing clip ${idx + 1}/${speech.size}")
+      }
+      val transcribeMs = SystemClock.elapsedRealtime() - t0
+      Log.i(TAG, "WHOLE transcribed clips=${texts.size} errors=$clipErrors ms=$transcribeMs audio=${"%.1f".format(audioSec)}s")
+      withContext(Dispatchers.IO) { File(outDir, "whole-raw.txt").writeText(texts.joinToString("\n"), Charsets.UTF_8) }
+
+      if (refine) {
+        onProgress(speech.size, speech.size, "refining (correct + summarize)...")
+        val r0 = SystemClock.elapsedRealtime()
+        val result = TranscriptRefiner(generate = { p ->
+          try {
+            withTimeout(GEMMA_CLIP_TIMEOUT_MS) { client.generateText(GenerateInput(p)) }
+          } catch (_: TimeoutCancellationException) {
+            client.cancel()
+            // a plain error, so the refiner keeps this window raw instead of cancelling the whole pass
+            throw IllegalStateException("timeout after ${GEMMA_CLIP_TIMEOUT_MS} ms")
+          }
+        }).refine(texts, glossary)
+        val refineMs = SystemClock.elapsedRealtime() - r0
+        val accepted = result.windows.count { it.accepted }
+        val rejects = result.windows.filter { !it.accepted }.groupingBy { it.reason ?: "?" }.eachCount()
+        Log.i(TAG, "WHOLE refine windows=${result.windows.size} accepted=$accepted rejected=${result.windows.size - accepted} reasons=$rejects ms=$refineMs")
+        withContext(Dispatchers.IO) {
+          File(outDir, "whole-cleaned.txt").writeText(result.cleaned.joinToString("\n"), Charsets.UTF_8)
+          File(outDir, "whole-corrected.txt").writeText(result.corrected, Charsets.UTF_8)
+          File(outDir, "whole-summary.txt").writeText(result.summary, Charsets.UTF_8)
+          File(outDir, "whole-topic.txt").writeText(result.topic, Charsets.UTF_8)
+          File(outDir, "whole-windows.jsonl").writeText(
+            result.windows.joinToString("") { w ->
+              buildJsonObject {
+                put("accepted", JsonPrimitive(w.accepted))
+                put("reason", w.reason?.let(::JsonPrimitive) ?: JsonNull)
+                put("raw", JsonPrimitive(w.raw))
+                put("output", JsonPrimitive(w.output))
+              }.toString() + "\n"
+            },
+            Charsets.UTF_8,
+          )
+        }
+        onProgress(speech.size, speech.size, "DONE (clips=${speech.size} errors=$clipErrors windows=${result.windows.size} accepted=$accepted)")
+      } else {
+        onProgress(speech.size, speech.size, "DONE (clips=${speech.size} errors=$clipErrors, refine skipped)")
+      }
+      Log.i(TAG, "HakuAsr WHOLE DONE")
+    } finally {
+      withContext(NonCancellable) { runCatching { client.unload() } }
+    }
   }
 
   private suspend fun runAndroidBatch(
@@ -442,6 +596,7 @@ class AsrEvalActivity : ComponentActivity() {
     const val GEMMA_TEMPERATURE = 0.1
     const val WAIT_ENGINE_MS = 20_000L
     const val GEMMA_CLIP_TIMEOUT_MS = 120_000L
+    const val WHOLE_MAX_SEC = 12
     const val ANDROID_CLIP_TIMEOUT_MS = 60_000L
   }
 }
