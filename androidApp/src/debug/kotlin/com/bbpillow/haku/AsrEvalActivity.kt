@@ -200,7 +200,11 @@ class AsrEvalActivity : ComponentActivity() {
       ?: return "ERROR: existing Gemma engine did not release within ${WAIT_ENGINE_MS}ms"
 
     val baseConfig = graph.modelConfig() ?: return "ERROR: no active model in AppGraph.modelConfig()"
+    // --es model <path> tries another .litertlm without changing the app's active model
+    val modelPath = intent.getStringExtra("model")?.takeIf { File(it).isFile } ?: baseConfig.modelPath
+    Log.i(TAG, "model=${File(modelPath).name}")
     val config = baseConfig.copy(
+      modelPath = modelPath,
       audio = true,
       vision = false,
       speculativeDecoding = false,
