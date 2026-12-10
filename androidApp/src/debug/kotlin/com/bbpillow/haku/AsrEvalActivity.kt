@@ -203,6 +203,10 @@ class AsrEvalActivity : ComponentActivity() {
     // --es model <path> tries another .litertlm without changing the app's active model
     val modelPath = intent.getStringExtra("model")?.takeIf { File(it).isFile } ?: baseConfig.modelPath
     Log.i(TAG, "model=${File(modelPath).name}")
+    // --es prompt "…" or, for Thai text that adb mangles on Windows, a UTF-8 file asr-eval/prompt.txt
+    val promptFile = File(outFile.parentFile?.parentFile, "prompt.txt")
+    val prompt = intent.getStringExtra("prompt") ?: promptFile.takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null } ?: GEMMA_PROMPT
+    Log.i(TAG, "prompt=${if (prompt == GEMMA_PROMPT) "default" else "custom ${prompt.length} chars"}")
     val config = baseConfig.copy(
       modelPath = modelPath,
       audio = true,
@@ -230,8 +234,7 @@ class AsrEvalActivity : ComponentActivity() {
         var error: String? = null
         try {
           text = withTimeout(GEMMA_CLIP_TIMEOUT_MS) {
-            // --es prompt "…" overrides the Thai transcription prompt (speaker-label experiments)
-            client.generate(GenerateInput(intent.getStringExtra("prompt") ?: GEMMA_PROMPT, audio = wavBytes))
+            client.generate(GenerateInput(prompt, audio = wavBytes))
               .filterIsInstance<GenerateEvent.Finished>()
               .first()
               .output.text
