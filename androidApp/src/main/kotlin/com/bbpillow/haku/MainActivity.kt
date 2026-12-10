@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,11 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.bbpillow.haku.platform.BiometricLock
+import com.bbpillow.haku.platform.DataKeys
+import com.bbpillow.haku.security.DataKeyStatus
+import com.bbpillow.haku.surface.keylost.KeyLostScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.bbpillow.haku.platform.NightlyWorker
 import com.bbpillow.haku.platform.notify.BriefWorker
 import com.bbpillow.haku.platform.notify.TaskReminderWorker
@@ -82,7 +88,11 @@ class MainActivity : FragmentActivity() {
   /** Another app can send this too: it only ever picks one of the four tabs, behind the app lock. */
   private fun openRequestedTab(intent: Intent) {
     val tab = runCatching { intent.getIntExtra(EXTRA_TAB, NO_TAB) }.getOrDefault(NO_TAB) // extras from another app may not unparcel
-    if (tab in TAB_NOTES..TAB_FOLLOW) (application as HakuApplication).graph.openTab.value = tab
+    val graph = (application as HakuApplication).graph
+    if (tab in TAB_NOTES..TAB_FOLLOW) graph.openTab.value = tab
+    // untrusted like the tab: capped, trimmed, blank means none. A made-up id only opens nothing (the edit page closes on an unknown id)
+    val taskId = runCatching { intent.getStringExtra(EXTRA_TASK_ID) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_TASK_ID_CHARS }
+    if (taskId != null) graph.openTaskId.value = taskId
   }
 
   /** P4.7 share sheet. Untrusted: text is capped, a picture is decoded here while its read grant lasts; the chat shows it after the app lock. */
@@ -115,16 +125,55 @@ class MainActivity : FragmentActivity() {
   companion object {
     private const val EXTRA_TAB = "tab"
     private const val NO_TAB = -1
+    private const val EXTRA_TASK_ID = "task_id"
+    private const val MAX_TASK_ID_CHARS = 64
 
     /** A notification's tap: the app as it is (a chat being answered goes on), on [tab]. */
     fun intent(context: Context, tab: Int): Intent = Intent(context, MainActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .putExtra(EXTRA_TAB, tab)
+
+    /** A widget row's tap: [tab] first, then that task's edit page. */
+    fun taskIntent(context: Context, tab: Int, taskId: String): Intent = intent(context, tab).putExtra(EXTRA_TASK_ID, taskId)
   }
 }
 
 @Composable
 private fun AppRoot(graph: AppGraph, activity: FragmentActivity) {
+  // Before anything touches the data: a lost device key gets its own screen (never a silent new key, never an auto-wipe).
+  var keyStatus by remember { mutableStateOf<DataKeyStatus?>(null) }
+  var keyCheckAttempt by remember { mutableIntStateOf(0) }
+  var keyCheckFailed by remember { mutableStateOf(false) }
+  LaunchedEffect(keyCheckAttempt) {
+    keyCheckFailed = false
+    keyStatus = try {
+      withContext(Dispatchers.IO) { DataKeys.inspect(activity) }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) { // a Keystore hiccup is not proof of loss: no reset offered, just try again
+      logFailure("HakuD11", "key check failed", e)
+      null
+    }
+    keyCheckFailed = keyStatus == null
+  }
+  if (keyCheckFailed) {
+    LoadFailed { keyCheckAttempt++ }
+    return
+  }
+  when (keyStatus) {
+    null -> return
+    DataKeyStatus.KEY_LOST -> {
+      val scope = rememberCoroutineScope()
+      KeyLostScreen(onReset = {
+        scope.launch {
+          withContext(Dispatchers.IO) { DataKeys.wipeAfterKeyLoss(activity) }
+          restartApp(activity)
+        }
+      })
+      return
+    }
+    DataKeyStatus.NOTHING, DataKeyStatus.OK -> Unit
+  }
   var record by remember { mutableStateOf<ProfileRecord?>(null) }
   // never saved: a process the system killed must come back locked, however long it was away
   var unlocked by remember { mutableStateOf(false) }
@@ -193,6 +242,15 @@ private fun AppRoot(graph: AppGraph, activity: FragmentActivity) {
       }
     }
   }
+}
+
+/** A new process, so no connection or cached key from the lost state survives. */
+private fun restartApp(activity: FragmentActivity) {
+  activity.packageManager.getLaunchIntentForPackage(activity.packageName)?.let {
+    activity.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+  }
+  activity.finishAffinity()
+  android.os.Process.killProcess(android.os.Process.myPid())
 }
 
 @Composable

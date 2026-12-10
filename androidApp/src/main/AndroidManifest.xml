@@ -33,6 +33,7 @@
   <application
     android:name=".HakuApplication"
     android:allowBackup="false"
+    android:dataExtractionRules="@xml/data_extraction_rules"
     android:icon="@mipmap/ic_launcher"
     android:roundIcon="@mipmap/ic_launcher_round"
     android:label="Haku"
@@ -213,6 +214,10 @@
     <!-- P5.8 [เพิ่ม] / [ไม่ใช่] on the offer notification, via our own PendingIntent only -->
     <receiver
       android:name=".platform.notify.AppointmentOfferReceiver"
+      android:exported="false" />
+    <!-- X1b allow once / 1 hour / deny on the outside-AI consent notification, via our own PendingIntent only -->
+    <receiver
+      android:name=".platform.notify.ExternalConsentReceiver"
       android:exported="false" />
     <!-- P5.8 "Haku: เพิ่มนัด" in the text-selection menu. No UI of its own (translucent, finishes at once, not in recents). -->
     <activity

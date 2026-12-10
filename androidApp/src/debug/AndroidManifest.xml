@@ -83,5 +83,10 @@
       android:name=".McpDebugReceiver"
       android:exported="true"
       android:permission="android.permission.DUMP" />
+    <!-- X1 in-app MCP server for Claude Code over adb forward (loopback + bearer token), logcat tag HakuMcpServer -->
+    <receiver
+      android:name=".ExternalMcpDebugReceiver"
+      android:exported="true"
+      android:permission="android.permission.DUMP" />
   </application>
 </manifest>

@@ -431,6 +431,7 @@ private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (S
       } else {
         MarkdownText(
           text = partial,
+          streaming = true,
           modifier = Modifier.combinedClickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
@@ -497,8 +498,8 @@ private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (S
 }
 
 @Composable
-private fun MarkdownText(text: String, modifier: Modifier = Modifier) {
-  val blocks = remember(text) { ChatMarkdown.parse(text) }
+private fun MarkdownText(text: String, modifier: Modifier = Modifier, streaming: Boolean = false) {
+  val blocks = remember(text, streaming) { ChatMarkdown.parse(text, partial = streaming) }
   val codeBg = HakuColors.Line
   Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
     blocks.forEach { block ->

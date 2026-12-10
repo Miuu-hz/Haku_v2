@@ -9,6 +9,10 @@ import com.bbpillow.haku.memory.CoreCategories
 import com.bbpillow.haku.memory.ExportChatConversationRecord
 import com.bbpillow.haku.goal.GoalRepository
 import com.bbpillow.haku.memory.ExportChatMessageRecord
+import com.bbpillow.haku.memory.ExportExternalAccessRecord
+import com.bbpillow.haku.memory.ExportExternalConnectionRecord
+import com.bbpillow.haku.memory.ExportExternalNoteRecord
+import com.bbpillow.haku.memory.ExportExternalProjectRecord
 import com.bbpillow.haku.memory.ExportGoalRecord
 import com.bbpillow.haku.memory.ExportGoalStepRecord
 import com.bbpillow.haku.memory.ExportLifeAreaRecord
@@ -23,6 +27,7 @@ import com.bbpillow.haku.memory.NoteInput
 import com.bbpillow.haku.memory.Provenance
 import com.bbpillow.haku.network.ConnectionRecord
 import com.bbpillow.haku.network.ConnectionRepository
+import com.bbpillow.haku.network.external.ExternalMemoryRepository
 import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import com.bbpillow.haku.surface.chat.ChatRoute
 import com.bbpillow.haku.surface.chat.RouteExampleRepository
@@ -99,6 +104,8 @@ class TransparencyPresenter(
   private val routeExamples: RouteExampleRepository? = null,
   /** Goals and life areas for the export; null only in older tests. */
   private val goals: GoalRepository? = null,
+  /** Outside-AI projects, connections, proposed notes and access log for the export; null only in older tests. */
+  private val external: ExternalMemoryRepository? = null,
   private val nowMs: () -> Long,
 ) {
   fun load(): TransparencyUiState {
@@ -199,6 +206,23 @@ class TransparencyPresenter(
     routeExamples = routeExamples?.list().orEmpty().map { e ->
       ExportRouteExampleRecord(e.question, routeLabel(e.route), e.atEpochMs)
     },
+    externalProjects = external?.projects().orEmpty().map { ExportExternalProjectRecord(it.name, it.categories.sorted(), it.access.name) },
+    externalConnections = external?.let { e ->
+      val names = e.projects().associate { it.id to it.name }
+      e.connections().map { c -> ExportExternalConnectionRecord(c.label, c.projectIds.mapNotNull(names::get), c.revoked, c.createdEpochMs) }
+    }.orEmpty(),
+    externalNotes = external?.let { e ->
+      val labels = e.connections().associate { it.id to it.label }
+      val names = e.projects().associate { it.id to it.name }
+      e.notes().map { ExportExternalNoteRecord(labels[it.connectionId] ?: it.connectionId, names[it.projectId] ?: it.projectId, it.text, it.atEpochMs) }
+    }.orEmpty(),
+    externalAccess = external?.let { e ->
+      val labels = e.connections().associate { it.id to it.label }
+      val names = e.projects().associate { it.id to it.name }
+      e.log(EXPORT_LOG_ROWS).map {
+        ExportExternalAccessRecord(it.atEpochMs, labels[it.connectionId] ?: it.connectionId, it.projectId?.let { p -> names[p] ?: p }, it.tool, it.outcome.name, it.charsSent)
+      }
+    }.orEmpty(),
     goals = exportGoals(),
     reviews = exportReviews(),
     lifeAreas = exportLifeAreas(),
@@ -265,6 +289,7 @@ class TransparencyPresenter(
 
   private companion object {
     const val MAX_DREAM_REPORTS = 7
+    const val EXPORT_LOG_ROWS = 1_000
     const val UNNAMED_PLACE = "สถานที่ที่ยังไม่มีชื่อ"
     const val ROLE_USER = "ผู้ใช้"
     const val ROLE_ASSISTANT = "Haku"

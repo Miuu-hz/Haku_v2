@@ -36,7 +36,8 @@ class McpAlwaysAllowTest {
     val readTool = tool("forecast", readOnly = true)
     val writeTool = tool("book", readOnly = false)
     val tooManyTool = tool("huge", readOnly = true, description = "${McpServerStore.TOO_MANY_SLOTS_PREFIX}needs 5")
-    store.upsert(server(listOf(readTool, writeTool, tooManyTool)))
+    val unfillableTool = tool("lists", readOnly = true, description = "${McpServerStore.UNFILLABLE_PREFIX}needs a list")
+    store.upsert(server(listOf(readTool, writeTool, tooManyTool, unfillableTool)))
 
     // Disabled readOnly tool refuses always-allow.
     store.setToolAlwaysAllow("https://weather.example/mcp", "forecast", true)
@@ -46,6 +47,9 @@ class McpAlwaysAllowTest {
     store.setToolEnabled("https://weather.example/mcp", "forecast", true)
     store.setToolEnabled("https://weather.example/mcp", "book", true)
     store.setToolEnabled("https://weather.example/mcp", "huge", true)
+    store.setToolEnabled("https://weather.example/mcp", "lists", true)
+    store.setToolAlwaysAllow("https://weather.example/mcp", "lists", true)
+    assertFalse(store.isToolAlwaysAllowed("weather.example", "lists"))
 
     store.setToolAlwaysAllow("https://weather.example/mcp", "book", true)
     assertFalse(store.isToolAlwaysAllowed("weather.example", "book"))

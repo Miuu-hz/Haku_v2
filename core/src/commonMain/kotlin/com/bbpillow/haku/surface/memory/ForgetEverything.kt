@@ -12,6 +12,7 @@ import com.bbpillow.haku.capture.PlaceRepository
 import com.bbpillow.haku.capture.diary.DiaryLedgerRepository
 import com.bbpillow.haku.memory.MemoryRepository
 import com.bbpillow.haku.network.ConnectionRepository
+import com.bbpillow.haku.network.external.ExternalMemoryRepository
 import com.bbpillow.haku.skill.ToolMemoryRepository
 import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import com.bbpillow.haku.surface.chat.RouteExampleRepository
@@ -64,6 +65,8 @@ class ForgetEverything(
   private val eventMarks: EventMarkRepository? = null,
   /** Widget settings: no personal data, but forget-everything resets them too. */
   private val widgets: WidgetConfigRepository? = null,
+  /** Outside-AI projects, connections, grants, proposed notes and access log; null only in older tests. */
+  private val external: ExternalMemoryRepository? = null,
 ) {
   /** Returns how many capture events were erased. */
   fun run(): Int {
@@ -86,6 +89,7 @@ class ForgetEverything(
     goals?.clear()
     eventMarks?.clear()
     widgets?.clear()
+    external?.clear()
     memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
     val cleared = p.copy(

@@ -17,6 +17,13 @@ import com.bbpillow.haku.memory.index.DictionarySegmenter
 import com.bbpillow.haku.memory.index.IndexedMemoryRepository
 import com.bbpillow.haku.memory.index.SearchIndexStore
 import com.bbpillow.haku.network.ConnectionStore
+import com.bbpillow.haku.network.external.ExternalAccess
+import com.bbpillow.haku.network.external.ExternalAccessLogRecord
+import com.bbpillow.haku.network.external.ExternalConnectionRecord
+import com.bbpillow.haku.network.external.ExternalMemoryStore
+import com.bbpillow.haku.network.external.ExternalNoteRecord
+import com.bbpillow.haku.network.external.ExternalOutcome
+import com.bbpillow.haku.network.external.ExternalProjectRecord
 import com.bbpillow.haku.surface.chat.ChatAnswerOutput
 import com.bbpillow.haku.surface.chat.ChatAnswerSource
 import com.bbpillow.haku.surface.chat.ChatHistoryStore
@@ -51,6 +58,7 @@ class PdpaExportTest {
   private val connections = ConnectionStore(db)
   private val chats = ChatHistoryStore(db)
   private val routeExamples = RouteExampleStore(db)
+  private val external = ExternalMemoryStore(db)
   private val at = 1_790_121_600_000L
   private val forgetAll = ForgetEverything(
     events = events,
@@ -73,6 +81,7 @@ class PdpaExportTest {
     tasks = TaskStore(db),
     chats = chats,
     routeExamples = routeExamples,
+    external = external,
   ) { at }
 
   @AfterTest fun close() = db.close()
@@ -119,5 +128,20 @@ class PdpaExportTest {
     assertEquals("# Haku: ความจำทั้งหมดของคุณ", md.trim())
     assertFalse(md.contains("ประวัติการสนทนา"))
     assertFalse(md.contains("ตัวอย่างการเลือกเส้นทางคำถาม"))
+    assertFalse(md.contains("AI ภายนอก"))
+  }
+
+  @Test fun exportListsOutsideAiSharingWithoutQueryText() {
+    external.putProject(ExternalProjectRecord("p1", "งานกาแฟ", setOf("topics", "you"), ExternalAccess.READ_PROPOSE, at))
+    external.putConnection(ExternalConnectionRecord("c1", "Claude", setOf("p1"), at))
+    external.addNote(ExternalNoteRecord("n1", "c1", "p1", "ลองร้านใหม่ซอย 5", at + 1_000L))
+    external.appendLog(ExternalAccessLogRecord(at + 2_000L, "c1", "p1", "search", ExternalOutcome.OK, 321))
+
+    val md = presenter.exportMarkdown()
+
+    assertTrue(md.contains("## โปรเจกต์ที่แชร์ให้ AI ภายนอก\n- งานกาแฟ: หมวด topics, you · สิทธิ์ READ_PROPOSE"), md)
+    assertTrue(md.contains("## การเชื่อมต่อ AI ภายนอก\n- Claude (${MemoryFormat.formatUtc(at)}) · ใช้งานอยู่ · โปรเจกต์: งานกาแฟ"), md)
+    assertTrue(md.contains("(Claude · งานกาแฟ)\n\nลองร้านใหม่ซอย 5"), md)
+    assertTrue(md.contains("· Claude · งานกาแฟ · search · OK · 321 ตัวอักษร"), md)
   }
 }

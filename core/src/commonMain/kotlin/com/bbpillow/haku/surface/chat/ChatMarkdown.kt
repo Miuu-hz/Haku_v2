@@ -35,21 +35,28 @@ object ChatMarkdown {
     Regex("""\\%""") to "%",
   )
 
-  fun parse(text: String): List<MdBlock> {
+  /**
+   * [partial] = the text is still streaming in. The last block then renders an unclosed `**`, `*` or `` ` ``
+   * as its formatting (marker hidden) instead of showing the raw marker until the closing one arrives.
+   * Earlier blocks and the default (false) render exactly as a finished message.
+   */
+  fun parse(text: String, partial: Boolean = false): List<MdBlock> {
     if (text.isBlank()) return emptyList()
     val blocks = mutableListOf<MdBlock>()
     val para = mutableListOf<String>()
     var inFence = false
     val fence = mutableListOf<String>()
 
-    fun flushPara() {
+    fun flushPara(open: Boolean = false) {
       if (para.isNotEmpty()) {
-        blocks += MdBlock.Paragraph(parseSpans(para.joinToString("\n")))
+        blocks += MdBlock.Paragraph(parseSpans(para.joinToString("\n"), open))
         para.clear()
       }
     }
 
-    for (line in text.lines()) {
+    val lines = text.lines()
+    for ((idx, line) in lines.withIndex()) {
+      val open = partial && idx == lines.lastIndex
       if (inFence) {
         if (line.trimStart().startsWith("```")) {
           blocks += MdBlock.Code(fence.joinToString("\n"))
@@ -77,27 +84,27 @@ object ChatMarkdown {
           h != null -> {
             flushPara()
             // a stream stopped right after "###" has no heading text yet: nothing to draw
-            if (h.groupValues[1].isNotBlank()) blocks += MdBlock.Heading(parseSpans(h.groupValues[1]))
+            if (h.groupValues[1].isNotBlank()) blocks += MdBlock.Heading(parseSpans(h.groupValues[1], open))
           }
           b != null -> {
             flushPara()
             val depth = if (b.groupValues[1].length >= 2) 1 else 0
-            blocks += MdBlock.ListItem("•", depth, parseSpans(b.groupValues[3]))
+            blocks += MdBlock.ListItem("•", depth, parseSpans(b.groupValues[3], open))
           }
           n != null -> {
             flushPara()
             val depth = if (n.groupValues[1].length >= 2) 1 else 0
-            blocks += MdBlock.ListItem(n.groupValues[2], depth, parseSpans(n.groupValues[3]))
+            blocks += MdBlock.ListItem(n.groupValues[2], depth, parseSpans(n.groupValues[3], open))
           }
           else -> para += line
         }
       }
     }
-    if (inFence) blocks += MdBlock.Code(fence.joinToString("\n")) else flushPara()
+    if (inFence) blocks += MdBlock.Code(fence.joinToString("\n")) else flushPara(partial)
     return blocks
   }
 
-  private fun parseSpans(raw: String): List<MdSpan> {
+  private fun parseSpans(raw: String, partial: Boolean = false): List<MdSpan> {
     if (raw.isEmpty()) return emptyList()
     val text = formatMath(raw)
     val spans = mutableListOf<MdSpan>()
@@ -119,6 +126,12 @@ object ChatMarkdown {
           i = close + 1
           continue
         }
+        if (partial && close == -1) {
+          // streaming: an unclosed backtick opens inline code
+          flushPlain()
+          if (i + 1 < text.length) spans += MdSpan(text.substring(i + 1), code = true)
+          return spans
+        }
       } else if (text.startsWith("**", i)) {
         val close = text.indexOf("**", i + 2)
         if (close > i + 2) {
@@ -126,6 +139,11 @@ object ChatMarkdown {
           spans += MdSpan(text.substring(i + 2, close), bold = true)
           i = close + 2
           continue
+        } else if (partial && close == -1) {
+          // streaming: an unclosed ** opens bold for the rest of the text
+          flushPlain()
+          if (i + 2 < text.length) spans += MdSpan(text.substring(i + 2), bold = true)
+          return spans
         } else {
           plain.append("**")
           i += 2
@@ -142,6 +160,15 @@ object ChatMarkdown {
           i = close + 1
           continue
         }
+        // streaming: an unclosed * at a word start (not "2*3") opens italic
+        if (partial && close == -1 && (i == 0 || !text[i - 1].isLetterOrDigit())) {
+          flushPlain()
+          spans += MdSpan(text.substring(i + 1), italic = true)
+          return spans
+        }
+      } else if (partial && text[i] == '*' && i == text.length - 1 && (i == 0 || text[i - 1] != ' ')) {
+        // streaming: a lone trailing * may be the start of ** — hide it
+        break
       }
       plain.append(text[i])
       i++
