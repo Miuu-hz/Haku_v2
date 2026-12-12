@@ -2,6 +2,7 @@ package com.bbpillow.haku.page
 
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.language.TokenEstimator
+import com.bbpillow.haku.page.attachment.attachmentPromptAppendix
 import com.bbpillow.haku.page.editor.PageEditorState
 import com.bbpillow.haku.surface.chat.ChatPresenter
 import com.bbpillow.haku.task.TaskRepository
@@ -85,7 +86,8 @@ object HakuBlocks {
         )
         block.copy(checked = task.doneUtcMs != null, text = "${block.text} (${facts.joinToString(" · ")})")
       }
-      PageEditorState(pageId = pageId, title = page.title, blocks = blocks).toMarkdown(includeTitle = true).trim()
+      PageEditorState(pageId = pageId, title = page.title, blocks = blocks).toMarkdown(includeTitle = true).trim() +
+        attachmentPromptAppendix(blocks, pages.attachments)
     }
     return PageAsk(pageId, page.title, trimToTokens(full, budgetTokens))
   }

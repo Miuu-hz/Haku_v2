@@ -31,6 +31,8 @@ import com.bbpillow.haku.network.ConnectionRepository
 import com.bbpillow.haku.network.external.ExternalMemoryRepository
 import com.bbpillow.haku.page.CategoryRecord
 import com.bbpillow.haku.page.PageRepository
+import com.bbpillow.haku.page.attachment.AttachmentLimits
+import com.bbpillow.haku.page.attachment.attachmentTexts
 import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import com.bbpillow.haku.surface.chat.ChatRoute
 import com.bbpillow.haku.surface.chat.RouteExampleRepository
@@ -253,12 +255,14 @@ class TransparencyPresenter(
     val store = pages ?: return emptyList()
     val categoryById = store.categories().associateBy { it.id }
     return store.pages(null).map { page ->
+      val blocks = store.blocks(page.id)
       ExportPageRecord(
         title = page.title,
         categoryPath = categoryPath(page.categoryId, categoryById),
         tags = page.tags,
         aiExternal = page.aiExternal,
-        blocks = store.blocks(page.id),
+        blocks = blocks,
+        attachments = attachmentTexts(blocks, store.attachments, AttachmentLimits.MAX_EXTRACTED_CHARS),
       )
     }
   }

@@ -3,13 +3,19 @@ package com.bbpillow.haku.page
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.execSQL
+import com.bbpillow.haku.page.attachment.AttachmentStore
+import com.bbpillow.haku.page.attachment.attachmentMeta
 
 /**
  * SQLite store for block pages (`categories`, `pages`, `blocks`).
  * Not thread-safe: callers serialize access on the DB dispatcher.
  * Holds personal data: no logging.
  */
-class PageStore(private val db: SQLiteConnection) : PageRepository {
+class PageStore(
+  private val db: SQLiteConnection,
+  /** Sealed attachment files; [clear] removes them all, [purgeOrphanAttachments] removes unreferenced ones ([deletePage] keeps them for undo). */
+  override val attachments: AttachmentStore? = null,
+) : PageRepository {
   init {
     db.execSQL("PRAGMA secure_delete=ON")
     db.execSQL(
@@ -198,9 +204,26 @@ class PageStore(private val db: SQLiteConnection) : PageRepository {
     }
   }
 
-  override fun deletePage(id: String) = inTransaction {
-    exec("DELETE FROM blocks WHERE page_id = ?", listOf(id))
-    exec("DELETE FROM pages WHERE id = ?", listOf(id))
+  override fun deletePage(id: String) {
+    inTransaction {
+      exec("DELETE FROM blocks WHERE page_id = ?", listOf(id))
+      exec("DELETE FROM pages WHERE id = ?", listOf(id))
+    }
+    // attachment files stay: the delete has an undo window (DeletedPageHolder); purgeOrphanAttachments() removes them later
+  }
+
+  /**
+   * Deletes attachment files no live page block references: folders of pages that no longer exist, and files
+   * of live pages that no block points at. Returns how many files were removed.
+   * The app must call this at start, after the undo window of a page delete has passed, and in the nightly job.
+   * Never call it inside the undo window.
+   */
+  fun purgeOrphanAttachments(): Int {
+    val store = attachments ?: return 0
+    val live = pages(null).associate { page ->
+      page.id to blocks(page.id).mapNotNull { it.attachmentMeta()?.attachmentId }.toSet()
+    }
+    return store.purgeOrphans(live)
   }
 
   override fun category(id: String): CategoryRecord? =
@@ -246,10 +269,13 @@ class PageStore(private val db: SQLiteConnection) : PageRepository {
     exec("DELETE FROM categories WHERE id = ?", listOf(id))
   }
 
-  override fun clear() = inTransaction {
-    exec("DELETE FROM blocks", emptyList())
-    exec("DELETE FROM pages", emptyList())
-    exec("DELETE FROM categories", emptyList())
+  override fun clear() {
+    inTransaction {
+      exec("DELETE FROM blocks", emptyList())
+      exec("DELETE FROM pages", emptyList())
+      exec("DELETE FROM categories", emptyList())
+    }
+    attachments?.deleteAll()
   }
 
   private fun mapCategoryRow(st: SQLiteStatement) = CategoryRecord(

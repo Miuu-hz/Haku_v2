@@ -94,6 +94,7 @@ fun WorkspaceScreen(
   contentMatchIds: Set<String> = emptySet(),
   onOpenMeeting: (() -> Unit)? = null,
   meetingState: MeetingRecorderUiState? = null,
+  onAddFilesToCategory: ((String) -> Unit)? = null,
 ) {
   var addCategoryOpen by rememberSaveable { mutableStateOf(false) }
   var renamingCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -186,7 +187,7 @@ fun WorkspaceScreen(
     if (state.categories.isNotEmpty()) {
       item(key = "ws/categories_hint") {
         Text(
-          text = "กดค้างที่หมวดเพื่อเปลี่ยนชื่อหรือลบ",
+          text = "กดค้างที่หมวดเพื่อเพิ่มไฟล์ เปลี่ยนชื่อ หรือลบ",
           style = MaterialTheme.typography.bodySmall,
           color = HakuColors.Muted,
           modifier = Modifier.padding(horizontal = 4.dp),
@@ -215,6 +216,7 @@ fun WorkspaceScreen(
       },
       onDeleteCategory = onDeleteCategory,
       onOpenDiaryList = onOpenDiaryList,
+      onAddFilesToCategory = onAddFilesToCategory,
     )
 
     item(key = "ws/databases_label") {

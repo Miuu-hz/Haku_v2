@@ -7,47 +7,102 @@ import com.bbpillow.haku.memory.index.IndexRecordInput
 import com.bbpillow.haku.memory.index.IndexedMemory
 import com.bbpillow.haku.memory.index.SearchRepository
 import com.bbpillow.haku.memory.index.VectorRepository
+import com.bbpillow.haku.page.attachment.AttachmentLimits
+import com.bbpillow.haku.page.attachment.attachmentMeta
+import com.bbpillow.haku.page.chunk.PageChunkRepository
+import com.bbpillow.haku.page.chunk.PageChunker
 import com.bbpillow.haku.page.editor.GraphemeBoundary
+import com.bbpillow.haku.task.TaskRepository
 
 /**
- * Indexes block pages into [SearchRepository] under [MemoryLevel.PAGE] (`group = pageId`, `id = blockId`).
+ * Indexes block pages into [SearchRepository] under [MemoryLevel.PAGE] (`group = pageId`, `id = blockId`),
+ * and optionally keeps chunked page/attachment FTS5 records synced in [PageChunkRepository].
  * Splits each page into heading-delimited sections, caps each record at [MAX_RECORD_CHARS], and repeats
  * page title, category name(s), and tags in every record so search hits match on both metadata and body.
  * Vectors follow the same lazy path as memory records: stale vectors are removed on reindex/delete without
- * calling an embedder inline.
+ * calling an embedder inline; chunk vectors for unchanged chunks are preserved across reindex.
  */
 class PageIndexer(
   private val pages: PageRepository,
   private val index: SearchRepository,
   private val vectors: VectorRepository? = null,
+  private val chunks: PageChunkRepository? = null,
+  private val tasks: TaskRepository? = null,
+  private val tzOffsetMinutes: Int = 0,
 ) {
-  /** Reindexes one page: clears its previous rows and writes fresh section records. Returns indexed record count. */
+  /** Reindexes one page: clears its previous rows and writes fresh section records and chunks. Returns indexed record count. */
   fun reindex(pageId: String): Int {
-    remove(pageId)
-    val page = pages.page(pageId) ?: return 0
+    removeLegacyIndex(pageId)
+    val page = pages.page(pageId)
+    if (page == null) {
+      chunks?.deleteForPage(pageId)
+      return 0
+    }
+    val blocks = pages.blocks(pageId)
     val categoriesById = pages.categories().associateBy { it.id }
-    val records = toRecords(page, pages.blocks(pageId), categoriesById)
+    val records = toRecords(page, blocks, categoriesById)
     if (records.isNotEmpty()) index.indexAll(records)
+    chunks?.let { repo ->
+      repo.replacePage(
+        pageId,
+        PageChunker.chunkPage(
+          page = page,
+          blocks = blocks,
+          categoriesById = categoriesById,
+          pipeline = repo.pipeline,
+          tasks = tasks,
+          tzOffsetMinutes = tzOffsetMinutes,
+        ) { attachmentId ->
+          pages.attachments?.text(pageId, attachmentId)
+        },
+      )
+    }
     return records.size
   }
 
-  /** Drops all search-index rows and vectors for a deleted page. Returns FTS rows removed. */
+  /** Drops all search-index rows, chunks, and vectors for a deleted page. Returns legacy FTS rows removed. */
   fun remove(pageId: String): Int {
-    vectors?.removeGroup(MemoryLevel.PAGE, pageId)
-    return index.removeGroup(MemoryLevel.PAGE, pageId)
+    chunks?.deleteForPage(pageId)
+    return removeLegacyIndex(pageId)
   }
 
-  /** Rebuilds index rows for every page currently in [PageRepository]. Returns total indexed record count. */
+  /** Rebuilds index rows and chunks for every page currently in [PageRepository], pruning removed pages. Returns total indexed record count. */
   fun reindexAll(): Int {
     val allPages = pages.pages(null)
     val categoriesById = pages.categories().associateBy { it.id }
     val allRecords = mutableListOf<IndexRecordInput>()
+    val livePageIds = HashSet<String>(allPages.size)
+    val liveAttachmentsByPage = HashMap<String, Set<String>>(allPages.size)
     for (page in allPages) {
-      remove(page.id)
-      allRecords += toRecords(page, pages.blocks(page.id), categoriesById)
+      removeLegacyIndex(page.id)
+      val blocks = pages.blocks(page.id)
+      allRecords += toRecords(page, blocks, categoriesById)
+      if (chunks != null) {
+        livePageIds += page.id
+        liveAttachmentsByPage[page.id] = blocks.mapNotNull { it.attachmentMeta()?.attachmentId }.toSet()
+        chunks.replacePage(
+          page.id,
+          PageChunker.chunkPage(
+            page = page,
+            blocks = blocks,
+            categoriesById = categoriesById,
+            pipeline = chunks.pipeline,
+            tasks = tasks,
+            tzOffsetMinutes = tzOffsetMinutes,
+          ) { attachmentId ->
+            pages.attachments?.text(page.id, attachmentId)
+          },
+        )
+      }
     }
     if (allRecords.isNotEmpty()) index.indexAll(allRecords)
+    chunks?.purgeOrphans(livePageIds, liveAttachmentsByPage)
     return allRecords.size
+  }
+
+  private fun removeLegacyIndex(pageId: String): Int {
+    vectors?.removeGroup(MemoryLevel.PAGE, pageId)
+    return index.removeGroup(MemoryLevel.PAGE, pageId)
   }
 
   /** Converts [page] and its ordered [blocks] into `<= 600`-char [IndexRecordInput] items. */
@@ -55,6 +110,8 @@ class PageIndexer(
     page: PageRecord,
     blocks: List<BlockRecord>,
     categoriesById: Map<String, CategoryRecord>,
+    /** Caption and extracted text of an attachment block, as lines; defaults to what [PageRepository.attachments] holds. */
+    attachmentLines: (BlockRecord) -> List<String> = { storedAttachmentLines(it) },
   ): List<IndexRecordInput> {
     val categoryNames = categoryPathNames(page.categoryId, categoriesById)
     val headerParts = buildList {
@@ -64,7 +121,7 @@ class PageIndexer(
       if (cleanTags.isNotEmpty()) add(cleanTags.joinToString(" "))
     }
     val header = truncateAtGrapheme(headerParts.joinToString(" · "), MAX_HEADER_CHARS)
-    val sections = splitIntoSections(page, blocks)
+    val sections = splitIntoSections(page, blocks, attachmentLines)
 
     if (sections.isEmpty()) {
       if (header.isEmpty()) return emptyList()
@@ -107,7 +164,22 @@ class PageIndexer(
     return out
   }
 
-  private fun splitIntoSections(page: PageRecord, blocks: List<BlockRecord>): List<Section> {
+  /** Caption (IMAGE) and extracted text of an attachment block, cut to [AttachmentLimits.MAX_INDEXED_CHARS]. */
+  private fun storedAttachmentLines(block: BlockRecord): List<String> {
+    val meta = block.attachmentMeta() ?: return emptyList()
+    val text = pages.attachments?.text(block.pageId, meta.attachmentId).orEmpty().take(AttachmentLimits.MAX_INDEXED_CHARS)
+    val head = listOfNotNull(
+      meta.caption?.trim()?.takeIf { it.isNotEmpty() && it != block.text.trim() },
+      meta.name.takeIf { block.text.isBlank() && it.isNotBlank() },
+    )
+    return head + text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }
+  }
+
+  private fun splitIntoSections(
+    page: PageRecord,
+    blocks: List<BlockRecord>,
+    attachmentLines: (BlockRecord) -> List<String>,
+  ): List<Section> {
     val sections = mutableListOf<Section>()
     var anchorId: String? = null
     val lines = mutableListOf<String>()
@@ -131,14 +203,16 @@ class PageIndexer(
         anchorId = block.id
         atMs = block.updatedUtcMs
         if (clean.isNotEmpty()) lines += clean
-      } else if (clean.isNotEmpty()) {
+      } else {
+        val blockLines = listOfNotNull(clean.takeIf { it.isNotEmpty() }) + attachmentLines(block)
+        if (blockLines.isEmpty()) continue
         if (anchorId == null) {
           anchorId = block.id
           atMs = block.updatedUtcMs
         } else {
           atMs = maxOf(atMs, block.updatedUtcMs)
         }
-        lines += clean
+        lines += blockLines
       }
     }
     flush()

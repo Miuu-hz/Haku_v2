@@ -151,8 +151,11 @@ import com.bbpillow.haku.platform.notify.TaskReminderWorker
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRules
 import com.bbpillow.haku.page.CategoryAsk
+import com.bbpillow.haku.page.OverviewAsk
+import com.bbpillow.haku.page.OverviewContext
 import com.bbpillow.haku.page.HakuBlocks
 import com.bbpillow.haku.page.PageAsk
+import com.bbpillow.haku.page.PageCitationTarget
 import com.bbpillow.haku.page.PageProperties
 import com.bbpillow.haku.surface.chat.ChatScopeOption
 import com.bbpillow.haku.thinking.ChatBackendInput
@@ -230,6 +233,7 @@ fun MainShell(
   var tasksVersion by rememberSaveable { mutableIntStateOf(0) }
   var openPageId by rememberSaveable { mutableStateOf<String?>(null) }
   var openPageIsNew by rememberSaveable { mutableStateOf(false) }
+  var openAttachment by remember { mutableStateOf<PageCitationTarget.Attachment?>(null) }
   var pagesVersion by rememberSaveable { mutableIntStateOf(0) }
   var meetingOpen by rememberSaveable { mutableStateOf(false) }
   var notesSub by rememberSaveable { mutableStateOf<NotesSub?>(null) }
@@ -282,12 +286,12 @@ fun MainShell(
   BackHandler(enabled = !plusOpen && !modelsOpen && settingsOpen) { closeSettings() }
   BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && a2aOpen) { a2aOpen = false }
   BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId != null) { editingTaskId = null }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && meetingOpen) {
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && openAttachment == null && meetingOpen) {
     meetingOpen = false
     pagesVersion++
   }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && !meetingOpen && chatOpen) { chatOpen = false }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && !meetingOpen && !chatOpen && tab == TAB_TODAY && homeStatsOpen) { homeStatsOpen = false }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && openAttachment == null && !meetingOpen && chatOpen) { chatOpen = false }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && openAttachment == null && !meetingOpen && !chatOpen && tab == TAB_TODAY && homeStatsOpen) { homeStatsOpen = false }
 
   val switchTab = { next: Int ->
     if (next != tab) tabStateHolder.removeState(tab)
@@ -297,6 +301,7 @@ fun MainShell(
     editingTaskId = null
     openPageId = null
     openPageIsNew = false
+    openAttachment = null
     meetingOpen = false
   }
   val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -334,6 +339,7 @@ fun MainShell(
     modelsOpen = false
     closeSettings()
     a2aOpen = false
+    openAttachment = null
     meetingOpen = false
     chatOpen = false
     // switchTab clears editingTaskId, so the page is set last; the tab (if one came along) is applied by the effect above
@@ -351,6 +357,7 @@ fun MainShell(
     editingTaskId = null
     openPageId = null
     openPageIsNew = false
+    openAttachment = null
     chatOpen = false
     meetingOpen = true
   }
@@ -363,6 +370,7 @@ fun MainShell(
     closeSettings()
     a2aOpen = false
     editingTaskId = null
+    openAttachment = null
     meetingOpen = false
     chatOpen = false
     if (graph.safeIo { pages.page(id) } == null) {
@@ -382,6 +390,7 @@ fun MainShell(
     editingTaskId = null
     openPageId = null
     openPageIsNew = false
+    openAttachment = null
     meetingOpen = false
     chatOpen = false
     llmFromChat = false
@@ -390,6 +399,7 @@ fun MainShell(
   }
   val meetingState by graph.meetingRecorder.state.collectAsState()
   LaunchedEffect(Unit) { graph.meetingRecorder.refreshPending() }
+  LaunchedEffect(Unit) { graph.purgeAttachmentsAtStart() } // M2: files of pages deleted in an earlier run
   val shared by graph.sharedIn.collectAsState()
   LaunchedEffect(shared) {
     if (shared == null) return@LaunchedEffect
@@ -400,6 +410,7 @@ fun MainShell(
     editingTaskId = null // as a notification tap does
     openPageId = null
     openPageIsNew = false
+    openAttachment = null
     meetingOpen = false
     chatOpen = true // the chat takes it from there
   }
@@ -407,6 +418,7 @@ fun MainShell(
     if (tab != TAB_NOTES) tabStateHolder.removeState(tab)
     openPageId = null
     openPageIsNew = false
+    openAttachment = null
     meetingOpen = false
     chatOpen = false
     timelineDay = d
@@ -414,7 +426,7 @@ fun MainShell(
     tab = TAB_NOTES
   }
 
-  val showTabs = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && !meetingOpen
+  val showTabs = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && openAttachment == null && !meetingOpen
   val contentModifier = if (showTabs && tab == TAB_PLAN) {
     Modifier.fillMaxSize()
   } else {
@@ -448,6 +460,23 @@ fun MainShell(
           id = editingTaskId!!,
           onClosed = { editingTaskId = null; tasksVersion++ },
           onBack = { editingTaskId = null },
+        )
+        openAttachment != null -> AttachmentReaderHost(
+          graph = graph,
+          target = openAttachment!!,
+          onBack = { openAttachment = null },
+          onOpenParentPage = { id ->
+            shellScope.launch {
+              if (graph.safeIo { pages.page(id) } == null) {
+                Toast.makeText(graph.app, "หน้านี้ถูกลบไปแล้ว", Toast.LENGTH_SHORT).show()
+              } else {
+                openAttachment = null
+                chatOpen = false
+                openPageIsNew = false
+                openPageId = id
+              }
+            }
+          },
         )
         openPageId != null -> PageHost(
           graph = graph,
@@ -488,6 +517,7 @@ fun MainShell(
                 onForgotEverything = {
                   chatStop.discard()
                   noteDraft.value = ""
+                  openAttachment = null
                   resetChat()
                 },
                 contentPadding = TabPadding,
@@ -561,7 +591,7 @@ fun MainShell(
       }
       // the sheet floats over the tab; another full-screen page (settings from the model chip, A2A, plus) takes over from it
       // a full-screen page (settings, models, A2A, plus) takes over from the sheet, the page-pinned one too
-      if (chatOpen && (showTabs || (askPage != null && !settingsOpen && !modelsOpen && !a2aOpen && !plusOpen && !meetingOpen))) {
+      if (chatOpen && openAttachment == null && (showTabs || (askPage != null && !settingsOpen && !modelsOpen && !a2aOpen && !plusOpen && !meetingOpen))) {
         AskHakuSheet(onClose = { chatOpen = false }) {
           ChatTab(
             graph = graph,
@@ -577,6 +607,15 @@ fun MainShell(
               shellScope.launch {
                 if (graph.safeIo { pages.page(id) } == null) Toast.makeText(graph.app, "หน้านี้ถูกลบไปแล้ว", Toast.LENGTH_SHORT).show()
                 else { chatOpen = false; openPageIsNew = false; openPageId = id }
+              }
+            },
+            onOpenAttachment = { target ->
+              shellScope.launch {
+                if (graph.safeIo { pages.page(target.pageId) } == null) {
+                  Toast.makeText(graph.app, "หน้านี้ถูกลบไปแล้ว", Toast.LENGTH_SHORT).show()
+                } else {
+                  openAttachment = target
+                }
               }
             },
             onOpenLlmSettings = { llmFromChat = true; settingsPage.value = SettingsPage.LLM; settingsOpen = true },
@@ -1208,9 +1247,12 @@ private fun ModelManagerTab(
       scope.launch {
         val choice = card.choice
         if (choice != null) graph.downloader.delete(choice) else if (!card.isBuiltInSystem) graph.importer.delete(card.fileName)
-        // the vectors are derived from the user's diary by this model: they go with it (PDPA review stage 3, finding 3)
+        // the vectors are derived from the user's diary and pages by this model: they go with it (PDPA review stage 3, finding 3)
         if (choice?.kind == ModelKind.EMBEDDING) {
-          graph.safeIo { vectors.clear() }
+          graph.safeIo {
+            vectors.clear()
+            pageChunks.clearVectors()
+          }
           graph.clearRouteCache(all = true)
         }
         val ram = graph.ramGb()
@@ -1430,6 +1472,7 @@ private fun ChatTab(
   chatStop: ChatStop,
   onOpenDay: (String) -> Unit,
   onOpenPage: (String) -> Unit,
+  onOpenAttachment: (PageCitationTarget.Attachment) -> Unit,
   onOpenLlmSettings: () -> Unit,
   mode: ChatMode,
   onSelectMode: (ChatMode) -> Unit,
@@ -1454,6 +1497,12 @@ private fun ChatTab(
   val allowDiary = foldersLoaded && folder?.let(AgentTools::allowsDiary) == true
   val startNewChat = { onTurns(emptyList()); onSession(ChatSessionState(System.currentTimeMillis())) }
   fun folderScope(f: AgentFolder?) = f?.let { AgentFormat.resolveCategories(it.agent.memory, categories).first }.orEmpty()
+  // a category path the folder points at that no longer exists: say so once per folder per visit, then stay quiet
+  val warnedFolders = remember { mutableSetOf<String>() }
+  fun warnMissing(f: AgentFolder?, cats: List<CategoryRecord>) {
+    if (f == null || !warnedFolders.add(f.id)) return
+    AgentFormat.missingNotice(AgentFormat.resolveCategories(f.agent.memory, cats).second)?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+  }
   val pickAgent = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
     if (uri == null) return@rememberLauncherForActivityResult
     scope.launch {
@@ -1501,6 +1550,7 @@ private fun ChatTab(
     folders = all
     folderId = selected
     askScope = folderScope(all.firstOrNull { it.id == selected })
+    warnMissing(all.firstOrNull { it.id == selected }, cats)
     foldersLoaded = true
   }
   var modelLabel by remember { mutableStateOf(ModelManagerPresenter.NO_MODEL_LABEL) }
@@ -1663,7 +1713,7 @@ private fun ChatTab(
       val activeFolder = folder
       val diaryAllowed = allowDiary
       submit(q) { fitted, progress, partial ->
-        if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, partial)
+        if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, projectId = activeFolder?.takeIf { folderScope(it) == chosen }?.id, onPartial = partial)
         else askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage, instructions = if (pinnedPage == null) activeFolder?.agent?.instructions.orEmpty() else "", allowDiary = diaryAllowed, folder = if (pinnedPage == null) activeFolder else null)
       }
     },
@@ -1760,12 +1810,14 @@ private fun ChatTab(
     scope = askScope,
     onToggleScope = { id -> askScope = if (id in askScope) askScope - id else askScope + id },
     onOpenPage = onOpenPage,
+    onOpenAttachment = onOpenAttachment,
     folders = if (pinnedPage != null) emptyList() else folders.map { ChatScopeOption(it.id, it.agent.name) },
     folderId = folderId,
     onSelectFolder = { id ->
       if (id != folderId) {
         folderId = id
         askScope = folderScope(folders.firstOrNull { it.id == id })
+        warnMissing(folders.firstOrNull { it.id == id }, categories)
         startNewChat()
         scope.launch { graph.safeIo { agents.select(id) } }
       }
@@ -1916,22 +1968,68 @@ internal suspend fun askCategories(
   stop: ChatStop?,
   instructions: String = "",
   folder: AgentFolder? = null,
+  projectId: String? = null,
   onPartial: (String) -> Unit,
 ): ChatAnswerOutput? {
   val skills = availableSkills(graph).let { all -> folder?.let { AgentTools.filter(it, all) } ?: all }
   val allowDiary = folder?.let(AgentTools::allowsDiary) ?: true
   // a picked chip must not swallow "เปิดไวไฟ" or "นัดหมอพรุ่งนี้ 10 โมง": rule answers go first, as in askHaku
   answerWithoutModel(graph, question, MentionParser.parse(question, skills), allowDiary)?.let { return it }
-  val budget = minOf(CategoryAsk.DEFAULT_BUDGET_TOKENS, contextTokens * 3 / 10)
-  val ctx = graph.safeIo { categoryAsk.context(categoryIds, question, budget, tzOffsetMinutes = graph.tzOffsetMinutes) }
-    ?: return ChatAnswerOutput(question, "อ่านหน้าในหมวดไม่ได้ ลองใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
+  val budget = (contextTokens * 3 / 5).coerceAtLeast(CategoryAsk.MIN_BUDGET_TOKENS)
+  val qVec = try {
+    graph.embedCategoryQuery(question)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Log.e("HakuAsk", "category query embed failed: ${e::class.simpleName}")
+    null
+  }
+  // M4: page-first routing in core; summaries only add to the pages (or stand alone when no page matched)
+  val routed = graph.safeIo {
+    routedAsk.context(
+      question = question,
+      categoryIds = categoryIds,
+      projectId = projectId,
+      budgetTokens = budget,
+      tzOffsetMinutes = graph.tzOffsetMinutes,
+      queryVector = qVec,
+      embedModel = AppGraph.EMBED_MODEL_ID,
+    )
+  } ?: return ChatAnswerOutput(question, "อ่านหน้าในหมวดไม่ได้ ลองใหม่อีกครั้ง", emptyList(), ChatAnswerSource.RETRIEVAL)
+  val ctx = routed.context.ask
   // counts only, never page text
-  Log.d("HakuAsk", "category ask: ${ctx.pageCount} pages in scope, ${ctx.sources.size} sent, ${ctx.text.length} chars, budget $budget")
+  Log.d("HakuAsk", "category ask: ${routed.level} ${ctx.sources.size} sent, ${ctx.text.length} chars, budget $budget")
+  if (routed.withSummaries) return askOverview(graph, question, routed.context, stop, instructions, onPartial)
   if (ctx.sources.isEmpty()) return ChatAnswerOutput(question, CategoryAsk.emptyAnswer(ctx), emptyList(), ChatAnswerSource.RETRIEVAL)
   val pinned = PageAsk(pageId = "", title = ctx.scopeLabel, text = ctx.text)
   val answer = askPinned(graph, question, pinned, stop, onPartial, prompt = CategoryAsk.prompt(ctx, question, instructions)) ?: return null
-  val text = CategoryAsk.cleanAnswer(answer.text, question)
-  return answer.copy(text = text, citations = CategoryAsk.citations(text, ctx))
+  if (answer.source != ChatAnswerSource.MODEL) return answer
+  val cleaned = CategoryAsk.cleanAnswer(answer.text, question)
+  val guarded = CategoryAsk.guardAnswer(cleaned, question, ctx)
+  val cites = CategoryAsk.citations(cleaned, ctx)
+  return answer.copy(
+    text = guarded.text,
+    citations = cites,
+    rejectedReasons = answer.rejectedReasons + guarded.flaggedReasons,
+  )
+}
+
+/** One on-device answer over an overview/mixed context: notice first when big summaries are missing, `[n]` cite pages or summaries. */
+private suspend fun askOverview(graph: AppGraph, question: String, ov: OverviewContext, stop: ChatStop?, instructions: String, onPartial: (String) -> Unit): ChatAnswerOutput? {
+  Log.d("HakuAsk", "overview ask: ${ov.ask.sources.size} sources sent, needsBig=${ov.needsBigSummary}")
+  if (ov.ask.sources.isEmpty()) return ChatAnswerOutput(question, OverviewAsk.emptyAnswer(ov), emptyList(), ChatAnswerSource.RETRIEVAL, needsBigSummary = ov.needsBigSummary)
+  val pinned = PageAsk(pageId = "", title = ov.ask.scopeLabel, text = ov.ask.text)
+  val answer = askPinned(graph, question, pinned, stop, onPartial, prompt = OverviewAsk.prompt(ov, question, instructions)) ?: return null
+  if (answer.source != ChatAnswerSource.MODEL) return answer.copy(needsBigSummary = ov.needsBigSummary)
+  val cleaned = CategoryAsk.cleanAnswer(answer.text, question)
+  val guarded = CategoryAsk.guardAnswer(cleaned, question, ov.ask)
+  val cites = CategoryAsk.citations(cleaned, ov.ask)
+  return answer.copy(
+    text = OverviewAsk.withNotice(ov, guarded.text),
+    citations = cites,
+    rejectedReasons = answer.rejectedReasons + guarded.flaggedReasons,
+    needsBigSummary = ov.needsBigSummary,
+  )
 }
 
 /** Loads the on-device model for [block] and always unloads it after; a failure is logged as [what] and gives [fallback]. */
@@ -1965,15 +2063,35 @@ private suspend fun <T> withCustomLocalModel(
   }
 }
 
-/** Past 60% of the context: the older part of [session] as a summary, or forgotten when there is no model to write one. */
+/** Past 60% of the context: the older part of [session] as a summary, or forgotten when there is no model to write one; capped at 10% of [maxTokens]. */
 internal suspend fun compactChat(graph: AppGraph, session: ChatSessionState, maxTokens: Int): ChatSessionState {
-  if (!session.needsFitting(maxTokens)) return session
-  val forgotten = session.fitted(maxTokens)
-  val config = modelConfigOrNull(graph) ?: return forgotten
-  val presenter = graph.safeIo { chat } ?: return forgotten
-  return graph.warmth.use {
-    withLocalModel(config, "chat summary failed, forgetting the older turns", forgotten) { presenter.compact(session, it, maxTokens) }
+  val fitted = if (!session.needsFitting(maxTokens)) {
+    session
+  } else {
+    val forgotten = session.fitted(maxTokens)
+    val config = modelConfigOrNull(graph)
+    val presenter = if (config != null) graph.safeIo { chat } else null
+    if (config == null || presenter == null) {
+      forgotten
+    } else {
+      graph.warmth.use {
+        withLocalModel(config, "chat summary failed, forgetting the older turns", forgotten) { presenter.compact(session, it, maxTokens) }
+      }
+    }
   }
+  return capHistory(fitted, maxTokens)
+}
+
+/** Keeps the most recent exchanges within 10% of [maxTokens] (2 chars/token, matching [ChatSessionState]). */
+private fun capHistory(session: ChatSessionState, maxTokens: Int): ChatSessionState {
+  val charBudget = (maxTokens / 10) * 2
+  if (session.general.sumOf { it.user.length + it.model.length } <= charBudget) return session
+  var used = 0
+  val kept = session.general.asReversed().takeWhile {
+    used += it.user.length + it.model.length
+    used <= charBudget
+  }.asReversed()
+  return session.copy(general = kept)
 }
 
 /** Lets the stop button reach the answer being written: the button shows at once, the model's client exists only later in [askOnce]. */

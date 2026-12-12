@@ -24,6 +24,7 @@ import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 import com.bbpillow.haku.capture.EventMarkRepository
 import com.bbpillow.haku.goal.GoalRepository
 import com.bbpillow.haku.page.PageRepository
+import com.bbpillow.haku.page.chunk.PageChunkRepository
 import com.bbpillow.haku.security.backup.RecoveryCodeRepository
 
 /**
@@ -73,6 +74,8 @@ class ForgetEverything(
   private val pages: PageRepository? = null,
   /** Device backup recovery code; null only in older tests. */
   private val recoveryCode: RecoveryCodeRepository? = null,
+  /** Page and attachment chunks, FTS5 index, and chunk vectors; null only in older tests. */
+  private val pageChunks: PageChunkRepository? = null,
 ) {
   /** Returns how many capture events were erased. */
   fun run(): Int {
@@ -97,6 +100,7 @@ class ForgetEverything(
     widgets?.clear()
     external?.clear()
     pages?.clear()
+    pageChunks?.clear()
     recoveryCode?.clear()
     memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
