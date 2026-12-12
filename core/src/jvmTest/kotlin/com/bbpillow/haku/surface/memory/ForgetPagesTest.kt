@@ -124,4 +124,20 @@ class ForgetPagesTest {
     val freePages = db.prepare("PRAGMA freelist_count").use { it.step(); it.getLong(0) }
     assertEquals(0L, freePages)
   }
+
+  @Test fun forgetEverythingRemovesSummaryPagesAndPageSummaryBlocks() {
+    pages.putCategory(CategoryRecord("cat-1", name = "งาน", sort = 1024.0, createdUtcMs = at))
+    pages.putPage(PageRecord("p-1", PageKind.NOTE, categoryId = "cat-1", title = "แผน", createdUtcMs = at, updatedUtcMs = at))
+    pages.putBlocks("p-1", listOf(BlockWriteOp.Upsert(BlockRecord("b-1", "p-1", sort = 1024.0, type = BlockType.TEXT, text = "ชงกาแฟ", updatedUtcMs = at))))
+    val layered = com.bbpillow.haku.page.summary.LayeredSummaries(pages)
+    layered.applyMarks(layered.plan(), at) { "id${++n}" }
+    layered.writePageSummary("p-1", layered.fingerprintOf("p-1")!!, "สรุปแผน", at) { "id${++n}" }
+    assertTrue(pages.pages().any { it.kind == PageKind.SUMMARY })
+
+    presenter.forgetEverything()
+
+    assertTrue(pages.pages().isEmpty())
+    val blockRows = db.prepare("SELECT count(*) FROM blocks").use { it.step(); it.getLong(0) }
+    assertEquals(0L, blockRows)
+  }
 }

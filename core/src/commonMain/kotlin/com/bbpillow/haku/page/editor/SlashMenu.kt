@@ -28,6 +28,8 @@ object SlashMenu {
     SlashMenuItem("totask", "สร้างงานจากรายการนี้", listOf("task", "assign", "งาน", "มอบ", "@"), null, isAction = true),
     SlashMenuItem("assign", "มอบงานแล้วตามให้", listOf("assign", "follow", "มอบ", "ตาม"), null, isAction = true),
     SlashMenuItem("ask", "ถามเกี่ยวกับหน้านี้", listOf("ask", "haku", "ถาม"), null, isAction = true),
+    SlashMenuItem("image", "รูป", listOf("image", "photo", "picture", "รูปภาพ", "ภาพ", "แนบ"), null, isAction = true),
+    SlashMenuItem("file", "ไฟล์", listOf("file", "pdf", "doc", "docx", "xlsx", "เอกสาร", "แนบ"), null, isAction = true),
     SlashMenuItem("meeting", "สรุปประชุมจากเสียง", listOf("meeting", "voice", "summary", "ประชุม", "เสียง", "สรุป"), null),
     SlashMenuItem("schedule", "ใส่ลงตารางเวลา", listOf("schedule", "calendar", "ตารางเวลา", "นัด"), null),
     SlashMenuItem("database", "ฐานข้อมูลแบบตาราง", listOf("database", "table", "ฐานข้อมูล", "ตาราง"), null),

@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.page.DeletedPageHolder
 import com.bbpillow.haku.page.DeletedPageSnapshot
 import com.bbpillow.haku.page.HakuBlocks
+import com.bbpillow.haku.page.attachment.formatImportToast
 import com.bbpillow.haku.surface.note.UndoBar
 import com.bbpillow.haku.memory.MemoryLevel
 import com.bbpillow.haku.memory.index.SearchQueryInput
@@ -106,6 +107,19 @@ internal fun NotesTab(
     onDispose { lifecycle.removeObserver(observer) }
   }
   var reload by remember { mutableIntStateOf(0) }
+  var pendingImportCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+  val pickCategoryFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    val catId = pendingImportCategoryId
+    pendingImportCategoryId = null
+    if (catId == null || uris.isEmpty()) return@rememberLauncherForActivityResult
+    scope.launch {
+      val summary = graph.importFilesToCategory(catId, uris)
+      withContext(Dispatchers.Main) {
+        Toast.makeText(context, formatImportToast(summary), Toast.LENGTH_SHORT).show()
+        if (summary.added > 0) reload++
+      }
+    }
+  }
   var state by remember { mutableStateOf<WorkspaceUiState?>(null) }
   var diaryDaysState by remember { mutableStateOf<NotesUiState?>(null) }
   var query by rememberSaveable { mutableStateOf("") }
@@ -267,6 +281,10 @@ internal fun NotesTab(
     contentPadding = contentPadding,
     onOpenMeeting = onOpenMeeting,
     meetingState = meetingState,
+    onAddFilesToCategory = { categoryId ->
+      pendingImportCategoryId = categoryId
+      pickCategoryFiles.launch(CATEGORY_IMPORT_TYPES)
+    },
   )
   undoSnapshot?.let {
     UndoBar(

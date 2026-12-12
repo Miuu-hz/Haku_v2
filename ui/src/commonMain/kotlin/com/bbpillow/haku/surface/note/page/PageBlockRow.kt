@@ -47,6 +47,7 @@ import com.bbpillow.haku.page.BlockType
 import com.bbpillow.haku.page.editor.BlockInputInterpreter
 import com.bbpillow.haku.page.editor.BlockInputInterpreter.Action
 import com.bbpillow.haku.page.editor.ToggleProps
+import com.bbpillow.haku.page.summary.SummaryBlocks
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.StatusChip
@@ -78,6 +79,9 @@ internal fun BlockRow(
   chips: List<String> = emptyList(),
   onAcceptProposal: (blockId: String) -> Unit = {},
   onRejectProposal: (blockId: String) -> Unit = {},
+  /** IMAGE/FILE blocks: how to read the attachment, and removing the block. */
+  attachments: AttachmentRendering? = null,
+  onDeleteBlock: (blockId: String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val topPadding = when (block.type) {
@@ -91,12 +95,18 @@ internal fun BlockRow(
 
   if (block.type == BlockType.HAKU_PROPOSAL) {
     ProposalCard(
+      label = if (SummaryBlocks.isSummaryDraft(block)) SummaryBlocks.DRAFT_LABEL else "Haku ร่างงานให้",
       title = block.text,
       chips = chips,
       onAccept = { onAcceptProposal(block.id) },
       onReject = { onRejectProposal(block.id) },
       modifier = modifier.padding(start = indentStart, top = 6.dp, bottom = 6.dp),
     )
+    return
+  }
+
+  if (block.type == BlockType.FILE) {
+    FileAttachmentRow(block, attachments, onDelete = { onDeleteBlock(block.id) }, modifier = modifier.padding(start = indentStart))
     return
   }
 
@@ -121,6 +131,8 @@ internal fun BlockRow(
 
     // every visible row is a real field so focus moves field-to-field and the keyboard never closes on Enter
     Column(Modifier.weight(1f)) {
+      // the caption below is the block's text field, so it edits, splits and merges like any other row
+      if (block.type == BlockType.IMAGE) ImageThumbnail(block, attachments, onDelete = { onDeleteBlock(block.id) })
       BlockField(
         block = block,
         isFocused = isFocused,
@@ -136,7 +148,8 @@ internal fun BlockRow(
         onMergeWithPrevious = onMergeWithPrevious,
         modifier = Modifier.fillMaxWidth(),
       )
-      if (chips.isNotEmpty()) TaskChips(chips)
+      val shownChips = if (block.type == BlockType.HAKU_SUMMARY) SummaryBlocks.chips(block) else chips
+      if (shownChips.isNotEmpty()) TaskChips(shownChips)
     }
   }
 }
@@ -338,6 +351,7 @@ private fun blockPlaceholder(type: BlockType, showEmptyHint: Boolean): String? =
   BlockType.H2 -> "หัวข้อ 2"
   BlockType.TODO -> "สิ่งที่ต้องทำ…"
   BlockType.TOGGLE -> "หัวข้อสลับซ่อน…"
+  BlockType.IMAGE -> "คำบรรยายรูป…"
   else -> if (showEmptyHint) "พิมพ์ข้อความ…" else null
 }
 
@@ -353,9 +367,10 @@ private fun TaskChips(chips: List<String>) {
   }
 }
 
-/** "มอบงาน" card: Haku's draft of a task. Nothing is a task until ยอมรับ; ไม่เอา just removes the block. */
+/** "มอบงาน" card: Haku's draft of a task (or, with [label] "ร่างใหม่จาก Haku", new summary text for a summary the user edited). Nothing is a task until ยอมรับ; ไม่เอา just removes the block. */
 @Composable
 private fun ProposalCard(
+  label: String,
   title: String,
   chips: List<String>,
   onAccept: () -> Unit,
@@ -370,7 +385,7 @@ private fun ProposalCard(
       .padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Text("Haku ร่างงานให้", style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted)
+    Text(label, style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted)
     Text(title, style = MaterialTheme.typography.bodyLarge, color = HakuColors.Ink)
     if (chips.isNotEmpty()) TaskChips(chips)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

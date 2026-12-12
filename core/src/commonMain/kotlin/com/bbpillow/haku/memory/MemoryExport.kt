@@ -9,6 +9,7 @@ import com.bbpillow.haku.goal.GoalKind
 import com.bbpillow.haku.goal.GoalStatus
 import com.bbpillow.haku.goal.LifeRate
 import com.bbpillow.haku.page.BlockRecord
+import com.bbpillow.haku.page.attachment.PageAttachmentText
 import com.bbpillow.haku.page.editor.PageEditorState
 
 /** One message inside an exported chat conversation (PDPA s.30 right of access). */
@@ -76,6 +77,8 @@ data class ExportPageRecord(
   val tags: List<String> = emptyList(),
   val aiExternal: Boolean = false,
   val blocks: List<BlockRecord> = emptyList(),
+  /** Attachments with their extracted text (the Markdown export carries name + text, not the original bytes). */
+  val attachments: List<PageAttachmentText> = emptyList(),
 )
 
 /**
@@ -202,6 +205,10 @@ object MemoryExport {
           appendLine()
           appendLine(body)
         }
+      }
+      for (a in p.attachments) {
+        appendLine("- ไฟล์แนบ: ${a.meta.name} (${a.meta.mime}, ${a.meta.sizeBytes} ไบต์)")
+        if (!a.text.isNullOrBlank()) appendLine("\n${a.text}\n")
       }
     }
   }

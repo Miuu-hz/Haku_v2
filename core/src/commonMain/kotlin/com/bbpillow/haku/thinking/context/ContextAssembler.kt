@@ -346,8 +346,28 @@ class ContextAssembler(
 
   companion object {
     internal fun contentWords(pipeline: TextPipeline, question: String, lang: String = "th"): List<String> {
-      val rest = TimeWords.all.fold(question) { q, w -> q.replace(w, " ") }
-      return pipeline.process(TextInput(rest, lang)).tokens.map { it.text }.filter { it !in STOP }.distinct()
+      val withoutTime = TimeWords.all.fold(question) { q, w -> q.replace(w, " ") }
+      return pipeline.process(TextInput(withoutTime, lang)).tokens
+        .map { it.text }
+        .filterNot(::isAllStopOrCue)
+        .distinct()
+    }
+
+    private fun isAllStopOrCue(rawToken: String): Boolean {
+      val s = rawToken.lowercase()
+      if (s in DROP_WORDS) return true
+      if (s.length > 64) return false
+      val dp = BooleanArray(s.length + 1)
+      dp[0] = true
+      for (end in 1..s.length) {
+        for (start in 0 until end) {
+          if (dp[start] && s.substring(start, end) in DROP_WORDS) {
+            dp[end] = true
+            break
+          }
+        }
+      }
+      return dp[s.length]
     }
 
     // ponytail: fixed 3-day window for wordless/dateless questions; widen or scan last non-empty days if users ask after a quiet gap
@@ -372,11 +392,23 @@ class ContextAssembler(
     private const val SEARCH_FLOOR = 30.0
     private const val SEARCH_SPAN = 30.0
 
+    /** Pure question/intent phrases filtered post-segmentation so they never slice longer content words or pollute page search. */
+    val INTENT_CUES: List<String> = listOf(
+      "สรุปโปรเจกต์", "สรุปทั้งหมด", "เปรียบเทียบ", "สรุปโปรเจ", "วิเคราะห์", "summarize",
+      "สรุปหมวด", "ให้หน่อย", "ทุกอย่าง", "เท่าไหร่", "overview",
+      "ทั้งหมด", "ทุกหน้า", "อย่างไร", "ประเมิน", "summary",
+      "ภาพรวม", "โดยรวม", "เท่าไร", "อธิบาย", "ยังไง", "สรุป", "เล่า",
+    )
+
     /** Question filler that never helps retrieval. Grow from real queries. */
     private val STOP = setOf(
       "ไป", "ไหน", "ที่ไหน", "มา", "บ้าง", "เมื่อ", "ไร", "เมื่อไร", "เมื่อไหร่", "เมื่อใด", "คือ", "ครั้ง", "ล่าสุด", "สุดท้าย",
       "ที่", "ได้", "ไหม", "หรือ", "อะไร", "ทำ", "ยัง", "แล้ว", "ของ", "ฉัน", "ผม", "เรา", "ให้", "ช่วย", "บอก", "หน่อย",
       "ครับ", "ค่ะ", "คะ", "นะ", "เป็น", "มี", "จำ", "และ", "กี่", "โมง", "ถึง", "the", "a", "is", "what", "when",
+      "สรุป", "ทั้งหมด", "ภาพรวม", "โดยรวม", "ประเมิน", "เท่าไร", "เท่าไหร่", "ยังไง", "อย่างไร", "ทุกอย่าง",
+      "ทุกหน้า", "วิเคราะห์", "เปรียบเทียบ", "อธิบาย", "เล่า", "summarize", "summary", "overview",
     )
+
+    private val DROP_WORDS: Set<String> = STOP + INTENT_CUES.map { it.lowercase() }
   }
 }

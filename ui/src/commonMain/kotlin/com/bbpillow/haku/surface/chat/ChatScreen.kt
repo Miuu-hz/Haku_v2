@@ -79,6 +79,8 @@ import com.bbpillow.haku.memory.MemoryLevel
 import com.bbpillow.haku.action.ActionProposalRecord
 import com.bbpillow.haku.action.CalendarAddArgs
 import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.page.PageCitationRef
+import com.bbpillow.haku.page.PageCitationTarget
 import com.bbpillow.haku.skill.MentionOption
 import com.bbpillow.haku.skill.MentionParser
 import com.bbpillow.haku.skill.SkillRecord
@@ -150,6 +152,8 @@ fun ChatScreen(
   onToggleScope: (String) -> Unit = {},
   /** A page cited as `[n]` was tapped. */
   onOpenPage: (String) -> Unit = {},
+  /** An attachment cited as `[n]` was tapped; null falls back to [onOpenPage]. */
+  onOpenAttachment: ((PageCitationTarget.Attachment) -> Unit)? = null,
   /** Agent folders (P3.9) for the header switcher; empty hides it. */
   folders: List<ChatScopeOption> = emptyList(),
   folderId: String? = null,
@@ -301,7 +305,7 @@ fun ChatScreen(
             val appointment = turn.answer?.appointment
             if (appointment != null) {
               if (turn.answer?.text?.isNotBlank() == true) {
-                AnswerCard(turn.answer, "", onOpenDay, onOpenPage)
+                AnswerCard(turn.answer, "", onOpenDay, onOpenPage, onOpenAttachment)
               }
               AppointmentCard(
                 proposal = appointment,
@@ -309,7 +313,7 @@ fun ChatScreen(
                 onDismiss = { onDismissAppointment(i) },
               )
             } else {
-              AnswerCard(turn.answer, turn.partial, onOpenDay, onOpenPage)
+              AnswerCard(turn.answer, turn.partial, onOpenDay, onOpenPage, onOpenAttachment)
               turn.answer?.actionId?.let(actions::get)?.let { p ->
                 ActionCard(p, onConfirm = { onConfirmAction(p.id) }, onDismiss = { onDismissAction(p.id) })
               }
@@ -443,7 +447,13 @@ private fun Suggestions(items: List<String>, onAsk: (String) -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (String) -> Unit, onOpenPage: (String) -> Unit) {
+private fun AnswerCard(
+  answer: ChatAnswerOutput?,
+  partial: String,
+  onOpenDay: (String) -> Unit,
+  onOpenPage: (String) -> Unit,
+  onOpenAttachment: ((PageCitationTarget.Attachment) -> Unit)? = null,
+) {
   val clipboard = LocalClipboardManager.current
   var copied by remember { mutableStateOf(false) }
   if (copied) {
@@ -519,7 +529,14 @@ private fun AnswerCard(answer: ChatAnswerOutput?, partial: String, onOpenDay: (S
           .then(
             when {
               c.day != null -> Modifier.clickable(role = Role.Button, onClickLabel = "เปิดวันนี้ในไทม์ไลน์") { onOpenDay(c.day!!) }
-              c.source.level == MemoryLevel.PAGE -> Modifier.clickable(role = Role.Button, onClickLabel = "เปิดหน้านี้") { onOpenPage(c.source.group) }
+              c.source.level == MemoryLevel.PAGE -> {
+                val target = PageCitationRef.decode(c.source)
+                if (target is PageCitationTarget.Attachment && onOpenAttachment != null) {
+                  Modifier.clickable(role = Role.Button, onClickLabel = "อ่านเอกสารเต็ม") { onOpenAttachment(target) }
+                } else {
+                  Modifier.clickable(role = Role.Button, onClickLabel = "เปิดหน้านี้") { onOpenPage(c.source.group) }
+                }
+              }
               else -> Modifier
             },
           )

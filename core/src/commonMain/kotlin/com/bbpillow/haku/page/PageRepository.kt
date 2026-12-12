@@ -1,10 +1,18 @@
 package com.bbpillow.haku.page
 
+import com.bbpillow.haku.page.attachment.AttachmentStore
+
 /**
  * SQL lives in [PageStore] (same DB as capture/task; not thread-safe, callers serialize).
  * [clear] is called by ForgetEverything.
  */
 interface PageRepository {
+  /**
+   * Where this repository's attachment files live, if any. [clear] removes them too ([deletePage] does not: undo), and
+   * the indexer, the external-AI source and the PDPA export read attachment text through it.
+   */
+  val attachments: AttachmentStore? get() = null
+
   fun page(id: String): PageRecord?
 
   /**

@@ -1,10 +1,15 @@
 package com.bbpillow.haku.page
 
 /** Kind of block page. */
-enum class PageKind { NOTE, TASK, JOURNAL, MEETING }
+/** SUMMARY = a category summary page (one HAKU_SUMMARY block, written by the big AI); never a normal note. */
+enum class PageKind { NOTE, TASK, JOURNAL, MEETING, SUMMARY }
 
 /** Supported block types within a page. */
-enum class BlockType { TEXT, H1, H2, TODO, TOGGLE, HAKU_PROPOSAL, HAKU_SUMMARY }
+enum class BlockType {
+  TEXT, H1, H2, TODO, TOGGLE, HAKU_PROPOSAL, HAKU_SUMMARY,
+  /** Attachment blocks: `text` is the caption (IMAGE) or file name (FILE); metadata is in `props` (see AttachmentMeta). */
+  IMAGE, FILE,
+}
 
 /**
  * Hierarchical folder/category grouping pages in the workspace.

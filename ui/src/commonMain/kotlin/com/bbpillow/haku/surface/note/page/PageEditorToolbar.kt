@@ -75,6 +75,9 @@ internal fun PageEditorToolbar(
   onUndo: () -> Unit,
   onRedo: () -> Unit,
   onDeleteBlock: () -> Unit,
+  /** Attach buttons; null hides them. */
+  onAttachImage: (() -> Unit)? = null,
+  onAttachFile: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   var typeMenuOpen by remember { mutableStateOf(false) }
@@ -168,6 +171,9 @@ internal fun PageEditorToolbar(
         Text("/", style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink)
       }
 
+      if (onAttachImage != null) ToolbarTextButton("รูป", "แนบรูป", onAttachImage)
+      if (onAttachFile != null) ToolbarTextButton("ไฟล์", "แนบไฟล์", onAttachFile)
+
       ToolbarIconButton(
         icon = IndentIcon,
         contentDescription = "ย่อหน้าเข้า",
@@ -219,6 +225,23 @@ internal fun PageEditorToolbar(
         onClick = onDeleteBlock,
       )
     }
+  }
+}
+
+@Composable
+private fun ToolbarTextButton(label: String, description: String, onClick: () -> Unit) {
+  Box(
+    modifier = Modifier
+      .defaultMinSize(minHeight = 44.dp)
+      .clip(HakuRadius.Button)
+      .background(HakuColors.Surface, HakuRadius.Button)
+      .border(1.dp, HakuColors.LineStrong, HakuRadius.Button)
+      .clickable(role = Role.Button, onClickLabel = description, onClick = onClick)
+      .semantics { contentDescription = description }
+      .padding(horizontal = 12.dp, vertical = 10.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(label, style = MaterialTheme.typography.labelLarge, color = HakuColors.Ink, maxLines = 1, softWrap = false)
   }
 }
 
