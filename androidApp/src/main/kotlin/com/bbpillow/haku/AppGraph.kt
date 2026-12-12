@@ -403,7 +403,10 @@ class AppGraph(val app: Application) {
     val externalMemory = com.bbpillow.haku.network.external.ExternalMemoryStore(db)
     /** X1: the one door for outside AIs; the local MCP server calls it on the [io] thread. */
     val externalGateway = com.bbpillow.haku.network.external.ExternalMemoryGateway(
-      externalMemory, com.bbpillow.haku.network.external.CoreMemorySource(memory, index, pages), System::currentTimeMillis,
+      externalMemory,
+      com.bbpillow.haku.network.external.CoreMemorySource(memory, index, pages, tzOffsetMinutes = tz),
+      System::currentTimeMillis,
+      tzOffsetMinutes = tz,
       onConsentRequested = { p ->
         externalDataVersion.update { it + 1 }
         com.bbpillow.haku.platform.notify.ExternalConsentNotifier(app).show(p)

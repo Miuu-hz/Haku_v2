@@ -2,6 +2,7 @@ package com.bbpillow.haku.network.external
 
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -85,5 +86,54 @@ class ExternalMemoryStoreTest {
     assertTrue(store.projects().isEmpty() && store.connections().isEmpty() && store.consentRequests().isEmpty())
     assertTrue(store.log(10).isEmpty() && store.notes().isEmpty())
     assertNull(store.activeGrant("c1", "p1", 0L))
+  }
+
+  @Test fun `read and propose grants on same connection and project are isolated and revoke drops both`() {
+    store.putProject(ExternalProjectRecord("p1", "n", setOf("you"), ExternalAccess.READ_PROPOSE, 1L))
+    store.putConnection(ExternalConnectionRecord("c1", "l", setOf("p1"), 1L))
+
+    store.putGrant(
+      ExternalGrantRecord("c1", "p1", 100L, once = true, scope = ExternalGrantRecord.SCOPE_READ, allowedTool = "list_items"),
+    )
+    store.putGrant(
+      ExternalGrantRecord("c1", "p1", 200L, once = true, scope = ExternalGrantRecord.SCOPE_PROPOSE, allowedTool = "propose_note"),
+    )
+
+    val readGrant = store.activeGrant("c1", "p1", 50L, ExternalGrantRecord.SCOPE_READ)!!
+    assertEquals(ExternalGrantRecord.SCOPE_READ, readGrant.scope)
+    assertEquals("list_items", readGrant.allowedTool)
+    assertEquals(100L, readGrant.untilEpochMs)
+
+    val proposeGrant = store.activeGrant("c1", "p1", 50L, ExternalGrantRecord.SCOPE_PROPOSE)!!
+    assertEquals(ExternalGrantRecord.SCOPE_PROPOSE, proposeGrant.scope)
+    assertEquals("propose_note", proposeGrant.allowedTool)
+    assertEquals(200L, proposeGrant.untilEpochMs)
+
+    store.consumeOnceGrant("c1", "p1", ExternalGrantRecord.SCOPE_READ)
+    assertNull(store.activeGrant("c1", "p1", 50L, ExternalGrantRecord.SCOPE_READ))
+    assertEquals(proposeGrant, store.activeGrant("c1", "p1", 50L, ExternalGrantRecord.SCOPE_PROPOSE))
+
+    store.putGrant(ExternalGrantRecord("c1", "p1", 300L, once = false, scope = ExternalGrantRecord.SCOPE_READ, allowedTool = null))
+    assertNull(store.activeGrant("c1", "p1", 50L, ExternalGrantRecord.SCOPE_READ)!!.allowedTool)
+    store.revokeConnection("c1")
+    assertNull(store.activeGrant("c1", "p1", 50L, ExternalGrantRecord.SCOPE_READ))
+    assertNull(store.activeGrant("c1", "p1", 50L, ExternalGrantRecord.SCOPE_PROPOSE))
+  }
+
+  @Test fun `init drops legacy ext_grants missing scope column fail-closed`() {
+    val legacyDb = BundledSQLiteDriver().open(":memory:")
+    try {
+      legacyDb.execSQL(
+        "CREATE TABLE ext_grants(connection_id TEXT NOT NULL, project_id TEXT NOT NULL, until_ms INTEGER NOT NULL, once INTEGER NOT NULL, PRIMARY KEY(connection_id, project_id))",
+      )
+      legacyDb.execSQL("INSERT INTO ext_grants(connection_id, project_id, until_ms, once) VALUES('c1', 'p1', 999999, 0)")
+
+      val upgraded = ExternalMemoryStore(legacyDb)
+      assertNull(upgraded.activeGrant("c1", "p1", 0L, ExternalGrantRecord.SCOPE_READ))
+      upgraded.putGrant(ExternalGrantRecord("c1", "p1", 100L, once = false, scope = ExternalGrantRecord.SCOPE_PROPOSE))
+      assertEquals(ExternalGrantRecord.SCOPE_PROPOSE, upgraded.activeGrant("c1", "p1", 50L, ExternalGrantRecord.SCOPE_PROPOSE)!!.scope)
+    } finally {
+      legacyDb.close()
+    }
   }
 }

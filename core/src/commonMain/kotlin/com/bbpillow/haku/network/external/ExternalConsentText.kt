@@ -11,23 +11,31 @@ data class ExternalConsentPromptOutput(
   val publicBody: String,
 )
 
-/** The Thai texts of the consent notification (pure, so tested). */
+/** The Thai texts of the consent notification and pending-request summary (pure, so tested). */
 object ExternalConsentText {
   const val PUBLIC_BODY = "มีคำขอเข้าถึงข้อมูล Haku รอคุณตัดสินใจ"
   const val MAX_QUERY_CHARS = 80
+  private val LINE_BREAKS = Regex("[\\r\\n]+")
+
+  fun summaryLine(connectionLabel: String, projectName: String, tool: ExternalTool, query: String = ""): String =
+    "$connectionLabel ${actionPhrase(projectName, tool, query)}"
 
   fun prompt(requestId: String, connectionLabel: String, projectName: String, tool: ExternalTool, query: String): ExternalConsentPromptOutput {
-    val what = when (tool) {
-      ExternalTool.SEARCH -> "ขอค้นหา \"${shorten(query)}\" ในโปรเจกต์ \"$projectName\""
-      ExternalTool.READ_ITEM -> "ขออ่านโน้ตในโปรเจกต์ \"$projectName\""
-      else -> "ขอเสนอโน้ตใหม่ในโปรเจกต์ \"$projectName\" (คุณตรวจก่อนเข้าความจำ)"
-    }
+    val what = actionPhrase(projectName, tool, query)
     return ExternalConsentPromptOutput(
       requestId, connectionLabel, projectName, tool.toolName,
       title = "$connectionLabel ขอเข้าถึงข้อมูลของคุณ",
       body = "$what\nอนุญาตแล้วให้ถามใหม่อีกครั้งใน $connectionLabel",
       publicBody = PUBLIC_BODY,
     )
+  }
+
+  private fun actionPhrase(projectName: String, tool: ExternalTool, query: String): String = when (tool) {
+    ExternalTool.LIST_PROJECTS -> "ขอดูรายชื่อโปรเจกต์ที่แชร์"
+    ExternalTool.LIST_ITEMS -> "ขอดูรายการบันทึกในโปรเจกต์ \"$projectName\""
+    ExternalTool.SEARCH -> "ขอค้นหา \"${shorten(query.replace(LINE_BREAKS, " "))}\" ในโปรเจกต์ \"$projectName\""
+    ExternalTool.READ_ITEM -> "ขออ่านโน้ตในโปรเจกต์ \"$projectName\""
+    ExternalTool.PROPOSE_NOTE -> "ขอเสนอโน้ตใหม่ในโปรเจกต์ \"$projectName\" (คุณตรวจก่อนเข้าความจำ)"
   }
 
   /** Cuts to [MAX_QUERY_CHARS] with an ellipsis, without splitting a surrogate pair. */

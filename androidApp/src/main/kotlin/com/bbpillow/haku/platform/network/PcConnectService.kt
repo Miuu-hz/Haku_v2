@@ -202,7 +202,7 @@ class PcConnectService : Service() {
 
   private fun handleToolCall(tool: String, args: ExternalToolArgs): ExternalToolOutput {
     if (stopped || !controller.acceptingCalls) {
-      return ExternalToolOutput(ExternalOutcome.REVOKED, "REVOKED: the user turned off the PC connection")
+      return ExternalToolOutput(ExternalOutcome.REVOKED, "the user turned off the PC connection")
     }
     val output = runBlocking {
       graph.io { externalGateway.call(PcConnectConfig.CONNECTION_ID, tool, args) }

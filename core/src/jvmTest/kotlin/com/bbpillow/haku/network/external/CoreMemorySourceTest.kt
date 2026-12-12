@@ -245,4 +245,174 @@ class CoreMemorySourceTest {
     rig.pages.putPage(page.copy(aiExternal = true, updatedUtcMs = 4_000L))
     assertNull(rig.source.read(setOf("you"), "PAGE|p-toggle|page"))
   }
+
+  @Test fun listCategoriesReturnsPageTreeCoreAndDailyWithLockedCountsAndNoLockedTitles() {
+    fact("you", "ชอบดื่มกาแฟ", Provenance.USER_TYPED)
+    fact("topics", "กาแฟดริป", Provenance.INFERRED_FROM_USER_DATA)
+    fact("coffee-notes", "คั่วอ่อน", Provenance.USER_TYPED)
+    rig.memory.appendDaily(DailyEventInput("แวะร้านกาแฟ", Provenance.USER_TYPED, 1_790_035_200_000L)) // 2026-09-22
+    rig.memory.appendDaily(DailyEventInput("บันทึกที่ต้องกรอง", Provenance.EXTERNAL, 1_790_035_201_000L))
+    rig.memory.appendDaily(DailyEventInput("บันทึกระบบ", Provenance.SYSTEM, 1_790_035_202_000L))
+    rig.memory.appendDaily(DailyEventInput("เดินเล่น", Provenance.INFERRED_FROM_USER_DATA, 1_790_121_600_000L)) // 2026-09-23
+    rig.memory.appendDaily(DailyEventInput("วันที่มีแค่ระบบ", Provenance.SYSTEM, 1_790_208_000_000L)) // 2026-09-24
+
+    rig.pages.putCategory(CategoryRecord("cat-work", name = "งาน", sort = 1.0, createdUtcMs = 1_000L))
+    rig.pages.putCategory(CategoryRecord("cat-meet", parentId = "cat-work", name = "ประชุม", sort = 2.0, createdUtcMs = 1_000L))
+    rig.pages.putCategory(CategoryRecord("cat-locked", name = "สุขภาพ", sort = 3.0, createdUtcMs = 1_000L))
+
+    rig.pages.putPage(PageRecord("p-note", PageKind.NOTE, "cat-work", "แผนงานเปิดร้าน", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 10L))
+    rig.pages.putPage(PageRecord("p-meet-open", PageKind.MEETING, "cat-meet", "ประชุมร้านกาแฟ", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 20L))
+    rig.pages.putPage(PageRecord("p-meet-lock", PageKind.MEETING, "cat-meet", "ชื่อประชุมลับสุดยอด", aiExternal = false, createdUtcMs = 1L, updatedUtcMs = 30L))
+    rig.pages.putPage(PageRecord("p-health-lock", PageKind.NOTE, "cat-locked", "ผลตรวจลับเฉพาะ", aiExternal = false, createdUtcMs = 1L, updatedUtcMs = 40L))
+    rig.pages.putPage(PageRecord("p-uncat", PageKind.NOTE, null, "โน้ตไม่มีหมวด", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 50L))
+    rig.pages.putPage(PageRecord("p-journal", PageKind.JOURNAL, null, "บันทึกวันนี้", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 60L))
+    rig.pages.putPage(PageRecord("p-task-lock", PageKind.TASK, null, "งานลับ", aiExternal = false, createdUtcMs = 1L, updatedUtcMs = 70L))
+
+    val out = rig.source.listCategories(setOf(ExternalProjectRecord.ALL_UNLOCKED), limit = 100)
+    assertNull(out.nextCursor)
+    assertEquals(3, out.totalLockedCount)
+
+    val byKey = out.categories.associateBy { it.key }
+    assertEquals(ExternalCategoryOutput("page:cat-work", "page", "งาน", null, count = 1, lockedCount = 0), byKey["page:cat-work"])
+    assertEquals(ExternalCategoryOutput("page:cat-meet", "page", "ประชุม", "page:cat-work", count = 1, lockedCount = 1), byKey["page:cat-meet"])
+    assertEquals(ExternalCategoryOutput("page:cat-locked", "page", "สุขภาพ", null, count = 0, lockedCount = 1), byKey["page:cat-locked"])
+    assertEquals(ExternalCategoryOutput("page:uncategorized", "page", "ไม่มีหมวด", null, count = 1, lockedCount = 0), byKey["page:uncategorized"])
+    assertEquals(ExternalCategoryOutput("page:journal", "page", "หน้าบันทึกประจำวัน", null, count = 1, lockedCount = 0), byKey["page:journal"])
+    assertEquals(ExternalCategoryOutput("page:task", "page", "หน้างาน", null, count = 0, lockedCount = 1), byKey["page:task"])
+
+    assertEquals("ตัวคุณ", byKey["core:you"]!!.name)
+    assertEquals(1, byKey["core:you"]!!.count)
+    assertEquals("เรื่องที่สนใจ", byKey["core:topics"]!!.name)
+    assertEquals("ด้านของชีวิต", byKey["core:areas"]!!.name)
+    assertEquals("โครงการ", byKey["core:projects"]!!.name)
+    assertEquals("coffee-notes", byKey["core:coffee-notes"]!!.name)
+
+    assertEquals(ExternalCategoryOutput("daily", "daily", "บันทึกรายวัน", null, count = 2, lockedCount = 0), byKey["daily"])
+    val dailyKids = out.categories.filter { it.parentKey == "daily" }
+    assertEquals(listOf("daily:2026-09-23", "daily:2026-09-22"), dailyKids.map { it.key })
+    assertEquals(listOf(1, 1), dailyKids.map { it.count })
+
+    val dump = out.toString()
+    assertFalse(dump.contains("ชื่อประชุมลับสุดยอด"))
+    assertFalse(dump.contains("ผลตรวจลับเฉพาะ"))
+    assertFalse(dump.contains("งานลับ"))
+  }
+
+  @Test fun listCategoriesHonoursLegacyCoreOnlyScope() {
+    fact("you", "ชอบกาแฟ")
+    fact("topics", "เรื่องอื่น")
+    rig.memory.appendDaily(DailyEventInput("ไดอารี", Provenance.USER_TYPED, 1_790_121_600_000L))
+    rig.pages.putPage(PageRecord("p-lock", PageKind.NOTE, null, "ลับ", aiExternal = false, createdUtcMs = 1L, updatedUtcMs = 1L))
+    rig.pages.putPage(PageRecord("p-open", PageKind.NOTE, null, "เปิด", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 2L))
+
+    val scope = setOf("you")
+    val cats = rig.source.listCategories(scope, limit = 50)
+    assertEquals(0, cats.totalLockedCount)
+    assertEquals(listOf("core:you"), cats.categories.map { it.key })
+    assertEquals("ตัวคุณ", cats.categories.single().name)
+    assertEquals(1, cats.categories.single().count)
+
+    assertNull(rig.source.listItems(scope, "core:topics"))
+    assertNull(rig.source.listItems(scope, "daily"))
+    assertNull(rig.source.listItems(scope, "page:uncategorized"))
+    assertEquals(1, rig.source.listItems(scope, "core:you")!!.items.size)
+  }
+
+  @Test fun listItemsFiltersProvenanceExcludesLockedPagesAndPaginates() {
+    val longThai = "\n  \n" + "ก่ำ".repeat(45) + "\nบรรทัดที่สอง"
+    val f1 = rig.memory.writeCoreFact(CoreFactInput("you", longThai, Provenance.USER_TYPED, 2_000L))
+    val f2 = rig.memory.writeCoreFact(CoreFactInput("you", "ชอบชาเขียว", Provenance.INFERRED_FROM_USER_DATA, 3_000L))
+    rig.memory.writeCoreFact(CoreFactInput("you", "ข้อมูลเก่า", Provenance.USER_TYPED, 1_000L))
+
+    val corePage1 = rig.source.listItems(setOf("you"), "core:you", cursor = null, limit = 2)!!
+    assertEquals(listOf("CORE|you|${f2.id}", "CORE|you|${f1.id}"), corePage1.items.map { it.id })
+    assertEquals("CORE", corePage1.items[0].kind)
+    assertEquals("i:2", corePage1.nextCursor)
+    val truncatedTitle = corePage1.items[1].title
+    assertTrue(truncatedTitle.endsWith("…"))
+    assertTrue(truncatedTitle.length <= 81)
+    assertFalse(truncatedTitle.contains('\n'))
+
+    val corePage2 = rig.source.listItems(setOf("you"), "core:you", cursor = corePage1.nextCursor, limit = 2)!!
+    assertEquals(1, corePage2.items.size)
+    assertNull(corePage2.nextCursor)
+
+    val dayMs = 1_790_121_600_000L // 2026-09-23
+    val dOk = rig.memory.appendDaily(DailyEventInput("บันทึกผู้ใช้", Provenance.USER_TYPED, dayMs))
+    rig.memory.appendDaily(DailyEventInput("บันทึกภายนอก", Provenance.EXTERNAL, dayMs + 1))
+    rig.memory.appendDaily(DailyEventInput("บันทึกระบบ", Provenance.SYSTEM, dayMs + 2))
+
+    val allScope = setOf(ExternalProjectRecord.ALL_UNLOCKED)
+    val dailyItems = rig.source.listItems(allScope, "daily:2026-09-23")!!
+    assertEquals(listOf("DAILY|2026-09-23|${dOk.id}"), dailyItems.items.map { it.id })
+    assertEquals("DAILY", dailyItems.items.single().kind)
+    assertEquals("diary", dailyItems.items.single().category)
+
+    rig.pages.putCategory(CategoryRecord("cat-m", name = "ประชุม", sort = 1.0, createdUtcMs = 1_000L))
+    rig.pages.putPage(PageRecord("m1", PageKind.MEETING, "cat-m", "ประชุม 1", aiExternal = true, day = "2026-09-23", createdUtcMs = 1L, updatedUtcMs = 100L))
+    rig.pages.putPage(PageRecord("m2", PageKind.MEETING, "cat-m", "", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 200L))
+    rig.pages.putPage(PageRecord("m-lock", PageKind.MEETING, "cat-m", "ประชุมลับห้ามรั่ว", aiExternal = false, createdUtcMs = 1L, updatedUtcMs = 300L))
+
+    val meetPage1 = rig.source.listItems(allScope, "page:cat-m", limit = 1)!!
+    assertEquals(1, meetPage1.lockedCount)
+    assertEquals(listOf("PAGE|m2|page"), meetPage1.items.map { it.id })
+    assertEquals("ไม่มีชื่อ", meetPage1.items.single().title)
+    assertEquals("MEETING", meetPage1.items.single().kind)
+    assertEquals("i:1", meetPage1.nextCursor)
+
+    val meetPage2 = rig.source.listItems(allScope, "page:cat-m", cursor = meetPage1.nextCursor, limit = 1)!!
+    assertEquals(1, meetPage2.lockedCount)
+    assertEquals(listOf("PAGE|m1|page"), meetPage2.items.map { it.id })
+    assertNull(meetPage2.nextCursor)
+    assertFalse((meetPage1.items + meetPage2.items).toString().contains("ประชุมลับห้ามรั่ว"))
+
+    for (bad in listOf("", "unknown", "page:missing", "daily:bad", "core:BAD_SLUG", "core:missing")) {
+      assertNull(rig.source.listItems(allScope, bad), bad)
+    }
+  }
+
+  @Test fun readReturnsKindAndTitleForUnlockedPageAndNullForLocked() {
+    val c = fact("you", "บรรทัดแรกของความจำ\nบรรทัดสอง")
+    val d = rig.memory.appendDaily(DailyEventInput("บันทึกประจำวัน", Provenance.USER_TYPED, 1_790_121_600_000L))
+    rig.pages.putCategory(CategoryRecord("cat-m", name = "ประชุม", sort = 1.0, createdUtcMs = 1_000L))
+    rig.pages.putPage(PageRecord("p-note", PageKind.NOTE, "cat-m", "โน้ตเปิด", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 10L))
+    rig.pages.putPage(PageRecord("p-meet", PageKind.MEETING, "cat-m", "", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 20L))
+    rig.pages.putPage(PageRecord("p-lock", PageKind.MEETING, "cat-m", "ประชุมลับ", aiExternal = false, createdUtcMs = 1L, updatedUtcMs = 30L))
+
+    val scope = setOf(ExternalProjectRecord.ALL_UNLOCKED)
+    val coreOut = rig.source.read(scope, "CORE|you|${c.id}")!!
+    assertEquals("CORE", coreOut.kind)
+    assertEquals("บรรทัดแรกของความจำ", coreOut.title)
+
+    val dailyOut = rig.source.read(scope, "DAILY|2026-09-23|${d.id}")!!
+    assertEquals("DAILY", dailyOut.kind)
+    assertEquals("บันทึกประจำวัน", dailyOut.title)
+
+    val noteOut = rig.source.read(scope, "PAGE|p-note|page")!!
+    assertEquals("NOTE", noteOut.kind)
+    assertEquals("โน้ตเปิด", noteOut.title)
+
+    val meetOut = rig.source.read(scope, "PAGE|p-meet|page")!!
+    assertEquals("MEETING", meetOut.kind)
+    assertEquals("ไม่มีชื่อ", meetOut.title)
+
+    assertNull(rig.source.read(scope, "PAGE|p-lock|page"))
+  }
+
+  @Test fun listItemsUsesLocalTzOffsetMinutesForDates() {
+    val utcEveningMs = 1_790_100_000_000L // 2026-09-22T18:00:00Z = 2026-09-23 01:00 ICT (UTC+7)
+    rig.memory.writeCoreFact(CoreFactInput("you", "ดื่มกาแฟดึก", Provenance.USER_TYPED, utcEveningMs))
+    rig.pages.putCategory(CategoryRecord("cat-tz", name = "ทั่วไป", sort = 1.0, createdUtcMs = 1_000L))
+    rig.pages.putPage(
+      PageRecord("p-tz", PageKind.NOTE, "cat-tz", "โน้ตดึก", aiExternal = true, createdUtcMs = 1_000L, updatedUtcMs = utcEveningMs),
+    )
+
+    val allScope = setOf(ExternalProjectRecord.ALL_UNLOCKED)
+    assertEquals("2026-09-22", rig.source.listItems(allScope, "core:you")!!.items.single().day)
+    assertEquals("2026-09-22", rig.source.listItems(allScope, "page:cat-tz")!!.items.single().day)
+
+    val bangkokSource = CoreMemorySource(rig.memory, rig.index, rig.pages, tzOffsetMinutes = 7 * 60)
+    assertEquals("2026-09-23", bangkokSource.listItems(allScope, "core:you")!!.items.single().day)
+    assertEquals("2026-09-23", bangkokSource.listItems(allScope, "page:cat-tz")!!.items.single().day)
+  }
 }

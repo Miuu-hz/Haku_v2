@@ -329,6 +329,7 @@ private fun formatLocalTimestamp(atEpochMs: Long, tzOffsetMinutes: Int): String 
 
 private fun String.thaiToolLabel(): String = when (this) {
   ExternalTool.LIST_PROJECTS.toolName -> "ดูรายการโปรเจกต์"
+  ExternalTool.LIST_ITEMS.toolName -> "ดูรายการบันทึก"
   ExternalTool.SEARCH.toolName -> "ค้นหาความจำ"
   ExternalTool.READ_ITEM.toolName -> "อ่านความจำ"
   ExternalTool.PROPOSE_NOTE.toolName -> "เสนอโน้ต"
