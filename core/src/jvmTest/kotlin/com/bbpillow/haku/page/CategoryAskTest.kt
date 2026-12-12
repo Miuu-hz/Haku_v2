@@ -5,13 +5,25 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.bbpillow.haku.language.TextPipeline
 import com.bbpillow.haku.language.TokenEstimator
 import com.bbpillow.haku.memory.MemoryLevel
+import com.bbpillow.haku.memory.MemoryRef
 import com.bbpillow.haku.memory.index.DictionarySegmenter
 import com.bbpillow.haku.memory.index.SearchIndexStore
+import com.bbpillow.haku.page.attachment.AttachmentMeta
+import com.bbpillow.haku.page.attachment.AttachmentStore
+import com.bbpillow.haku.page.attachment.PlainTextExtractor
+import com.bbpillow.haku.page.attachment.SaveResult
+import com.bbpillow.haku.page.chunk.PageChunkStore
+import com.bbpillow.haku.surface.chat.ChatAnswerOutput
+import com.bbpillow.haku.surface.chat.ChatAnswerSource
+import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import okio.Path.Companion.toPath
+import okio.fakefilesystem.FakeFileSystem
 
 class CategoryAskTest {
   private val db: SQLiteConnection = BundledSQLiteDriver().open(":memory:")
@@ -107,7 +119,108 @@ class CategoryAskTest {
     assertEquals(listOf("ต้นทุน", "แผนโฆษณา"), cites.map { it.text })
     assertTrue(cites.all { it.source.level == MemoryLevel.PAGE && it.day == null })
     assertEquals(listOf("p-cost", "p-ads"), cites.map { it.source.group })
+    // R1 fallback: non-empty answer with no [n] markers returns up to 3 ctx.sources in order
+    val fallback = CategoryAsk.citations("ทุนสินค้า 120 บาท", ctx)
+    assertEquals(listOf("p-cost", "p-ads"), fallback.map { it.source.group })
+    assertEquals(listOf("[1]", "[2]"), fallback.map { it.label })
+    // R2 F3: no-data answer without explicit [n] suppresses fallback citations
     assertTrue(CategoryAsk.citations("ไม่มีข้อมูลเรื่องนี้", ctx).isEmpty())
+  }
+
+  @Test fun noDataAnswersSuppressFallbackUnlessExplicitValidMarkerPresent() {
+    business()
+    reindex()
+    val ctx = ask.context(setOf("biz"), "ราคาทุนสินค้า")
+    assertTrue(ctx.sources.isNotEmpty())
+
+    assertTrue(CategoryAsk.citations("ไม่มีข้อมูลเรื่องนี้ในหมวด ZZ-RAG", ctx).isEmpty())
+    assertTrue(CategoryAsk.citations("  ยังไม่มีข้อมูล", ctx).isEmpty())
+
+    val explicit = CategoryAsk.citations("ไม่มีข้อมูลเรื่องนี้ [1]", ctx)
+    assertEquals(listOf("p-cost"), explicit.map { it.source.group })
+    assertEquals(listOf("[1]"), explicit.map { it.label })
+  }
+
+  @Test fun fallbackCitationsCapAtThreeAndHandleInvalidEmptyAndSmallContexts() {
+    val sources5 = (1..5).map { i -> AskSource(i, "p-$i", "หน้า $i", at + i) }
+    val ctx5 = CategoryAskContext("ธุรกิจ", 5, sources5, sources5.joinToString("\n") { "[${it.n}] เนื้อหา ${it.n}" })
+
+    // No markers -> first 3 in ctx.sources order
+    val plain = CategoryAsk.citations("สรุปจากข้อมูลที่มีอยู่", ctx5)
+    assertEquals(listOf("p-1", "p-2", "p-3"), plain.map { it.source.group })
+    assertEquals(listOf("[1]", "[2]", "[3]"), plain.map { it.label })
+
+    // Only invalid marker -> falls back to first 3
+    val invalidOnly = CategoryAsk.citations("คำตอบ [99]", ctx5)
+    assertEquals(listOf("p-1", "p-2", "p-3"), invalidOnly.map { it.source.group })
+
+    // Valid marker + invalid marker -> keeps only valid cited sources
+    val validAndInvalid = CategoryAsk.citations("อ้างอิง [4] และ [99] กับ [2] และ [4]", ctx5)
+    assertEquals(listOf("p-4", "p-2"), validAndInvalid.map { it.source.group })
+
+    // Fewer than 3 sources -> returns all in order
+    val ctx2 = CategoryAskContext("ธุรกิจ", 2, sources5.take(2), "[1] a\n[2] b")
+    assertEquals(listOf("p-1", "p-2"), CategoryAsk.citations("ไม่มีวงเล็บ", ctx2).map { it.source.group })
+
+    // Empty sources -> emptyList()
+    val emptyCtx = CategoryAskContext("ธุรกิจ", 0, emptyList(), "")
+    assertTrue(CategoryAsk.citations("ไม่มีข้อมูล", emptyCtx).isEmpty())
+  }
+
+  @Test fun attachmentCitationsEncodeDeepLinkInBothCitedAndFallbackPathsAndRoundTripChatHistory() {
+    cat("ops", "ปฏิบัติการ")
+    pages.putPage(PageRecord("p-doc", PageKind.NOTE, "ops", "คู่มือ", createdUtcMs = at, updatedUtcMs = at))
+    val attStore = AttachmentStore(FakeFileSystem(), "/att".toPath(), { "att-1" }, PlainTextExtractor)
+    val content = "ข้อมูลทั่วไปก่อนหน้า\n".repeat(45) + "ราคาทุนสินค้า 884422 อยู่ในเอกสารแนบนี้\n" + "ภาคผนวกท้ายเล่ม\n".repeat(10)
+    val saved = assertIs<SaveResult.Saved>(attStore.save("p-doc", "manual.txt", "text/plain", content.encodeToByteArray()))
+    val meta = AttachmentMeta(saved.attachmentId, "manual.txt", "text/plain", content.length.toLong())
+    pages.putBlocks(
+      "p-doc",
+      listOf(BlockWriteOp.Upsert(BlockRecord("b-file", "p-doc", sort = 1024.0, type = BlockType.FILE, text = "manual.txt", props = meta.encode(), updatedUtcMs = at))),
+    )
+    val chunkStore = PageChunkStore(db, pipeline)
+    val pagesWithAtt = PageStore(db, attStore)
+    PageIndexer(pagesWithAtt, index, chunks = chunkStore).reindex("p-doc")
+
+    val chunkedAsk = CategoryAsk(pagesWithAtt, index, pipeline, chunks = chunkStore)
+    val ctx = chunkedAsk.context(setOf("ops"), "ราคาทุนสินค้า")
+    val attSrc = ctx.sources.first { it.attachmentId == "att-1" }
+    assertTrue(attSrc.charStart != null && attSrc.charEnd != null && attSrc.chunkOrdinal != null)
+
+    val expectedTarget = PageCitationTarget.Attachment(
+      pageId = "p-doc",
+      attachmentId = "att-1",
+      charStart = attSrc.charStart!!,
+      charEnd = attSrc.charEnd!!,
+      chunkOrdinal = attSrc.chunkOrdinal!!,
+    )
+
+    val cited = CategoryAsk.citations("รหัสคือ 884422 [${attSrc.n}]", ctx)
+    assertEquals(1, cited.size)
+    assertEquals(MemoryLevel.PAGE, cited.single().source.level)
+    assertEquals("p-doc", cited.single().source.group)
+    assertTrue(cited.single().source.id.startsWith("att:att-1:"))
+    assertEquals(expectedTarget, PageCitationRef.decode(cited.single().source))
+
+    val fallback = CategoryAsk.citations("รหัสคือ 884422", ctx)
+    assertTrue(fallback.isNotEmpty())
+    assertEquals(expectedTarget, PageCitationRef.decode(fallback.first { it.source.group == "p-doc" }.source))
+
+    // ChatHistoryStore SQLite round-trip preserves MemoryRef.id
+    val history = ChatHistoryStore(db)
+    history.append(
+      sessionId = 1L,
+      atMs = at,
+      answer = ChatAnswerOutput(
+        question = "รหัสตู้เซฟ",
+        text = "รหัสคือ 884422 [${attSrc.n}]",
+        citations = cited,
+        source = ChatAnswerSource.MODEL,
+      ),
+    )
+    val loaded = history.answers(1L).single()
+    assertEquals(cited.single().source, loaded.citations.single().source)
+    assertEquals(expectedTarget, PageCitationRef.decode(loaded.citations.single().source))
   }
 
   // Fold5 2026-12-07: "ต้นทุนลาเต้แก้วละเท่าไร ไม่มีข้อมูลเรื่องนี้ในหมวด การตลาด"

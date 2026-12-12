@@ -1,6 +1,11 @@
 package com.bbpillow.haku
 
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +35,7 @@ import com.bbpillow.haku.page.DeletedPageHolder
 import com.bbpillow.haku.page.DeletedPageSnapshot
 import com.bbpillow.haku.page.FractionalIndex
 import com.bbpillow.haku.page.PageKind
+import com.bbpillow.haku.page.summary.SummaryBlocks
 import com.bbpillow.haku.page.PageProps
 import com.bbpillow.haku.page.PageRecord
 import com.bbpillow.haku.page.PageRules
@@ -42,6 +48,8 @@ import com.bbpillow.haku.page.editor.PageSaveDiff
 import com.bbpillow.haku.page.editor.SlashMenu
 import com.bbpillow.haku.page.editor.ToggleProps
 import com.bbpillow.haku.page.editor.applySlashPick
+import com.bbpillow.haku.platform.AttachmentIntake
+import com.bbpillow.haku.platform.PickResult
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.note.page.PageScreen
 import com.bbpillow.haku.surface.note.page.JournalHeaderRows
@@ -211,13 +219,14 @@ internal fun PageHost(
             blocks = cur.blocks,
             deletedAtUtcMs = now,
           )
-          val ok = graph.safeIo { pages.deletePage(pageId); true } == true
+          // hold in the same DB-thread turn as the delete, so an attachment purge never sees "deleted but not undoable yet"
+          val ok = graph.safeIo { pages.deletePage(pageId); graph.deletedPages.hold(snapshot); true } == true
           if (ok) {
             ref.deleted = true
-            graph.deletedPages.hold(snapshot)
             graph.scope.launch {
               delay(DeletedPageHolder.WINDOW_MS)
               graph.deletedPages.expire(pageId)
+              graph.purgeAttachments() // the undo window is over: the page's files go now
             }
           }
           ok
@@ -230,6 +239,54 @@ internal fun PageHost(
         graph.removePageIndex(pageId)
         withContext(Dispatchers.Main) { onBack() }
       }
+    }
+  }
+
+  // M2 attachments: system pickers (photo picker for pictures, document picker for files), then save + index off the main thread
+  val rendering = remember(graph) { graph.attachmentRendering() }
+
+  /** Reads, stores and inserts one picked uri; returns a Thai message when it did not work, null on success. */
+  suspend fun addAttachment(uri: Uri, isImage: Boolean): String? {
+    if (ref.editor?.hasRoomForAttachment() != true) return if (ref.editor == null) MSG_NOT_SAVED else MSG_PAGE_FULL
+    val picked = withContext(Dispatchers.IO) {
+      runCatching { if (isImage) AttachmentIntake.readImage(graph.app, uri) else AttachmentIntake.readFile(graph.app, uri) }
+        .getOrDefault(PickResult.Unreadable)
+    }
+    val file = when (picked) {
+      PickResult.TooLarge -> return MSG_TOO_LARGE
+      PickResult.Unreadable -> return MSG_UNREADABLE
+      is PickResult.Ok -> picked.file
+    }
+    val block = when (val stored = graph.storeAttachment(pageId, file, isImage)) {
+      is AttachOutcome.Added -> stored.block
+      is AttachOutcome.Message -> return stored.text
+    }
+    val latest = ref.editor ?: return MSG_NOT_SAVED
+    updateState(latest.withAttachment(block, System.currentTimeMillis()), bumpSync = true)
+    return if (flushNow()) null else MSG_NOT_SAVED // flushNow also schedules the reindex that makes the text searchable
+  }
+
+  fun attach(uri: Uri, isImage: Boolean) {
+    graph.attachmentsInFlight.incrementAndGet() // keeps the orphan purge away until the block is saved
+    graph.scope.launch {
+      try {
+        val message = addAttachment(uri, isImage)
+        if (message != null) withContext(Dispatchers.Main) { Toast.makeText(graph.app, message, Toast.LENGTH_SHORT).show() }
+      } finally {
+        graph.attachmentsInFlight.decrementAndGet()
+      }
+    }
+  }
+
+  val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) attach(uri, true) }
+  val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) attach(uri, false) }
+
+  /** The "/รูป" or "/ไฟล์" text that opened the menu is not content: clear it, then open the picker. */
+  fun beforeAttach(blockId: String?) {
+    val cur = ref.editor ?: return
+    val block = cur.blocks.firstOrNull { it.id == blockId }
+    if (block != null && block.text.startsWith("/")) {
+      updateState(cur.apply(BlockOp.SetText(blockId!!, "", 0), System.currentTimeMillis()), bumpSync = true)
     }
   }
 
@@ -444,6 +501,11 @@ internal fun PageHost(
     },
     onAcceptProposal = { blockId ->
       val block = ref.editor?.blocks?.firstOrNull { it.id == blockId } ?: return@PageScreen
+      if (SummaryBlocks.isSummaryDraft(block)) { // M3: a new summary text for a summary the user edited, not a task
+        val cur = ref.editor ?: return@PageScreen
+        SummaryBlocks.accept(cur.blocks, blockId, System.currentTimeMillis())?.let { updateState(cur.copy(blocks = it), bumpSync = true) }
+        return@PageScreen
+      }
       graph.scope.launch {
         val linked = graph.safeIo { taskPages.acceptProposal(block) }
         val latest = ref.editor
@@ -457,6 +519,10 @@ internal fun PageHost(
     },
     onRejectProposal = { blockId ->
       val cur = ref.editor ?: return@PageScreen
+      if (cur.blocks.firstOrNull { it.id == blockId }?.let(SummaryBlocks::isSummaryDraft) == true) {
+        SummaryBlocks.dismiss(cur.blocks, blockId, System.currentTimeMillis())?.let { updateState(cur.copy(blocks = it), bumpSync = true) }
+        return@PageScreen
+      }
       updateState(cur.apply(BlockOp.Delete(blockId), System.currentTimeMillis()), bumpSync = true)
     },
     onAskPage = { blockId ->
@@ -553,6 +619,15 @@ internal fun PageHost(
     onTagsChange = { tags -> updateProps(liveProps.copy(tags = tags)) },
     onAiExternalChange = { on -> updateProps(liveProps.copy(aiExternal = on)) },
     onDeletePage = deletePage,
+    attachments = rendering,
+    onAttachImage = { blockId ->
+      beforeAttach(blockId)
+      pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    },
+    onAttachFile = { blockId ->
+      beforeAttach(blockId)
+      pickFile.launch(ATTACH_FILE_TYPES)
+    },
     onTapEmptyArea = {
       val cur = ref.editor ?: return@PageScreen
       val now = System.currentTimeMillis()

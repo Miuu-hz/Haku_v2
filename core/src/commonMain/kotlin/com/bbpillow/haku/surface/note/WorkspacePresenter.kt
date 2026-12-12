@@ -101,7 +101,7 @@ class WorkspacePresenter(
 
     // TASK/JOURNAL pages live under งาน / บันทึกประจำวัน, not in the category tree (recent cards and search keep them)
     val pageRows = allPages.map { toPageRowUi(it, categoryById) }
-    val treeRows = allPages.filter { it.kind == PageKind.NOTE || it.kind == PageKind.MEETING }.map { toPageRowUi(it, categoryById) }
+    val treeRows = allPages.filter { it.kind == PageKind.NOTE || it.kind == PageKind.MEETING || it.kind == PageKind.SUMMARY }.map { toPageRowUi(it, categoryById) }
     val pageRowsByCategory = treeRows.filter { it.categoryId != null && it.categoryId in categoryById }.groupBy { it.categoryId!! }
     val uncategorized = treeRows.filter { it.categoryId == null || it.categoryId !in categoryById }
 

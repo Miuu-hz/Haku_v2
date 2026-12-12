@@ -84,6 +84,7 @@ class AskDebugReceiver : BroadcastReceiver() {
             val stopMs = intent.getIntExtra("stop_ms", 0).toLong()
             val stop = ChatStop()
             var streamedPieces = 0
+            var dumpMs = 0L
             val instructions = intent.getStringExtra("instructions").orEmpty()
             val allowDiary = !intent.getBooleanExtra("no_diary", false) // a folder without diary:read
             val scopePaths = intent.getStringExtra("scope")?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
@@ -94,7 +95,10 @@ class AskDebugReceiver : BroadcastReceiver() {
                 if (missing.isNotEmpty()) Log.w(TAG, "scope: no category for $missing")
                 // debug build only: the exact page text the chips would send, to judge the answer against
                 if (intent.getBooleanExtra("show_context", false)) Log.i(TAG, "scope context: " + app.graph.safeIo { categoryAsk.context(ids, question) }?.text)
-                return@withLock askCategories(app.graph, question, ids, app.graph.llmSettings.load().contextTokens, stop, instructions) { streamedPieces++ }
+                // R2 eval: --ei ctx N asks as if the context were N tokens (budget = 3/5); --es dump NAME writes what was sent to files/rag-eval/NAME.txt
+                val ctxTokens = intent.getIntExtra("ctx", app.graph.llmSettings.load().contextTokens)
+                intent.getStringExtra("dump")?.let { val d0 = System.currentTimeMillis(); dumpContext(context, app.graph, it, question, ids, ctxTokens); dumpMs = System.currentTimeMillis() - d0 }
+                return@withLock askCategories(app.graph, question, ids, ctxTokens, stop, instructions) { streamedPieces++ }
               }
               if (!chat) return@withLock askHaku(app.graph, question, instructions = instructions, allowDiary = allowDiary)
               val fitted = compactChat(app.graph, chatSession ?: ChatSessionState(System.currentTimeMillis()), app.graph.llmSettings.load().contextTokens)
@@ -106,7 +110,7 @@ class AskDebugReceiver : BroadcastReceiver() {
               }
             }
             val p = a?.actionId?.let { id -> app.graph.actionGate.proposals.value.firstOrNull { it.id == id } }
-            Log.i(TAG, org.json.JSONObject().put("q", question).put("ms", System.currentTimeMillis() - t0)
+            Log.i(TAG, org.json.JSONObject().put("q", question).put("ms", System.currentTimeMillis() - t0 - dumpMs)
               .put("first", app.graph.llmMetrics.value.firstTokenMillis).put("pieces", streamedPieces).put("stopped", a?.stopped).put("text", a?.text)
               .put("source", a?.source?.name).put("citations", a?.citations?.size).put("cited", a?.citations?.joinToString(" | ") { "${it.label} ${it.text}" }).put("appointment", a?.appointment?.let { "${it.title} ${it.dayLabel} ${it.timeLabel}" })
               .put("card", p?.let { "${it.request.action} | ${it.request.title} | ${it.request.detail} | ${it.request.origin} | ${it.status}" })
@@ -128,6 +132,24 @@ class AskDebugReceiver : BroadcastReceiver() {
           val line = app.graph.safeIo { pageCheck(this, q) }
           Log.i(TAG, "page check: $line")
         }
+      }
+      // RAG on-device check: every file pushed to files/rag-import/ becomes a page in "ZZ-RAG" through the real category import
+      ACTION_IMPORT_RAG -> DebugJob.start(context) {
+        val files = context.getExternalFilesDir("rag-import")?.listFiles()?.filter { it.isFile }?.sortedBy { it.name }.orEmpty()
+        app.graph.safeIo {
+          if (pages.categories().none { it.id == RAG_CATEGORY }) pages.putCategory(com.bbpillow.haku.page.CategoryRecord(RAG_CATEGORY, parentId = null, name = "ZZ-RAG", sort = 9_100.0, createdUtcMs = System.currentTimeMillis()))
+        }
+        val out = app.graph.importFilesToCategory(RAG_CATEGORY, files.map(android.net.Uri::fromFile))
+        Log.i(TAG, "rag import: ${files.size} files -> $out")
+      }
+      ACTION_UNSEED_RAG -> DebugJob.start(context) {
+        val n = app.graph.safeIo {
+          val ids = pages.pages(RAG_CATEGORY).map { it.id }
+          for (id in ids) { pageIndexer.remove(id); pages.attachments?.deleteForPage(id); pages.deletePage(id) }
+          pages.deleteCategory(RAG_CATEGORY)
+          ids.size
+        }
+        Log.i(TAG, "rag unseed: removed $n pages")
       }
       else -> Unit
     }
@@ -278,6 +300,9 @@ class AskDebugReceiver : BroadcastReceiver() {
     const val ACTION_SEED_M1 = "com.bbpillow.haku.debug.SEED_M1"
     const val ACTION_UNSEED_M1 = "com.bbpillow.haku.debug.UNSEED_M1"
     const val ACTION_PAGE_CHECK = "com.bbpillow.haku.debug.PAGE_CHECK"
+    const val ACTION_IMPORT_RAG = "com.bbpillow.haku.debug.IMPORT_RAG"
+    const val ACTION_UNSEED_RAG = "com.bbpillow.haku.debug.UNSEED_RAG"
+    const val RAG_CATEGORY = "zz-rag"
     private val M1_CATEGORIES = listOf(Triple("zz-m1", null, "ZZ-M1"), Triple("zz-m1-mkt", "zz-m1", "การตลาด"), Triple("zz-other", null, "ZZ-อื่น"))
     private val M1_PAGES = listOf(
       Triple("zz-p-cost", "zz-m1", "ต้นทุนร้านกาแฟ" to listOf("ต้นทุนลาเต้แก้วละ 32 บาท ขายแก้วละ 65 บาท", "ค่าเช่าร้านเดือนละ 18,000 บาท")),
@@ -312,6 +337,19 @@ class AskDebugReceiver : BroadcastReceiver() {
         .put("zzLocked", external.lockedExcludedCount)
         .put("zzInExport", JSONArray(M1_PAGES.filter { export.contains(it.third.first) }.map { it.first }))
         .toString()
+    }
+
+    // same retrieval as askCategories (budget, query vector, routing), test categories only; the answer is not timed with it
+    suspend fun dumpContext(context: Context, graph: AppGraph, name: String, question: String, ids: Set<String>, ctxTokens: Int) {
+      val budget = (ctxTokens * 3 / 5).coerceAtLeast(com.bbpillow.haku.page.CategoryAsk.MIN_BUDGET_TOKENS)
+      val qVec = runCatching { graph.embedCategoryQuery(question) }.getOrNull()
+      val r = graph.safeIo {
+        routedAsk.context(question = question, categoryIds = ids, projectId = null, budgetTokens = budget, tzOffsetMinutes = graph.tzOffsetMinutes, queryVector = qVec, embedModel = AppGraph.EMBED_MODEL_ID)
+      } ?: return
+      val ask = r.context.ask
+      val head = "level=${r.level} summaries=${r.withSummaries} budget=$budget vector=${qVec != null}\n" +
+        ask.sources.joinToString("\n") { "[${it.n}] ${it.attachmentName ?: it.title} ${it.chunkOrdinal ?: "-"}/${it.totalChunks ?: "-"}" }
+      java.io.File(context.getExternalFilesDir("rag-eval"), "$name.txt").writeText("$head\n----\n${ask.text}")
     }
 
     fun unseedM1(g: AppGraph.Data) {

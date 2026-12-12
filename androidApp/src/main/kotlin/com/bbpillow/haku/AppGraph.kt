@@ -160,6 +160,13 @@ import com.bbpillow.haku.page.CategoryAsk
 import com.bbpillow.haku.page.PageContextSource
 import com.bbpillow.haku.page.PageIndexer
 import com.bbpillow.haku.page.PageStore
+import com.bbpillow.haku.page.attachment.AttachmentStore
+import com.bbpillow.haku.page.attachment.OfficeTextExtractors
+import com.bbpillow.haku.page.attachment.attachmentMeta
+import com.bbpillow.haku.page.chunk.ChunkIndexOutput
+import com.bbpillow.haku.page.chunk.PageChunkStore
+import com.bbpillow.haku.page.chunk.PageChunkVectorIndexer
+import com.bbpillow.haku.platform.PdfTextExtractor
 import com.bbpillow.haku.page.TaskPageBridge
 import com.bbpillow.haku.task.TaskStore
 import com.bbpillow.haku.thinking.ChatBackendInput
@@ -369,7 +376,7 @@ class AppGraph(val app: Application) {
     val events = CaptureEventStore(db)
     val places = PlaceStore(db)
     private val pipeline = TextPipeline(IcuWordSegmenter())
-    private val index = SearchIndexStore(db, pipeline)
+    private val index = SearchIndexStore(db, pipeline, thaiSynonyms)
     val searchIndex: SearchRepository get() = index
     /** ชิ้น ค embeddings: same no-backup DB as the FTS index, deleted with each line and by forget-everything. */
     val vectors = VectorStore(db)
@@ -387,10 +394,22 @@ class AppGraph(val app: Application) {
     val pendingOffers = PendingOfferStore(db)
     /** P3.7 the user's tasks: done ones go after 30 days, all of them with forget-everything. */
     val tasks = TaskStore(db)
-    val pages = PageStore(db)
-    val pageIndexer = PageIndexer(pages, index, vectors)
+    /** M2 page attachments: sealed files in app-private storage (never external), PDF text via PdfBox, DOCX/XLSX/TXT via core. */
+    val pages = PageStore(
+      db,
+      AttachmentStore(
+        DataKeys.files,
+        app.filesDir.resolve("attachments").path.toPath(),
+        { UUID.randomUUID().toString() },
+        OfficeTextExtractors.defaults(listOf(PdfTextExtractor(app))),
+      ),
+    )
+    val pageChunks = PageChunkStore(db, pipeline, thaiSynonyms)
+    val pageIndexer = PageIndexer(pages, index, vectors, pageChunks, tasks, tz)
     val pageContext = PageContextSource(pages)
-    val categoryAsk = CategoryAsk(pages, index, pipeline, tasks)
+    val categoryAsk = CategoryAsk(pages, index, pipeline, tasks, pageChunks)
+    val overviewAsk = com.bbpillow.haku.page.OverviewAsk(pages)
+    val routedAsk = com.bbpillow.haku.page.RoutedCategoryAsk(categoryAsk, overviewAsk)
     val taskPages = TaskPageBridge(tasks, pages, tz, System::currentTimeMillis) { UUID.randomUUID().toString() }
     val dailySteps = DailyStepStore(db)
     /** Category totals only; stays empty until the user gives usage access, which the release manifest does not ask for yet. */
@@ -451,7 +470,7 @@ class AppGraph(val app: Application) {
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
       memory,
-      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode),
+      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks),
       connections, tz,
       diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, System::currentTimeMillis,
     )
@@ -506,9 +525,14 @@ class AppGraph(val app: Application) {
      * Null when nothing to do. ponytail: only the empty-index case; a partial desync needs a file-vs-index diff.
      */
     fun rebuildIndexIfEmpty(): RebuildReport? {
-      if (index.count() != 0) return null
-      val hasMemory = memory.listDays().isNotEmpty() || memory.listCategories().isNotEmpty()
-      val report = if (hasMemory) MemoryIndexer(memory, index).rebuild() else null
+      val indexEmpty = index.count() == 0
+      val chunksEmpty = pageChunks.count() == 0
+      if (!indexEmpty && !chunksEmpty) return null
+      val report = if (indexEmpty && (memory.listDays().isNotEmpty() || memory.listCategories().isNotEmpty())) {
+        MemoryIndexer(memory, index).rebuild()
+      } else {
+        null
+      }
       if (pages.pages(null).isNotEmpty()) pageIndexer.reindexAll()
       return report
     }
@@ -520,6 +544,8 @@ class AppGraph(val app: Application) {
     fun dreamEngine() = DreamEngine(memory, TextPipeline(IcuWordSegmenter()))
 
     fun vectorIndexer() = VectorIndexer(memory, vectors, EMBED_MODEL_ID)
+
+    fun pageChunkVectorIndexer() = PageChunkVectorIndexer(pages, pageChunks, EMBED_MODEL_ID)
 
     /** PDPA s.26/s.19: switching a type off deletes what was kept of it, the phone's own step counts included. */
     fun setHealthConsent(type: HealthDataType, on: Boolean) {
@@ -604,6 +630,31 @@ class AppGraph(val app: Application) {
 
   /** The page the user just deleted, in RAM for 10 s so "ยกเลิก" works; never persisted (PDPA). */
   val deletedPages = com.bbpillow.haku.page.DeletedPageHolder()
+
+  /** Attachments being added right now (file saved, block not yet in the DB): a purge must wait for them. */
+  val attachmentsInFlight = java.util.concurrent.atomic.AtomicInteger(0)
+  private val startPurgeDone = java.util.concurrent.atomic.AtomicBoolean(false)
+
+  /**
+   * Removes attachment files no page references any more. Skipped while a page delete is still undoable
+   * (the check runs on the DB thread, in the same turn as the delete + hold) or while an attachment is being added.
+   */
+  suspend fun purgeAttachments() {
+    safeIo {
+      if (attachmentsInFlight.get() == 0 && deletedPages.peekFresh(System.currentTimeMillis()) == null) {
+        pages.purgeOrphanAttachments()
+        val live = pages.pages(null).associate { p ->
+          p.id to pages.blocks(p.id).mapNotNull { it.attachmentMeta()?.attachmentId }.toSet()
+        }
+        pageChunks.purgeOrphans(live.keys, live)
+      }
+    }
+  }
+
+  /** Once per process, after unlock: leftovers of deleted pages and removed blocks from earlier runs. */
+  suspend fun purgeAttachmentsAtStart() {
+    if (startPurgeDone.compareAndSet(false, true)) purgeAttachments()
+  }
 
   private val pageReindexLock = Any()
   private val pageReindexJobs = mutableMapOf<String, Job>()
@@ -811,6 +862,7 @@ class AppGraph(val app: Application) {
 
   private val embedLock = Mutex()
   private val indexLock = Mutex()
+  private val activeEmbedQueries = java.util.concurrent.atomic.AtomicInteger(0)
   private var embedder: LiteRtTextEmbedder? = null
 
   /** One embedder for chat and indexing (engine opens on first use); null without a model file. */
@@ -835,7 +887,45 @@ class AppGraph(val app: Application) {
     } finally {
       // ponytail: unlocked read; a warm-up landing exactly now can see its embedder closed (that chat goes words-only
       // until the next warm-up), never leaked. Closing is safe under an in-flight embed: both take the embedder's lock.
-      if (!warmth.isWarm) e.close()
+      if (!warmth.isWarm && activeEmbedQueries.get() == 0) e.close()
+    }
+  }
+
+  /**
+   * Embeds unembedded page/attachment chunks ([cap] per run, newest first), then releases the engine unless [warmth]
+   * is warm. Null when there is no embedding model. Called by NightlyWorker before the LLM loads.
+   */
+  suspend fun indexPageChunkVectors(cap: Int = PageChunkVectorIndexer.DEFAULT_CAP): ChunkIndexOutput? = indexLock.withLock {
+    val e = embedder() ?: return@withLock null
+    try {
+      io { pageChunkVectorIndexer() }.run(e, cap, CaptureController.dispatcher)
+    } finally {
+      if (!warmth.isWarm && activeEmbedQueries.get() == 0) e.close()
+    }
+  }
+
+  /**
+   * Embeds a category-ask query when at least one chunk vector exists for [EMBED_MODEL_ID].
+   * Returns null without loading the embedding model when 0 chunk vectors exist, no model is installed,
+   * or the embedder is cold and ![waitForLoad] (never stalls a question or triggers a [SharedEngines] conflict).
+   * [activeEmbedQueries] keeps [indexVectors], [indexPageChunkVectors], and [warmth]'s `coolDown` from closing the
+   * embedder under an in-flight query; `coolDown` skips closing when queries are active because this `finally` block
+   * closes it once `!warmth.isWarm && activeEmbedQueries == 0`.
+   */
+  suspend fun embedCategoryQuery(question: String, waitForLoad: Boolean = false): FloatArray? {
+    if ((safeIo { pageChunks.vectorCount(EMBED_MODEL_ID) } ?: 0) <= 0) return null
+    val e = embedder() ?: return null
+    if (!e.isLoaded && !waitForLoad) return null
+    activeEmbedQueries.incrementAndGet()
+    return try {
+      e.embed(listOf(PageChunkVectorIndexer.formatQuery(question))).firstOrNull()
+    } catch (ex: CancellationException) {
+      throw ex
+    } catch (ex: Exception) {
+      Log.e(EMBED_TAG, "category query embed unavailable: ${ex::class.simpleName}")
+      null
+    } finally {
+      if (activeEmbedQueries.decrementAndGet() == 0 && !warmth.isWarm) e.close()
     }
   }
 
@@ -976,7 +1066,8 @@ class AppGraph(val app: Application) {
     },
     coolDown = {
       warmEngine?.let { warmEngine = null; SharedEngines.release(it) }
-      embedLock.withLock { embedder }?.close()
+      // an active query's own finally closes the embedder when !warmth.isWarm && activeEmbedQueries == 0
+      if (activeEmbedQueries.get() == 0) embedLock.withLock { embedder }?.close()
     },
   )
 
@@ -1030,23 +1121,23 @@ class AppGraph(val app: Application) {
     if (loadsNow) warmth.open()
   }
 
-  private companion object {
+  companion object {
     /** Imported skills may only use these, with the slots each one reads: nothing here leaves the phone. */
-    val IMPORTABLE_ACTIONS = mapOf(
+    private val IMPORTABLE_ACTIONS = mapOf(
       CalendarAddArgs.ACTION to setOf("title", "when"),
       ExpenseAddActionHandler.ACTION to setOf("amount", "label"),
       NotesSearchActionHandler.ACTION to setOf("query"),
     )
-    const val HEALTH_DAYS = 30
-    const val PAGE_REINDEX_DEBOUNCE_MS = 2_000L
-    const val SEMANTIC_CHAT = true
-    const val RELOADING_NOTICE = "กำลังโหลดโมเดลใหม่"
-    const val LOAD_FAILED_NOTICE = "โหลดโมเดลไม่สำเร็จ ลองเปลี่ยนตัวประมวลผลหรือโมเดล"
-    const val GUESS_WINDOW_MS = 14 * 86_400_000L
-    const val DAY_MS = 86_400_000L
-    const val RECENT_COMPOSE_MS = 5 * 60_000L
-    const val EMBED_TAG = "HakuEmbed"
-    const val DEBUG_EMBED_PATH = "/data/local/tmp/eg2.litertlm"
+    private const val HEALTH_DAYS = 30
+    private const val PAGE_REINDEX_DEBOUNCE_MS = 2_000L
+    private const val SEMANTIC_CHAT = true
+    private const val RELOADING_NOTICE = "กำลังโหลดโมเดลใหม่"
+    private const val LOAD_FAILED_NOTICE = "โหลดโมเดลไม่สำเร็จ ลองเปลี่ยนตัวประมวลผลหรือโมเดล"
+    private const val GUESS_WINDOW_MS = 14 * 86_400_000L
+    private const val DAY_MS = 86_400_000L
+    private const val RECENT_COMPOSE_MS = 5 * 60_000L
+    private const val EMBED_TAG = "HakuEmbed"
+    private const val DEBUG_EMBED_PATH = "/data/local/tmp/eg2.litertlm"
     /** Vectors are tagged with this; another embedding model means re-embed (VectorRepository.retainModel). */
     val EMBED_MODEL_ID = ModelChoice.EMBEDDING_GEMMA_2.name
   }

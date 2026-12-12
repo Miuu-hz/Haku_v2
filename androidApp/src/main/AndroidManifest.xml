@@ -70,6 +70,15 @@
         <category android:name="android.intent.category.DEFAULT" />
         <data android:mimeType="text/plain" />
         <data android:mimeType="image/*" />
+        <!-- M2: documents become a note holding the file (sealed, text read on the phone) -->
+        <data android:mimeType="application/pdf" />
+        <data android:mimeType="application/msword" />
+        <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+        <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+        <data android:mimeType="text/html" />
+        <data android:mimeType="text/markdown" />
+        <data android:mimeType="text/x-markdown" />
+        <data android:mimeType="text/csv" />
       </intent-filter>
       <!-- Health Connect "why does this app ask" link (Android 13 and older) -->
       <intent-filter>
@@ -276,5 +285,15 @@
       android:name=".platform.network.PcConnectService"
       android:exported="false"
       android:foregroundServiceType="connectedDevice" />
+    <!-- Read-only temporary URI grants limited to cacheDir/shared_attachments/ for original attachment sharing -->
+    <provider
+      android:name="androidx.core.content.FileProvider"
+      android:authorities="${applicationId}.fileprovider"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/file_provider_paths" />
+    </provider>
   </application>
 </manifest>

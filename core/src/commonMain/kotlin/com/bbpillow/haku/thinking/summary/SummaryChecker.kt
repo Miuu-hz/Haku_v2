@@ -9,7 +9,8 @@ object SummaryChecker {
   private const val MIN_THAI_RATIO = 0.7
 
   private val time = Regex("""\d{1,2}[:.]\d{2}""")
-  private val number = Regex("""\d+""")
+  private val number = Regex("""\d+(?:,\d+)*(?:\.\d+)?%?""")
+  private val validGrouping = Regex("""^\d{1,3}(?:,\d{3})+(?:\.\d+)?$""")
   private val latinWord = Regex("""[A-Za-z]+""")
   private val quoted = Regex("[“\"]([^”\"]+)[”\"]")
   private val hidden = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u200B-\\u200F\\u2028-\\u202E\\u2060\\uFEFF]")
@@ -27,7 +28,12 @@ object SummaryChecker {
   )
 
   /** [minChars]/[maxChars]: evening summaries use the defaults; chat answers may be one short sentence. */
-  fun check(input: SummaryCheckInput, minChars: Int = MIN_CHARS, maxChars: Int = MAX_CHARS): SummaryCheckOutput {
+  fun check(
+    input: SummaryCheckInput,
+    minChars: Int = MIN_CHARS,
+    maxChars: Int = MAX_CHARS,
+    checkSpokenNumbers: Boolean = true,
+  ): SummaryCheckOutput {
     val text = input.text.trim()
     val facts = input.factLines.joinToString("\n")
     val reasons = buildList {
@@ -35,20 +41,48 @@ object SummaryChecker {
       if (text.length > maxChars) add("too-long")
       if (hidden.containsMatchIn(text)) add("control-chars")
       if (thaiRatio(text) < MIN_THAI_RATIO) add("not-thai")
-      addAll(invented(text, facts))
+      addAll(invented(text, facts, checkSpokenNumbers))
       addAll(particle(text, facts, input.style.particle))
     }
     return SummaryCheckOutput(reasons.distinct())
   }
 
-  private fun invented(text: String, facts: String): List<String> = buildList {
+  private fun invented(text: String, facts: String, checkSpokenNumbers: Boolean): List<String> = buildList {
     val ft = arabic(facts)
     val t = arabic(text)
-    val knownTimes = time.findAll(ft).map { hhmm(it.value) }.toSet()
-    if (time.findAll(t).any { hhmm(it.value) !in knownTimes }) add("invented-time")
-    val knownNumbers = number.findAll(ft).map { it.value.trimStart('0') }.toSet()
-    val spokenNumber = thaiNumberPhrase.findAll(text).any { it.value.replace(" ", "") !in facts.replace(" ", "") }
-    if (number.findAll(t).any { it.value.trimStart('0') !in knownNumbers } || spokenNumber) add("invented-number")
+    val ftTimes = time.findAll(ft).filter { isClockTime(ft, it.range) }.toList()
+    val knownTimes = ftTimes.map { hhmm(it.value) }.toSet()
+
+    val ftColonRanges = ftTimes.filter { ':' in it.value }.map { it.range }
+    val knownNumbers = buildSet {
+      for (m in number.findAll(ft)) {
+        if (ftColonRanges.any { m.range.first >= it.first && m.range.last <= it.last }) continue
+        val norm = normalizeNumber(m.value)
+        add(norm)
+        if (norm.endsWith('%')) add(norm.dropLast(1))
+      }
+    }
+
+    val tTimes = time.findAll(t).filter { isClockTime(t, it.range) }.toList()
+    val knownTimeRanges = mutableListOf<IntRange>()
+    var hasInventedTime = false
+    for (m in tTimes) {
+      val hhmmVal = hhmm(m.value)
+      when {
+        hhmmVal in knownTimes -> knownTimeRanges += m.range
+        '.' in m.value && normalizeNumber(m.value) in knownNumbers -> Unit
+        else -> hasInventedTime = true
+      }
+    }
+    if (hasInventedTime) add("invented-time")
+
+    val spokenNumber = checkSpokenNumbers && thaiNumberPhrase.findAll(text).any { it.value.replace(" ", "") !in facts.replace(" ", "") }
+    val hasInventedNumber = number.findAll(t).any { m ->
+      val isKnownTimeSpan = knownTimeRanges.any { m.range.first >= it.first && m.range.last <= it.last }
+      !isKnownTimeSpan && normalizeNumber(m.value) !in knownNumbers
+    }
+    if (hasInventedNumber || spokenNumber) add("invented-number")
+
     val knownLatin = latinWord.findAll(facts).map { it.value.lowercase() }.toSet()
     if (latinWord.findAll(text).any { it.value.lowercase() !in knownLatin }) add("latin-word")
     if (quoted.findAll(text).any { it.groupValues[1] !in facts }) add("invented-quote")
@@ -109,6 +143,30 @@ object SummaryChecker {
     val letters = text.filter { it.isLetter() }
     if (letters.isEmpty()) return 0.0
     return letters.count { it in '฀'..'๿' }.toDouble() / letters.length
+  }
+
+  private fun isClockTime(s: String, range: IntRange): Boolean {
+    val prev = s.getOrNull(range.first - 1)
+    if (prev != null && (prev.isDigit() || prev == ',' || prev == '.')) return false
+    val next = s.getOrNull(range.last + 1)
+    if (next != null && (next.isDigit() || next == '%')) return false
+    if (next == '.' && s.getOrNull(range.last + 2)?.isDigit() == true) return false
+    val token = s.substring(range.first, range.last + 1)
+    val sep = token.indexOfFirst { it == ':' || it == '.' }
+    val h = token.substring(0, sep).toIntOrNull() ?: return false
+    val m = token.substring(sep + 1).toIntOrNull() ?: return false
+    return h in 0..23 && m in 0..59
+  }
+
+  private fun normalizeNumber(token: String): String {
+    val hasPercent = token.endsWith('%')
+    val rawBody = if (hasPercent) token.dropLast(1) else token
+    val body = if (',' in rawBody && validGrouping.matches(rawBody)) rawBody.replace(",", "") else rawBody
+    val dot = body.indexOf('.')
+    val intPart = if (dot >= 0) body.substring(0, dot) else body
+    val decPart = if (dot >= 0) body.substring(dot) else ""
+    val cleanInt = intPart.trimStart('0').ifEmpty { "0" }
+    return cleanInt + decPart + if (hasPercent) "%" else ""
   }
 
   internal fun arabic(s: String) = s.map { if (it in '๐'..'๙') '0' + (it - '๐') else it }.joinToString("")

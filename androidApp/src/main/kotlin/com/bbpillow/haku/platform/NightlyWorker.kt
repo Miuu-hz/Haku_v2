@@ -33,6 +33,11 @@ import com.bbpillow.haku.thinking.summary.EveningSummarizer
 import com.bbpillow.haku.thinking.summary.EveningSummaryInput
 import com.bbpillow.haku.thinking.summary.NightlyPlan
 import com.bbpillow.haku.thinking.summary.NightlyPlanInput
+import com.bbpillow.haku.page.summary.LayeredSummaries
+import com.bbpillow.haku.page.summary.PageSummarizer
+import com.bbpillow.haku.page.summary.SummaryProject
+import com.bbpillow.haku.page.summary.SummaryRun
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
@@ -55,6 +60,7 @@ class NightlyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     val days = NightlyPlan.candidateDays(now, tz)
     namePlaces(graph, now, tz)
     graph.tidyHealth(now)
+    graph.purgeAttachments()
     graph.recordSteps()
     val dayStart = (now + tz * 60_000L).floorDiv(86_400_000L) * 86_400_000L - tz * 60_000L
     val screen = ScreenTimeReader.readDayTotals(applicationContext, dayStart - 86_400_000L, dayStart) // empty without usage access
@@ -91,9 +97,42 @@ class NightlyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     }
     embed(graph) // before summarize: the embedder must open before (or after) the LLM, never while it is open
     if (config != null && plan.summarizeDays.isNotEmpty()) summarize(graph, config, plan.summarizeDays, facts)
+    summarizePages(graph, config)
     dream(graph, plan.dreamDay)
     HakuWidget.update(applicationContext) // P3.5: the new diary/summary shows on the widget
     return Result.success()
+  }
+
+  /**
+   * M3 layered summaries: marks stale/pending summaries (no model needed), then writes at most [MAX_PAGE_SUMMARIES] page
+   * summaries with E2B. Own model load, after the diary summary released its model. Each page is re-read right before its
+   * summary is written; touched pages are reindexed. Never fails the job.
+   */
+  private suspend fun summarizePages(graph: AppGraph, config: ModelConfig?) {
+    try {
+      val layered = graph.io { LayeredSummaries(pages) }
+      // M4: agent folders that point at categories are projects; each gets a summary page kept current like a category's
+      val projects = graph.io { SummaryProject.of(agents.all(), pages.categories()) }
+      val plan = graph.io { layered.plan(projects) }
+      if (plan.isEmpty) return
+      val model = LiteRtLocalModel()
+      try {
+        val summarizer = if (plan.summarize.isNotEmpty() && config != null) {
+          LocalModelClient(model).also { it.load(config) }.let(::PageSummarizer)
+        } else null
+        val report = withContext(CaptureController.dispatcher) {
+          val run = SummaryRun(layered, summarizer) { projects }.run(MAX_PAGE_SUMMARIES, System::currentTimeMillis) { UUID.randomUUID().toString() }
+          run.also { r -> r.touchedPageIds.forEach { graph.onCaptureThread().pageIndexer.reindex(it) } }
+        }
+        log("page summaries written=${report.written} proposed=${report.proposed} rejected=${report.rejected} changed=${report.changedMeanwhile}")
+      } finally {
+        model.unload()
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "page summaries failed: ${e::class.simpleName}")
+    }
   }
 
   private suspend fun summarize(graph: AppGraph, config: ModelConfig, summarizeDays: List<String>, facts: Facts) {
@@ -233,10 +272,16 @@ class NightlyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     }
   }
 
-  /** Vectors for lines written since the last run (cap per run); indexVectors releases the engine unless the chat is warm. */
+  /** Vectors for lines and page chunks written since the last run (cap per run); releases the engine unless the chat is warm. */
   private suspend fun embed(graph: AppGraph) {
     try {
       log("vectors ${graph.indexVectors() ?: "skipped: no embedding model"}")
+      val chunksOut = graph.indexPageChunkVectors()
+      if (chunksOut != null) {
+        log("page chunks embedded=${chunksOut.indexed} pruned=${chunksOut.pruned} pending=${chunksOut.pending}")
+      } else {
+        log("page chunks skipped: no embedding model")
+      }
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -253,6 +298,8 @@ class NightlyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     private const val NAME = "haku-nightly"
     private const val REPEAT_HOURS = 3L
     private const val MAX_LOOKUPS = 30
+    /** Page summaries E2B writes per night; the rest wait for the next run. */
+    private const val MAX_PAGE_SUMMARIES = 20
     private const val LOOKUP_GAP_MS = 300L
     private const val GEOCODER_HOST = "Google (Android Geocoder)"
     /** Calendar "done" ticks older than this are dropped by the nightly purge (matches EventMarkStore's 30-day promise). */

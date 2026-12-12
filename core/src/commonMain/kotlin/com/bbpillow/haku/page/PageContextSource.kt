@@ -2,7 +2,10 @@ package com.bbpillow.haku.page
 
 import com.bbpillow.haku.memory.MemoryLevel
 import com.bbpillow.haku.memory.index.SearchHitOutput
+import com.bbpillow.haku.page.attachment.attachmentPromptAppendix
+import com.bbpillow.haku.page.chunk.ChunkHitOutput
 import com.bbpillow.haku.page.editor.PageEditorState
+import com.bbpillow.haku.page.summary.SummaryMeta
 
 /** One page rendered for an external-AI prompt (only created when `aiExternal == true`). */
 data class ExternalPageContent(
@@ -35,14 +38,14 @@ class PageContextSource(private val pages: PageRepository) {
     var lockedCount = 0
     for (id in pageIds.distinct()) {
       val page = pages.page(id) ?: continue
-      if (!page.aiExternal) {
+      if (!mayLeave(page)) {
         lockedCount++
         continue
       }
       val blocks = pages.blocks(id)
       val rendered = PageEditorState(pageId = page.id, title = page.title, blocks = blocks)
         .toMarkdown(includeTitle = true)
-        .trim()
+        .trim() + attachmentPromptAppendix(blocks, pages.attachments) // only reached for aiExternal pages
       allowed += ExternalPageContent(
         pageId = page.id,
         title = page.title,
@@ -63,7 +66,27 @@ class PageContextSource(private val pages: PageRepository) {
     hits.filter { hit ->
       val mem = hit.memory ?: return@filter true
       if (mem.ref.level != MemoryLevel.PAGE) return@filter true
-      mem.aiExternal && (pages.page(mem.ref.group)?.aiExternal == true)
+      mem.aiExternal && (pages.page(mem.ref.group)?.let(::mayLeave) == true)
     }
+
+  /**
+   * Filters [hits] before external-AI prompt assembly: drops any chunk whose live page in [pages]
+   * does not satisfy [mayLeave].
+   */
+  fun filterExternalChunks(hits: List<ChunkHitOutput>): List<ChunkHitOutput> =
+    hits.filter { hit -> pages.page(hit.chunk.pageId)?.let(::mayLeave) == true }
+
+  /**
+   * A page may leave only when it is opened to external AI. A SUMMARY page (a category summary) also needs every page it
+   * was written from to be opened and still present: a summary carries its sources' content, so it inherits their lock
+   * (PDPA). A page's own HAKU_SUMMARY block is part of the page and follows the page's lock.
+   */
+  fun mayLeave(page: PageRecord): Boolean {
+    if (!page.aiExternal) return false
+    if (page.kind != PageKind.SUMMARY) return true
+    val metas = pages.blocks(page.id).filter { it.type == BlockType.HAKU_SUMMARY }.map { SummaryMeta.decode(it.props) }
+    if (metas.any { it == null }) return false // unreadable source list: can't prove the sources are open, keep it in
+    return metas.flatMap { it!!.sources }.all { pages.page(it.pageId)?.aiExternal == true }
+  }
 
 }

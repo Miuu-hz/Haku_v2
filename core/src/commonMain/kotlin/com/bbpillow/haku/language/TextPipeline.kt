@@ -9,6 +9,25 @@ class TextPipeline(private val segmenter: WordSegmenter) {
     return ProcessedText(input.text, normalized, tokens, tokens.joinToString(" ") { it.text })
   }
 
+  /**
+   * Word end offsets into raw [text] (UTF-16 indices) without normalization so offsets match [text] 1:1.
+   * Used by chunking to avoid splitting inside unspaced Thai words.
+   */
+  fun wordEnds(text: String, languageCode: String = "th"): List<Int> {
+    if (text.isEmpty()) return emptyList()
+    val ends = mutableListOf<Int>()
+    for (run in ScriptSplitter.split(text)) {
+      when (run.script) {
+        Script.LATIN, Script.DIGIT, Script.SPACE, Script.PUNCTUATION -> ends += run.end
+        Script.THAI, Script.OTHER -> {
+          val slice = text.substring(run.start, run.end)
+          segmenter.segment(slice, languageCode).forEach { ends += it.end + run.start }
+        }
+      }
+    }
+    return ends
+  }
+
   private fun wordsOf(text: String, run: ScriptRun, languageCode: String): List<WordToken> {
     val slice = text.substring(run.start, run.end)
     return when (run.script) {

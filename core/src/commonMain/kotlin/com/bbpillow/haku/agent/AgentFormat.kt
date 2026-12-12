@@ -150,11 +150,18 @@ object AgentFormat {
     val missing = mutableListOf<String>()
     for (m in memory.filterIsInstance<AgentMemory.Category>()) {
       var at: String? = null
-      val found = m.path.all { name -> categories.firstOrNull { it.parentId == at && it.name.trim() == name }?.also { at = it.id } != null }
+      val found = m.path.all { name -> categories.firstOrNull { it.parentId == at && key(it.name) == key(name) }?.also { at = it.id } != null }
       if (found) ids += at!! else missing += m.path.joinToString("/")
     }
     return ids to missing
   }
+
+  /** Case- and space-tolerant: "การ ตลาด" and "การตลาด" are the same category. */
+  private fun key(name: String) = name.filterNot { it.isWhitespace() }.lowercase()
+
+  /** One short line for the paths [resolveCategories] could not find; null when none. */
+  fun missingNotice(missing: List<String>): String? =
+    if (missing.isEmpty()) null else "ไม่พบหมวด " + missing.joinToString(", ")
 
   private fun memoryEntry(raw: String): AgentMemory? = when {
     raw == "own" -> AgentMemory.Own
