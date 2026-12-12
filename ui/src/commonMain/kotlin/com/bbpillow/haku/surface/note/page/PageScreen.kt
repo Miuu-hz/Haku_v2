@@ -100,6 +100,11 @@ fun PageScreen(
   onAcceptProposal: (blockId: String) -> Unit = {},
   onRejectProposal: (blockId: String) -> Unit = {},
   onAskPage: (blockId: String) -> Unit = {},
+  /** Attach a picture / a document at the focused block (the host opens the system picker); null hides the entry. */
+  onAttachImage: ((blockId: String?) -> Unit)? = null,
+  onAttachFile: ((blockId: String?) -> Unit)? = null,
+  /** How IMAGE/FILE blocks read their bytes; null shows placeholders. */
+  attachments: AttachmentRendering? = null,
   /** TASK and JOURNAL pages: rows shown under the page properties. */
   extraRows: (@Composable () -> Unit)? = null,
   modifier: Modifier = Modifier,
@@ -141,7 +146,7 @@ fun PageScreen(
   }
   val slashVisible = imeVisible && focusedBlock != null && slashBlockId == focusedBlock.id
   val slashItems = remember(slashVisible, focusedBlock?.text) {
-    if (slashVisible) SlashMenu.filter(SlashMenu.queryOf(focusedBlock?.text.orEmpty()).orEmpty()) else emptyList()
+    if (slashVisible) SlashMenu.filter(SlashMenu.queryOf(focusedBlock?.text.orEmpty()).orEmpty()).filter { slashAvailable(it.key, onAttachImage, onAttachFile) } else emptyList()
   }
   val setBlockTextWithSlash: (String, String, Int) -> Unit = { id, text, cursor ->
     val previous = state.blocks.firstOrNull { it.id == id }?.text.orEmpty()
@@ -243,6 +248,8 @@ fun PageScreen(
           onToggleExpanded = onToggleExpanded,
           onAcceptProposal = onAcceptProposal,
           onRejectProposal = onRejectProposal,
+          attachments = attachments,
+          onDeleteBlock = onDeleteBlock,
         )
       }
 
@@ -281,6 +288,8 @@ fun PageScreen(
               "totask" -> onLinkTask(focusedBlock.id)
               "assign" -> onProposeTask(focusedBlock.id)
               "ask" -> onAskPage(focusedBlock.id)
+              "image" -> onAttachImage?.invoke(focusedBlock.id)
+              "file" -> onAttachFile?.invoke(focusedBlock.id)
             }
           } else if (type != null && focusedBlock != null) {
             slashBlockId = null
@@ -314,9 +323,17 @@ fun PageScreen(
         onUndo = onUndo,
         onRedo = onRedo,
         onDeleteBlock = { onDeleteBlock(focusedBlock.id) },
+        onAttachImage = onAttachImage?.let { f -> { f(focusedBlock.id) } },
+        onAttachFile = onAttachFile?.let { f -> { f(focusedBlock.id) } },
       )
     }
   }
+}
+
+private fun slashAvailable(key: String, image: Any?, file: Any?): Boolean = when (key) {
+  "image" -> image != null
+  "file" -> file != null
+  else -> true
 }
 
 @Composable

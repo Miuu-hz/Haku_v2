@@ -4,6 +4,7 @@ import com.bbpillow.haku.platform.SlipReader
 import com.bbpillow.haku.action.SummarizeTextActionHandler
 import androidx.lifecycle.lifecycleScope
 import android.net.Uri
+import android.widget.Toast
 import android.content.Intent
 import android.content.Context
 import android.app.ActivityManager
@@ -116,9 +117,18 @@ class MainActivity : FragmentActivity() {
       // content only: a file path could name Haku's own private files
       if (uri?.scheme != "content") return
       lifecycleScope.launch { graph.sharedIn.value = SlipReader.load(this@MainActivity, uri)?.let { SharedIn.Picture(it) } ?: SharedIn.Unreadable }
-    } else if (type == "text/plain") {
+    } else if (type == "text/plain" && !intent.getCharSequenceExtra(Intent.EXTRA_TEXT).isNullOrEmpty()) {
       val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()?.take(SummarizeTextActionHandler.MAX_INPUT_CHARS)
       if (!text.isNullOrEmpty()) graph.sharedIn.value = SharedIn.Text(text)
+    } else {
+      // M2: a document (PDF, DOCX, XLSX, TXT, MD, CSV) becomes a new note holding it; read here while the grant lasts
+      @Suppress("DEPRECATION") val uri = intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+      if (uri?.scheme != "content") return
+      lifecycleScope.launch {
+        val (pageId, message) = graph.saveSharedDocument(uri)
+        if (pageId != null) graph.openPageId.value = pageId
+        else if (message != null) Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
+      }
     }
   }
 

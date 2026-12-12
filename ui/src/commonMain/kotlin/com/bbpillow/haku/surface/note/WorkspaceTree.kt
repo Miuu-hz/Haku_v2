@@ -98,6 +98,7 @@ internal fun LazyListScope.workspaceTreeItems(
   onRenameCategory: (WorkspaceCategoryNodeUi) -> Unit,
   onDeleteCategory: (String) -> Unit,
   onOpenDiaryList: () -> Unit,
+  onAddFilesToCategory: ((String) -> Unit)? = null,
 ) {
   categories.forEach { node ->
     categoryBranchItems(
@@ -108,6 +109,7 @@ internal fun LazyListScope.workspaceTreeItems(
       onNewPageInCategory = onNewPageInCategory,
       onRenameCategory = onRenameCategory,
       onDeleteCategory = onDeleteCategory,
+      onAddFilesToCategory = onAddFilesToCategory,
     )
   }
 
@@ -143,6 +145,7 @@ private fun LazyListScope.categoryBranchItems(
   onNewPageInCategory: (String) -> Unit,
   onRenameCategory: (WorkspaceCategoryNodeUi) -> Unit,
   onDeleteCategory: (String) -> Unit,
+  onAddFilesToCategory: ((String) -> Unit)? = null,
 ) {
   val expanded = node.id in expandedCategoryIds
   item(key = "tree/cat/${node.id}") {
@@ -151,6 +154,7 @@ private fun LazyListScope.categoryBranchItems(
       expanded = expanded,
       onToggle = { onToggleCategory(node.id) },
       onNewPageInCategory = { onNewPageInCategory(node.id) },
+      onAddFiles = onAddFilesToCategory?.let { cb -> { cb(node.id) } },
       onRename = { onRenameCategory(node) },
       onDelete = { onDeleteCategory(node.id) },
     )
@@ -165,6 +169,7 @@ private fun LazyListScope.categoryBranchItems(
         onNewPageInCategory = onNewPageInCategory,
         onRenameCategory = onRenameCategory,
         onDeleteCategory = onDeleteCategory,
+        onAddFilesToCategory = onAddFilesToCategory,
       )
     }
     items(node.pages, key = { "tree/page/${it.id}" }) { page ->
@@ -184,6 +189,7 @@ private fun CategoryTreeRow(
   expanded: Boolean,
   onToggle: () -> Unit,
   onNewPageInCategory: () -> Unit,
+  onAddFiles: (() -> Unit)? = null,
   onRename: () -> Unit,
   onDelete: () -> Unit,
 ) {
@@ -248,6 +254,15 @@ private fun CategoryTreeRow(
           onNewPageInCategory()
         },
       )
+      if (onAddFiles != null) {
+        DropdownMenuItem(
+          text = { Text("เพิ่มไฟล์", style = MaterialTheme.typography.bodyMedium) },
+          onClick = {
+            menuOpen = false
+            onAddFiles()
+          },
+        )
+      }
       DropdownMenuItem(
         text = { Text("เปลี่ยนชื่อ", style = MaterialTheme.typography.bodyMedium) },
         onClick = {

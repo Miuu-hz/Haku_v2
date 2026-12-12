@@ -108,4 +108,71 @@ class SummaryCheckerTest {
     assertTrue("invented-place" in roadCheck("เมื่อวานนี้ ถึงถนน ดาวเหนือ อยู่ราว 50 นาทีค่ะ"))
     assertTrue("invented-place" in roadCheck("เมื่อวานนี้ ถึงถนนดอกแก้วงาม แล้วแวะที่ตลาดค่ะ"))
   }
+
+  private fun numberCheck(text: String, factLine: String): List<String> =
+    SummaryChecker.check(
+      SummaryCheckInput(text, listOf(factLine), DiaryStyle(EndingParticle.NONE)),
+      minChars = 1,
+      maxChars = Int.MAX_VALUE,
+    ).reasons
+
+  @Test fun `comma grouped numbers pass exact or stripped and reject garbled commas`() {
+    assertEquals(emptyList(), numberCheck("ราคา 1,000 บาท", "ราคา 1,000 บาท"))
+    assertEquals(emptyList(), numberCheck("ราคา 1000 บาท", "ราคา 1,000 บาท"))
+    assertTrue("invented-number" in numberCheck("ราคา 1,00 บาท", "ราคา 1,000 บาท"))
+    assertTrue("invented-number" in numberCheck("ราคา 1,0000 บาท", "ราคา 1,000 บาท"))
+    assertTrue("invented-number" in numberCheck("ราคา 100 บาท", "ราคา 1,000 บาท"))
+  }
+
+  @Test fun `decimals and percentages preserve precision and percent sign rules`() {
+    assertEquals(emptyList(), numberCheck("อัตราสำเร็จ 98.6%", "อัตราสำเร็จ 98.6%"))
+    assertEquals(emptyList(), numberCheck("ร้อยละ 98.6", "อัตราสำเร็จ 98.6%"))
+
+    for (garbled in listOf("98.06%", "9.86%", "6.98%", "98%")) {
+      val reasons = numberCheck("อัตราสำเร็จ $garbled", "อัตราสำเร็จ 98.6%")
+      assertTrue("invented-number" in reasons, "expected invented-number for $garbled, got $reasons")
+      assertFalse("invented-time" in reasons, "unexpected invented-time for $garbled: $reasons")
+    }
+
+    assertTrue("invented-number" in numberCheck("อุณหภูมิ 98.6%", "อุณหภูมิ 98.6 องศา"))
+  }
+
+  @Test fun `thai digits match and catch garbled comma grouping`() {
+    assertEquals(emptyList(), numberCheck("ราคา ๑,๐๐๐ บาท", "ราคา 1,000 บาท"))
+    assertTrue("invented-number" in numberCheck("ราคา ๑,๐๐ บาท", "ราคา ๑,๐๐๐ บาท"))
+    assertTrue("invented-number" in numberCheck("ราคา 1,00 บาท", "ราคา ๑,๐๐๐ บาท"))
+  }
+
+  @Test fun `spoken numbers check can be disabled without weakening digit checks`() {
+    val spokenPass = SummaryChecker.check(
+      SummaryCheckInput("มีสองคน", listOf("จำนวนผู้เข้าร่วม"), DiaryStyle(EndingParticle.NONE)),
+      minChars = 1,
+      maxChars = Int.MAX_VALUE,
+      checkSpokenNumbers = false,
+    ).reasons
+    assertEquals(emptyList(), spokenPass)
+
+    val digitFail = SummaryChecker.check(
+      SummaryCheckInput("มี 2 คน", listOf("จำนวนผู้เข้าร่วม"), DiaryStyle(EndingParticle.NONE)),
+      minChars = 1,
+      maxChars = Int.MAX_VALUE,
+      checkSpokenNumbers = false,
+    ).reasons
+    assertTrue("invented-number" in digitFail)
+  }
+
+  @Test fun `rounding, stray percent, decimal comma grouping, 24h boundary and clock vs decimal strictness`() {
+    assertTrue("invented-number" in numberCheck("ประมาณ 12 ชิ้น", "ประมาณ 12.4 ชิ้น"))
+    assertTrue("invented-number" in numberCheck("ลด 50%", "ลด 50 บาท"))
+    assertEquals(emptyList(), numberCheck("ราคา 1,000.50 บาท", "ราคา 1,000.50 บาท"))
+
+    assertEquals(emptyList(), numberCheck("ยอด 24.00 บาท", "ยอด 24.00 บาท"))
+    val outOfClock = numberCheck("เวลา 24.00", "เวลา 00:00")
+    assertTrue("invented-number" in outOfClock)
+    assertFalse("invented-time" in outOfClock)
+
+    assertEquals(emptyList(), numberCheck("ค่า 12.50", "ค่า 12.50"))
+    assertEquals(emptyList(), numberCheck("เวลา 12.50", "เวลา 12:50"))
+    assertTrue("invented-time" in numberCheck("เวลา 12.50", "เวลา 12.05"))
+  }
 }

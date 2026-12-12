@@ -15,6 +15,7 @@ import com.bbpillow.haku.task.TaskMatchOutput
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import android.app.Application
+import com.bbpillow.haku.platform.AttachmentSharer
 import com.bbpillow.haku.platform.backup.BackupManager
 import com.bbpillow.haku.platform.capture.CaptureController
 
@@ -29,6 +30,7 @@ class HakuApplication : Application() {
     BackupManager.applyPendingRestore(this)
     BackupManager.cleanupOrphanSnapshots(this)
     graph = AppGraph(this)
+    graph.scope.launch(Dispatchers.IO) { AttachmentSharer.cleanupStale(this@HakuApplication) }
     // P5.8 chat notifications / selected text -> the action gate -> heads-up offer; the user's tap confirms.
     AppointmentOfferHooks.onOffer = { request, appName ->
       graph.scope.launch {

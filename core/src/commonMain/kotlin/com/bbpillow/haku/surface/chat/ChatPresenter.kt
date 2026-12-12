@@ -73,6 +73,8 @@ data class ChatAnswerOutput(
   val chart: com.bbpillow.haku.action.ScriptRunOutput.Chart? = null,
   /** Set on grey-zone answers so the UI can offer a single switch-route chip to re-ask on the other route. */
   val alternateRoute: ChatRoute? = null,
+  /** M4: an overview was asked but the big-AI category/project summaries are not written yet; the UI may offer to get them (not wired). */
+  val needsBigSummary: Boolean = false,
 )
 
 /** What [ChatPresenter.retrieve] found: the model context, its citations and the no-model answer. */

@@ -529,6 +529,8 @@ data class PageEditorState(
     BlockType.TODO -> if (block.checked) "- [x] ${block.text}" else "- [ ] ${block.text}"
     BlockType.TOGGLE -> "<details>\n<summary>${block.text}</summary>\n</details>"
     BlockType.HAKU_PROPOSAL, BlockType.HAKU_SUMMARY -> "> ${block.text}"
+    BlockType.IMAGE -> "[รูป] ${block.text}".trimEnd()
+    BlockType.FILE -> "[ไฟล์] ${block.text}".trimEnd()
   }
 
   companion object {

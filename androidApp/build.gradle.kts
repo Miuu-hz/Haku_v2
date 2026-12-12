@@ -58,6 +58,8 @@ dependencies {
   implementation(libs.mapsforge.map.reader)
   implementation(libs.mapsforge.themes)
   implementation(libs.androidsvg)
+  // bcprov-jdk18on (already in the app) has the same classes as its bcprov-jdk15to18: keep one
+  implementation(libs.pdfbox.android) { exclude(group = "org.bouncycastle", module = "bcprov-jdk15to18") }
   implementation(libs.sqlcipher.android) // D11: haku.db at rest
   implementation(libs.play.services.location)
   implementation(libs.okio)
