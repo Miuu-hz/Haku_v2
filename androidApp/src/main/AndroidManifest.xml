@@ -280,7 +280,7 @@
       android:name=".platform.voice.MeetingRecorderService"
       android:exported="false"
       android:foregroundServiceType="microphone" />
-    <!-- Local Wi-Fi MCP server foreground service for Haku Desktop -->
+    <!-- E2E-encrypted Phone Link relay foreground service for Haku Desktop -->
     <service
       android:name=".platform.network.PcConnectService"
       android:exported="false"

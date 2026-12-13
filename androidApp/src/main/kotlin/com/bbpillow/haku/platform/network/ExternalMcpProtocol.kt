@@ -4,10 +4,6 @@ import com.bbpillow.haku.network.external.ExternalOutcome
 import com.bbpillow.haku.network.external.ExternalTool
 import com.bbpillow.haku.network.external.ExternalToolArgs
 import com.bbpillow.haku.network.external.ExternalToolOutput
-import com.bbpillow.haku.network.external.LanIpPolicy
-import java.net.Inet4Address
-import java.net.InetAddress
-import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -20,13 +16,16 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+/** One MCP JSON-RPC response returned by [ExternalMcpProtocol.handleJsonRpc]. */
+class McpHttpResponse(val status: Int, val body: String = "", val headers: Map<String, String> = emptyMap())
+
 internal sealed interface ToolArgsParseResult {
   data class Ok(val args: ExternalToolArgs) : ToolArgsParseResult
   data class Invalid(val message: String) : ToolArgsParseResult
 }
 
 /**
- * Pure-Kotlin MCP Streamable HTTP security and JSON-RPC 2.0 protocol logic (no Android or `org.json` dependencies)
+ * Pure-Kotlin MCP JSON-RPC 2.0 protocol logic (no Android or `org.json` dependencies)
  * so JVM unit tests run without Android framework stubs.
  */
 internal object ExternalMcpProtocol {
@@ -34,28 +33,6 @@ internal object ExternalMcpProtocol {
   private const val MAX_NAME = 64
   private val STRICT_INT_REGEX = Regex("^-?\\d+$")
   private val json = Json { ignoreUnknownKeys = true }
-
-  fun isAllowedPeer(peer: InetAddress, allowLoopback: Boolean): Boolean =
-    peer is Inet4Address && LanIpPolicy.isAllowedPeerIpv4(peer.address, allowLoopback)
-
-  /**
-   * Origin guard, routing and bearer check, in that order. Null = the request may proceed to [handle]'s body handling.
-   * (Origin first: a browser page on another site must not even learn whether its token guess was right.)
-   */
-  fun checkRequestLine(method: String, path: String, headers: Map<String, String>, token: String): McpHttpResponse? {
-    val origin = header(headers, "origin")
-    if (origin != null && !originAllowed(origin)) return McpHttpResponse(403, "forbidden origin")
-    if (path != "/mcp") return McpHttpResponse(404, "not found")
-    if (!tokenOk(header(headers, "authorization"), token)) {
-      return McpHttpResponse(401, "unauthorized", mapOf("WWW-Authenticate" to "Bearer"))
-    }
-    return when (method) {
-      "POST" -> null
-      "GET" -> McpHttpResponse(405, "no server stream offered", mapOf("Allow" to "POST"))
-      "DELETE" -> McpHttpResponse(405, "sessions are not terminated by DELETE", mapOf("Allow" to "POST"))
-      else -> McpHttpResponse(405, "method not allowed", mapOf("Allow" to "POST"))
-    }
-  }
 
   fun parseToolArgs(args: JsonObject): ToolArgsParseResult {
     val errors = ArrayList<String>(1)
@@ -74,30 +51,6 @@ internal object ExternalMcpProtocol {
       budgetTokens = args.optIntField("budget_tokens", errors),
     )
     return if (errors.isEmpty()) ToolArgsParseResult.Ok(parsed) else ToolArgsParseResult.Invalid(errors.first())
-  }
-
-  /**
-   * Pure request handling (no sockets): the same gates as [checkRequestLine], then [handleJsonRpc].
-   */
-  fun handle(
-    method: String,
-    path: String,
-    headers: Map<String, String>,
-    body: ByteArray,
-    token: String,
-    versionName: String,
-    callTool: (String, ExternalToolArgs) -> ExternalToolOutput,
-    newSessionId: () -> String = { UUID.randomUUID().toString() },
-    onToolCallLogged: (tool: String, outcome: ExternalOutcome, chars: Int) -> Unit = { _, _, _ -> },
-  ): McpHttpResponse {
-    checkRequestLine(method, path, headers, token)?.let { return it }
-    return handleJsonRpc(
-      body = body,
-      versionName = versionName,
-      callTool = callTool,
-      newSessionId = newSessionId,
-      onToolCallLogged = onToolCallLogged,
-    )
   }
 
   /**
@@ -242,25 +195,6 @@ internal object ExternalMcpProtocol {
       })
     }
     return McpHttpResponse(200, json.encodeToString(JsonObject.serializer(), payload))
-  }
-
-  private fun header(headers: Map<String, String>, name: String): String? =
-    headers[name] ?: headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
-
-  private fun originAllowed(origin: String): Boolean =
-    origin == "http://localhost" || origin == "http://127.0.0.1" ||
-      origin.hasLocalPort("http://localhost:") || origin.hasLocalPort("http://127.0.0.1:")
-
-  private fun String.hasLocalPort(prefix: String): Boolean {
-    if (!startsWith(prefix)) return false
-    val port = substring(prefix.length)
-    return port.isNotEmpty() && port.all { it in '0'..'9' }
-  }
-
-  private fun tokenOk(authorization: String?, token: String): Boolean {
-    if (authorization == null || authorization.length < 7 || !authorization.startsWith("Bearer ", ignoreCase = true)) return false
-    val given = authorization.substring(7).trim().toByteArray(Charsets.UTF_8)
-    return MessageDigest.isEqual(given, token.toByteArray(Charsets.UTF_8))
   }
 
   private fun JsonObject.optString(key: String): String? =

@@ -12,12 +12,10 @@ import com.bbpillow.haku.network.external.ExternalTool
 import com.bbpillow.haku.network.external.ExternalToolArgs
 import com.bbpillow.haku.network.external.ExternalToolOutput
 import com.bbpillow.haku.network.external.PcConnectConfig
-import java.net.InetAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
@@ -34,79 +32,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-class ExternalMcpHttpServerTest {
-  private val token = "test-bearer-token-256bit"
-  private val authHeaders = mapOf("authorization" to "Bearer $token")
-
-  @Test
-  fun peerIpFilterAllowsPrivateAndLinkLocalRejectsPublicAndIpv6() {
-    val allowed = listOf("192.168.1.10", "10.0.0.2", "172.16.5.4", "169.254.1.1")
-    for (ip in allowed) {
-      val addr = InetAddress.getByName(ip)
-      assertTrue(ExternalMcpProtocol.isAllowedPeer(addr, allowLoopback = false), "expected $ip allowed")
-      assertTrue(ExternalMcpProtocol.isAllowedPeer(addr, allowLoopback = true), "expected $ip allowed with loopback")
-    }
-
-    val rejected = listOf("8.8.8.8", "172.32.0.1", "100.64.0.1", "::1")
-    for (ip in rejected) {
-      val addr = InetAddress.getByName(ip)
-      assertFalse(ExternalMcpProtocol.isAllowedPeer(addr, allowLoopback = false), "expected $ip rejected")
-      assertFalse(ExternalMcpProtocol.isAllowedPeer(addr, allowLoopback = true), "expected $ip rejected with loopback")
-    }
-
-    val loopback = InetAddress.getByName("127.0.0.1")
-    assertFalse(ExternalMcpProtocol.isAllowedPeer(loopback, allowLoopback = false))
-    assertTrue(ExternalMcpProtocol.isAllowedPeer(loopback, allowLoopback = true))
-  }
-
-  @Test
-  fun requestLineEnforcesOriginBeforeTokenThenPathBearerAndMethod() {
-    val evilWithBadToken = ExternalMcpProtocol.checkRequestLine(
-      method = "POST",
-      path = "/mcp",
-      headers = mapOf("origin" to "https://evil.example", "authorization" to "Bearer wrong"),
-      token = token,
-    )
-    assertNotNull(evilWithBadToken)
-    assertEquals(403, evilWithBadToken.status)
-
-    for (loopbackOrigin in listOf("http://127.0.0.1:3847", "http://localhost:5173")) {
-      val ok = ExternalMcpProtocol.checkRequestLine(
-        method = "POST",
-        path = "/mcp",
-        headers = authHeaders + ("origin" to loopbackOrigin),
-        token = token,
-      )
-      assertNull(ok, "expected $loopbackOrigin to pass")
-    }
-
-    val wrongPath = ExternalMcpProtocol.checkRequestLine("POST", "/other", authHeaders, token)
-    assertNotNull(wrongPath)
-    assertEquals(404, wrongPath.status)
-
-    val missingAuth = ExternalMcpProtocol.checkRequestLine("POST", "/mcp", emptyMap(), token)
-    assertNotNull(missingAuth)
-    assertEquals(401, missingAuth.status)
-    assertEquals("Bearer", missingAuth.headers["WWW-Authenticate"])
-
-    val wrongAuth = ExternalMcpProtocol.checkRequestLine(
-      "POST",
-      "/mcp",
-      mapOf("authorization" to "Bearer wrong"),
-      token,
-    )
-    assertNotNull(wrongAuth)
-    assertEquals(401, wrongAuth.status)
-    assertEquals("Bearer", wrongAuth.headers["WWW-Authenticate"])
-
-    for (method in listOf("GET", "DELETE")) {
-      val notAllowed = ExternalMcpProtocol.checkRequestLine(method, "/mcp", authHeaders, token)
-      assertNotNull(notAllowed)
-      assertEquals(405, notAllowed.status)
-      assertEquals("POST", notAllowed.headers["Allow"])
-    }
-  }
-
+class ExternalMcpProtocolTest {
   @Test
   fun jsonRpcHandlesParseErrorBatchNotificationInitializePingToolsListAndUnknownMethod() {
     val badJson = handleRaw("{not json")
@@ -551,12 +477,8 @@ class ExternalMcpHttpServerTest {
     callTool: (String, ExternalToolArgs) -> ExternalToolOutput = { _, _ ->
       ExternalToolOutput(ExternalOutcome.OK, "ok")
     },
-  ): McpHttpResponse = ExternalMcpProtocol.handle(
-    method = "POST",
-    path = "/mcp",
-    headers = authHeaders,
+  ): McpHttpResponse = ExternalMcpProtocol.handleJsonRpc(
     body = body.toByteArray(Charsets.UTF_8),
-    token = token,
     versionName = "0.0.5",
     callTool = callTool,
     newSessionId = { "fixed-session-id" },
