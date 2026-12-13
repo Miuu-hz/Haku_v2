@@ -3,6 +3,7 @@ package com.bbpillow.haku.surface.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,16 +13,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.network.external.ExternalAccessLogRecord
@@ -40,17 +50,32 @@ import com.bbpillow.haku.surface.theme.SemanticTone
 
 private const val DEFAULT_TZ_OFFSET_MINUTES = 7 * 60
 
+enum class PcLinkConnStatus {
+  OFF,
+  CONNECTING,
+  CONNECTED,
+  WAITING_NETWORK,
+  PC_OFFLINE,
+}
+
+data class PendingPairingUi(
+  val desktopName: String,
+  val sas6: String,
+)
+
 data class PcConnectUiState(
-  val running: Boolean = false,
-  val url: String? = null,
-  val token: String? = null,
+  val enabled: Boolean = false,
+  val status: PcLinkConnStatus = PcLinkConnStatus.OFF,
+  val pairedDesktopName: String? = null,
+  val pendingPairing: PendingPairingUi? = null,
+  val pairingInProgress: Boolean = false,
   val error: String? = null,
   val pendingRequests: List<ExternalConsentRequestRecord> = emptyList(),
   val accessLogs: List<ExternalAccessLogRecord> = emptyList(),
 )
 
 /**
- * Settings screen ("เชื่อมคอม") for pairing Haku Desktop over local Wi-Fi,
+ * Settings screen ("เชื่อมคอม") for pairing Haku Desktop over the encrypted HTTPS relay (Phone Link v1),
  * approving pending memory access requests, and inspecting the recent access log.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -58,9 +83,10 @@ data class PcConnectUiState(
 fun PcConnectScreen(
   state: PcConnectUiState,
   onToggle: (Boolean) -> Unit,
-  onRotateToken: () -> Unit,
-  onCopyUrl: (String) -> Unit,
-  onCopyToken: (String) -> Unit,
+  onStartPairing: (pairingCode: String) -> Unit,
+  onConfirmPairing: () -> Unit,
+  onCancelPairing: () -> Unit,
+  onUnpair: () -> Unit,
   onAllowOnce: (String) -> Unit,
   onAllowHour: (String) -> Unit,
   onDeny: (String) -> Unit,
@@ -69,9 +95,6 @@ fun PcConnectScreen(
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
-  val serverUrl = state.url
-  val serverToken = state.token
-
   Column(
     modifier
       .fillMaxSize()
@@ -79,9 +102,14 @@ fun PcConnectScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackTitle("เชื่อมคอม", onBack, eyebrow = "เชื่อมต่อ Haku Desktop ผ่าน Wi-Fi ในบ้าน")
+    BackTitle("เชื่อมคอม", onBack, eyebrow = "เชื่อมต่อ Haku Desktop ผ่านอินเทอร์เน็ตแบบเข้ารหัส")
 
-    PcConnectSwitchCard(running = state.running, onToggle = onToggle)
+    PcConnectSwitchCard(
+      enabled = state.enabled,
+      status = state.status,
+      canToggle = state.pairedDesktopName != null || state.enabled,
+      onToggle = onToggle,
+    )
 
     state.error?.let { err ->
       SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Red) {
@@ -89,15 +117,29 @@ fun PcConnectScreen(
       }
     }
 
-    if (state.running && serverUrl != null && serverToken != null) {
-      SectionLabel("ข้อมูลสำหรับวางใน Haku Desktop", Modifier.padding(top = 4.dp))
-      PairingCredentialsCard(
-        url = serverUrl,
-        token = serverToken,
-        onCopyUrl = onCopyUrl,
-        onCopyToken = onCopyToken,
-        onRotateToken = onRotateToken,
-      )
+    val pending = state.pendingPairing
+    val pairedName = state.pairedDesktopName
+    when {
+      pending != null -> {
+        PendingSasCard(
+          pending = pending,
+          inProgress = state.pairingInProgress,
+          onConfirm = onConfirmPairing,
+          onCancel = onCancelPairing,
+        )
+      }
+      pairedName != null -> {
+        PairedDesktopCard(
+          desktopName = pairedName,
+          onUnpair = onUnpair,
+        )
+      }
+      else -> {
+        PairingStartCard(
+          inProgress = state.pairingInProgress,
+          onStartPairing = onStartPairing,
+        )
+      }
     }
 
     SectionLabel("คำขอที่รออนุญาต", Modifier.padding(top = 4.dp))
@@ -128,7 +170,20 @@ fun PcConnectScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PcConnectSwitchCard(running: Boolean, onToggle: (Boolean) -> Unit) {
+private fun PcConnectSwitchCard(
+  enabled: Boolean,
+  status: PcLinkConnStatus,
+  canToggle: Boolean,
+  onToggle: (Boolean) -> Unit,
+) {
+  val (chipText, chipTone, showCheck) = when (status) {
+    PcLinkConnStatus.CONNECTED -> Triple("เชื่อมอยู่", SemanticTone.GREEN, true)
+    PcLinkConnStatus.CONNECTING -> Triple("กำลังเชื่อมต่อ…", SemanticTone.ORANGE, false)
+    PcLinkConnStatus.WAITING_NETWORK -> Triple("รออินเทอร์เน็ต", SemanticTone.GREY, false)
+    PcLinkConnStatus.PC_OFFLINE -> Triple("คอมออฟไลน์ · กำลังลองใหม่", SemanticTone.ORANGE, false)
+    PcLinkConnStatus.OFF -> Triple("ปิดอยู่", SemanticTone.GREY, false)
+  }
+
   SurfaceCard(Modifier.fillMaxWidth()) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Row(
@@ -147,13 +202,13 @@ private fun PcConnectSwitchCard(running: Boolean, onToggle: (Boolean) -> Unit) {
               color = HakuColors.Ink,
             )
             StatusChip(
-              text = if (running) "เปิดอยู่" else "ปิดอยู่",
-              tone = if (running) SemanticTone.GREEN else SemanticTone.GREY,
-              showCheck = running,
+              text = chipText,
+              tone = chipTone,
+              showCheck = showCheck,
             )
           }
         }
-        HakuSwitch(checked = running, onCheckedChange = onToggle)
+        HakuSwitch(checked = enabled, enabled = canToggle, onCheckedChange = onToggle)
       }
       Text(
         "ค้นและอ่านทุกความจำที่ไม่ได้ล็อก (รวมบันทึกรายวัน) · เสนอโน้ตได้ · ไม่เห็นหน้าที่ล็อกและไฟล์เสียง",
@@ -161,7 +216,7 @@ private fun PcConnectSwitchCard(running: Boolean, onToggle: (Boolean) -> Unit) {
         color = HakuColors.Ink,
       )
       Text(
-        "ใช้เฉพาะ Wi-Fi ส่วนตัวในบ้าน/ออฟฟิศ · ปิดอัตโนมัติเมื่อไม่ใช้งาน 2 ชม.",
+        "เชื่อมต่อผ่าน relay.phopy.net แบบเข้ารหัสสองทาง · ค้างไว้จนกว่าจะไม่มีเน็ตหรือปิดเอง",
         style = MaterialTheme.typography.bodySmall,
         color = HakuColors.Muted,
       )
@@ -170,68 +225,127 @@ private fun PcConnectSwitchCard(running: Boolean, onToggle: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun PairingCredentialsCard(
-  url: String,
-  token: String,
-  onCopyUrl: (String) -> Unit,
-  onCopyToken: (String) -> Unit,
-  onRotateToken: () -> Unit,
+private fun PairingStartCard(
+  inProgress: Boolean,
+  onStartPairing: (pairingCode: String) -> Unit,
 ) {
+  var codeInput by rememberSaveable { mutableStateOf("") }
+
   SurfaceCard(Modifier.fillMaxWidth()) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      CopyableSecretField(
-        label = "ที่อยู่เซิร์ฟเวอร์",
-        value = url,
-        buttonText = "คัดลอกที่อยู่",
-        onCopy = { onCopyUrl(url) },
+      Text(
+        "จับคู่กับคอมพิวเตอร์",
+        style = MaterialTheme.typography.titleSmall,
+        color = HakuColors.Ink,
       )
-      CopyableSecretField(
-        label = "รหัสเชื่อมต่อ",
-        value = token,
-        buttonText = "คัดลอกรหัส",
-        onCopy = { onCopyToken(token) },
+      OutlinedTextField(
+        value = codeInput,
+        onValueChange = { codeInput = it.take(MAX_CODE_INPUT_CHARS) },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("รหัสจับคู่") },
+        placeholder = { Text("XXXX-XXXX") },
+        supportingText = { Text("เปิด Haku Desktop → ตั้งค่า → เริ่มจับคู่มือถือ แล้วพิมพ์รหัส 8 ตัวที่นี่") },
+        singleLine = true,
+        enabled = !inProgress,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
+        textStyle = MaterialTheme.typography.bodyMedium,
       )
       CapsuleButton(
-        text = "สร้างรหัสใหม่",
-        onClick = onRotateToken,
-        outline = true,
+        text = "เริ่มจับคู่",
+        enabled = !inProgress && codeInput.replace("-", "").trim().length == 8,
+        onClick = { onStartPairing(codeInput.trim()) },
         modifier = Modifier.fillMaxWidth(),
       )
     }
   }
 }
 
+private const val MAX_CODE_INPUT_CHARS = 12
+
 @Composable
-private fun CopyableSecretField(
-  label: String,
-  value: String,
-  buttonText: String,
-  onCopy: () -> Unit,
+private fun PendingSasCard(
+  pending: PendingPairingUi,
+  inProgress: Boolean,
+  onConfirm: () -> Unit,
+  onCancel: () -> Unit,
 ) {
-  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Text(label, style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted)
-    Row(
-      Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      SelectionContainer(
+  val formattedSas = if (pending.sas6.length == 6) {
+    "${pending.sas6.substring(0, 3)} ${pending.sas6.substring(3, 6)}"
+  } else {
+    pending.sas6
+  }
+
+  SurfaceCard(Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Text(
+        pending.desktopName,
+        style = MaterialTheme.typography.titleSmall,
+        color = HakuColors.Ink,
+      )
+      Box(
         Modifier
-          .weight(1f)
+          .fillMaxWidth()
           .background(HakuColors.SurfaceSubtle, HakuRadius.Small)
           .border(1.dp, HakuColors.Line, HakuRadius.Small)
-          .padding(horizontal = 12.dp, vertical = 10.dp),
+          .padding(horizontal = 16.dp, vertical = 16.dp),
+        contentAlignment = Alignment.Center,
       ) {
         Text(
-          text = value,
-          style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+          text = formattedSas,
+          style = MaterialTheme.typography.headlineMedium.copy(
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 32.sp,
+            letterSpacing = 2.sp,
+          ),
           color = HakuColors.Ink,
+          textAlign = TextAlign.Center,
         )
       }
+      Text(
+        "ตรวจสอบว่ารหัส 6 หลักตรงกับหน้าจอคอม แล้วกดยืนยันบนมือถือ",
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Muted,
+      )
+      Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        CapsuleButton(
+          text = "ไม่ตรง",
+          onClick = onCancel,
+          outline = true,
+          enabled = !inProgress,
+          modifier = Modifier.weight(1f),
+        )
+        CapsuleButton(
+          text = "ตรงกัน จับคู่",
+          onClick = onConfirm,
+          enabled = !inProgress,
+          modifier = Modifier.weight(1f),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun PairedDesktopCard(
+  desktopName: String,
+  onUnpair: () -> Unit,
+) {
+  SurfaceCard(Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Text(
+        "จับคู่แล้ว: $desktopName",
+        style = MaterialTheme.typography.bodyMedium,
+        color = HakuColors.Ink,
+      )
       CapsuleButton(
-        text = buttonText,
-        onClick = onCopy,
+        text = "ยกเลิกการจับคู่",
+        onClick = onUnpair,
         outline = true,
+        modifier = Modifier.fillMaxWidth(),
       )
     }
   }

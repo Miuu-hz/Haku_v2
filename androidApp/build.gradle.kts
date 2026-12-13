@@ -15,8 +15,8 @@ android {
     applicationId = "com.bbpillow.haku"
     minSdk = 31
     targetSdk = 36
-    versionCode = 5
-    versionName = "0.0.5"
+    versionCode = 7
+    versionName = "0.0.7"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

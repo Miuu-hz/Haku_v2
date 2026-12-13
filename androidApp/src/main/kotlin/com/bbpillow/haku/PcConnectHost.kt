@@ -1,9 +1,5 @@
 package com.bbpillow.haku
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -32,8 +28,9 @@ private const val CONSENT_HOUR_MS = 3_600_000L
 private const val ACCESS_LOG_LIMIT = 20
 
 /**
- * Host for [PcConnectScreen]: binds [AppGraph.pcConnect] state to the UI, refreshes pending consent requests
- * and recent access logs on [AppGraph.externalDataVersion] and `ON_RESUME`, and forwards consent decisions.
+ * Host for [PcConnectScreen]: binds [AppGraph.pcConnect] state to the UI, refreshes pairing state,
+ * pending consent requests, and recent access logs on [AppGraph.externalDataVersion] and `ON_RESUME`,
+ * and forwards pairing and consent decisions.
  */
 @Composable
 internal fun PcConnectHost(
@@ -57,6 +54,7 @@ internal fun PcConnectHost(
   var pendingRequests by remember { mutableStateOf<List<ExternalConsentRequestRecord>>(emptyList()) }
   var accessLogs by remember { mutableStateOf<List<ExternalAccessLogRecord>>(emptyList()) }
   LaunchedEffect(dataVersion, resumeTick) {
+    graph.pcConnect.refreshState()
     graph.safeIo {
       externalMemory.consentRequests() to externalMemory.log(ACCESS_LOG_LIMIT)
     }?.let { (requests, logs) ->
@@ -75,9 +73,11 @@ internal fun PcConnectHost(
 
   PcConnectScreen(
     state = PcConnectUiState(
-      running = serverState.running,
-      url = serverState.url,
-      token = serverState.token,
+      enabled = serverState.enabled,
+      status = serverState.status,
+      pairedDesktopName = serverState.pairedDesktopName,
+      pendingPairing = serverState.pendingPairing,
+      pairingInProgress = serverState.pairingInProgress,
       error = serverState.error,
       pendingRequests = pendingRequests,
       accessLogs = accessLogs,
@@ -90,12 +90,20 @@ internal fun PcConnectHost(
         graph.pcConnect.stop()
       }
     },
-    onRotateToken = {
-      graph.pcConnect.rotateToken()
-      Toast.makeText(activity, "สร้างรหัสใหม่แล้ว", Toast.LENGTH_SHORT).show()
+    onStartPairing = { code ->
+      graph.pcConnect.startPairing(code)
     },
-    onCopyUrl = { url -> copyToClipboard(activity, "Haku PC URL", url, sensitive = false, toast = "คัดลอกที่อยู่แล้ว") },
-    onCopyToken = { token -> copyToClipboard(activity, "Haku PC token", token, sensitive = true, toast = "คัดลอกรหัสแล้ว") },
+    onConfirmPairing = {
+      if (!NotifyAccess.granted(activity)) graph.needNotifications.value = true
+      graph.pcConnect.confirmPairing()
+    },
+    onCancelPairing = {
+      graph.pcConnect.cancelPairing()
+    },
+    onUnpair = {
+      graph.pcConnect.unpair()
+      Toast.makeText(activity, "ยกเลิกการจับคู่แล้ว", Toast.LENGTH_SHORT).show()
+    },
     onAllowOnce = { id -> decideConsent(id) { externalGateway.allowOnce(id) } },
     onAllowHour = { id -> decideConsent(id) { externalGateway.allowFor(id, CONSENT_HOUR_MS) } },
     onDeny = { id -> decideConsent(id) { externalGateway.deny(id) } },
@@ -103,23 +111,4 @@ internal fun PcConnectHost(
     tzOffsetMinutes = graph.tzOffsetMinutes,
     contentPadding = FullScreenPadding,
   )
-}
-
-private fun copyToClipboard(
-  activity: FragmentActivity,
-  label: String,
-  text: String,
-  sensitive: Boolean,
-  toast: String,
-) {
-  val clipboard = activity.getSystemService(ClipboardManager::class.java)
-  val clip = ClipData.newPlainText(label, text).apply {
-    if (sensitive) {
-      description.extras = PersistableBundle().apply {
-        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-      }
-    }
-  }
-  clipboard?.setPrimaryClip(clip)
-  Toast.makeText(activity, toast, Toast.LENGTH_SHORT).show()
 }

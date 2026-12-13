@@ -9,8 +9,12 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.IBinder
-import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -19,26 +23,19 @@ import com.bbpillow.haku.BuildConfig
 import com.bbpillow.haku.HakuApplication
 import com.bbpillow.haku.MainActivity
 import com.bbpillow.haku.R
-import com.bbpillow.haku.network.external.ExternalAccess
-import com.bbpillow.haku.network.external.ExternalConnectionRecord
 import com.bbpillow.haku.network.external.ExternalGrantRecord
 import com.bbpillow.haku.network.external.ExternalMemoryRepository
 import com.bbpillow.haku.network.external.ExternalOutcome
-import com.bbpillow.haku.network.external.ExternalProjectRecord
 import com.bbpillow.haku.network.external.ExternalTool
 import com.bbpillow.haku.network.external.ExternalToolArgs
 import com.bbpillow.haku.network.external.ExternalToolOutput
 import com.bbpillow.haku.network.external.PcConnectConfig
-import java.io.IOException
-import java.net.BindException
-import java.net.Inet4Address
+import com.bbpillow.haku.surface.settings.PcLinkConnStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -46,19 +43,18 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * `connectedDevice` foreground service hosting [ExternalMcpHttpServer] on the phone's private Wi-Fi IPv4.
- * Keeps the pairing token in RAM only and auto-stops after [PcConnectConfig.IDLE_TIMEOUT_MS] of inactivity.
+ * `connectedDevice` foreground service running the outbound E2E-encrypted [PcLinkClient] long-poll
+ * through the HTTPS relay to Haku Desktop. Stays connected on any validated internet connection (Wi-Fi,
+ * 4G, 5G) without an idle kill, and pauses/resumes automatically across network drops/changes via
+ * [ConnectivityManager.NetworkCallback].
  */
 class PcConnectService : Service() {
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val lifecycleMutex = Mutex()
-  private val server = ExternalMcpHttpServer()
-
-  private val idleLock = Any()
-  private var idleJob: Job? = null
+  private val linkClient = PcLinkClient(log = { msg -> Log.i(TAG, msg) })
 
   @Volatile private var stopped = false
-  @Volatile private var lastActivityMs = 0L
+  private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
   private val graph: AppGraph get() = (application as HakuApplication).graph
   private val controller: PcConnectController get() = graph.pcConnect
@@ -67,7 +63,7 @@ class PcConnectService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     when (intent?.action) {
-      ACTION_START, ACTION_ROTATE -> {
+      ACTION_START -> {
         stopped = false
         ensureChannel()
         if (!startForegroundConnectedDevice(buildOngoingNotification(), startId)) {
@@ -75,15 +71,16 @@ class PcConnectService : Service() {
         }
         serviceScope.launch {
           lifecycleMutex.withLock {
-            if (!stopped) startOrRotateServer()
+            if (!stopped) startLinkClient()
           }
         }
       }
       ACTION_STOP -> {
+        controller.stopFromService()
         shutdownAndStop()
       }
       else -> {
-        if (!server.running) stopSelf(startId)
+        if (!linkClient.running) stopSelf(startId)
       }
     }
     return START_NOT_STICKY
@@ -99,12 +96,10 @@ class PcConnectService : Service() {
 
   override fun onDestroy() {
     stopped = true
-    cancelIdleTimer()
-    runCatching { server.stop() }
-    val current = controller.state.value
-    if (current.running || current.url != null || current.token != null) {
-      controller.setState(PcConnectServerState(running = false))
-    }
+    unregisterNetworkCallback()
+    runCatching { linkClient.stop() }
+    controller.setServiceRunning(false)
+    controller.onLinkStatusChanged(PcLinkConnStatus.OFF)
     stopForegroundSafely()
     serviceScope.cancel()
     super.onDestroy()
@@ -114,94 +109,96 @@ class PcConnectService : Service() {
     ServiceCompat.startForeground(this, FG_NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
     true
   } catch (_: ForegroundServiceStartNotAllowedException) {
-    controller.setState(
-      PcConnectServerState(
-        running = false,
-        error = "ไม่สามารถเริ่มทำงานในพื้นหลังได้ กรุณาเปิดแอปแล้วลองอีกครั้ง",
-      ),
-    )
+    controller.setError("ไม่สามารถเริ่มทำงานในพื้นหลังได้ กรุณาเปิดแอปแล้วลองอีกครั้ง")
+    controller.onLinkStatusChanged(PcLinkConnStatus.OFF)
     stopSelf(startId)
     false
   } catch (_: SecurityException) {
-    controller.setState(
-      PcConnectServerState(
-        running = false,
-        error = "ไม่สามารถเริ่มบริการเชื่อมคอมได้",
-      ),
-    )
+    controller.setError("ไม่สามารถเริ่มบริการเชื่อมคอมได้")
+    controller.onLinkStatusChanged(PcLinkConnStatus.OFF)
     stopSelf(startId)
     false
   }
 
-  private suspend fun startOrRotateServer() {
-    val addr: Inet4Address = controller.findPrivateWifiIpv4() ?: run {
-      failAndStop(PcConnectController.NO_WIFI_ERROR)
+  private suspend fun startLinkClient() {
+    val link = graph.io { externalMemory.pcLink() }
+    if (link == null) {
+      shutdownAndStop()
       return
     }
-    try {
-      val now = System.currentTimeMillis()
-      graph.io {
-        // Start and "สร้างรหัสใหม่" both drop earlier grants and pending requests: a new code always asks again.
-        externalMemory.revokeConnection(PcConnectConfig.CONNECTION_ID)
-        externalMemory.putProject(
-          ExternalProjectRecord(
-            id = PcConnectConfig.PROJECT_ID,
-            name = PcConnectConfig.PROJECT_NAME,
-            categories = setOf(ExternalProjectRecord.ALL_UNLOCKED),
-            access = ExternalAccess.READ_PROPOSE,
-            createdEpochMs = now,
-          ),
+    val now = System.currentTimeMillis()
+    graph.io { PcConnectController.ensureExternalRecords(externalMemory, now) }
+    if (stopped) return
+
+    registerNetworkCallback()
+    if (stopped) {
+      unregisterNetworkCallback()
+      return
+    }
+    controller.setServiceRunning(true)
+    linkClient.start(
+      link = link,
+      isNetworkReady = { !stopped && controller.hasValidatedInternet() },
+      onStatus = { status ->
+        if (!stopped) controller.onLinkStatusChanged(status)
+      },
+      onUnpaired = {
+        serviceScope.launch {
+          controller.unpair()
+        }
+      },
+      dispatchJsonRpc = { reqBytes ->
+        val t0 = System.currentTimeMillis()
+        ExternalMcpProtocol.handleJsonRpc(
+          body = reqBytes,
+          versionName = BuildConfig.VERSION_NAME,
+          callTool = ::handleToolCall,
+          onToolCallLogged = { tool, outcome, chars ->
+            Log.i(TAG, "tools/call tool=$tool outcome=$outcome chars=$chars ms=${System.currentTimeMillis() - t0}")
+            if (outcome == ExternalOutcome.NEEDS_CONSENT) Log.i(TAG, "consent pending")
+          },
         )
-        externalMemory.putConnection(
-          ExternalConnectionRecord(
-            id = PcConnectConfig.CONNECTION_ID,
-            label = PcConnectConfig.CONNECTION_LABEL,
-            projectIds = setOf(PcConnectConfig.PROJECT_ID),
-            createdEpochMs = now,
-            revoked = false,
-          ),
-        )
-      }
-      val (token, boundPort) = bindServer(addr)
-      if (stopped) {
-        runCatching { server.stop() }
-        return
-      }
-      controller.setState(
-        PcConnectServerState(
-          running = true,
-          url = "http://${addr.hostAddress}:$boundPort/mcp",
-          token = token,
-        ),
-      )
-      startWatchdog(addr)
-    } catch (e: IOException) {
-      Log.w(TAG, "server start failed: ${e::class.simpleName}")
-      failAndStop("ไม่สามารถเปิดเซิร์ฟเวอร์เชื่อมคอมได้ กรุณาลองใหม่อีกครั้ง")
-    } catch (e: IllegalArgumentException) {
-      Log.w(TAG, "server bind rejected: ${e::class.simpleName}")
-      failAndStop(PcConnectController.NO_WIFI_ERROR)
+      },
+    )
+    if (stopped) {
+      runCatching { linkClient.stop() }
+      controller.setServiceRunning(false)
+      unregisterNetworkCallback()
     }
   }
 
-  private fun bindServer(addr: Inet4Address): Pair<String, Int> = try {
-    server.start(
-      port = PcConnectConfig.DEFAULT_PORT,
-      versionName = BuildConfig.VERSION_NAME,
-      bindAddress = addr,
-      allowLoopback = false,
-      onActivity = ::touch,
-      callTool = ::handleToolCall,
-    )
-  } catch (_: BindException) {
-    server.start(
-      port = 0,
-      versionName = BuildConfig.VERSION_NAME,
-      bindAddress = addr,
-      allowLoopback = false,
-      onActivity = ::touch,
-      callTool = ::handleToolCall,
-    )
+  private fun registerNetworkCallback() {
+    if (networkCallback != null) return
+    val cm = getSystemService(ConnectivityManager::class.java) ?: return
+    val request = NetworkRequest.Builder()
+      .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+      .build()
+    val cb = object : ConnectivityManager.NetworkCallback() {
+      override fun onAvailable(network: Network) = onNetworkChanged()
+      override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = onNetworkChanged()
+      override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = onNetworkChanged()
+      override fun onLost(network: Network) = onNetworkChanged()
+    }
+    networkCallback = cb
+    runCatching { cm.registerNetworkCallback(request, cb) }
+      .onFailure { networkCallback = null }
+  }
+
+  private fun unregisterNetworkCallback() {
+    val cb = networkCallback ?: return
+    networkCallback = null
+    runCatching {
+      getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+    }
+  }
+
+  private fun onNetworkChanged() {
+    if (stopped) return
+    val netUp = controller.hasValidatedInternet()
+    if (!netUp) {
+      controller.onLinkStatusChanged(PcLinkConnStatus.WAITING_NETWORK)
+    }
+    linkClient.notifyNetworkChanged(available = netUp)
   }
 
   private fun handleToolCall(tool: String, args: ExternalToolArgs): ExternalToolOutput {
@@ -247,63 +244,12 @@ class PcConnectService : Service() {
     return output
   }
 
-  // elapsedRealtime keeps counting in deep sleep (delay() does not), so a phone left overnight still closes the port.
-  private fun idleExpired(): Boolean = SystemClock.elapsedRealtime() - lastActivityMs >= PcConnectConfig.IDLE_TIMEOUT_MS
-
-  /** Called after a request passed the token check. */
-  private fun touch() {
-    if (stopped) return
-    if (idleExpired()) {
-      stopped = true // handleToolCall refuses this request
-      serviceScope.launch(Dispatchers.Main) { shutdownAndStop() }
-      return
-    }
-    lastActivityMs = SystemClock.elapsedRealtime()
-  }
-
-  /** Closes the port after the idle limit, or when the phone leaves the Wi-Fi the URL was built from. */
-  private fun startWatchdog(addr: Inet4Address) {
-    synchronized(idleLock) {
-      idleJob?.cancel()
-      lastActivityMs = SystemClock.elapsedRealtime()
-      idleJob = serviceScope.launch {
-        while (!stopped) {
-          delay(WATCHDOG_MS)
-          if (stopped) return@launch
-          if (idleExpired()) {
-            launch(Dispatchers.Main) { shutdownAndStop() }
-            return@launch
-          }
-          if (controller.findPrivateWifiIpv4() != addr) {
-            launch(Dispatchers.Main) { failAndStop(WIFI_CHANGED_ERROR) }
-            return@launch
-          }
-        }
-      }
-    }
-  }
-
-  private fun cancelIdleTimer() {
-    synchronized(idleLock) {
-      idleJob?.cancel()
-      idleJob = null
-    }
-  }
-
-  private fun failAndStop(errorMessage: String) {
-    stopped = true
-    cancelIdleTimer()
-    runCatching { server.stop() }
-    controller.setState(PcConnectServerState(running = false, error = errorMessage))
-    stopForegroundSafely()
-    stopSelf()
-  }
-
   private fun shutdownAndStop() {
     stopped = true
-    cancelIdleTimer()
-    runCatching { server.stop() }
-    controller.setState(PcConnectServerState(running = false))
+    unregisterNetworkCallback()
+    runCatching { linkClient.stop() }
+    controller.setServiceRunning(false)
+    controller.onLinkStatusChanged(PcLinkConnStatus.OFF)
     stopForegroundSafely()
     stopSelf()
   }
@@ -356,22 +302,17 @@ class PcConnectService : Service() {
 
   companion object {
     private const val TAG = "HakuPcConnect"
-    private const val WATCHDOG_MS = 60_000L
-    private const val WIFI_CHANGED_ERROR = "Wi-Fi เปลี่ยนหรือหลุด ปิดการเชื่อมคอมแล้ว เปิดใหม่เพื่อรับที่อยู่ใหม่"
     private const val CHANNEL_ID = "pc_connect"
     private const val CHANNEL_NAME = "เชื่อมคอม"
     private const val FG_NOTIF_ID = 7950
     private const val STOP_REQUEST_CODE = 7951
-    private const val NOTIF_TITLE = "Haku เปิดให้คอมเชื่อมอยู่"
-    private const val NOTIF_TEXT = "แตะเพื่อดูรหัสหรือคำขออนุญาต · ปิดอัตโนมัติเมื่อไม่ใช้งาน 2 ชม."
+    private const val NOTIF_TITLE = "Haku เชื่อมต่อกับ Haku Desktop อยู่"
+    private const val NOTIF_TEXT = "แตะเพื่อดูสถานะหรือคำขออนุญาต"
 
     const val ACTION_START = "com.bbpillow.haku.pcconnect.START"
-    const val ACTION_ROTATE = "com.bbpillow.haku.pcconnect.ROTATE"
     const val ACTION_STOP = "com.bbpillow.haku.pcconnect.STOP"
 
     fun startIntent(context: Context): Intent = Intent(context, PcConnectService::class.java).setAction(ACTION_START)
-
-    fun rotateIntent(context: Context): Intent = Intent(context, PcConnectService::class.java).setAction(ACTION_ROTATE)
 
     fun stopIntent(context: Context): Intent = Intent(context, PcConnectService::class.java).setAction(ACTION_STOP)
   }

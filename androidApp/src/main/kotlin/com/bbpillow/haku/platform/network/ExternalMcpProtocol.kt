@@ -77,8 +77,7 @@ internal object ExternalMcpProtocol {
   }
 
   /**
-   * Pure request handling (no sockets): the same gates as [checkRequestLine], then JSON-RPC. A JSON array (batch) is answered
-   * with -32600; Streamable HTTP 2025-06-18 removed batching anyway.
+   * Pure request handling (no sockets): the same gates as [checkRequestLine], then [handleJsonRpc].
    */
   fun handle(
     method: String,
@@ -92,6 +91,26 @@ internal object ExternalMcpProtocol {
     onToolCallLogged: (tool: String, outcome: ExternalOutcome, chars: Int) -> Unit = { _, _, _ -> },
   ): McpHttpResponse {
     checkRequestLine(method, path, headers, token)?.let { return it }
+    return handleJsonRpc(
+      body = body,
+      versionName = versionName,
+      callTool = callTool,
+      newSessionId = newSessionId,
+      onToolCallLogged = onToolCallLogged,
+    )
+  }
+
+  /**
+   * Pure JSON-RPC 2.0 dispatch (no HTTP headers/bearer checks). A JSON array (batch) is answered with -32600;
+   * Streamable HTTP 2025-06-18 removed batching anyway.
+   */
+  fun handleJsonRpc(
+    body: ByteArray,
+    versionName: String,
+    callTool: (String, ExternalToolArgs) -> ExternalToolOutput,
+    newSessionId: () -> String = { UUID.randomUUID().toString() },
+    onToolCallLogged: (tool: String, outcome: ExternalOutcome, chars: Int) -> Unit = { _, _, _ -> },
+  ): McpHttpResponse {
     val element = try {
       json.parseToJsonElement(String(body, Charsets.UTF_8))
     } catch (_: SerializationException) {

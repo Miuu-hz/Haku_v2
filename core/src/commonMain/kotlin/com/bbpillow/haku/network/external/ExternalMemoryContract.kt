@@ -342,6 +342,13 @@ interface ExternalMemoryRepository {
     scope: String = ExternalGrantRecord.SCOPE_READ,
   )
 
+  /** Deletes active grants and pending consent requests for [connectionId] while preserving connection & pairing. */
+  fun clearGrants(connectionId: String) {}
+
+  fun pcLink(): PcLinkRecord? = null
+  fun putPcLink(record: PcLinkRecord) {}
+  fun deletePcLink() {}
+
   fun addConsentRequest(record: ExternalConsentRequestRecord)
   fun consentRequests(): List<ExternalConsentRequestRecord>
   fun removeConsentRequest(id: String)

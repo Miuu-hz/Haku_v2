@@ -400,6 +400,7 @@ fun MainShell(
   val meetingState by graph.meetingRecorder.state.collectAsState()
   LaunchedEffect(Unit) { graph.meetingRecorder.refreshPending() }
   LaunchedEffect(Unit) { graph.purgeAttachmentsAtStart() } // M2: files of pages deleted in an earlier run
+  LaunchedEffect(Unit) { graph.pcConnect.autoConnectIfEnabled() }
   val shared by graph.sharedIn.collectAsState()
   LaunchedEffect(shared) {
     if (shared == null) return@LaunchedEffect
@@ -788,7 +789,7 @@ private fun SettingsTab(
     onOpenAudit = { page = SettingsPage.AUDIT },
     onOpenInspector = { page = SettingsPage.INSPECTOR },
     onOpenExternalAi = { page = SettingsPage.EXTERNAL_AI },
-    pcConnectOn = graph.pcConnect.state.collectAsState().value.running,
+    pcConnectOn = graph.pcConnect.state.collectAsState().value.enabled,
     onOpenPcConnect = { page = SettingsPage.PC_CONNECT },
     onOpenHealth = { page = SettingsPage.HEALTH },
     onOpenPrivacyNotice = { page = SettingsPage.PRIVACY },
