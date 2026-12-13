@@ -1,15 +1,27 @@
 package com.bbpillow.haku.platform.network
 
+import com.bbpillow.haku.network.external.ExternalAccessLogRecord
+import com.bbpillow.haku.network.external.ExternalConnectionRecord
+import com.bbpillow.haku.network.external.ExternalConsentRequestRecord
+import com.bbpillow.haku.network.external.ExternalGrantRecord
+import com.bbpillow.haku.network.external.ExternalMemoryRepository
+import com.bbpillow.haku.network.external.ExternalNoteRecord
 import com.bbpillow.haku.network.external.ExternalOutcome
+import com.bbpillow.haku.network.external.ExternalProjectRecord
+import com.bbpillow.haku.network.external.ExternalTool
 import com.bbpillow.haku.network.external.ExternalToolArgs
 import com.bbpillow.haku.network.external.ExternalToolOutput
+import com.bbpillow.haku.network.external.PcConnectConfig
 import java.net.InetAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -127,6 +139,16 @@ class ExternalMcpHttpServerTest {
     val readItemProps = byName["read_item"]!!.jsonObject["inputSchema"]!!.jsonObject["properties"]!!.jsonObject
     assertTrue("offset" in readItemProps)
     assertTrue("limit" in readItemProps)
+    assertTrue("list_attachments" in byName)
+    val readAttachmentProps = byName["read_attachment_text"]!!.jsonObject["inputSchema"]!!.jsonObject["properties"]!!.jsonObject
+    assertTrue("attachment_id" in readAttachmentProps)
+    assertTrue("offset" in readAttachmentProps)
+    assertTrue("limit" in readAttachmentProps)
+    val retrieveContextProps = byName["retrieve_context"]!!.jsonObject["inputSchema"]!!.jsonObject["properties"]!!.jsonObject
+    assertTrue("question" in retrieveContextProps)
+    assertTrue("category" in retrieveContextProps)
+    assertTrue("mode" in retrieveContextProps)
+    assertTrue("budget_tokens" in retrieveContextProps)
 
     val unknown = handleRaw("""{"jsonrpc":"2.0","id":4,"method":"no/suchMethod"}""")
     assertEquals(200, unknown.status)
@@ -226,6 +248,92 @@ class ExternalMcpHttpServerTest {
     }
   }
 
+  @Test
+  fun parseToolArgsAndToolsCallHandleNewRagFieldsAndRejectMalformedValues() {
+    var capturedAttachmentArgs: ExternalToolArgs? = null
+    val attachmentResp = handleRaw(
+      """{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"read_attachment_text","arguments":{"project":"p1","attachment_id":"att-123","offset":10,"limit":2000}}}""",
+    ) { _, args ->
+      capturedAttachmentArgs = args
+      ExternalToolOutput(ExternalOutcome.OK, "ok")
+    }
+    assertEquals(200, attachmentResp.status)
+    assertEquals(
+      ExternalToolArgs(
+        project = "p1",
+        query = null,
+        itemId = null,
+        text = null,
+        limit = 2000,
+        category = null,
+        cursor = null,
+        offset = 10,
+        attachmentId = "att-123",
+        question = null,
+        mode = null,
+        budgetTokens = null,
+      ),
+      capturedAttachmentArgs,
+    )
+
+    var capturedRetrieveArgs: ExternalToolArgs? = null
+    val retrieveResp = handleRaw(
+      """{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"retrieve_context","arguments":{"project":"p1","question":"what happened","category":"work","mode":"deep","budget_tokens":8000}}}""",
+    ) { _, args ->
+      capturedRetrieveArgs = args
+      ExternalToolOutput(ExternalOutcome.OK, "ok")
+    }
+    assertEquals(200, retrieveResp.status)
+    assertEquals(
+      ExternalToolArgs(
+        project = "p1",
+        query = null,
+        itemId = null,
+        text = null,
+        limit = null,
+        category = "work",
+        cursor = null,
+        offset = null,
+        attachmentId = null,
+        question = "what happened",
+        mode = "deep",
+        budgetTokens = 8000,
+      ),
+      capturedRetrieveArgs,
+    )
+
+    for (badBudget in listOf("1.5", "\"abc\"", "{}", "999999999999")) {
+      val argsJson = """{"project":"p1","question":"hi","budget_tokens":$badBudget}"""
+      val direct = ExternalMcpProtocol.parseToolArgs(parseObj(argsJson))
+      assertTrue(direct is ToolArgsParseResult.Invalid, "expected Invalid for $argsJson")
+
+      assertToolsCallBadRequest(
+        """{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"retrieve_context","arguments":$argsJson}}""",
+        expectedTool = "retrieve_context",
+        context = "arguments=$argsJson",
+      )
+    }
+
+    val nonPrimitiveRagFields = listOf(
+      "read_attachment_text" to """{"project":"p1","attachment_id":[]}""",
+      "read_attachment_text" to """{"project":"p1","attachment_id":{}}""",
+      "retrieve_context" to """{"project":"p1","question":[]}""",
+      "retrieve_context" to """{"project":"p1","question":{}}""",
+      "retrieve_context" to """{"project":"p1","mode":[]}""",
+      "retrieve_context" to """{"project":"p1","mode":{}}""",
+    )
+    for ((toolName, argsJson) in nonPrimitiveRagFields) {
+      val direct = ExternalMcpProtocol.parseToolArgs(parseObj(argsJson))
+      assertTrue(direct is ToolArgsParseResult.Invalid, "expected Invalid for $argsJson")
+
+      assertToolsCallBadRequest(
+        """{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"$toolName","arguments":$argsJson}}""",
+        expectedTool = toolName,
+        context = "arguments=$argsJson",
+      )
+    }
+  }
+
   private fun assertToolsCallBadRequest(
     requestBody: String,
     expectedTool: String = "read_item",
@@ -262,6 +370,179 @@ class ExternalMcpHttpServerTest {
     val text = result["content"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content
     assertEquals("REVOKED: the user turned off the PC connection", text)
     assertFalse(text.contains("REVOKED: REVOKED:"))
+  }
+
+  @Test
+  fun executeExternalToolCallSkipsEmbeddingForAllowOnceGrantOnAnotherTool() {
+    runBlocking {
+      val readItemOnceGrant = ExternalGrantRecord(
+        connectionId = PcConnectConfig.CONNECTION_ID,
+        projectId = "p1",
+        untilEpochMs = 60_000L,
+        once = true,
+        scope = ExternalGrantRecord.SCOPE_READ,
+        allowedTool = ExternalTool.READ_ITEM.toolName,
+      )
+      val repo = FakeExternalMemoryRepo(readItemOnceGrant)
+      var embedCalled = false
+      var capturedVector: FloatArray? = floatArrayOf(9f)
+      var capturedModel: String? = "unexpected"
+      val out = executeExternalToolCall(
+        isAccepting = { true },
+        tool = ExternalTool.RETRIEVE_CONTEXT.toolName,
+        args = ExternalToolArgs(project = "p1", question = "what happened"),
+        hasEligibleGrant = { projectId, toolName ->
+          hasEligibleReadGrant(repo, PcConnectConfig.CONNECTION_ID, projectId, 1_000L, toolName)
+        },
+        embedQuery = {
+          embedCalled = true
+          floatArrayOf(1f, 2f) to "EMBEDDING_GEMMA_2"
+        },
+        invokeGateway = { vec, model ->
+          capturedVector = vec
+          capturedModel = model
+          ExternalToolOutput(ExternalOutcome.NEEDS_CONSENT, "needs consent")
+        },
+      )
+      assertFalse(embedCalled, "embedQuery must not run for an allowOnce grant scoped to read_item")
+      assertNull(capturedVector)
+      assertNull(capturedModel)
+      assertEquals(ExternalOutcome.NEEDS_CONSENT, out.outcome)
+
+      val openGrantRepo = FakeExternalMemoryRepo(readItemOnceGrant.copy(once = false, allowedTool = null))
+      var embeddedForOpenGrant = false
+      var passedVector: FloatArray? = null
+      var passedModel: String? = null
+      val okOut = executeExternalToolCall(
+        isAccepting = { true },
+        tool = ExternalTool.RETRIEVE_CONTEXT.toolName,
+        args = ExternalToolArgs(project = "p1", question = "what happened"),
+        hasEligibleGrant = { projectId, toolName ->
+          hasEligibleReadGrant(openGrantRepo, PcConnectConfig.CONNECTION_ID, projectId, 1_000L, toolName)
+        },
+        embedQuery = {
+          embeddedForOpenGrant = true
+          floatArrayOf(0.5f, 0.25f) to "EMBEDDING_GEMMA_2"
+        },
+        invokeGateway = { vec, model ->
+          passedVector = vec
+          passedModel = model
+          ExternalToolOutput(ExternalOutcome.OK, "ok")
+        },
+      )
+      assertTrue(embeddedForOpenGrant)
+      assertEquals(listOf(0.5f, 0.25f), passedVector?.toList())
+      assertEquals("EMBEDDING_GEMMA_2", passedModel)
+      assertEquals(ExternalOutcome.OK, okOut.outcome)
+    }
+  }
+
+  @Test
+  fun executeExternalToolCallRethrowsCancellationExceptionWithoutInvokingGateway() {
+    runBlocking {
+      var gatewayCalled = false
+      assertFailsWith<CancellationException> {
+        executeExternalToolCall(
+          isAccepting = { true },
+          tool = ExternalTool.RETRIEVE_CONTEXT.toolName,
+          args = ExternalToolArgs(project = "p1", question = "what happened"),
+          hasEligibleGrant = { _, _ -> true },
+          embedQuery = { throw CancellationException("cancelled during embed") },
+          invokeGateway = { _, _ ->
+            gatewayCalled = true
+            ExternalToolOutput(ExternalOutcome.OK, "should not run")
+          },
+        )
+      }
+      assertFalse(gatewayCalled, "invokeGateway must not be called when embedQuery is cancelled")
+    }
+  }
+
+  @Test
+  fun executeExternalToolCallReturnsRevokedWhenStoppedBeforeOrDuringEmbedding() {
+    runBlocking {
+      var accepting = true
+      var gatewayCalled = false
+      val outDuringEmbed = executeExternalToolCall(
+        isAccepting = { accepting },
+        tool = ExternalTool.RETRIEVE_CONTEXT.toolName,
+        args = ExternalToolArgs(project = "p1", question = "what happened"),
+        hasEligibleGrant = { _, _ -> true },
+        embedQuery = {
+          accepting = false
+          floatArrayOf(0.1f, 0.2f) to "EMBEDDING_GEMMA_2"
+        },
+        invokeGateway = { _, _ ->
+          gatewayCalled = true
+          ExternalToolOutput(ExternalOutcome.OK, "should not run")
+        },
+      )
+      assertFalse(gatewayCalled, "invokeGateway must not be called after accepting flips to false")
+      assertEquals(ExternalOutcome.REVOKED, outDuringEmbed.outcome)
+
+      var grantChecked = false
+      var embedCalled = false
+      val outBeforeStart = executeExternalToolCall(
+        isAccepting = { false },
+        tool = ExternalTool.RETRIEVE_CONTEXT.toolName,
+        args = ExternalToolArgs(project = "p1", question = "what happened"),
+        hasEligibleGrant = { _, _ ->
+          grantChecked = true
+          true
+        },
+        embedQuery = {
+          embedCalled = true
+          floatArrayOf(0.1f) to "EMBEDDING_GEMMA_2"
+        },
+        invokeGateway = { _, _ ->
+          gatewayCalled = true
+          ExternalToolOutput(ExternalOutcome.OK, "should not run")
+        },
+      )
+      assertFalse(grantChecked)
+      assertFalse(embedCalled)
+      assertFalse(gatewayCalled)
+      assertEquals(ExternalOutcome.REVOKED, outBeforeStart.outcome)
+    }
+  }
+
+  private class FakeExternalMemoryRepo(
+    private val grant: ExternalGrantRecord?,
+  ) : ExternalMemoryRepository {
+    override fun putProject(record: ExternalProjectRecord) = Unit
+    override fun project(id: String): ExternalProjectRecord? = null
+    override fun projects(): List<ExternalProjectRecord> = emptyList()
+    override fun deleteProject(id: String) = Unit
+
+    override fun putConnection(record: ExternalConnectionRecord) = Unit
+    override fun connection(id: String): ExternalConnectionRecord? = null
+    override fun connections(): List<ExternalConnectionRecord> = emptyList()
+    override fun revokeConnection(id: String) = Unit
+
+    override fun putGrant(record: ExternalGrantRecord) = Unit
+
+    override fun activeGrant(
+      connectionId: String,
+      projectId: String,
+      nowMs: Long,
+      scope: String,
+    ): ExternalGrantRecord? = grant?.takeIf {
+      it.connectionId == connectionId &&
+        it.projectId == projectId &&
+        it.scope == scope &&
+        it.untilEpochMs > nowMs
+    }
+
+    override fun consumeOnceGrant(connectionId: String, projectId: String, scope: String) = Unit
+    override fun addConsentRequest(record: ExternalConsentRequestRecord) = Unit
+    override fun consentRequests(): List<ExternalConsentRequestRecord> = emptyList()
+    override fun removeConsentRequest(id: String) = Unit
+    override fun appendLog(record: ExternalAccessLogRecord) = Unit
+    override fun log(limit: Int): List<ExternalAccessLogRecord> = emptyList()
+    override fun addNote(record: ExternalNoteRecord) = Unit
+    override fun notes(): List<ExternalNoteRecord> = emptyList()
+    override fun deleteNote(id: String) = Unit
+    override fun clear() = Unit
   }
 
   private fun handleRaw(

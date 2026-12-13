@@ -1,5 +1,7 @@
 package com.bbpillow.haku.network.external
 
+import com.bbpillow.haku.language.TokenEstimator
+
 /**
  * Pure-Kotlin JSON serialization for `list_items` responses.
  * Builds payloads iteratively against a character budget so returned JSON is always valid and
@@ -51,6 +53,44 @@ internal object ExternalJson {
     append('}')
   }
 
+  fun serializeAttachment(a: ExternalAttachmentMetaOutput): String = buildString {
+    append("{\"attachmentId\":").append(quote(a.attachmentId))
+    append(",\"name\":").append(quote(a.name))
+    append(",\"mime\":").append(quote(a.mime))
+    append(",\"sizeBytes\":").append(a.sizeBytes)
+    append(",\"hasText\":").append(a.hasText)
+    append(",\"textChars\":").append(a.textChars)
+    append('}')
+  }
+
+  fun serializeRagManifestEntry(e: ExternalRagManifestEntry): String = buildString {
+    append("{\"itemId\":").append(quote(e.itemId))
+    append(",\"title\":").append(quote(e.title))
+    append(",\"kind\":").append(quote(e.kind))
+    append(",\"category\":").append(quote(e.category))
+    append(",\"attachmentNames\":[")
+    e.attachmentNames.forEachIndexed { idx, name ->
+      if (idx > 0) append(',')
+      append(quote(name))
+    }
+    append("]}")
+  }
+
+  fun serializeRagSourceEntry(s: ExternalRagSourceEntry): String = buildString {
+    append("{\"n\":").append(s.n)
+    append(",\"itemId\":").append(quote(s.itemId))
+    append(",\"title\":").append(quote(s.title))
+    append(",\"kind\":").append(quote(s.kind))
+    append(",\"attachmentId\":").append(quoteOrNull(s.attachmentId))
+    append(",\"attachmentName\":").append(quoteOrNull(s.attachmentName))
+    append(",\"chunkOrdinal\":").append(s.chunkOrdinal?.toString() ?: "null")
+    append(",\"totalChunks\":").append(s.totalChunks?.toString() ?: "null")
+    append(",\"charStart\":").append(s.charStart?.toString() ?: "null")
+    append(",\"charEnd\":").append(s.charEnd?.toString() ?: "null")
+    append(",\"text\":").append(quote(s.text))
+    append('}')
+  }
+
   fun buildCategoriesResponse(
     projectId: String,
     list: ExternalCategoryListOutput,
@@ -95,6 +135,89 @@ internal object ExternalJson {
       maxChars = maxChars,
       serialize = ::serializeItemHeader,
     )
+  }
+
+  fun buildAttachmentsResponse(
+    projectId: String,
+    itemId: String,
+    attachments: List<ExternalAttachmentMetaOutput>,
+    maxChars: Int,
+  ): String {
+    val prefix = "{\"project\":${quote(projectId)},\"itemId\":${quote(itemId)},\"attachments\":["
+    val suffix = "]}"
+    val body = StringBuilder(prefix)
+    var packed = 0
+    for (a in attachments) {
+      val itemJson = serializeAttachment(a)
+      val sep = if (packed > 0) 1 else 0
+      if (packed > 0 && body.length + sep + itemJson.length + suffix.length > maxChars) break
+      if (sep > 0) body.append(',')
+      body.append(itemJson)
+      packed++
+    }
+    body.append(suffix)
+    return body.toString()
+  }
+
+  fun buildRagContextResponse(
+    projectId: String,
+    ctx: ExternalRagContextOutput,
+    maxChars: Int,
+  ): String {
+    val head = buildString {
+      append("{\"project\":").append(quote(projectId))
+      append(",\"scopeLabel\":").append(quote(ctx.scopeLabel))
+      append(",\"level\":").append(quote(ctx.level))
+      append(",\"budgetTokens\":").append(ctx.budgetTokens)
+      append(",\"usedTokens\":")
+    }
+    val afterUsedTokens = buildString {
+      append(",\"pageCount\":").append(ctx.pageCount)
+      append(",\"lockedExcludedCount\":").append(ctx.lockedExcludedCount)
+      append(",\"manifest\":[")
+    }
+    val mid = "],\"sources\":["
+    val end = "]}"
+    val reservedUsedTokensChars = maxOf(ctx.usedTokens.toString().length, 1)
+    val baseEnvelopeLen = head.length + afterUsedTokens.length + mid.length + end.length
+    val manifestEnvelopeLen = baseEnvelopeLen + reservedUsedTokensChars
+
+    val manifestBody = StringBuilder()
+    var packedManifest = 0
+    for (entry in ctx.manifest) {
+      val entryJson = serializeRagManifestEntry(entry)
+      val sep = if (packedManifest > 0) 1 else 0
+      if (manifestEnvelopeLen + manifestBody.length + sep + entryJson.length > maxChars) break
+      if (sep > 0) manifestBody.append(',')
+      manifestBody.append(entryJson)
+      packedManifest++
+    }
+
+    val sourcesBody = StringBuilder()
+    var packedSources = 0
+    var packedUsedTokens = 0
+    for (entry in ctx.sources) {
+      val entryJson = serializeRagSourceEntry(entry)
+      val sep = if (packedSources > 0) 1 else 0
+      val entryTokens = TokenEstimator.estimate(entry.text)
+      val nextUsedTokensDigits = maxOf((packedUsedTokens + entryTokens).toString().length, reservedUsedTokensChars)
+      val totalEnvelopeLen = baseEnvelopeLen + nextUsedTokensDigits
+      if (totalEnvelopeLen + manifestBody.length + sourcesBody.length + sep + entryJson.length > maxChars) break
+      if (sep > 0) sourcesBody.append(',')
+      sourcesBody.append(entryJson)
+      packedSources++
+      packedUsedTokens += entryTokens
+    }
+
+    return buildString(baseEnvelopeLen + packedUsedTokens.toString().length + manifestBody.length + sourcesBody.length) {
+      append(head)
+      append(packedUsedTokens)
+      append(afterUsedTokens)
+      append(manifestBody)
+      append(mid)
+      append(sourcesBody)
+      append(end)
+    }
   }
 
   private fun <T> packArray(

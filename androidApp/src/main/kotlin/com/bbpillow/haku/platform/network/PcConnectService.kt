@@ -21,14 +21,18 @@ import com.bbpillow.haku.MainActivity
 import com.bbpillow.haku.R
 import com.bbpillow.haku.network.external.ExternalAccess
 import com.bbpillow.haku.network.external.ExternalConnectionRecord
+import com.bbpillow.haku.network.external.ExternalGrantRecord
+import com.bbpillow.haku.network.external.ExternalMemoryRepository
 import com.bbpillow.haku.network.external.ExternalOutcome
 import com.bbpillow.haku.network.external.ExternalProjectRecord
+import com.bbpillow.haku.network.external.ExternalTool
 import com.bbpillow.haku.network.external.ExternalToolArgs
 import com.bbpillow.haku.network.external.ExternalToolOutput
 import com.bbpillow.haku.network.external.PcConnectConfig
 import java.io.IOException
 import java.net.BindException
 import java.net.Inet4Address
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -201,13 +205,45 @@ class PcConnectService : Service() {
   }
 
   private fun handleToolCall(tool: String, args: ExternalToolArgs): ExternalToolOutput {
-    if (stopped || !controller.acceptingCalls) {
-      return ExternalToolOutput(ExternalOutcome.REVOKED, "the user turned off the PC connection")
-    }
+    var gatewayCalled = false
     val output = runBlocking {
-      graph.io { externalGateway.call(PcConnectConfig.CONNECTION_ID, tool, args) }
+      executeExternalToolCall(
+        isAccepting = { !stopped && controller.acceptingCalls },
+        tool = tool,
+        args = args,
+        hasEligibleGrant = { projectId, toolName ->
+          graph.io {
+            hasEligibleReadGrant(
+              externalMemory,
+              PcConnectConfig.CONNECTION_ID,
+              projectId,
+              System.currentTimeMillis(),
+              toolName,
+            )
+          }
+        },
+        embedQuery = { question ->
+          graph.embedCategoryQuery(question, waitForLoad = false)?.let { it to AppGraph.EMBED_MODEL_ID }
+        },
+        invokeGateway = { queryVector, embedModel ->
+          graph.io {
+            if (stopped || !controller.acceptingCalls) {
+              ExternalToolOutput(ExternalOutcome.REVOKED, PC_CONNECT_REVOKED_MESSAGE)
+            } else {
+              gatewayCalled = true
+              externalGateway.call(
+                PcConnectConfig.CONNECTION_ID,
+                tool,
+                args,
+                queryVector = queryVector,
+                embedModel = embedModel,
+              )
+            }
+          }
+        },
+      )
     }
-    graph.externalDataVersion.update { it + 1 }
+    if (gatewayCalled) graph.externalDataVersion.update { it + 1 }
     return output
   }
 
@@ -339,4 +375,50 @@ class PcConnectService : Service() {
 
     fun stopIntent(context: Context): Intent = Intent(context, PcConnectService::class.java).setAction(ACTION_STOP)
   }
+}
+
+private const val PC_CONNECT_REVOKED_MESSAGE = "the user turned off the PC connection"
+
+internal fun hasEligibleReadGrant(
+  repo: ExternalMemoryRepository,
+  connectionId: String,
+  projectId: String,
+  nowMs: Long,
+  toolName: String,
+): Boolean {
+  val grant = repo.activeGrant(connectionId, projectId, nowMs, ExternalGrantRecord.SCOPE_READ)
+  return grant != null && (grant.allowedTool == null || grant.allowedTool == toolName)
+}
+
+internal suspend fun executeExternalToolCall(
+  isAccepting: () -> Boolean,
+  tool: String,
+  args: ExternalToolArgs,
+  hasEligibleGrant: suspend (projectId: String, toolName: String) -> Boolean,
+  embedQuery: suspend (question: String) -> Pair<FloatArray, String>?,
+  invokeGateway: suspend (queryVector: FloatArray?, embedModel: String?) -> ExternalToolOutput,
+): ExternalToolOutput {
+  if (!isAccepting()) {
+    return ExternalToolOutput(ExternalOutcome.REVOKED, PC_CONNECT_REVOKED_MESSAGE)
+  }
+  val question = args.question?.trim()
+  val embedded = if (
+    tool == ExternalTool.RETRIEVE_CONTEXT.toolName &&
+    !question.isNullOrEmpty() &&
+    hasEligibleGrant(args.project?.trim().orEmpty(), tool)
+  ) {
+    try {
+      embedQuery(question)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      null
+    }
+  } else {
+    null
+  }
+  if (!isAccepting()) {
+    return ExternalToolOutput(ExternalOutcome.REVOKED, PC_CONNECT_REVOKED_MESSAGE)
+  }
+  return invokeGateway(embedded?.first, embedded?.second)
 }

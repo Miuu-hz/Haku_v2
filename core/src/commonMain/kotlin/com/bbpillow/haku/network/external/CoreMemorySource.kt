@@ -14,6 +14,8 @@ import com.bbpillow.haku.page.PageKind
 import com.bbpillow.haku.page.PageProperties
 import com.bbpillow.haku.page.PageRecord
 import com.bbpillow.haku.page.PageRepository
+import com.bbpillow.haku.page.attachment.AttachmentMeta
+import com.bbpillow.haku.page.attachment.attachmentMeta
 import com.bbpillow.haku.page.editor.GraphemeBoundary
 
 /**
@@ -42,6 +44,7 @@ class CoreMemorySource(
     )
     val out = ArrayList<ExternalItemOutput>()
     val seenPages = HashSet<String>()
+    val pageCtx = pageContext()
     for (h in hits) {
       val m = h.memory ?: continue
       if (m.provenance !in ALLOWED) continue
@@ -53,11 +56,11 @@ class CoreMemorySource(
           MemoryLevel.CORE -> out += ExternalItemOutput(m.ref.key, m.ref.group, h.text, m.atEpochMs, kind = MemoryLevel.CORE.name, title = previewTitle(h.text))
           MemoryLevel.DAILY -> out += ExternalItemOutput(m.ref.key, DAILY_CATEGORY, h.text, m.atEpochMs, kind = MemoryLevel.DAILY.name, title = previewTitle(h.text))
           MemoryLevel.PAGE -> {
-            if (pages == null || !m.aiExternal) continue
+            if (pages == null || pageCtx == null || !m.aiExternal) continue
             val pageId = m.ref.group
             if (pageId in seenPages) continue
             val page = pages.page(pageId)
-            if (page == null || !page.aiExternal) continue
+            if (page == null || !pageCtx.mayLeave(page)) continue
             seenPages += pageId
             out += ExternalItemOutput("PAGE|${page.id}|page", pageCategoryLabel(page), h.text, m.atEpochMs, kind = page.kind.name, title = pageTitle(page))
           }
@@ -89,12 +92,13 @@ class CoreMemorySource(
     val all = ArrayList<ExternalCategoryOutput>()
 
     if (allUnlocked) {
-      if (pages != null) {
+      val pageCtx = pageContext()
+      if (pages != null && pageCtx != null) {
         val rawCats = pages.categories()
         val catById = rawCats.associateBy { it.id }
-        val allPages = pages.pages(null)
-        totalLockedCount = allPages.count { !it.aiExternal }
-        val catPages = allPages
+        val visiblePages = pages.pages(null).filter { it.kind != PageKind.SUMMARY }
+        totalLockedCount = visiblePages.count { !pageCtx.mayLeave(it) }
+        val catPages = visiblePages
           .filter { it.kind == PageKind.NOTE || it.kind == PageKind.MEETING }
           .groupBy { p -> p.categoryId?.takeIf { it in catById } }
         for (pick in PageProperties.pickerItems(rawCats)) {
@@ -106,8 +110,8 @@ class CoreMemorySource(
             group = GROUP_PAGE,
             name = pick.name.replace(LINE_BREAKS, " ").trim().ifEmpty { DEFAULT_PAGE_CATEGORY },
             parentKey = parentKey,
-            count = inCat.count { it.aiExternal },
-            lockedCount = inCat.count { !it.aiExternal },
+            count = inCat.count { pageCtx.mayLeave(it) },
+            lockedCount = inCat.count { !pageCtx.mayLeave(it) },
           )
         }
         val uncat = catPages[null].orEmpty()
@@ -117,30 +121,30 @@ class CoreMemorySource(
             group = GROUP_PAGE,
             name = NAME_UNCATEGORIZED,
             parentKey = null,
-            count = uncat.count { it.aiExternal },
-            lockedCount = uncat.count { !it.aiExternal },
+            count = uncat.count { pageCtx.mayLeave(it) },
+            lockedCount = uncat.count { !pageCtx.mayLeave(it) },
           )
         }
-        val journal = allPages.filter { it.kind == PageKind.JOURNAL }
+        val journal = visiblePages.filter { it.kind == PageKind.JOURNAL }
         if (journal.isNotEmpty()) {
           all += ExternalCategoryOutput(
             key = KEY_PAGE_JOURNAL,
             group = GROUP_PAGE,
             name = NAME_JOURNAL,
             parentKey = null,
-            count = journal.count { it.aiExternal },
-            lockedCount = journal.count { !it.aiExternal },
+            count = journal.count { pageCtx.mayLeave(it) },
+            lockedCount = journal.count { !pageCtx.mayLeave(it) },
           )
         }
-        val task = allPages.filter { it.kind == PageKind.TASK }
+        val task = visiblePages.filter { it.kind == PageKind.TASK }
         if (task.isNotEmpty()) {
           all += ExternalCategoryOutput(
             key = KEY_PAGE_TASK,
             group = GROUP_PAGE,
             name = NAME_TASK,
             parentKey = null,
-            count = task.count { it.aiExternal },
-            lockedCount = task.count { !it.aiExternal },
+            count = task.count { pageCtx.mayLeave(it) },
+            lockedCount = task.count { !pageCtx.mayLeave(it) },
           )
         }
       }
@@ -268,7 +272,8 @@ class CoreMemorySource(
         paginateItems(items, lockedCount = 0, cursor = cursor, limit = limit)
       }
       category.startsWith("page:") -> {
-        if (!allUnlocked || pages == null) return null
+        val pageCtx = pageContext()
+        if (!allUnlocked || pages == null || pageCtx == null) return null
         val keyPart = category.removePrefix("page:")
         val matchingPages = when (keyPart) {
           "uncategorized" -> {
@@ -285,9 +290,9 @@ class CoreMemorySource(
             pages.pages(keyPart).filter { it.kind == PageKind.NOTE || it.kind == PageKind.MEETING }
           }
         }
-        val lockedCount = matchingPages.count { !it.aiExternal }
+        val lockedCount = matchingPages.count { !pageCtx.mayLeave(it) }
         val items = matchingPages
-          .filter { it.aiExternal }
+          .filter { pageCtx.mayLeave(it) }
           .sortedWith(compareByDescending<PageRecord> { it.updatedUtcMs }.thenBy { it.id })
           .map { p ->
             ExternalItemHeaderOutput(
@@ -303,6 +308,62 @@ class CoreMemorySource(
       }
       else -> null
     }
+  }
+
+  override fun listAttachments(categories: Set<String>, itemId: String): List<ExternalAttachmentMetaOutput>? {
+    val page = resolveUnlockedPage(categories, itemId) ?: return null
+    val attStore = pages?.attachments
+    return uniqueAttachments(page.id).map { meta ->
+      val txt = attStore?.text(page.id, meta.attachmentId)?.takeIf { it.isNotBlank() }
+      ExternalAttachmentMetaOutput(
+        attachmentId = meta.attachmentId,
+        name = meta.name,
+        mime = meta.mime,
+        sizeBytes = meta.sizeBytes,
+        hasText = txt != null,
+        textChars = txt?.length ?: 0,
+      )
+    }
+  }
+
+  override fun readAttachmentText(
+    categories: Set<String>,
+    itemId: String,
+    attachmentId: String,
+  ): ExternalAttachmentTextOutput? {
+    if (attachmentId.isBlank()) return null
+    val page = resolveUnlockedPage(categories, itemId) ?: return null
+    val meta = uniqueAttachments(page.id).firstOrNull { it.attachmentId == attachmentId } ?: return null
+    val txt = pages?.attachments?.text(page.id, meta.attachmentId)?.takeIf { it.isNotBlank() } ?: return null
+    return ExternalAttachmentTextOutput(
+      itemId = itemId,
+      attachmentId = meta.attachmentId,
+      name = meta.name,
+      text = txt,
+    )
+  }
+
+  private fun pageContext(): PageContextSource? = pages?.let(::PageContextSource)
+
+  private fun resolveUnlockedPage(categories: Set<String>, itemId: String): PageRecord? {
+    if (ExternalProjectRecord.ALL_UNLOCKED !in categories) return null
+    val pageRepo = pages ?: return null
+    val pageCtx = PageContextSource(pageRepo)
+    val parts = itemId.split('|', limit = 3)
+    if (parts.size != 3 || parts[0] != MemoryLevel.PAGE.name || parts[1].isBlank() || parts[2] != "page") return null
+    val page = pageRepo.page(parts[1]) ?: return null
+    return page.takeIf { pageCtx.mayLeave(it) }
+  }
+
+  private fun uniqueAttachments(pageId: String): List<AttachmentMeta> {
+    val pageRepo = pages ?: return emptyList()
+    val seen = HashSet<String>()
+    val out = ArrayList<AttachmentMeta>()
+    for (block in pageRepo.blocks(pageId)) {
+      val meta = block.attachmentMeta() ?: continue
+      if (seen.add(meta.attachmentId)) out += meta
+    }
+    return out
   }
 
   private fun paginateItems(
@@ -346,8 +407,9 @@ class CoreMemorySource(
 
   private fun readPage(itemId: String, pageId: String): ExternalItemOutput? {
     val pageRepo = pages ?: return null
-    val page = pageRepo.page(pageId)?.takeIf { it.aiExternal } ?: return null
-    val rendered = PageContextSource(pageRepo).forExternal(listOf(page.id)).pages.firstOrNull() ?: return null
+    val pageCtx = PageContextSource(pageRepo)
+    val page = pageRepo.page(pageId)?.takeIf { pageCtx.mayLeave(it) } ?: return null
+    val rendered = pageCtx.forExternal(listOf(page.id)).pages.firstOrNull() ?: return null
     return ExternalItemOutput(
       id = itemId,
       category = pageCategoryLabel(page),

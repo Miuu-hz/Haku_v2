@@ -333,6 +333,9 @@ private fun String.thaiToolLabel(): String = when (this) {
   ExternalTool.SEARCH.toolName -> "ค้นหาความจำ"
   ExternalTool.READ_ITEM.toolName -> "อ่านความจำ"
   ExternalTool.PROPOSE_NOTE.toolName -> "เสนอโน้ต"
+  ExternalTool.LIST_ATTACHMENTS.toolName -> "ดูรายชื่อไฟล์แนบ"
+  ExternalTool.READ_ATTACHMENT_TEXT.toolName -> "อ่านข้อความไฟล์แนบ"
+  ExternalTool.RETRIEVE_CONTEXT.toolName -> "ค้นบริบทคำถาม"
   else -> this
 }
 
