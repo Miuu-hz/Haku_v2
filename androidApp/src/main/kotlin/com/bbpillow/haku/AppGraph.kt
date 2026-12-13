@@ -229,7 +229,7 @@ class AppGraph(val app: Application) {
 
   /** On-device meeting recording & transcription controller (foreground service + pending PCM state). */
   val meetingRecorder by lazy { MeetingRecorderController(app) }
-  /** Local Wi-Fi MCP server controller for pairing with Haku Desktop. */
+  /** E2E-encrypted Phone Link controller for pairing with Haku Desktop. */
   val pcConnect by lazy { PcConnectController(app) }
 
   /** P4.7: what another app shared; the chat takes it once it is on screen (so after the app lock). */

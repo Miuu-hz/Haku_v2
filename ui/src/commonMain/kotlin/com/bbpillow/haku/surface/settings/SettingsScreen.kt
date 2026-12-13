@@ -78,7 +78,7 @@ fun SettingsScreen(
     NavRow(
       HakuIcons.Route,
       "เชื่อมคอม",
-      if (pcConnectOn) "เปิดอยู่ · คอมในวง Wi-Fi เดียวกันเชื่อมได้" else "ปิดอยู่ · ค้นและอ่านความจำจากคอมผ่าน Wi-Fi",
+      if (pcConnectOn) "เปิดอยู่ · เชื่อมต่อ Haku Desktop แบบเข้ารหัส" else "ปิดอยู่ · ค้นและอ่านความจำจาก Haku Desktop",
       onOpenPcConnect,
     )
     NavRow(HakuIcons.Grid, "ประวัติการทำงาน", "ทุกคำสั่งที่ Haku ทำแทนคุณ และปุ่มหยุดทั้งหมด", onOpenAudit)

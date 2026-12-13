@@ -591,7 +591,6 @@ class PcConnectController(private val app: Application) {
     internal const val NOT_PAIRED_ERROR = "กรุณาจับคู่กับคอมพิวเตอร์ก่อน"
     internal const val READ_FAILED_ERROR = "อ่านข้อมูลการจับคู่ไม่สำเร็จ กรุณาลองใหม่"
     private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
-    const val NO_WIFI_ERROR = "ไม่พบ Wi-Fi ส่วนตัว กรุณาเชื่อมต่อ Wi-Fi ในบ้านหรือออฟฟิศก่อน"
 
     internal fun ensureExternalRecords(repo: ExternalMemoryRepository, nowMs: Long) {
       if (repo.project(PcConnectConfig.PROJECT_ID) == null) {

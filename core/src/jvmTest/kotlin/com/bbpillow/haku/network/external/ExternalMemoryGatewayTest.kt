@@ -732,7 +732,7 @@ class ExternalMemoryGatewayTest {
 
     val g = ExternalMemoryGateway(store, rig.source, { rig.now }, maxCharsPerResult = 320)
 
-    // 1. Revoke + immediate re-add (PcConnectService.startOrRotateServer flow) without any gateway.call in between
+    // 1. Revoke + immediate re-add (PcConnectController.ensureExternalRecords flow) without any gateway.call in between
     assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "read_item", ExternalToolArgs(project = "all", itemId = "PAGE|p-long|page", offset = 0, limit = 100)).outcome)
     assertTrue(g.allowOnce("c1:all:read_item"))
     val c1 = g.call("c1", "read_item", ExternalToolArgs(project = "all", itemId = "PAGE|p-long|page", offset = 0, limit = 100))
