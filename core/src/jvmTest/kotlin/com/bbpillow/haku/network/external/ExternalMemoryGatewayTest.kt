@@ -15,6 +15,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ExternalMemoryGatewayTest {
@@ -930,6 +931,84 @@ class ExternalMemoryGatewayTest {
     val serializedUsedTokens = (parsed["usedTokens"] as Long).toInt()
     assertEquals(expectedUsedTokens, serializedUsedTokens)
     assertTrue(serializedUsedTokens < fullCtx.usedTokens)
+  }
+
+  @Test fun pcLinkStoreRoundTripDeleteAndForgetEverythingClear() {
+    assertNull(store.pcLink())
+    val rec1 = PcLinkRecord(
+      pairId = "0102030405060708090a0b0c0d0e0f10",
+      desktopId = "desktop-01",
+      desktopName = "My Desktop",
+      mailbox = "AAAAAAAAAAAAAAAAAAAAAA",
+      rootKeyBase64Url = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      createdEpochMs = 1_000L,
+    )
+    store.putPcLink(rec1)
+    assertEquals(rec1, store.pcLink())
+
+    val rec2 = rec1.copy(desktopName = "Office PC", mailbox = "BBBBBBBBBBBBBBBBBBBBBB", createdEpochMs = 2_000L)
+    store.putPcLink(rec2)
+    assertEquals(rec2, store.pcLink())
+
+    store.deletePcLink()
+    assertNull(store.pcLink())
+
+    store.putPcLink(rec1)
+    assertEquals(rec1, store.pcLink())
+    store.clear()
+    assertNull(store.pcLink())
+  }
+
+  @Test fun clearGrantsAndContinuationsWipesGrantsRequestsAndContinuationsWhilePreservingPairing() {
+    store.putProject(ExternalProjectRecord("p1", "โปรเจกต์หนึ่ง", setOf(ExternalProjectRecord.ALL_UNLOCKED), ExternalAccess.READ_PROPOSE, 1L))
+    store.putProject(ExternalProjectRecord("p2", "โปรเจกต์สอง", setOf(ExternalProjectRecord.ALL_UNLOCKED), ExternalAccess.READ_PROPOSE, 1L))
+    store.putConnection(ExternalConnectionRecord("c1", "Haku Desktop", setOf("p1", "p2"), 1L))
+    val link = PcLinkRecord(
+      pairId = "0102030405060708090a0b0c0d0e0f10",
+      desktopId = "desktop-01",
+      desktopName = "Haku Desktop",
+      mailbox = "CCCCCCCCCCCCCCCCCCCCCC",
+      rootKeyBase64Url = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      createdEpochMs = 1L,
+    )
+    store.putPcLink(link)
+
+    rig.pages.putCategory(CategoryRecord("cat-m", name = "ประชุม", sort = 1.0, createdUtcMs = 1_000L))
+    rig.pages.putPage(PageRecord("p-long", PageKind.MEETING, "cat-m", "ประชุมยาว", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 1_790_121_600_000L))
+    rig.pages.putBlocks("p-long", listOf(BlockWriteOp.Upsert(BlockRecord("b1", "p-long", sort = 1024.0, text = "ก่ำน้ำ ".repeat(80), updatedUtcMs = 1_790_121_600_000L))))
+
+    val g = ExternalMemoryGateway(store, rig.source, { rig.now }, maxCharsPerResult = 320)
+
+    // 1. Start a paged read_item under allowOnce so an active readContinuation exists on (c1, p1).
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "read_item", ExternalToolArgs(project = "p1", itemId = "PAGE|p-long|page", offset = 0, limit = 100)).outcome)
+    assertTrue(g.allowOnce("c1:p1:read_item"))
+    val firstChunk = g.call("c1", "read_item", ExternalToolArgs(project = "p1", itemId = "PAGE|p-long|page", offset = 0, limit = 100))
+    assertEquals(ExternalOutcome.OK, firstChunk.outcome)
+    val nextOffset = Regex("""next=(\d+)""").find(firstChunk.text)!!.groupValues[1].toInt()
+
+    // 2. Create an active 1-hour read grant and an active allowOnce propose grant on (c1, p2).
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "list_items", ExternalToolArgs(project = "p2")).outcome)
+    assertTrue(g.allowFor("c1:p2:list_items", hour))
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "propose_note", ExternalToolArgs(project = "p2", text = "บันทึกเสนอ")).outcome)
+    assertTrue(g.allowOnce("c1:p2:propose_note"))
+
+    // 3. Create a pending consent request on (c1, p1).
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "propose_note", ExternalToolArgs(project = "p1", text = "รออนุมัติ")).outcome)
+    assertEquals(1, store.consentRequests().size)
+
+    // Toggle OFF: clear grants and continuations for c1, keeping connection & pairing intact.
+    g.clearGrantsAndContinuations("c1")
+
+    assertNull(store.activeGrant("c1", "p2", rig.now, ExternalGrantRecord.SCOPE_READ))
+    assertNull(store.activeGrant("c1", "p2", rig.now, ExternalGrantRecord.SCOPE_PROPOSE))
+    assertTrue(store.consentRequests().isEmpty())
+    assertFalse(store.connection("c1")!!.revoked)
+    assertEquals(link, store.pcLink())
+
+    // Next calls must require fresh consent (continuation, 1h grant, and allowOnce grant all cleared).
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "read_item", ExternalToolArgs(project = "p1", itemId = "PAGE|p-long|page", offset = nextOffset, limit = 100)).outcome)
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "list_items", ExternalToolArgs(project = "p2")).outcome)
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "propose_note", ExternalToolArgs(project = "p2", text = "บันทึกเสนอ")).outcome)
   }
 
   private fun parseJsonObject(raw: String): Map<String, Any?> {

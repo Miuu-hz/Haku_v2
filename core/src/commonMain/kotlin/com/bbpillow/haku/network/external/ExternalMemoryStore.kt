@@ -37,6 +37,13 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
       "CREATE TABLE IF NOT EXISTS ext_notes(id TEXT PRIMARY KEY, connection_id TEXT NOT NULL, project_id TEXT NOT NULL, " +
         "text TEXT NOT NULL, at_ms INTEGER NOT NULL)",
     )
+    db.execSQL(CREATE_EXT_PC_LINK_SQL)
+    val pcLinkCols = query("PRAGMA table_info(ext_pc_link)", emptyList()) { it.getText(1) }
+    if ("mailbox" !in pcLinkCols) {
+      // Dev-only upgrade from the LAN host/port schema: a re-pair is required, so drop & recreate.
+      db.execSQL("DROP TABLE ext_pc_link")
+      db.execSQL(CREATE_EXT_PC_LINK_SQL)
+    }
   }
 
   override fun putProject(record: ExternalProjectRecord) = exec(
@@ -105,6 +112,40 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     "DELETE FROM ext_grants WHERE connection_id = ? AND project_id = ? AND scope = ? AND once = 1",
     listOf(connectionId, projectId, scope),
   )
+
+  override fun clearGrants(connectionId: String) = inTransaction {
+    exec("DELETE FROM ext_grants WHERE connection_id = ?", listOf(connectionId))
+    exec("DELETE FROM ext_consent_requests WHERE connection_id = ?", listOf(connectionId))
+  }
+
+  override fun pcLink(): PcLinkRecord? = query(
+    "SELECT pair_id, desktop_id, desktop_name, mailbox, root_key_b64, created_ms FROM ext_pc_link WHERE id = 1",
+    emptyList(),
+  ) { st ->
+    PcLinkRecord(
+      pairId = st.getText(0),
+      desktopId = st.getText(1),
+      desktopName = st.getText(2),
+      mailbox = st.getText(3),
+      rootKeyBase64Url = st.getText(4),
+      createdEpochMs = st.getLong(5),
+    )
+  }.firstOrNull()
+
+  override fun putPcLink(record: PcLinkRecord) = exec(
+    "INSERT OR REPLACE INTO ext_pc_link(id, pair_id, desktop_id, desktop_name, mailbox, root_key_b64, created_ms) " +
+      "VALUES(1, ?, ?, ?, ?, ?, ?)",
+    listOf(
+      record.pairId,
+      record.desktopId,
+      record.desktopName,
+      record.mailbox,
+      record.rootKeyBase64Url,
+      record.createdEpochMs,
+    ),
+  )
+
+  override fun deletePcLink() = exec("DELETE FROM ext_pc_link WHERE id = 1", emptyList())
 
   override fun addConsentRequest(record: ExternalConsentRequestRecord) = exec(
     "INSERT OR REPLACE INTO ext_consent_requests(id, connection_id, project_id, tool, summary, at_ms) VALUES(?, ?, ?, ?, ?, ?)",
@@ -195,8 +236,12 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
       "CREATE TABLE IF NOT EXISTS ext_grants(connection_id TEXT NOT NULL, project_id TEXT NOT NULL, " +
         "scope TEXT NOT NULL DEFAULT 'read', allowed_tool TEXT, until_ms INTEGER NOT NULL, once INTEGER NOT NULL, " +
         "PRIMARY KEY(connection_id, project_id, scope))"
+    private const val CREATE_EXT_PC_LINK_SQL =
+      "CREATE TABLE IF NOT EXISTS ext_pc_link(id INTEGER PRIMARY KEY CHECK(id = 1), pair_id TEXT NOT NULL, " +
+        "desktop_id TEXT NOT NULL, desktop_name TEXT NOT NULL, mailbox TEXT NOT NULL, " +
+        "root_key_b64 TEXT NOT NULL, created_ms INTEGER NOT NULL)"
     private val TABLES = listOf(
-      "ext_projects", "ext_connections", "ext_grants", "ext_consent_requests", "ext_access_log", "ext_notes",
+      "ext_projects", "ext_connections", "ext_grants", "ext_consent_requests", "ext_access_log", "ext_notes", "ext_pc_link",
     )
   }
 }

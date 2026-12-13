@@ -247,6 +247,21 @@ class ExternalMemoryGateway(
     return true
   }
 
+  /** Revokes active grants, pending consent requests, and paged read continuations for [connectionId] while keeping pairing. */
+  fun clearGrantsAndContinuations(connectionId: String) {
+    repo.clearGrants(connectionId)
+    clearContinuations(connectionId)
+  }
+
+  /** Clears active paged read continuations for [connectionId], or all connections when null. */
+  fun clearContinuations(connectionId: String? = null) {
+    if (connectionId == null) {
+      readContinuations.clear()
+    } else {
+      readContinuations.keys.removeAll { it.first == connectionId }
+    }
+  }
+
   private fun listProjects(conn: ExternalConnectionRecord): ExternalToolOutput {
     val mine = repo.projects().filter { it.id in conn.projectIds }
     if (mine.isEmpty()) return ok("No projects are shared with you yet.")
