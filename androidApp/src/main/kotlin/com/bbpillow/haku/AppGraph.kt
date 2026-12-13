@@ -420,11 +420,13 @@ class AppGraph(val app: Application) {
     val routeExamples = RouteExampleStore(db)
     /** X0: projects shared with outside AIs, their grants, proposed notes and access log. */
     val externalMemory = com.bbpillow.haku.network.external.ExternalMemoryStore(db)
+    val externalRag = com.bbpillow.haku.network.external.ExternalRagSource(pages, index, pipeline, pageChunks, tasks, tzOffsetMinutes = tz)
     /** X1: the one door for outside AIs; the local MCP server calls it on the [io] thread. */
     val externalGateway = com.bbpillow.haku.network.external.ExternalMemoryGateway(
       externalMemory,
       com.bbpillow.haku.network.external.CoreMemorySource(memory, index, pages, tzOffsetMinutes = tz),
       System::currentTimeMillis,
+      rag = externalRag,
       tzOffsetMinutes = tz,
       onConsentRequested = { p ->
         externalDataVersion.update { it + 1 }

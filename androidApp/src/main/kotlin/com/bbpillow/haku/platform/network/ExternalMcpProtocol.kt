@@ -68,6 +68,10 @@ internal object ExternalMcpProtocol {
       category = args.optStringField("category", errors),
       cursor = args.optStringField("cursor", errors),
       offset = args.optIntField("offset", errors),
+      attachmentId = args.optStringField("attachment_id", errors),
+      question = args.optStringField("question", errors),
+      mode = args.optStringField("mode", errors),
+      budgetTokens = args.optIntField("budget_tokens", errors),
     )
     return if (errors.isEmpty()) ToolArgsParseResult.Ok(parsed) else ToolArgsParseResult.Invalid(errors.first())
   }

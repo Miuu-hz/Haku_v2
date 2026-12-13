@@ -14,6 +14,10 @@ import com.bbpillow.haku.page.BlockWriteOp
 import com.bbpillow.haku.page.CategoryRecord
 import com.bbpillow.haku.page.PageKind
 import com.bbpillow.haku.page.PageRecord
+import com.bbpillow.haku.page.summary.SummaryMeta
+import com.bbpillow.haku.page.summary.SummarySource
+import com.bbpillow.haku.page.summary.SummaryStatus
+import com.bbpillow.haku.page.summary.SummaryWriter
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -414,5 +418,113 @@ class CoreMemorySourceTest {
     val bangkokSource = CoreMemorySource(rig.memory, rig.index, rig.pages, tzOffsetMinutes = 7 * 60)
     assertEquals("2026-09-23", bangkokSource.listItems(allScope, "core:you")!!.items.single().day)
     assertEquals("2026-09-23", bangkokSource.listItems(allScope, "page:cat-tz")!!.items.single().day)
+  }
+
+  @Test fun summaryPagesAreExcludedFromCountsAndGateOnSourceLocks() {
+    rig.pages.putCategory(CategoryRecord("cat-s", name = "งานกาแฟ", sort = 1.0, createdUtcMs = 1_000L))
+    rig.pages.putPage(PageRecord("p-open-1", PageKind.NOTE, "cat-s", "โน้ตเปิดกาแฟ 1", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 10L))
+    rig.pages.putPage(PageRecord("p-open-2", PageKind.MEETING, "cat-s", "ประชุมเปิดกาแฟ 2", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 20L))
+    rig.pages.putPage(PageRecord("p-lock-src", PageKind.NOTE, "cat-s", "โน้ตลับกาแฟ", aiExternal = false, createdUtcMs = 1L, updatedUtcMs = 30L))
+    rig.pages.putPage(PageRecord("p-journal", PageKind.JOURNAL, null, "ไดอารีเปิด", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 40L))
+    rig.pages.putPage(PageRecord("p-task", PageKind.TASK, null, "งานลับ", aiExternal = false, createdUtcMs = 1L, updatedUtcMs = 50L))
+
+    // SUMMARY page 1: directly locked
+    rig.pages.putPage(PageRecord("sum-locked", PageKind.SUMMARY, "cat-s", "สรุปหมวดลับกาแฟ", aiExternal = false, createdUtcMs = 1L, updatedUtcMs = 60L))
+    rig.pages.putBlocks(
+      "sum-locked",
+      listOf(
+        BlockWriteOp.Upsert(
+          BlockRecord(
+            id = "bs1",
+            pageId = "sum-locked",
+            sort = 1024.0,
+            type = BlockType.HAKU_SUMMARY,
+            text = "สรุปกาแฟที่ล็อกไว้",
+            props = SummaryMeta("cat-s", SummaryWriter.EXTERNAL, SummaryStatus.FRESH, "สรุปกาแฟที่ล็อกไว้", listOf(SummarySource("p-open-1", "fp1"))).encode(),
+            updatedUtcMs = 60L,
+          ),
+        ),
+      ),
+    )
+
+    // SUMMARY page 2: page unlocked, but references a locked source page
+    rig.pages.putPage(PageRecord("sum-mixed", PageKind.SUMMARY, "cat-s", "สรุปหมวดผสมกาแฟ", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 70L))
+    rig.pages.putBlocks(
+      "sum-mixed",
+      listOf(
+        BlockWriteOp.Upsert(
+          BlockRecord(
+            id = "bs2",
+            pageId = "sum-mixed",
+            sort = 1024.0,
+            type = BlockType.HAKU_SUMMARY,
+            text = "สรุปกาแฟที่มีหน้าลับปน",
+            props = SummaryMeta(
+              "cat-s",
+              SummaryWriter.EXTERNAL,
+              SummaryStatus.FRESH,
+              "สรุปกาแฟที่มีหน้าลับปน",
+              listOf(SummarySource("p-open-1", "fp1"), SummarySource("p-lock-src", "fp2")),
+            ).encode(),
+            updatedUtcMs = 70L,
+          ),
+        ),
+      ),
+    )
+
+    // SUMMARY page 3: unlocked and ALL sources are unlocked and present
+    rig.pages.putPage(PageRecord("sum-open", PageKind.SUMMARY, "cat-s", "สรุปหมวดเปิดกาแฟ", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 80L))
+    rig.pages.putBlocks(
+      "sum-open",
+      listOf(
+        BlockWriteOp.Upsert(
+          BlockRecord(
+            id = "bs3",
+            pageId = "sum-open",
+            sort = 1024.0,
+            type = BlockType.HAKU_SUMMARY,
+            text = "สรุปกาแฟที่เปิดทั้งหมด",
+            props = SummaryMeta(
+              "cat-s",
+              SummaryWriter.EXTERNAL,
+              SummaryStatus.FRESH,
+              "สรุปกาแฟที่เปิดทั้งหมด",
+              listOf(SummarySource("p-open-1", "fp1"), SummarySource("p-open-2", "fp2")),
+            ).encode(),
+            updatedUtcMs = 80L,
+          ),
+        ),
+      ),
+    )
+
+    rig.pageIndexer.reindexAll()
+    // Defense-in-depth: stale index hit claiming aiExternal=true on sum-mixed
+    val staleSumRef = MemoryRef(MemoryLevel.PAGE, "sum-mixed", "stale")
+    rig.index.index(IndexRecordInput(staleSumRef.key, "กาแฟ สรุปลับ", memory = IndexedMemory(staleSumRef, Provenance.USER_TYPED, 70L, aiExternal = true)))
+
+    val allScope = setOf(ExternalProjectRecord.ALL_UNLOCKED)
+    val cats = rig.source.listCategories(allScope, limit = 100)
+    assertEquals(cats.categories.sumOf { it.lockedCount }, cats.totalLockedCount)
+    assertEquals(2, cats.totalLockedCount) // p-lock-src + p-task; SUMMARY pages excluded
+
+    val catRow = cats.categories.single { it.key == "page:cat-s" }
+    assertEquals(2, catRow.count) // p-open-1 + p-open-2 only
+    assertEquals(1, catRow.lockedCount) // p-lock-src only
+
+    val catItems = rig.source.listItems(allScope, "page:cat-s")!!
+    assertEquals(1, catItems.lockedCount)
+    assertEquals(setOf("PAGE|p-open-2|page", "PAGE|p-open-1|page"), catItems.items.map { it.id }.toSet())
+    assertFalse(catItems.items.any { it.kind == PageKind.SUMMARY.name })
+
+    // Locked or source-locked SUMMARY pages are rejected by search & read
+    val searchHits = rig.source.search(allScope, "กาแฟ", 20)
+    assertFalse(searchHits.any { it.id == "PAGE|sum-locked|page" || it.id == "PAGE|sum-mixed|page" || it.id == "PAGE|p-lock-src|page" })
+    assertNull(rig.source.read(allScope, "PAGE|sum-locked|page"))
+    assertNull(rig.source.read(allScope, "PAGE|sum-mixed|page"))
+
+    // Unlocked SUMMARY page with all unlocked sources passes read
+    val openSummary = rig.source.read(allScope, "PAGE|sum-open|page")!!
+    assertEquals(PageKind.SUMMARY.name, openSummary.kind)
+    assertTrue("สรุปกาแฟที่เปิดทั้งหมด" in openSummary.text)
   }
 }

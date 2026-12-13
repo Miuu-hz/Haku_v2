@@ -1,5 +1,6 @@
 package com.bbpillow.haku.network.external
 
+import com.bbpillow.haku.language.TokenEstimator
 import com.bbpillow.haku.memory.CoreFactInput
 import com.bbpillow.haku.memory.DailyEventInput
 import com.bbpillow.haku.memory.Provenance
@@ -8,6 +9,7 @@ import com.bbpillow.haku.page.BlockWriteOp
 import com.bbpillow.haku.page.CategoryRecord
 import com.bbpillow.haku.page.PageKind
 import com.bbpillow.haku.page.PageRecord
+import com.bbpillow.haku.page.attachment.SaveResult
 import com.bbpillow.haku.page.editor.GraphemeBoundary
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -189,7 +191,16 @@ class ExternalMemoryGatewayTest {
 
   @Test fun toolCatalogMatchesTheContract() {
     assertEquals(
-      listOf("list_projects", "search", "read_item", "propose_note", "list_items"),
+      listOf(
+        "list_projects",
+        "search",
+        "read_item",
+        "propose_note",
+        "list_items",
+        "list_attachments",
+        "read_attachment_text",
+        "retrieve_context",
+      ),
       ExternalTool.entries.map { it.toolName },
     )
     assertTrue(ExternalTool.SEARCH.params.single { it.name == "limit" }.let { !it.required && it.type == "integer" })
@@ -200,6 +211,27 @@ class ExternalMemoryGatewayTest {
       listOf("project", "category", "cursor", "limit"),
       ExternalTool.LIST_ITEMS.params.map { it.name },
     )
+    assertTrue(ExternalTool.LIST_ATTACHMENTS.readOnly)
+    assertEquals(listOf("project", "item_id"), ExternalTool.LIST_ATTACHMENTS.params.map { it.name })
+    assertTrue(ExternalTool.LIST_ATTACHMENTS.params.all { it.required && it.type == "string" })
+
+    assertTrue(ExternalTool.READ_ATTACHMENT_TEXT.readOnly)
+    assertEquals(
+      listOf("project", "item_id", "attachment_id", "offset", "limit"),
+      ExternalTool.READ_ATTACHMENT_TEXT.params.map { it.name },
+    )
+    assertTrue(ExternalTool.READ_ATTACHMENT_TEXT.params.single { it.name == "attachment_id" }.required)
+    assertTrue(ExternalTool.READ_ATTACHMENT_TEXT.params.single { it.name == "offset" }.let { !it.required && it.type == "integer" })
+    assertTrue(ExternalTool.READ_ATTACHMENT_TEXT.params.single { it.name == "limit" }.let { !it.required && it.type == "integer" })
+
+    assertTrue(ExternalTool.RETRIEVE_CONTEXT.readOnly)
+    assertEquals(
+      listOf("project", "question", "category", "mode", "budget_tokens"),
+      ExternalTool.RETRIEVE_CONTEXT.params.map { it.name },
+    )
+    assertTrue(ExternalTool.RETRIEVE_CONTEXT.params.single { it.name == "question" }.required)
+    assertTrue(ExternalTool.RETRIEVE_CONTEXT.params.single { it.name == "budget_tokens" }.let { !it.required && it.type == "integer" })
+
     assertFalse(ExternalTool.PROPOSE_NOTE.readOnly)
     assertTrue(ExternalTool.SEARCH.description.contains("cite", ignoreCase = true))
   }
@@ -760,6 +792,229 @@ class ExternalMemoryGatewayTest {
       }
     }
     assertTrue(okChunks >= 7, "expected at least 7 chunks inside 10 min at 90s steps, got $okChunks")
+  }
+
+  @Test fun d2bToolsRequireConsentValidateBeforeConsentAndLogNoSensitiveData() {
+    store.putProject(ExternalProjectRecord("all", "งานทั้งหมด", setOf(ExternalProjectRecord.ALL_UNLOCKED), ExternalAccess.READ, 1L))
+    store.putConnection(ExternalConnectionRecord("c1", "Claude", setOf("all"), 1L))
+    rig.pages.putCategory(CategoryRecord("cat-r", name = "การเงิน", sort = 1.0, createdUtcMs = 1_000L))
+    rig.pages.putPage(PageRecord("p1", PageKind.NOTE, "cat-r", "บันทึกการเงิน", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 100L))
+    val saved = rig.attachments.save("p1", "secret-budget.txt", "text/plain", "ชอบดื่มกาแฟเอสเพรสโซ".encodeToByteArray()) as SaveResult.Saved
+    rig.pages.putBlocks(
+      "p1",
+      listOf(
+        BlockWriteOp.Upsert(BlockRecord("b1", "p1", sort = 1024.0, text = "ชอบดื่มกาแฟที่ร้าน", updatedUtcMs = 100L)),
+        BlockWriteOp.Upsert(
+          BlockRecord(
+            id = "b2",
+            pageId = "p1",
+            sort = 2048.0,
+            type = com.bbpillow.haku.page.BlockType.FILE,
+            text = "secret-budget.txt",
+            props = com.bbpillow.haku.page.attachment.AttachmentMeta(saved.attachmentId, "secret-budget.txt", "text/plain", 40L).encode(),
+            updatedUtcMs = 100L,
+          ),
+        ),
+      ),
+    )
+    rig.pageIndexer.reindex("p1")
+
+    val prompts = mutableListOf<ExternalConsentPromptOutput>()
+    val g = ExternalMemoryGateway(store, rig.source, { rig.now }, onConsentRequested = { prompts += it }, rag = rig.rag)
+
+    // Validation before consent
+    assertEquals(ExternalOutcome.BAD_REQUEST, g.call("c1", "list_attachments", ExternalToolArgs(project = "all")).outcome)
+    assertEquals(ExternalOutcome.BAD_REQUEST, g.call("c1", "read_attachment_text", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page")).outcome)
+    assertEquals(ExternalOutcome.BAD_REQUEST, g.call("c1", "read_attachment_text", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page", attachmentId = saved.attachmentId, offset = -1)).outcome)
+    assertEquals(ExternalOutcome.BAD_REQUEST, g.call("c1", "read_attachment_text", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page", attachmentId = saved.attachmentId, limit = 0)).outcome)
+    assertEquals(ExternalOutcome.BAD_REQUEST, g.call("c1", "retrieve_context", ExternalToolArgs(project = "all", question = "  ")).outcome)
+    assertEquals(ExternalOutcome.BAD_REQUEST, g.call("c1", "retrieve_context", ExternalToolArgs(project = "all", question = "กาแฟ", mode = "bad")).outcome)
+    assertEquals(ExternalOutcome.BAD_REQUEST, g.call("c1", "retrieve_context", ExternalToolArgs(project = "all", question = "กาแฟ", budgetTokens = 0)).outcome)
+    assertTrue(store.consentRequests().isEmpty())
+
+    // Consent prompts contain no itemId, filename, or mime; retrieve_context truncates question at 80 chars
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "list_attachments", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page")).outcome)
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "read_attachment_text", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page", attachmentId = saved.attachmentId)).outcome)
+    val longQ = "ก".repeat(85)
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "retrieve_context", ExternalToolArgs(project = "all", question = longQ)).outcome)
+
+    assertEquals(3, prompts.size)
+    val listPrompt = prompts[0]
+    assertTrue(listPrompt.body.startsWith("ขอดูรายชื่อไฟล์แนบในโปรเจกต์ \"งานทั้งหมด\""))
+    assertFalse(listPrompt.body.contains("p1") || listPrompt.body.contains("secret-budget") || listPrompt.body.contains("text/plain"))
+    val readPrompt = prompts[1]
+    assertTrue(readPrompt.body.startsWith("ขออ่านข้อความจากไฟล์แนบในโปรเจกต์ \"งานทั้งหมด\""))
+    assertFalse(readPrompt.body.contains("p1") || readPrompt.body.contains(saved.attachmentId) || readPrompt.body.contains("secret-budget"))
+    val ragPrompt = prompts[2]
+    assertTrue(ragPrompt.body.contains("ขอค้นบริบทคำถาม \"${"ก".repeat(80)}…\" ในโปรเจกต์ \"งานทั้งหมด\""))
+    assertFalse(ragPrompt.publicBody.contains("งานทั้งหมด") || ragPrompt.publicBody.contains("ก"))
+
+    // Approve and execute all 3 tools
+    assertTrue(g.allowFor("c1:all:retrieve_context", hour))
+    assertEquals(ExternalOutcome.OK, g.call("c1", "list_attachments", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page")).outcome)
+    assertEquals(ExternalOutcome.OK, g.call("c1", "read_attachment_text", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page", attachmentId = saved.attachmentId, offset = 0, limit = 100)).outcome)
+    assertEquals(ExternalOutcome.OK, g.call("c1", "retrieve_context", ExternalToolArgs(project = "all", question = "SECRET_RAG_QUESTION ชอบดื่มกาแฟ")).outcome)
+
+    // Access log never contains filenames, mime types, questions, or chunk text
+    val logDump = store.log(100).toString()
+    assertFalse(logDump.contains("secret-budget.txt"))
+    assertFalse(logDump.contains("text/plain"))
+    assertFalse(logDump.contains("SECRET_RAG_QUESTION"))
+    assertFalse(logDump.contains("ชอบดื่มกาแฟ"))
+  }
+
+  @Test fun retrieveContextExceeds6kCharsAndPacksValidJsonUnderTightCeiling() {
+    store.putProject(ExternalProjectRecord("all", "ทั้งหมด", setOf(ExternalProjectRecord.ALL_UNLOCKED), ExternalAccess.READ, 1L))
+    store.putConnection(ExternalConnectionRecord("c1", "Claude", setOf("all"), 1L))
+    rig.pages.putCategory(CategoryRecord("cat-big", name = "คลังข้อมูล", sort = 1.0, createdUtcMs = 1_000L))
+    for (i in 1..15) {
+      val pid = "p-big-$i"
+      val text = "ชอบดื่มกาแฟ $i " + "รายละเอียดโครงการกาแฟและการคั่วเมล็ดพันธุ์พิเศษ ".repeat(25)
+      rig.pages.putPage(PageRecord(pid, PageKind.NOTE, "cat-big", "หน้ากาแฟ $i", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = i * 100L))
+      rig.pages.putBlocks(pid, listOf(BlockWriteOp.Upsert(BlockRecord("b-$i", pid, sort = 1024.0, text = text, updatedUtcMs = i * 100L))))
+    }
+    rig.pageIndexer.reindexAll()
+
+    val gLarge = ExternalMemoryGateway(store, rig.source, { rig.now }, maxCharsPerResult = 6_000, rag = rig.rag)
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, gLarge.call("c1", "retrieve_context", ExternalToolArgs(project = "all", question = "กาแฟ", mode = "overview")).outcome)
+    allowPending(once = false)
+
+    val bigOut = gLarge.call("c1", "retrieve_context", ExternalToolArgs(project = "all", question = "กาแฟ", mode = "overview"))
+    assertEquals(ExternalOutcome.OK, bigOut.outcome)
+    assertTrue(bigOut.text.length > 6_000, "expected retrieve_context to exceed 6,000-char read cap, got ${bigOut.text.length}")
+    assertTrue(bigOut.text.length <= ExternalMemoryGateway.MAX_RAG_RESULT_CHARS)
+    assertFalse(bigOut.text.contains("…(truncated)"))
+    val parsedBig = parseJsonObject(bigOut.text)
+    assertEquals("OVERVIEW", parsedBig["level"])
+
+    // Tight maxRagCharsPerResult stops adding sources cleanly without producing invalid JSON
+    val gTight = ExternalMemoryGateway(store, rig.source, { rig.now }, maxCharsPerResult = 6_000, rag = rig.rag, maxRagCharsPerResult = 1_400)
+    val tightOut = gTight.call("c1", "retrieve_context", ExternalToolArgs(project = "all", question = "กาแฟ", mode = "specific"))
+    assertEquals(ExternalOutcome.OK, tightOut.outcome)
+    assertTrue(tightOut.text.length <= 1_400, "exceeded tight RAG cap: ${tightOut.text.length}")
+    val parsedTight = parseJsonObject(tightOut.text)
+    val packedSources = parsedTight["sources"] as List<*>
+    assertTrue(packedSources.isNotEmpty() && packedSources.size < 15)
+  }
+
+  @Test fun retrieveContextUsedTokensReflectsOnlySerializedSourcesWhenTightCapDropsTrailingSources() {
+    store.putProject(ExternalProjectRecord("all", "ทั้งหมด", setOf(ExternalProjectRecord.ALL_UNLOCKED), ExternalAccess.READ, 1L))
+    store.putConnection(ExternalConnectionRecord("c1", "Claude", setOf("all"), 1L))
+    rig.pages.putCategory(CategoryRecord("cat-ut", name = "ทดสอบโทเค็น", sort = 1.0, createdUtcMs = 1_000L))
+    for (i in 1..10) {
+      val pid = "p-ut-$i"
+      val text = "ชอบดื่มกาแฟ $i " + "รายละเอียดเมล็ดพันธุ์พิเศษ ".repeat(10)
+      rig.pages.putPage(PageRecord(pid, PageKind.NOTE, "cat-ut", "หน้าโทเค็น $i", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = i * 100L))
+      rig.pages.putBlocks(pid, listOf(BlockWriteOp.Upsert(BlockRecord("b-ut-$i", pid, sort = 1024.0, text = text, updatedUtcMs = i * 100L))))
+    }
+    rig.pageIndexer.reindexAll()
+
+    val fullCtx = rig.rag.retrieve(setOf(ExternalProjectRecord.ALL_UNLOCKED), "กาแฟ", mode = "specific")!!
+    assertTrue(fullCtx.sources.size >= 5)
+
+    val gTight = ExternalMemoryGateway(store, rig.source, { rig.now }, rag = rig.rag, maxRagCharsPerResult = 1_400)
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, gTight.call("c1", "retrieve_context", ExternalToolArgs(project = "all", question = "กาแฟ", mode = "specific")).outcome)
+    allowPending(once = false)
+
+    val tightOut = gTight.call("c1", "retrieve_context", ExternalToolArgs(project = "all", question = "กาแฟ", mode = "specific"))
+    assertEquals(ExternalOutcome.OK, tightOut.outcome)
+    assertTrue(tightOut.text.length <= 1_400, "exceeded tight RAG cap: ${tightOut.text.length}")
+
+    val parsed = parseJsonObject(tightOut.text)
+    val packedSources = parsed["sources"] as List<*>
+    assertTrue(packedSources.isNotEmpty() && packedSources.size < fullCtx.sources.size)
+
+    val expectedUsedTokens = packedSources.sumOf { entry ->
+      TokenEstimator.estimate((entry as Map<*, *>)["text"] as String)
+    }
+    val serializedUsedTokens = (parsed["usedTokens"] as Long).toInt()
+    assertEquals(expectedUsedTokens, serializedUsedTokens)
+    assertTrue(serializedUsedTokens < fullCtx.usedTokens)
+  }
+
+  private fun parseJsonObject(raw: String): Map<String, Any?> {
+    var i = 0
+    fun ws() { while (i < raw.length && raw[i].isWhitespace()) i++ }
+    lateinit var parseValue: () -> Any?
+    fun parseString(): String {
+      assertEquals('"', raw[i++])
+      val sb = StringBuilder()
+      while (raw[i] != '"') {
+        val c = raw[i++]
+        if (c != '\\') {
+          sb.append(c)
+        } else {
+          when (val e = raw[i++]) {
+            '"', '\\', '/' -> sb.append(e)
+            'b' -> sb.append('\b')
+            'f' -> sb.append('\u000C')
+            'n' -> sb.append('\n')
+            'r' -> sb.append('\r')
+            't' -> sb.append('\t')
+            'u' -> {
+              sb.append(raw.substring(i, i + 4).toInt(16).toChar())
+              i += 4
+            }
+            else -> error("bad escape $e")
+          }
+        }
+      }
+      i++
+      return sb.toString()
+    }
+    fun parseObject(): Map<String, Any?> {
+      val map = linkedMapOf<String, Any?>()
+      i++
+      ws()
+      if (raw[i] == '}') { i++; return map }
+      while (true) {
+        ws()
+        val k = parseString()
+        ws()
+        assertEquals(':', raw[i++])
+        map[k] = parseValue()
+        ws()
+        val sep = raw[i++]
+        if (sep == '}') return map
+        assertEquals(',', sep)
+      }
+    }
+    fun parseArray(): List<Any?> {
+      val list = mutableListOf<Any?>()
+      i++
+      ws()
+      if (raw[i] == ']') { i++; return list }
+      while (true) {
+        list += parseValue()
+        ws()
+        val sep = raw[i++]
+        if (sep == ']') return list
+        assertEquals(',', sep)
+      }
+    }
+    parseValue = {
+      ws()
+      when {
+        raw[i] == '{' -> parseObject()
+        raw[i] == '[' -> parseArray()
+        raw[i] == '"' -> parseString()
+        raw.startsWith("true", i) -> { i += 4; true }
+        raw.startsWith("false", i) -> { i += 5; false }
+        raw.startsWith("null", i) -> { i += 4; null }
+        else -> {
+          val start = i
+          if (raw[i] == '-') i++
+          while (i < raw.length && raw[i] in '0'..'9') i++
+          assertTrue(i > start, "unexpected token at $start in $raw")
+          raw.substring(start, i).toLong()
+        }
+      }
+    }
+    val root = parseValue()
+    ws()
+    assertEquals(raw.length, i, "trailing content in JSON")
+    @Suppress("UNCHECKED_CAST")
+    return root as Map<String, Any?>
   }
 
   private fun extractNextCursor(json: String): String? {
