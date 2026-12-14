@@ -13,10 +13,12 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Collections
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -156,7 +158,6 @@ internal class PcLinkClient(
   private val log: (String) -> Unit = {},
 ) {
   private class RunHandle(
-    val id: Long,
     val link: PcLinkRecord,
   ) {
     @Volatile var cancelled: Boolean = false
@@ -169,7 +170,7 @@ internal class PcLinkClient(
   private val wakeCondition = wakeLock.newCondition()
 
   @Volatile private var activeRun: RunHandle? = null
-  private var nextRunId: Long = 0L
+  private var lastNotifiedNetworkAvailable: Boolean? = null
   private var pollThread: Thread? = null
   private var dispatchPool: ExecutorService? = null
 
@@ -314,6 +315,37 @@ internal class PcLinkClient(
     }
   }
 
+  fun notifyUnpaired(link: PcLinkRecord) {
+    var rootKey: ByteArray? = null
+    var authKey: ByteArray? = null
+    try {
+      validateMailbox(link.mailbox)
+      require(HEX32_REGEX.matches(link.pairId)) { "Invalid pairId" }
+      val decoded = PcLinkCrypto.decodeBase64Url(link.rootKeyBase64Url)
+      rootKey = decoded
+      require(decoded.size == 32) { "Invalid rootKey length" }
+      val derived = PcLinkCrypto.deriveAuthKey(decoded, link.pairId)
+      authKey = derived
+      val resp = signedRequest(
+        mailbox = link.mailbox,
+        method = "POST",
+        path = "/phone/unpair",
+        pairId = link.pairId,
+        authKey = derived,
+        body = UNPAIR_BODY_BYTES,
+        readTimeoutMs = UNPAIR_READ_TIMEOUT_MS,
+      )
+      if (resp.status != 200) {
+        log("unpair_notify_http status=${resp.status} code=${parseErrorCode(resp.body) ?: "unknown"}")
+      }
+    } catch (e: Exception) {
+      log("unpair_notify_error type=${e::class.simpleName}")
+    } finally {
+      rootKey?.fill(0)
+      authKey?.fill(0)
+    }
+  }
+
   fun start(
     link: PcLinkRecord,
     isNetworkReady: () -> Boolean,
@@ -331,17 +363,26 @@ internal class PcLinkClient(
     synchronized(lifecycleLock) {
       val cur = activeRun
       if (cur != null && !cur.cancelled && cur.link == cleanLink && pollThread?.isAlive == true) {
+        rootKey.fill(0)
+        authKey.fill(0)
         return
       }
       stopLocked()
-      val run = RunHandle(++nextRunId, cleanLink)
+      wakeLock.withLock { lastNotifiedNetworkAvailable = null }
+      val run = RunHandle(cleanLink)
       activeRun = run
       val workerCounter = AtomicInteger(1)
-      val pool = Executors.newFixedThreadPool(
+      val threadFactory = ThreadFactory { r ->
+        Thread(r, "HakuPcLinkWork-${workerCounter.getAndIncrement()}").apply { isDaemon = true }
+      }
+      val pool = ThreadPoolExecutor(
         DISPATCH_THREADS,
-        ThreadFactory { r ->
-          Thread(r, "HakuPcLinkWork-${workerCounter.getAndIncrement()}").apply { isDaemon = true }
-        },
+        DISPATCH_THREADS,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue<Runnable>(MAX_DISPATCH_QUEUE),
+        threadFactory,
+        ThreadPoolExecutor.AbortPolicy(),
       )
       dispatchPool = pool
       val thread = Thread(
@@ -373,10 +414,20 @@ internal class PcLinkClient(
 
   fun notifyNetworkChanged(available: Boolean = true) {
     if (!available) {
+      wakeLock.withLock {
+        lastNotifiedNetworkAvailable = false
+      }
       runCatching { transport.abortActive() }
+      wakeLock.withLock {
+        wakeCondition.signalAll()
+      }
+      return
     }
     wakeLock.withLock {
-      wakeCondition.signalAll()
+      if (lastNotifiedNetworkAvailable != true) {
+        wakeCondition.signalAll()
+      }
+      lastNotifiedNetworkAvailable = true
     }
   }
 
@@ -387,6 +438,7 @@ internal class PcLinkClient(
     activeRun = null
     runCatching { transport.abortActive() }
     wakeLock.withLock {
+      lastNotifiedNetworkAvailable = null
       wakeCondition.signalAll()
     }
     pollThread?.interrupt()
@@ -453,7 +505,6 @@ internal class PcLinkClient(
           if (run.cancelled) return
           when (res) {
             is SessionOpenResult.Ok -> {
-              backoffIdx = 0
               emitStatus(PcLinkConnStatus.CONNECTED)
               res.session.also { sessionRef.set(it) }
             }
@@ -490,9 +541,9 @@ internal class PcLinkClient(
             body = null,
             readTimeoutMs = POLL_READ_TIMEOUT_MS,
           )
-        } catch (e: IOException) {
+        } catch (e: Exception) {
           if (run.cancelled) return
-          log("poll_io_error type=${e::class.simpleName}")
+          log("poll_error type=${e::class.simpleName}")
           if (!run.cancelled && isNetworkReady()) {
             emitStatus(PcLinkConnStatus.PC_OFFLINE)
             sleepBackoff(run, BACKOFF_MS[backoffIdx], isNetworkReady)
@@ -534,24 +585,33 @@ internal class PcLinkClient(
             }
             if (run.cancelled) return
             val reqId = envelope.reqId
+            val workerAuthKey = authKey.copyOf()
             try {
               pool.execute {
-                if (run.cancelled) return@execute
-                handleDispatchedRequest(
-                  run = run,
-                  link = link,
-                  authKey = authKey,
-                  active = active,
-                  reqId = reqId,
-                  plaintext = plaintext,
-                  dispatchJsonRpc = dispatchJsonRpc,
-                  onSessionInvalid = {
-                    if (!run.cancelled) sessionRef.compareAndSet(active, null)
-                  },
-                  onUnpaired = { triggerUnpaired() },
-                )
+                try {
+                  if (run.cancelled) return@execute
+                  handleDispatchedRequest(
+                    run = run,
+                    link = link,
+                    authKey = workerAuthKey,
+                    active = active,
+                    reqId = reqId,
+                    plaintext = plaintext,
+                    dispatchJsonRpc = dispatchJsonRpc,
+                    onSessionInvalid = {
+                      if (!run.cancelled) sessionRef.compareAndSet(active, null)
+                    },
+                    onUnpaired = { triggerUnpaired() },
+                  )
+                } finally {
+                  workerAuthKey.fill(0)
+                }
               }
+            } catch (e: RejectedExecutionException) {
+              workerAuthKey.fill(0)
+              log("dispatch_queue_full type=${e::class.simpleName}")
             } catch (e: Exception) {
+              workerAuthKey.fill(0)
               log("dispatch_submit_failed type=${e::class.simpleName}")
             }
           }
@@ -604,10 +664,23 @@ internal class PcLinkClient(
         }
       }
     } finally {
-      synchronized(lifecycleLock) {
+      val unexpectedExit = synchronized(lifecycleLock) {
         if (activeRun === run) {
           activeRun = null
+          pollThread = null
+          dispatchPool = null
         }
+        if (!run.cancelled) {
+          run.cancelled = true
+          true
+        } else {
+          false
+        }
+      }
+      pool.shutdownNow()
+      wakeLock.withLock { wakeCondition.signalAll() }
+      if (unexpectedExit) {
+        runCatching { onStatus(PcLinkConnStatus.OFF) }
       }
       rootKey.fill(0)
       authKey.fill(0)
@@ -625,54 +698,58 @@ internal class PcLinkClient(
     onSessionInvalid: () -> Unit,
     onUnpaired: () -> Unit,
   ) {
-    val mcpResp = try {
-      dispatchJsonRpc(plaintext)
-    } catch (e: Exception) {
-      log("dispatch_error type=${e::class.simpleName}")
-      return
-    }
-    if (run.cancelled) return
-
-    val mcpSessionId = mcpResp.headers.entries
-      .firstOrNull { it.key.equals("Mcp-Session-Id", ignoreCase = true) }
-      ?.value
-    val replyObj = buildJsonObject {
-      put("httpStatus", mcpResp.status)
-      if (mcpSessionId != null) put("mcpSessionId", mcpSessionId) else put("mcpSessionId", JsonNull)
-      put("bodyText", mcpResp.body)
-    }
-    val replyPlainBytes = json.encodeToString(JsonObject.serializer(), replyObj).toByteArray(Charsets.UTF_8)
-    val sealed = active.sealReply(link.pairId, reqId, replyPlainBytes)
-    if (sealed == null) {
-      log("reply_seq_rollover")
-      onSessionInvalid()
-      return
-    }
-    val sealedJson = encodeEnvelope(sealed).toByteArray(Charsets.UTF_8)
-    val replyPath = "/phone/reply/${active.sessionId}/$reqId"
     try {
-      if (run.cancelled) return
-      val resp = signedRequest(
-        mailbox = link.mailbox,
-        method = "POST",
-        path = replyPath,
-        pairId = link.pairId,
-        authKey = authKey,
-        body = sealedJson,
-        readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
-      )
-      if (run.cancelled) return
-      if (resp.status == 401 && parseErrorCode(resp.body) == "unpaired") {
-        log("reply_unpaired")
-        onUnpaired()
-      } else if (resp.status == 404 && parseErrorCode(resp.body) == "session_expired") {
-        log("reply_session_expired")
-        onSessionInvalid()
-      } else if (resp.status != 200) {
-        log("reply_http status=${resp.status} code=${parseErrorCode(resp.body) ?: "unknown"}")
+      val mcpResp = try {
+        dispatchJsonRpc(plaintext)
+      } catch (e: Exception) {
+        log("dispatch_error type=${e::class.simpleName}")
+        return
       }
-    } catch (e: IOException) {
-      log("reply_io_error type=${e::class.simpleName}")
+      if (run.cancelled) return
+
+      val mcpSessionId = mcpResp.headers.entries
+        .firstOrNull { it.key.equals("Mcp-Session-Id", ignoreCase = true) }
+        ?.value
+      val replyObj = buildJsonObject {
+        put("httpStatus", mcpResp.status)
+        if (mcpSessionId != null) put("mcpSessionId", mcpSessionId) else put("mcpSessionId", JsonNull)
+        put("bodyText", mcpResp.body)
+      }
+      val replyPlainBytes = json.encodeToString(JsonObject.serializer(), replyObj).toByteArray(Charsets.UTF_8)
+      val sealed = active.sealReply(link.pairId, reqId, replyPlainBytes)
+      if (sealed == null) {
+        log("reply_seq_rollover")
+        onSessionInvalid()
+        return
+      }
+      val sealedJson = encodeEnvelope(sealed).toByteArray(Charsets.UTF_8)
+      val replyPath = "/phone/reply/${active.sessionId}/$reqId"
+      try {
+        if (run.cancelled) return
+        val resp = signedRequest(
+          mailbox = link.mailbox,
+          method = "POST",
+          path = replyPath,
+          pairId = link.pairId,
+          authKey = authKey,
+          body = sealedJson,
+          readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
+        )
+        if (run.cancelled) return
+        if (resp.status == 401 && parseErrorCode(resp.body) == "unpaired") {
+          log("reply_unpaired")
+          onUnpaired()
+        } else if (resp.status == 404 && parseErrorCode(resp.body) == "session_expired") {
+          log("reply_session_expired")
+          onSessionInvalid()
+        } else if (resp.status != 200) {
+          log("reply_http status=${resp.status} code=${parseErrorCode(resp.body) ?: "unknown"}")
+        }
+      } catch (e: Exception) {
+        log("reply_error type=${e::class.simpleName}")
+      }
+    } finally {
+      authKey.fill(0)
     }
   }
 
@@ -703,8 +780,8 @@ internal class PcLinkClient(
         body = reqBytes,
         readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
       )
-    } catch (e: IOException) {
-      log("session_io_error type=${e::class.simpleName}")
+    } catch (e: Exception) {
+      log("session_error type=${e::class.simpleName}")
       return SessionOpenResult.RetryableFailure
     }
 
@@ -846,10 +923,13 @@ internal class PcLinkClient(
       if (!run.cancelled && isNetworkReady()) override(ms)
       return
     }
+    val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ms)
     wakeLock.withLock {
-      if (!run.cancelled && isNetworkReady()) {
+      while (!run.cancelled && isNetworkReady()) {
+        val remainingNs = deadlineNs - System.nanoTime()
+        if (remainingNs <= 0L) break
         try {
-          wakeCondition.await(ms, TimeUnit.MILLISECONDS)
+          wakeCondition.awaitNanos(remainingNs)
         } catch (_: InterruptedException) {
           return
         }
@@ -951,11 +1031,14 @@ internal class PcLinkClient(
   companion object {
     const val CONNECT_TIMEOUT_MS = 5_000
     const val DEFAULT_READ_TIMEOUT_MS = 15_000
+    const val UNPAIR_READ_TIMEOUT_MS = 5_000
     const val POLL_READ_TIMEOUT_MS = 40_000 // relay holds a poll for 35 s before 504
     const val CODE_LOOKUP_TIMEOUT_MS = 15_000
 
     private const val DISPATCH_THREADS = 4
+    private const val MAX_DISPATCH_QUEUE = 16
     private const val NETWORK_WAIT_SLICE_MS = 5_000L
+    private val UNPAIR_BODY_BYTES = """{"v":1}""".toByteArray(Charsets.UTF_8)
     private val BACKOFF_MS = longArrayOf(1_000L, 2_000L, 5_000L, 15_000L)
     private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
     private val ID_REGEX = Regex("^[a-zA-Z0-9._-]{1,64}$")

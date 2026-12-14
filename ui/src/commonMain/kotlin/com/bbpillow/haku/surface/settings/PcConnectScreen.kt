@@ -252,7 +252,7 @@ private fun PairingStartCard(
       )
       CapsuleButton(
         text = "เริ่มจับคู่",
-        enabled = !inProgress && codeInput.replace("-", "").trim().length == 8,
+        enabled = !inProgress && codeInput.filterNot { it.isWhitespace() || it == '-' }.length == 8,
         onClick = { onStartPairing(codeInput.trim()) },
         modifier = Modifier.fillMaxWidth(),
       )

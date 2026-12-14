@@ -32,6 +32,7 @@ import com.bbpillow.haku.network.external.ExternalToolOutput
 import com.bbpillow.haku.network.external.PcConnectConfig
 import com.bbpillow.haku.surface.settings.PcLinkConnStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,11 +50,18 @@ import kotlinx.coroutines.sync.withLock
  * [ConnectivityManager.NetworkCallback].
  */
 class PcConnectService : Service() {
-  private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private val serviceScope = CoroutineScope(
+    SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e ->
+      Log.e(TAG, "serviceScope uncaught: ${e::class.simpleName}")
+      shutdownAndStop()
+    },
+  )
   private val lifecycleMutex = Mutex()
   private val linkClient = PcLinkClient(log = { msg -> Log.i(TAG, msg) })
 
   @Volatile private var stopped = false
+  @Volatile private var lastNetworkAvailable: Boolean? = null
+  @Volatile private var lastActiveNetwork: Network? = null
   private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
   private val graph: AppGraph get() = (application as HakuApplication).graph
@@ -69,13 +77,22 @@ class PcConnectService : Service() {
         if (!startForegroundConnectedDevice(buildOngoingNotification(), startId)) {
           return START_NOT_STICKY
         }
+        val gen = intent.getLongExtra(EXTRA_GEN, -1L)
+        if (staleOrStop(gen)) {
+          return START_NOT_STICKY
+        }
         serviceScope.launch {
           lifecycleMutex.withLock {
-            if (!stopped) startLinkClient()
+            if (!staleOrStop(gen)) startLinkClient(gen)
           }
         }
       }
       ACTION_STOP -> {
+        if (!controller.shouldServiceRun(-1L)) {
+          shutdownAndStop()
+        }
+      }
+      ACTION_STOP_FROM_NOTIFICATION -> {
         controller.stopFromService()
         shutdownAndStop()
       }
@@ -120,54 +137,82 @@ class PcConnectService : Service() {
     false
   }
 
-  private suspend fun startLinkClient() {
-    val link = graph.io { externalMemory.pcLink() }
-    if (link == null) {
-      shutdownAndStop()
-      return
+  private fun staleOrStop(gen: Long): Boolean =
+    when (decideServiceStart(stopped, controller.shouldServiceRun(-1L), controller.shouldServiceRun(gen))) {
+      ServiceStartDecision.PROCEED -> false
+      ServiceStartDecision.SKIP_QUIETLY -> true
+      ServiceStartDecision.SHUTDOWN_AND_STOP -> {
+        shutdownAndStop()
+        true
+      }
     }
-    val now = System.currentTimeMillis()
-    graph.io { PcConnectController.ensureExternalRecords(externalMemory, now) }
-    if (stopped) return
 
-    registerNetworkCallback()
-    if (stopped) {
-      unregisterNetworkCallback()
-      return
-    }
-    controller.setServiceRunning(true)
-    linkClient.start(
-      link = link,
-      isNetworkReady = { !stopped && controller.hasValidatedInternet() },
-      onStatus = { status ->
-        if (!stopped) controller.onLinkStatusChanged(status)
-      },
-      onUnpaired = {
-        serviceScope.launch {
-          controller.unpair()
+  private suspend fun startLinkClient(gen: Long) {
+    try {
+      if (staleOrStop(gen)) return
+      val link = graph.io { externalMemory.pcLink() }
+      if (staleOrStop(gen)) return
+      if (link == null) {
+        shutdownAndStop()
+        return
+      }
+      val now = System.currentTimeMillis()
+      graph.io { PcConnectController.ensureExternalRecords(externalMemory, now) }
+      if (staleOrStop(gen)) return
+
+      registerNetworkCallback()
+      if (staleOrStop(gen)) {
+        if (!stopped) unregisterNetworkCallback()
+        return
+      }
+      controller.setServiceRunning(true)
+      linkClient.start(
+        link = link,
+        isNetworkReady = { !stopped && controller.hasValidatedInternet() },
+        onStatus = { status ->
+          if (!stopped) controller.onLinkStatusChanged(status)
+        },
+        onUnpaired = {
+          serviceScope.launch {
+            controller.unpair(notifyDesktop = false)
+          }
+        },
+        dispatchJsonRpc = { reqBytes ->
+          val t0 = System.currentTimeMillis()
+          ExternalMcpProtocol.handleJsonRpc(
+            body = reqBytes,
+            versionName = BuildConfig.VERSION_NAME,
+            callTool = ::handleToolCall,
+            onToolCallLogged = { tool, outcome, chars ->
+              Log.i(TAG, "tools/call tool=$tool outcome=$outcome chars=$chars ms=${System.currentTimeMillis() - t0}")
+              if (outcome == ExternalOutcome.NEEDS_CONSENT) Log.i(TAG, "consent pending")
+            },
+          )
+        },
+      )
+      if (staleOrStop(gen)) {
+        if (!stopped) {
+          runCatching { linkClient.stop() }
+          controller.setServiceRunning(false)
+          unregisterNetworkCallback()
         }
-      },
-      dispatchJsonRpc = { reqBytes ->
-        val t0 = System.currentTimeMillis()
-        ExternalMcpProtocol.handleJsonRpc(
-          body = reqBytes,
-          versionName = BuildConfig.VERSION_NAME,
-          callTool = ::handleToolCall,
-          onToolCallLogged = { tool, outcome, chars ->
-            Log.i(TAG, "tools/call tool=$tool outcome=$outcome chars=$chars ms=${System.currentTimeMillis() - t0}")
-            if (outcome == ExternalOutcome.NEEDS_CONSENT) Log.i(TAG, "consent pending")
-          },
-        )
-      },
-    )
-    if (stopped) {
-      runCatching { linkClient.stop() }
-      controller.setServiceRunning(false)
-      unregisterNetworkCallback()
+        return
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "startLinkClient failed: ${e::class.simpleName}")
+      if (!staleOrStop(gen)) {
+        controller.setError(PcConnectController.READ_FAILED_ERROR)
+        shutdownAndStop()
+      }
     }
   }
 
+  @Synchronized
   private fun registerNetworkCallback() {
+    lastNetworkAvailable = null
+    lastActiveNetwork = null
     if (networkCallback != null) return
     val cm = getSystemService(ConnectivityManager::class.java) ?: return
     val request = NetworkRequest.Builder()
@@ -184,7 +229,10 @@ class PcConnectService : Service() {
       .onFailure { networkCallback = null }
   }
 
+  @Synchronized
   private fun unregisterNetworkCallback() {
+    lastNetworkAvailable = null
+    lastActiveNetwork = null
     val cb = networkCallback ?: return
     networkCallback = null
     runCatching {
@@ -195,6 +243,12 @@ class PcConnectService : Service() {
   private fun onNetworkChanged() {
     if (stopped) return
     val netUp = controller.hasValidatedInternet()
+    val activeNet = getSystemService(ConnectivityManager::class.java)?.activeNetwork
+    if (netUp == lastNetworkAvailable && (!netUp || activeNet == lastActiveNetwork)) {
+      return
+    }
+    lastNetworkAvailable = netUp
+    lastActiveNetwork = activeNet
     if (!netUp) {
       controller.onLinkStatusChanged(PcLinkConnStatus.WAITING_NETWORK)
     }
@@ -277,7 +331,7 @@ class PcConnectService : Service() {
     val stop = PendingIntent.getService(
       this,
       STOP_REQUEST_CODE,
-      stopIntent(this),
+      notificationStopIntent(this),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
     val lockScreen = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -311,14 +365,37 @@ class PcConnectService : Service() {
 
     const val ACTION_START = "com.bbpillow.haku.pcconnect.START"
     const val ACTION_STOP = "com.bbpillow.haku.pcconnect.STOP"
+    const val ACTION_STOP_FROM_NOTIFICATION = "com.bbpillow.haku.pcconnect.STOP_FROM_NOTIFICATION"
+    private const val EXTRA_GEN = "gen"
 
-    fun startIntent(context: Context): Intent = Intent(context, PcConnectService::class.java).setAction(ACTION_START)
+    fun startIntent(context: Context, gen: Long = -1L): Intent =
+      Intent(context, PcConnectService::class.java).setAction(ACTION_START).putExtra(EXTRA_GEN, gen)
 
-    fun stopIntent(context: Context): Intent = Intent(context, PcConnectService::class.java).setAction(ACTION_STOP)
+    fun stopIntent(context: Context, gen: Long = -1L): Intent =
+      Intent(context, PcConnectService::class.java).setAction(ACTION_STOP).putExtra(EXTRA_GEN, gen)
+
+    fun notificationStopIntent(context: Context): Intent =
+      Intent(context, PcConnectService::class.java).setAction(ACTION_STOP_FROM_NOTIFICATION)
   }
 }
 
 private const val PC_CONNECT_REVOKED_MESSAGE = "the user turned off the PC connection"
+
+internal enum class ServiceStartDecision {
+  PROCEED,
+  SKIP_QUIETLY,
+  SHUTDOWN_AND_STOP,
+}
+
+internal fun decideServiceStart(
+  stopped: Boolean,
+  anyShouldRun: Boolean,
+  genShouldRun: Boolean,
+): ServiceStartDecision = when {
+  !anyShouldRun -> ServiceStartDecision.SHUTDOWN_AND_STOP
+  stopped || !genShouldRun -> ServiceStartDecision.SKIP_QUIETLY
+  else -> ServiceStartDecision.PROCEED
+}
 
 internal fun hasEligibleReadGrant(
   repo: ExternalMemoryRepository,
