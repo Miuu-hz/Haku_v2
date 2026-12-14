@@ -60,6 +60,5 @@ object PcLinkConstants {
   const val DIR_P2M = "p2m"
   const val DIR_M2P = "m2p"
   const val MAX_SEQ = 2_000_000_000L
-  const val POLL_HOLD_MS = 25_000L
   const val DEFAULT_RELAY_BASE_URL = "https://relay.phopy.net"
 }

@@ -41,9 +41,7 @@ data class PcConnectServerState(
   val pendingPairing: PendingPairingUi? = null,
   val pairingInProgress: Boolean = false,
   val error: String? = null,
-) {
-  val running: Boolean get() = enabled && status != PcLinkConnStatus.OFF
-}
+)
 
 internal sealed interface LinkReadResult {
   data class Ok(val link: PcLinkRecord?) : LinkReadResult
@@ -61,6 +59,7 @@ internal class PcConnectTransitionCoordinator(
   private val readLink: suspend () -> LinkReadResult,
   private val getEnabledPref: () -> Boolean,
   private val setEnabledPref: (Boolean) -> Unit,
+  private val getAcceptingCalls: () -> Boolean,
   private val setAcceptingCalls: (Boolean) -> Unit,
   private val isServiceRunning: () -> Boolean,
   private val isNetworkReady: () -> Boolean,
@@ -68,8 +67,10 @@ internal class PcConnectTransitionCoordinator(
   private val saveAndEnsurePairing: suspend (record: PcLinkRecord, nowMs: Long) -> Boolean,
   private val deletePairingAndRevoke: suspend () -> Unit,
   private val clearGrantsAndContinuations: suspend () -> Unit,
-  private val startService: (silent: Boolean) -> Unit,
-  private val stopService: () -> Unit,
+  private val cancelPendingOnStop: () -> Unit = {},
+  private val removeAllPrefs: () -> Unit = {},
+  private val startService: (silent: Boolean, gen: Long) -> Unit,
+  private val stopService: (gen: Long) -> Unit,
   private val notifyExternalDataChanged: () -> Unit = {},
   private val updateState: ((PcConnectServerState) -> PcConnectServerState) -> Unit,
   private val nowMs: () -> Long = System::currentTimeMillis,
@@ -77,6 +78,9 @@ internal class PcConnectTransitionCoordinator(
   fun currentGen(): Long = transitionGen.get()
 
   fun bumpGen(): Long = transitionGen.incrementAndGet()
+
+  fun shouldServiceRun(gen: Long): Boolean =
+    getAcceptingCalls() && getEnabledPref() && (gen < 0L || transitionGen.get() == gen)
 
   suspend fun autoConnectIfEnabled() {
     if (!getEnabledPref() || isServiceRunning()) return
@@ -113,7 +117,7 @@ internal class PcConnectTransitionCoordinator(
             ensureRecords(nowMs())
             if (transitionGen.get() != gen || !getEnabledPref() || isServiceRunning()) return@withLock
             setAcceptingCalls(true)
-            startService(true)
+            startService(true, gen)
           }
         }
       }
@@ -193,7 +197,7 @@ internal class PcConnectTransitionCoordinator(
                 error = null,
               )
             }
-            startService(false)
+            startService(false, gen)
           }
         }
       }
@@ -202,20 +206,23 @@ internal class PcConnectTransitionCoordinator(
 
   fun beginStop(stopServiceNow: Boolean = true): Long {
     val gen = transitionGen.incrementAndGet()
+    cancelPendingOnStop()
     setEnabledPref(false)
     setAcceptingCalls(false)
-    if (stopServiceNow) stopService()
+    if (stopServiceNow) stopService(gen)
     updateState {
       it.copy(
         enabled = false,
         status = PcLinkConnStatus.OFF,
+        pendingPairing = null,
+        pairingInProgress = false,
         error = null,
       )
     }
     return gen
   }
 
-  suspend fun finishStop() {
+  suspend fun finishStop(@Suppress("UNUSED_PARAMETER") gen: Long) {
     transitionMutex.withLock {
       clearGrantsAndContinuations()
     }
@@ -226,7 +233,7 @@ internal class PcConnectTransitionCoordinator(
     val gen = transitionGen.incrementAndGet()
     setEnabledPref(false)
     setAcceptingCalls(false)
-    stopService()
+    stopService(gen)
     updateState {
       it.copy(
         enabled = false,
@@ -240,17 +247,43 @@ internal class PcConnectTransitionCoordinator(
     return gen
   }
 
-  suspend fun finishUnpair(beforeDbCleanup: suspend () -> Unit = {}) {
-    beforeDbCleanup()
+  suspend fun finishUnpair(
+    gen: Long,
+    afterDbCleanup: suspend (oldLink: PcLinkRecord?) -> Unit = {},
+  ) {
+    var didDelete = false
+    var oldLink: PcLinkRecord? = null
     transitionMutex.withLock {
-      deletePairingAndRevoke()
+      clearGrantsAndContinuations()
+      if (transitionGen.get() == gen) {
+        oldLink = (readLink() as? LinkReadResult.Ok)?.link
+        deletePairingAndRevoke()
+        didDelete = true
+      }
     }
     notifyExternalDataChanged()
+    if (didDelete) {
+      afterDbCleanup(oldLink)
+    }
+  }
+
+  suspend fun forgetAll(afterDbCleanup: suspend (oldLink: PcLinkRecord?) -> Unit = {}) {
+    val gen = beginUnpair()
+    removeAllPrefs()
+    finishUnpair(gen, afterDbCleanup = afterDbCleanup)
   }
 
   suspend fun activateConfirmedPairing(gen: Long, record: PcLinkRecord): Boolean {
     return transitionMutex.withLock {
-      if (transitionGen.get() != gen) return@withLock false
+      if (transitionGen.get() != gen) {
+        updateState { it.copy(pairingInProgress = false, pendingPairing = null) }
+        return@withLock false
+      }
+      clearGrantsAndContinuations()
+      if (transitionGen.get() != gen) {
+        updateState { it.copy(pairingInProgress = false, pendingPairing = null) }
+        return@withLock false
+      }
       val saved = saveAndEnsurePairing(record, nowMs())
       if (!saved) {
         if (transitionGen.get() == gen) {
@@ -261,10 +294,16 @@ internal class PcConnectTransitionCoordinator(
               error = "บันทึกการจับคู่ไม่สำเร็จ กรุณาลองใหม่",
             )
           }
+        } else {
+          updateState { it.copy(pairingInProgress = false, pendingPairing = null) }
         }
         return@withLock false
       }
-      if (transitionGen.get() != gen) return@withLock false
+      if (transitionGen.get() != gen) {
+        updateState { it.copy(pairingInProgress = false, pendingPairing = null) }
+        return@withLock false
+      }
+      val nextGen = transitionGen.incrementAndGet()
       setEnabledPref(true)
       setAcceptingCalls(true)
       updateState {
@@ -277,7 +316,7 @@ internal class PcConnectTransitionCoordinator(
           error = null,
         )
       }
-      startService(false)
+      startService(false, nextGen)
       true
     }
   }
@@ -307,6 +346,7 @@ class PcConnectController(private val app: Application) {
 
   private val transitionMutex = Mutex()
   private val transitionGen = AtomicLong(0L)
+  private val pairingOpSeq = AtomicLong(0L)
 
   private val coordinator = PcConnectTransitionCoordinator(
     transitionMutex = transitionMutex,
@@ -314,6 +354,7 @@ class PcConnectController(private val app: Application) {
     readLink = ::readPcLink,
     getEnabledPref = { prefs.getBoolean(KEY_ENABLED, false) },
     setEnabledPref = { enabled -> prefs.edit().putBoolean(KEY_ENABLED, enabled).apply() },
+    getAcceptingCalls = { acceptingCalls },
     setAcceptingCalls = { accepting -> acceptingCalls = accepting },
     isServiceRunning = { serviceRunning },
     isNetworkReady = { hasValidatedInternet() },
@@ -342,7 +383,9 @@ class PcConnectController(private val app: Application) {
     clearGrantsAndContinuations = {
       graph.safeIo { externalGateway.clearGrantsAndContinuations(PcConnectConfig.CONNECTION_ID) }
     },
-    startService = { silent -> startServiceSafely(PcConnectService.startIntent(app), silent = silent) },
+    cancelPendingOnStop = ::cancelPendingPairingOnStop,
+    removeAllPrefs = { prefs.edit().remove(KEY_PHONE_ID).remove(KEY_ENABLED).apply() },
+    startService = { silent, gen -> startServiceSafely(PcConnectService.startIntent(app, gen), silent = silent) },
     stopService = ::stopServiceUnconditionally,
     notifyExternalDataChanged = { graph.externalDataVersion.update { it + 1 } },
     updateState = { transform -> _state.update(transform) },
@@ -371,45 +414,93 @@ class PcConnectController(private val app: Application) {
    * while immediately revoking grants, pending consent requests, and paged read continuations.
    */
   fun stop() {
-    coordinator.beginStop(stopServiceNow = true)
+    val gen = coordinator.beginStop(stopServiceNow = true)
     graph.scope.launch {
-      coordinator.finishStop()
+      coordinator.finishStop(gen)
     }
   }
 
   internal fun stopFromService() {
-    coordinator.beginStop(stopServiceNow = false)
+    val gen = coordinator.beginStop(stopServiceNow = false)
     graph.scope.launch {
-      coordinator.finishStop()
+      coordinator.finishStop(gen)
     }
   }
 
-  fun unpair() {
+  fun unpair(notifyDesktop: Boolean = true) {
     val stalePending = activePendingPairing
     activePendingPairing = null
-    coordinator.beginUnpair()
+    pairingOpSeq.incrementAndGet()
+    val gen = coordinator.beginUnpair()
     graph.scope.launch {
       coordinator.finishUnpair(
-        beforeDbCleanup = {
+        gen = gen,
+        afterDbCleanup = { oldLink ->
+          if (notifyDesktop && oldLink != null) {
+            withContext(Dispatchers.IO) { linkClient.notifyUnpaired(oldLink) }
+          }
           if (stalePending != null) {
-            withContext(Dispatchers.IO) { linkClient.cancelPairing(stalePending) }
+            try {
+              withContext(Dispatchers.IO) { linkClient.cancelPairing(stalePending) }
+            } finally {
+              stalePending.secrets.rootKey.fill(0)
+              stalePending.secrets.authKey.fill(0)
+            }
           }
         },
       )
     }
   }
 
+  suspend fun forgetAll() {
+    val stalePending = activePendingPairing
+    activePendingPairing = null
+    stalePending?.secrets?.rootKey?.fill(0)
+    stalePending?.secrets?.authKey?.fill(0)
+    pairingOpSeq.incrementAndGet()
+    coordinator.forgetAll { oldLink ->
+      if (oldLink != null) {
+        graph.scope.launch(Dispatchers.IO) { linkClient.notifyUnpaired(oldLink) }
+      }
+      if (stalePending != null) {
+        graph.scope.launch(Dispatchers.IO) { linkClient.cancelPairing(stalePending) }
+      }
+    }
+  }
+
+  private fun cancelPendingPairingOnStop() {
+    pairingOpSeq.incrementAndGet()
+    val stale = activePendingPairing
+    activePendingPairing = null
+    if (stale != null) {
+      graph.scope.launch(Dispatchers.IO) {
+        try {
+          linkClient.cancelPairing(stale)
+        } finally {
+          stale.secrets.rootKey.fill(0)
+          stale.secrets.authKey.fill(0)
+        }
+      }
+    }
+  }
+
   fun startPairing(pairingCode: String) {
     if (_state.value.pairingInProgress) return
     val gen = coordinator.currentGen()
+    val opId = pairingOpSeq.incrementAndGet()
     val previousPending = activePendingPairing
     activePendingPairing = null
     _state.update { it.copy(pairingInProgress = true, error = null) }
     graph.scope.launch {
-      if (previousPending != null) {
-        withContext(Dispatchers.IO) { linkClient.cancelPairing(previousPending) }
-      }
       try {
+        if (previousPending != null) {
+          try {
+            withContext(Dispatchers.IO) { linkClient.cancelPairing(previousPending) }
+          } finally {
+            previousPending.secrets.rootKey.fill(0)
+            previousPending.secrets.authKey.fill(0)
+          }
+        }
         val pending = withContext(Dispatchers.IO) {
           linkClient.startPairing(
             pairingCode = pairingCode,
@@ -417,8 +508,16 @@ class PcConnectController(private val app: Application) {
             phoneLabel = phoneLabel(),
           )
         }
-        if (coordinator.currentGen() != gen) {
-          withContext(Dispatchers.IO) { linkClient.cancelPairing(pending) }
+        if (coordinator.currentGen() != gen || pairingOpSeq.get() != opId) {
+          try {
+            withContext(Dispatchers.IO) { linkClient.cancelPairing(pending) }
+          } finally {
+            pending.secrets.rootKey.fill(0)
+            pending.secrets.authKey.fill(0)
+          }
+          if (pairingOpSeq.get() == opId) {
+            _state.update { it.copy(pairingInProgress = false, pendingPairing = null) }
+          }
           return@launch
         }
         activePendingPairing = pending
@@ -436,7 +535,7 @@ class PcConnectController(private val app: Application) {
         throw e
       } catch (e: Exception) {
         Log.w(TAG, "startPairing failed: ${e::class.simpleName}")
-        if (coordinator.currentGen() == gen) {
+        if (coordinator.currentGen() == gen && pairingOpSeq.get() == opId) {
           _state.update {
             it.copy(
               pairingInProgress = false,
@@ -444,27 +543,39 @@ class PcConnectController(private val app: Application) {
               error = mapPairingError(e),
             )
           }
+        } else if (pairingOpSeq.get() == opId) {
+          _state.update { it.copy(pairingInProgress = false, pendingPairing = null) }
+        }
+      } finally {
+        if (pairingOpSeq.get() == opId) {
+          _state.update { it.copy(pairingInProgress = false) }
         }
       }
     }
   }
 
   fun confirmPairing() {
-    val pending = activePendingPairing ?: return
     if (_state.value.pairingInProgress) return
+    val pending = activePendingPairing ?: return
+    activePendingPairing = null
     val gen = coordinator.currentGen()
+    val opId = pairingOpSeq.incrementAndGet()
     _state.update { it.copy(pairingInProgress = true, error = null) }
     graph.scope.launch {
       try {
         val record = withContext(Dispatchers.IO) { linkClient.confirmPairing(pending) }
-        activePendingPairing = null
+        if (coordinator.currentGen() != gen || pairingOpSeq.get() != opId) {
+          if (pairingOpSeq.get() == opId) {
+            _state.update { it.copy(pairingInProgress = false, pendingPairing = null) }
+          }
+          return@launch
+        }
         coordinator.activateConfirmedPairing(gen, record)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        activePendingPairing = null
         Log.w(TAG, "confirmPairing failed: ${e::class.simpleName}")
-        if (coordinator.currentGen() == gen) {
+        if (coordinator.currentGen() == gen && pairingOpSeq.get() == opId) {
           _state.update {
             it.copy(
               pairingInProgress = false,
@@ -472,12 +583,21 @@ class PcConnectController(private val app: Application) {
               error = mapPairingError(e),
             )
           }
+        } else if (pairingOpSeq.get() == opId) {
+          _state.update { it.copy(pairingInProgress = false, pendingPairing = null) }
+        }
+      } finally {
+        pending.secrets.rootKey.fill(0)
+        pending.secrets.authKey.fill(0)
+        if (pairingOpSeq.get() == opId) {
+          _state.update { it.copy(pairingInProgress = false) }
         }
       }
     }
   }
 
   fun cancelPairing() {
+    pairingOpSeq.incrementAndGet()
     val pending = activePendingPairing
     activePendingPairing = null
     _state.update {
@@ -489,10 +609,17 @@ class PcConnectController(private val app: Application) {
     }
     if (pending != null) {
       graph.scope.launch(Dispatchers.IO) {
-        linkClient.cancelPairing(pending)
+        try {
+          linkClient.cancelPairing(pending)
+        } finally {
+          pending.secrets.rootKey.fill(0)
+          pending.secrets.authKey.fill(0)
+        }
       }
     }
   }
+
+  internal fun shouldServiceRun(gen: Long): Boolean = coordinator.shouldServiceRun(gen)
 
   internal fun setServiceRunning(running: Boolean) {
     serviceRunning = running
@@ -526,8 +653,8 @@ class PcConnectController(private val app: Application) {
     LinkReadResult.Failed
   }
 
-  private fun stopServiceUnconditionally() {
-    val sent = runCatching { app.startService(PcConnectService.stopIntent(app)) }.isSuccess
+  private fun stopServiceUnconditionally(gen: Long) {
+    val sent = runCatching { app.startService(PcConnectService.stopIntent(app, gen)) }.isSuccess
     if (!sent) runCatching { app.stopService(Intent(app, PcConnectService::class.java)) }
   }
 

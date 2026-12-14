@@ -11,6 +11,7 @@ import com.bbpillow.haku.network.external.ExternalProjectRecord
 import com.bbpillow.haku.network.external.PcConnectConfig
 import com.bbpillow.haku.network.external.PcLinkRecord
 import com.bbpillow.haku.surface.settings.PcLinkConnStatus
+import com.bbpillow.haku.surface.settings.PendingPairingUi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -32,6 +33,13 @@ class PcConnectControllerTest {
     mailbox = "AAAAAAAAAAAAAAAAAAAAAA",
     rootKeyBase64Url = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     createdEpochMs = 1_000L,
+  )
+
+  private val sampleGrant = ExternalGrantRecord(
+    connectionId = PcConnectConfig.CONNECTION_ID,
+    projectId = PcConnectConfig.PROJECT_ID,
+    untilEpochMs = 3_605_000L,
+    once = false,
   )
 
   @Test
@@ -126,9 +134,9 @@ class PcConnectControllerTest {
     }
     readEntered1.await()
 
-    hStop.coordinator.beginStop(stopServiceNow = true)
+    val stopGen = hStop.coordinator.beginStop(stopServiceNow = true)
     val stopCleanupJob = launch(Dispatchers.Default) {
-      hStop.coordinator.finishStop()
+      hStop.coordinator.finishStop(stopGen)
     }
     releaseRead1.complete(Unit)
 
@@ -160,9 +168,9 @@ class PcConnectControllerTest {
     }
     readEntered2.await()
 
-    hUnpair.coordinator.beginUnpair()
+    val unpairGen = hUnpair.coordinator.beginUnpair()
     val unpairCleanupJob = launch(Dispatchers.Default) {
-      hUnpair.coordinator.finishUnpair()
+      hUnpair.coordinator.finishUnpair(unpairGen)
     }
     releaseRead2.complete(Unit)
 
@@ -202,8 +210,8 @@ class PcConnectControllerTest {
       readLink = { LinkReadResult.Ok(sampleLink) },
     )
 
-    harness.coordinator.beginUnpair()
-    harness.coordinator.finishUnpair()
+    val unpairGen = harness.coordinator.beginUnpair()
+    harness.coordinator.finishUnpair(unpairGen)
 
     assertEquals(1, harness.stopServiceCalls, "unpair() must stopService unconditionally")
     assertEquals(1, harness.deletePairingCalls)
@@ -215,21 +223,323 @@ class PcConnectControllerTest {
     assertNull(harness.state.value.pairedDesktopName)
   }
 
+  @Test
+  fun shouldServiceRunRejectsStaleGenerationsAcrossStopAndRestart() = runBlocking {
+    val harness = TestHarness(initialEnabled = false, readLink = { LinkReadResult.Ok(sampleLink) })
+    assertFalse(harness.coordinator.shouldServiceRun(-1L))
+    assertFalse(harness.coordinator.shouldServiceRun(0L))
+
+    val gen1 = harness.coordinator.bumpGen()
+    harness.coordinator.start(gen1)
+    assertEquals(gen1, harness.lastStartGen)
+    assertTrue(harness.coordinator.shouldServiceRun(gen1))
+    assertTrue(harness.coordinator.shouldServiceRun(-1L))
+    assertEquals(
+      ServiceStartDecision.PROCEED,
+      decideServiceStart(
+        stopped = false,
+        anyShouldRun = harness.coordinator.shouldServiceRun(-1L),
+        genShouldRun = harness.coordinator.shouldServiceRun(gen1),
+      ),
+    )
+
+    val stopGen = harness.coordinator.beginStop(stopServiceNow = true)
+    assertEquals(stopGen, harness.lastStopGen)
+    assertFalse(harness.coordinator.shouldServiceRun(gen1))
+    assertFalse(harness.coordinator.shouldServiceRun(stopGen))
+    assertFalse(harness.coordinator.shouldServiceRun(-1L))
+    assertEquals(
+      ServiceStartDecision.SHUTDOWN_AND_STOP,
+      decideServiceStart(
+        stopped = false,
+        anyShouldRun = harness.coordinator.shouldServiceRun(-1L),
+        genShouldRun = harness.coordinator.shouldServiceRun(gen1),
+      ),
+    )
+
+    val gen3 = harness.coordinator.bumpGen()
+    harness.coordinator.start(gen3)
+    assertEquals(gen3, harness.lastStartGen)
+    assertFalse(harness.coordinator.shouldServiceRun(gen1), "stale ACTION_START gen must be rejected")
+    assertFalse(harness.coordinator.shouldServiceRun(stopGen), "stop gen must be rejected")
+    assertTrue(harness.coordinator.shouldServiceRun(gen3), "active gen must run")
+    assertTrue(harness.coordinator.shouldServiceRun(-1L), "untyped check stays true while active")
+    assertEquals(
+      ServiceStartDecision.SKIP_QUIETLY,
+      decideServiceStart(
+        stopped = false,
+        anyShouldRun = harness.coordinator.shouldServiceRun(-1L),
+        genShouldRun = harness.coordinator.shouldServiceRun(gen1),
+      ),
+      "stale start while newer gen is active must skip quietly without shutdownAndStop",
+    )
+    assertEquals(
+      ServiceStartDecision.PROCEED,
+      decideServiceStart(
+        stopped = false,
+        anyShouldRun = harness.coordinator.shouldServiceRun(-1L),
+        genShouldRun = harness.coordinator.shouldServiceRun(gen3),
+      ),
+    )
+    assertEquals(
+      ServiceStartDecision.SKIP_QUIETLY,
+      decideServiceStart(stopped = true, anyShouldRun = true, genShouldRun = true),
+    )
+    assertEquals(
+      ServiceStartDecision.SHUTDOWN_AND_STOP,
+      decideServiceStart(stopped = true, anyShouldRun = false, genShouldRun = false),
+    )
+  }
+
+  @Test
+  fun finishStopAfterNewerStartStillClearsGrants() = runBlocking {
+    val harness = TestHarness(initialEnabled = true, readLink = { LinkReadResult.Ok(sampleLink) })
+    harness.repo.putGrant(sampleGrant)
+    assertEquals(1, harness.repo.grants().size)
+
+    val stopGen = harness.coordinator.beginStop(stopServiceNow = true)
+    harness.coordinator.start()
+    harness.coordinator.finishStop(stopGen)
+
+    assertTrue(harness.repo.grants().isEmpty(), "delayed finishStop must still clear grants after newer start")
+    assertNull(
+      harness.repo.activeGrant(
+        PcConnectConfig.CONNECTION_ID,
+        PcConnectConfig.PROJECT_ID,
+        1_000L,
+        ExternalGrantRecord.SCOPE_READ,
+      ),
+    )
+    assertEquals(1, harness.clearGrantsCalls)
+    assertEquals(1, harness.notifyDataCalls)
+    assertTrue(harness.enabledPref)
+    assertTrue(harness.acceptingCalls)
+    assertTrue(harness.state.value.enabled)
+  }
+
+  @Test
+  fun activateConfirmedPairingClearsGrantsBeforeSavingAndDelayedUnpairPreservesNewPairingWhileClearingGrants() =
+    runBlocking {
+      // 1) activateConfirmedPairing clears existing grants BEFORE saving the new pairing record
+      val newRecord = sampleLink.copy(pairId = "1112131415161718191a1b1c1d1e1f20", desktopName = "New Desktop")
+      var grantsAtSaveTime = -1
+      lateinit var hActivate: TestHarness
+      hActivate = TestHarness(
+        initialEnabled = false,
+        readLink = { LinkReadResult.Ok(hActivate.repo.pcLink()) },
+        onBeforeSave = { grantsAtSaveTime = hActivate.repo.grants().size },
+      )
+      hActivate.repo.putGrant(sampleGrant)
+      assertEquals(1, hActivate.repo.grants().size)
+
+      val gen = hActivate.coordinator.currentGen()
+      assertTrue(hActivate.coordinator.activateConfirmedPairing(gen, newRecord))
+      assertEquals(0, grantsAtSaveTime, "existing grants must be cleared before saving new pairing")
+      assertTrue(hActivate.repo.grants().isEmpty())
+      assertEquals(newRecord, hActivate.repo.pcLink())
+
+      // 2) Delayed finishUnpair(oldGen) after a new pairing keeps the new pairing row but clears grants
+      lateinit var hUnpair: TestHarness
+      hUnpair = TestHarness(
+        initialEnabled = true,
+        readLink = { LinkReadResult.Ok(hUnpair.repo.pcLink()) },
+      )
+      hUnpair.repo.putPcLink(sampleLink)
+      hUnpair.repo.putGrant(sampleGrant)
+
+      val oldGen = hUnpair.coordinator.beginUnpair()
+      var cleanupCalled = false
+      val activated = hUnpair.coordinator.activateConfirmedPairing(oldGen, newRecord)
+      assertTrue(activated)
+      val activeGen = hUnpair.lastStartGen
+      assertNotNull(activeGen)
+      assertTrue(activeGen > oldGen, "activateConfirmedPairing must bump generation")
+
+      // Simulate a grant arriving before delayed finishUnpair(oldGen) executes
+      hUnpair.repo.putGrant(sampleGrant)
+      hUnpair.coordinator.finishUnpair(oldGen) { cleanupCalled = true }
+
+      assertEquals(newRecord, hUnpair.repo.pcLink(), "delayed finishUnpair must keep the new pairing row")
+      assertEquals(0, hUnpair.deletePairingCalls, "stale finishUnpair must not delete new pairing")
+      assertFalse(cleanupCalled, "stale finishUnpair must not run afterDbCleanup")
+      assertTrue(hUnpair.repo.grants().isEmpty(), "delayed finishUnpair must still clear grants")
+      assertTrue(hUnpair.enabledPref)
+      assertTrue(hUnpair.acceptingCalls)
+      assertTrue(hUnpair.coordinator.shouldServiceRun(activeGen))
+    }
+
+  @Test
+  fun staleActivateConfirmedPairingClearsPairingInProgressAndPendingPairing() = runBlocking {
+    // Case 1: gen becomes stale before activateConfirmedPairing enters transitionMutex while pairingInProgress == true
+    val hStaleBefore = TestHarness(
+      initialEnabled = false,
+      initialState = PcConnectServerState(
+        enabled = false,
+        status = PcLinkConnStatus.OFF,
+        pendingPairing = PendingPairingUi("PC", "123456"),
+        pairingInProgress = true,
+      ),
+      readLink = { LinkReadResult.Ok(sampleLink) },
+    )
+    val staleGen1 = hStaleBefore.coordinator.currentGen()
+    hStaleBefore.coordinator.bumpGen()
+    assertTrue(hStaleBefore.state.value.pairingInProgress)
+    assertNotNull(hStaleBefore.state.value.pendingPairing)
+
+    val activated1 = hStaleBefore.coordinator.activateConfirmedPairing(staleGen1, sampleLink)
+    assertFalse(activated1)
+    assertEquals(0, hStaleBefore.savePairingCalls)
+    assertFalse(hStaleBefore.state.value.pairingInProgress, "stale exit must clear pairingInProgress")
+    assertNull(hStaleBefore.state.value.pendingPairing, "stale exit must clear pendingPairing")
+
+    // Case 2: gen becomes stale mid-save while pairingInProgress == true
+    lateinit var hStaleMid: TestHarness
+    hStaleMid = TestHarness(
+      initialEnabled = false,
+      initialState = PcConnectServerState(
+        enabled = false,
+        status = PcLinkConnStatus.OFF,
+        pendingPairing = PendingPairingUi("PC", "123456"),
+        pairingInProgress = true,
+      ),
+      readLink = { LinkReadResult.Ok(sampleLink) },
+      onBeforeSave = { hStaleMid.coordinator.bumpGen() },
+    )
+    val staleGen2 = hStaleMid.coordinator.currentGen()
+    assertTrue(hStaleMid.state.value.pairingInProgress)
+
+    val activated2 = hStaleMid.coordinator.activateConfirmedPairing(staleGen2, sampleLink)
+    assertFalse(activated2)
+    assertFalse(hStaleMid.state.value.pairingInProgress, "mid-save stale exit must clear pairingInProgress")
+    assertNull(hStaleMid.state.value.pendingPairing, "mid-save stale exit must clear pendingPairing")
+
+    // Case 3: beginStop clears pendingPairing, pairingInProgress, and cancels pending pairing
+    val hStop = TestHarness(
+      initialEnabled = true,
+      initialState = PcConnectServerState(
+        enabled = true,
+        status = PcLinkConnStatus.CONNECTED,
+        pendingPairing = PendingPairingUi("PC", "123456"),
+        pairingInProgress = true,
+      ),
+      readLink = { LinkReadResult.Ok(sampleLink) },
+    )
+    hStop.coordinator.beginStop(stopServiceNow = true)
+    assertFalse(hStop.state.value.pairingInProgress)
+    assertNull(hStop.state.value.pendingPairing)
+    assertEquals(1, hStop.cancelPendingOnStopCalls)
+  }
+
+  @Test
+  fun forgetAllClearsStatePrefsPhoneIdGrantsAndPairing() = runBlocking {
+    lateinit var harness: TestHarness
+    harness = TestHarness(
+      initialEnabled = true,
+      initialState = PcConnectServerState(
+        enabled = true,
+        status = PcLinkConnStatus.CONNECTED,
+        pairedDesktopName = sampleLink.desktopName,
+        pendingPairing = PendingPairingUi("Other PC", "654321"),
+        pairingInProgress = true,
+        error = "previous error",
+      ),
+      readLink = { LinkReadResult.Ok(harness.repo.pcLink()) },
+    )
+    harness.prefsMap["phone_id"] = "0123456789abcdef0123456789abcdef"
+    harness.repo.putPcLink(sampleLink)
+    harness.repo.putGrant(sampleGrant)
+
+    var notifiedOldLink: PcLinkRecord? = null
+    harness.coordinator.forgetAll { oldLink ->
+      notifiedOldLink = oldLink
+    }
+
+    assertNull(harness.state.value.pairedDesktopName)
+    assertNull(harness.state.value.pendingPairing)
+    assertFalse(harness.state.value.pairingInProgress)
+    assertFalse(harness.state.value.enabled)
+    assertFalse(harness.enabledPref)
+    assertEquals(PcLinkConnStatus.OFF, harness.state.value.status)
+    assertNull(harness.state.value.error)
+    assertFalse("phone_id" in harness.prefsMap, "forgetAll must remove phone_id from prefs")
+    assertFalse("enabled" in harness.prefsMap, "forgetAll must remove enabled from prefs")
+    assertNull(harness.repo.pcLink())
+    assertTrue(harness.repo.grants().isEmpty())
+    assertEquals(1, harness.deletePairingCalls)
+    assertEquals(sampleLink, notifiedOldLink)
+  }
+
+  @Test
+  fun finishUnpairSnapshotsOldLinkBeforeDeletingAndSkipsStaleGen() = runBlocking {
+    val events = mutableListOf<String>()
+    lateinit var harness: TestHarness
+    harness = TestHarness(
+      initialEnabled = true,
+      readLink = {
+        events += "read"
+        LinkReadResult.Ok(harness.repo.pcLink())
+      },
+      onDeletePairing = {
+        events += "delete"
+      },
+    )
+    harness.repo.putPcLink(sampleLink)
+
+    val gen = harness.coordinator.beginUnpair()
+    harness.coordinator.finishUnpair(gen) { oldLink ->
+      events += "cleanup:${oldLink?.pairId}"
+    }
+
+    assertNull(harness.repo.pcLink())
+    assertEquals(
+      listOf("read", "delete", "cleanup:${sampleLink.pairId}"),
+      events,
+    )
+    assertEquals(1, harness.notifyDataCalls)
+
+    // Stale-gen finishUnpair must neither read/delete nor run afterDbCleanup (while still clearing grants)
+    harness.repo.putPcLink(sampleLink)
+    harness.repo.putGrant(sampleGrant)
+    events.clear()
+    val staleGen = harness.coordinator.beginUnpair()
+    harness.coordinator.bumpGen()
+    harness.coordinator.finishUnpair(staleGen) { oldLink ->
+      events += "cleanup:${oldLink?.pairId}"
+    }
+
+    assertTrue(events.isEmpty(), "stale finishUnpair must not read, delete, or invoke afterDbCleanup")
+    assertEquals(sampleLink, harness.repo.pcLink())
+    assertTrue(harness.repo.grants().isEmpty())
+    assertEquals(2, harness.notifyDataCalls)
+  }
+
   private class TestHarness(
     initialEnabled: Boolean,
     var serviceRunning: Boolean = false,
     var networkReady: Boolean = true,
     initialState: PcConnectServerState = PcConnectServerState(enabled = initialEnabled),
     readLink: suspend () -> LinkReadResult,
+    var saveResult: Boolean = true,
+    private val onBeforeSave: (PcLinkRecord) -> Unit = {},
+    private val onDeletePairing: () -> Unit = {},
   ) {
-    var enabledPref = initialEnabled
+    val repo = FakeRepo()
+    val prefsMap = mutableMapOf<String, Any?>("enabled" to initialEnabled)
+    var enabledPref: Boolean
+      get() = prefsMap["enabled"] as? Boolean ?: false
+      set(value) {
+        prefsMap["enabled"] = value
+      }
     var acceptingCalls = false
     var startServiceCalls = 0
     var stopServiceCalls = 0
+    var lastStartGen: Long? = null
+    var lastStopGen: Long? = null
     var ensureRecordsCalls = 0
     var savePairingCalls = 0
     var deletePairingCalls = 0
     var clearGrantsCalls = 0
+    var cancelPendingOnStopCalls = 0
     var notifyDataCalls = 0
     val state = MutableStateFlow(initialState)
 
@@ -237,18 +547,43 @@ class PcConnectControllerTest {
       readLink = readLink,
       getEnabledPref = { enabledPref },
       setEnabledPref = { enabledPref = it },
+      getAcceptingCalls = { acceptingCalls },
       setAcceptingCalls = { acceptingCalls = it },
       isServiceRunning = { serviceRunning },
       isNetworkReady = { networkReady },
       ensureRecords = { ensureRecordsCalls++ },
-      saveAndEnsurePairing = { _, _ ->
+      saveAndEnsurePairing = { record, now ->
         savePairingCalls++
-        true
+        onBeforeSave(record)
+        if (saveResult) {
+          repo.putPcLink(record)
+          PcConnectController.ensureExternalRecords(repo, now)
+        }
+        saveResult
       },
-      deletePairingAndRevoke = { deletePairingCalls++ },
-      clearGrantsAndContinuations = { clearGrantsCalls++ },
-      startService = { startServiceCalls++ },
-      stopService = { stopServiceCalls++ },
+      deletePairingAndRevoke = {
+        deletePairingCalls++
+        repo.deletePcLink()
+        repo.revokeConnection(PcConnectConfig.CONNECTION_ID)
+        onDeletePairing()
+      },
+      clearGrantsAndContinuations = {
+        clearGrantsCalls++
+        repo.clearGrants()
+      },
+      cancelPendingOnStop = { cancelPendingOnStopCalls++ },
+      removeAllPrefs = {
+        prefsMap.remove("phone_id")
+        prefsMap.remove("enabled")
+      },
+      startService = { _, gen ->
+        startServiceCalls++
+        lastStartGen = gen
+      },
+      stopService = { gen ->
+        stopServiceCalls++
+        lastStopGen = gen
+      },
       notifyExternalDataChanged = { notifyDataCalls++ },
       updateState = { transform -> state.update(transform) },
       nowMs = { 5_000L },
@@ -258,7 +593,13 @@ class PcConnectControllerTest {
   private class FakeRepo : ExternalMemoryRepository {
     private val projectsMap = LinkedHashMap<String, ExternalProjectRecord>()
     private val connectionsMap = LinkedHashMap<String, ExternalConnectionRecord>()
+    private val grantsList = mutableListOf<ExternalGrantRecord>()
     private var linkRecord: PcLinkRecord? = null
+
+    fun grants(): List<ExternalGrantRecord> = grantsList.toList()
+    fun clearGrants() {
+      grantsList.clear()
+    }
 
     override fun putProject(record: ExternalProjectRecord) {
       projectsMap[record.id] = record
@@ -280,9 +621,24 @@ class PcConnectControllerTest {
       connectionsMap[id]?.let { connectionsMap[id] = it.copy(revoked = true) }
     }
 
-    override fun putGrant(record: ExternalGrantRecord) = Unit
-    override fun activeGrant(connectionId: String, projectId: String, nowMs: Long, scope: String): ExternalGrantRecord? = null
-    override fun consumeOnceGrant(connectionId: String, projectId: String, scope: String) = Unit
+    override fun putGrant(record: ExternalGrantRecord) {
+      grantsList.removeAll {
+        it.connectionId == record.connectionId && it.projectId == record.projectId && it.scope == record.scope
+      }
+      grantsList.add(record)
+    }
+
+    override fun activeGrant(connectionId: String, projectId: String, nowMs: Long, scope: String): ExternalGrantRecord? =
+      grantsList.firstOrNull {
+        it.connectionId == connectionId && it.projectId == projectId && it.scope == scope && it.untilEpochMs > nowMs
+      }
+
+    override fun consumeOnceGrant(connectionId: String, projectId: String, scope: String) {
+      grantsList.removeAll {
+        it.connectionId == connectionId && it.projectId == projectId && it.scope == scope && it.once
+      }
+    }
+
     override fun pcLink(): PcLinkRecord? = linkRecord
     override fun putPcLink(record: PcLinkRecord) {
       linkRecord = record
@@ -303,6 +659,7 @@ class PcConnectControllerTest {
     override fun clear() {
       projectsMap.clear()
       connectionsMap.clear()
+      grantsList.clear()
       linkRecord = null
     }
   }

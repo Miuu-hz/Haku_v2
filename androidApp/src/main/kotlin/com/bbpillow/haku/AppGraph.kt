@@ -696,7 +696,7 @@ class AppGraph(val app: Application) {
     }
     deletedPages.clear() // an undo must not bring a page back after "forget everything"
     meetingRecorder.purgeAllForForget()
-    pcConnect.stop()
+    pcConnect.forgetAll()
     val state = safeIo { transparency.forgetEverything() } ?: return null
     actionGate.clear()
     lastContext.clear()
