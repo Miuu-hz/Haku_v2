@@ -18,6 +18,7 @@ class ExternalMemoryGateway(
   private val tzOffsetMinutes: Int = 0,
   private val rag: ExternalRagProvider? = null,
   private val maxRagCharsPerResult: Int = MAX_RAG_RESULT_CHARS,
+  private val onProposalSaved: (ExternalNoteRecord) -> Unit = {},
 ) {
   private var noteSeq = 0
   private val readContinuations = HashMap<Pair<String, String>, ReadContinuation>()
@@ -60,6 +61,7 @@ class ExternalMemoryGateway(
       val question = args.question?.trim().orEmpty()
       val mode = args.mode?.trim()?.lowercase()
       val note = args.text?.trim().orEmpty()
+      val targetPageId = args.targetPageId?.trim()?.takeIf { it.isNotEmpty() }
       val category = args.category?.trim().takeIf { !it.isNullOrEmpty() }
       val cursor = args.cursor?.trim()
       when (tool) {
@@ -85,6 +87,9 @@ class ExternalMemoryGateway(
           if (note.isEmpty()) return@run bad("Missing required argument: text.")
           if (note.length > MAX_NOTE_CHARS) {
             return@run bad("text is too long (max $MAX_NOTE_CHARS characters).")
+          }
+          if (targetPageId != null && !TARGET_PAGE_ID_REGEX.matches(targetPageId)) {
+            return@run bad("Invalid target_page_id format.")
           }
         }
         ExternalTool.LIST_ATTACHMENTS -> {
@@ -136,7 +141,20 @@ class ExternalMemoryGateway(
           args.offset == it.expectedOffset
       }
       if (grant == null && activeContinuation == null) {
-        return@run needConsent(conn, project, tool, args, now)
+        if (!args.waiting) {
+          return@run needConsent(conn, project, tool, args, now)
+        }
+        val pending = repo.consentRequests().firstOrNull {
+          it.connectionId == conn.id && it.projectId == project.id && it.tool == tool.toolName
+        }
+        if (pending != null) {
+          return@run ExternalToolOutput(
+            ExternalOutcome.NEEDS_CONSENT,
+            "The user has not allowed access to this project yet. Wait for them to allow it on their phone, then ask again.",
+          )
+        }
+        // the gateway and allow()/deny() share one DB thread, so no grant and no pending request means "denied"
+        return@run denied("The user did not allow this request.")
       }
       if (tool == ExternalTool.READ_ITEM) {
         val readRes = readItem(project, itemId, args.offset, args.limit)
@@ -151,7 +169,7 @@ class ExternalMemoryGateway(
       val result = when (tool) {
         ExternalTool.LIST_ITEMS -> listItems(project, category, cursor, args.limit)
         ExternalTool.SEARCH -> search(project, query, args.limit)
-        ExternalTool.PROPOSE_NOTE -> propose(conn, project, note, now)
+        ExternalTool.PROPOSE_NOTE -> propose(conn, project, note, targetPageId, now)
         ExternalTool.LIST_ATTACHMENTS -> listAttachments(project, itemId)
         ExternalTool.RETRIEVE_CONTEXT -> retrieveContext(project, question, category, mode, args.budgetTokens, queryVector, embedModel)
         else -> error("Unreachable tool: ${tool.toolName}")
@@ -161,9 +179,12 @@ class ExternalMemoryGateway(
       }
       result
     }
-    repo.appendLog(
-      ExternalAccessLogRecord(now, connectionId.take(MAX_ID_CHARS), projectId, toolName.take(MAX_ID_CHARS), out.outcome, if (out.outcome == ExternalOutcome.OK) out.text.length else 0),
-    )
+    // the PC repeats a waiting call every few seconds: log the first ask and the answer, not every repeat
+    if (!(args.waiting && out.outcome == ExternalOutcome.NEEDS_CONSENT)) {
+      repo.appendLog(
+        ExternalAccessLogRecord(now, connectionId.take(MAX_ID_CHARS), projectId, toolName.take(MAX_ID_CHARS), out.outcome, if (out.outcome == ExternalOutcome.OK) out.text.length else 0),
+      )
+    }
     return out
   }
 
@@ -392,9 +413,37 @@ class ExternalMemoryGateway(
     else -> "NOTE"
   }
 
-  private fun propose(conn: ExternalConnectionRecord, project: ExternalProjectRecord, text: String, now: Long): ExternalToolOutput {
-    repo.addNote(ExternalNoteRecord("note-$now-${++noteSeq}", conn.id, project.id, text, now))
-    return ok("Your note was saved and waits for the user to review it. It is not part of their memory yet.")
+  private fun propose(
+    conn: ExternalConnectionRecord,
+    project: ExternalProjectRecord,
+    text: String,
+    targetPageId: String?,
+    now: Long,
+  ): ExternalToolOutput {
+    if (repo.notes().size >= MAX_PENDING_NOTES) {
+      return bad("Too many pending note proposals on phone (max $MAX_PENDING_NOTES). Review them on your phone first.")
+    }
+    val resolved = if (targetPageId != null) {
+      source.resolveUnlockedTargetPage(project.categories, targetPageId)
+        ?: return ExternalToolOutput(ExternalOutcome.NOT_FOUND, "No such page in this project.")
+    } else {
+      null
+    }
+    val record = ExternalNoteRecord(
+      id = "note-$now-${++noteSeq}",
+      connectionId = conn.id,
+      projectId = project.id,
+      text = text,
+      atEpochMs = now,
+      targetPageId = resolved?.pageId,
+    )
+    repo.addNote(record)
+    onProposalSaved(record)
+    return if (resolved == null) {
+      ok("Your note was saved and waits for the user to review it. It is not part of their memory yet.")
+    } else {
+      ok("Your note proposal for page \"${resolved.title}\" was saved and waits for the user to review it. It is not part of their memory yet.")
+    }
   }
 
   private fun needConsent(
@@ -479,6 +528,10 @@ class ExternalMemoryGateway(
     /** Separate character ceiling for `retrieve_context` JSON responses (~16k Thai tokens). */
     const val MAX_RAG_RESULT_CHARS = 48_000
 
+    /** Maximum pending proposals queued on the phone in `ext_notes`. */
+    const val MAX_PENDING_NOTES = 50
+
+    private val TARGET_PAGE_ID_REGEX = Regex("""^PAGE\|[^|\s]+\|page$""")
     private val VALID_RAG_MODES = setOf("auto", "specific", "mixed", "overview")
     private val LINE_BREAKS = Regex("[\\r\\n]+")
 

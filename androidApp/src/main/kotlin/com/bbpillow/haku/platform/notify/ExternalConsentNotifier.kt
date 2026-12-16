@@ -56,6 +56,38 @@ class ExternalConsentNotifier(private val context: Context) {
     NotificationManagerCompat.from(context).notify(prompt.requestId, NOTIFICATION_ID, notification)
   }
 
+  /** Generic lock-screen-safe notice for new PC-proposed notes; zero note content. */
+  @SuppressLint("MissingPermission") // checked in canPost
+  fun showProposalNotice() {
+    if (!canPost(context)) {
+      Log.w("ExternalConsent", "proposal notification not shown: notifications not permitted or channel muted")
+      return
+    }
+    val lockScreen = NotificationCompat.Builder(context, CHANNEL_ID)
+      .setSmallIcon(R.drawable.ic_stat_haku)
+      .setContentTitle(PROPOSAL_TITLE)
+      .setContentText(PROPOSAL_BODY)
+      .build()
+    val open = PendingIntent.getActivity(
+      context,
+      PROPOSAL_NOTIFICATION_ID,
+      MainActivity.pcConnectIntent(context),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+      .setSmallIcon(R.drawable.ic_stat_haku)
+      .setContentTitle(PROPOSAL_TITLE)
+      .setContentText(PROPOSAL_BODY)
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+      .setPublicVersion(lockScreen)
+      .setContentIntent(open)
+      .setAutoCancel(true)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+      .build()
+    NotificationManagerCompat.from(context).notify(PROPOSAL_TAG, PROPOSAL_NOTIFICATION_ID, notification)
+  }
+
   /** Explicit to our own non-exported receiver; the data URI and request code keep one PendingIntent per (request, button). */
   private fun actionIntent(action: String, requestId: String): PendingIntent = PendingIntent.getBroadcast(
     context,
@@ -71,6 +103,10 @@ class ExternalConsentNotifier(private val context: Context) {
     private const val CHANNEL_ID = "external_access"
     private const val CHANNEL_NAME = "คำขอเข้าถึงจาก AI ภายนอก"
     private const val NOTIFICATION_BASE_ID = 7900
+    private const val PROPOSAL_NOTIFICATION_ID = 7901
+    private const val PROPOSAL_TAG = "proposal"
+    private const val PROPOSAL_TITLE = "Haku Desktop"
+    private const val PROPOSAL_BODY = "มีข้อเสนอใหม่จาก Haku Desktop รอคุณกดรับ"
 
     internal const val ACTION_ALLOW_ONCE = "com.bbpillow.haku.external.ALLOW_ONCE"
     internal const val ACTION_ALLOW_HOUR = "com.bbpillow.haku.external.ALLOW_HOUR"
@@ -81,6 +117,9 @@ class ExternalConsentNotifier(private val context: Context) {
     private const val NOTIFICATION_ID = NOTIFICATION_BASE_ID
 
     fun cancel(context: Context, requestId: String) = NotificationManagerCompat.from(context).cancel(requestId, NOTIFICATION_ID)
+
+    fun cancelProposalNotice(context: Context) =
+      NotificationManagerCompat.from(context).cancel(PROPOSAL_TAG, PROPOSAL_NOTIFICATION_ID)
 
     private fun canPost(context: Context): Boolean {
       val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH).apply {

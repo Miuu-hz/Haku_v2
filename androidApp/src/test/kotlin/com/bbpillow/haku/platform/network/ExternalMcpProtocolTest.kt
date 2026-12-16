@@ -76,6 +76,15 @@ class ExternalMcpProtocolTest {
     assertTrue("mode" in retrieveContextProps)
     assertTrue("budget_tokens" in retrieveContextProps)
 
+    val proposeNoteSchema = byName["propose_note"]!!.jsonObject["inputSchema"]!!.jsonObject
+    val proposeNoteProps = proposeNoteSchema["properties"]!!.jsonObject
+    assertTrue("target_page_id" in proposeNoteProps)
+    assertEquals("string", proposeNoteProps["target_page_id"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+    val proposeRequired = proposeNoteSchema["required"]!!.jsonArray.map { it.jsonPrimitive.content }
+    assertEquals(listOf("project", "text"), proposeRequired)
+    assertFalse("waiting" in proposeNoteProps)
+    assertFalse("haku/waiting" in proposeNoteProps)
+
     val unknown = handleRaw("""{"jsonrpc":"2.0","id":4,"method":"no/suchMethod"}""")
     assertEquals(200, unknown.status)
     assertEquals(-32601, parseObj(unknown.body)["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
@@ -255,6 +264,53 @@ class ExternalMcpProtocolTest {
       assertToolsCallBadRequest(
         """{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"$toolName","arguments":$argsJson}}""",
         expectedTool = toolName,
+        context = "arguments=$argsJson",
+      )
+    }
+  }
+
+  @Test
+  fun parseToolArgsParsesTargetPageIdAndWaitingMetaStrictly() {
+    var capturedArgs: ExternalToolArgs? = null
+    val validResp = handleRaw(
+      """{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"propose_note","arguments":{"project":"all","text":"สรุปประชุม","target_page_id":"PAGE|m1|page"},"_meta":{"haku/waiting":true}}}""",
+    ) { _, args ->
+      capturedArgs = args
+      ExternalToolOutput(ExternalOutcome.OK, "ok")
+    }
+    assertEquals(200, validResp.status)
+    assertEquals("PAGE|m1|page", capturedArgs?.targetPageId)
+    assertEquals(true, capturedArgs?.waiting)
+
+    // Non-boolean _meta["haku/waiting"] values must NOT set waiting=true.
+    for (rawMeta in listOf(
+      """{"haku/waiting":"true"}""",
+      """{"haku/waiting":1}""",
+      """{"haku/waiting":false}""",
+      """{"haku/waiting":null}""",
+      """{}""",
+      """[]""",
+      """"true"""",
+    )) {
+      var seenWaiting: Boolean? = null
+      handleRaw(
+        """{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"propose_note","arguments":{"project":"all","text":"สรุป"},"_meta":$rawMeta}}""",
+      ) { _, args ->
+        seenWaiting = args.waiting
+        ExternalToolOutput(ExternalOutcome.OK, "ok")
+      }
+      assertEquals(false, seenWaiting, "expected waiting=false for _meta=$rawMeta")
+    }
+
+    // Non-string target_page_id must fail with BAD_REQUEST without invoking gateway.
+    for (badTarget in listOf("123", "true", "[]", "{}")) {
+      val argsJson = """{"project":"all","text":"สรุป","target_page_id":$badTarget}"""
+      val direct = ExternalMcpProtocol.parseToolArgs(parseObj(argsJson))
+      assertTrue(direct is ToolArgsParseResult.Invalid, "expected Invalid for $argsJson")
+
+      assertToolsCallBadRequest(
+        """{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"propose_note","arguments":$argsJson}}""",
+        expectedTool = "propose_note",
         context = "arguments=$argsJson",
       )
     }

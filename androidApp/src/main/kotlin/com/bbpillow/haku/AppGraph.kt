@@ -421,6 +421,12 @@ class AppGraph(val app: Application) {
     /** X0: projects shared with outside AIs, their grants, proposed notes and access log. */
     val externalMemory = com.bbpillow.haku.network.external.ExternalMemoryStore(db)
     val externalRag = com.bbpillow.haku.network.external.ExternalRagSource(pages, index, pipeline, pageChunks, tasks, tzOffsetMinutes = tz)
+    val externalNoteAcceptor = com.bbpillow.haku.network.external.ExternalNoteAcceptor(
+      externalMemory,
+      pages,
+      pageIndexer,
+      System::currentTimeMillis,
+    )
     /** X1: the one door for outside AIs; the local MCP server calls it on the [io] thread. */
     val externalGateway = com.bbpillow.haku.network.external.ExternalMemoryGateway(
       externalMemory,
@@ -431,6 +437,10 @@ class AppGraph(val app: Application) {
       onConsentRequested = { p ->
         externalDataVersion.update { it + 1 }
         com.bbpillow.haku.platform.notify.ExternalConsentNotifier(app).show(p)
+      },
+      onProposalSaved = {
+        externalDataVersion.update { it + 1 }
+        com.bbpillow.haku.platform.notify.ExternalConsentNotifier(app).showProposalNotice()
       },
     )
     val expenses = ExpenseStore(db)
@@ -607,6 +617,14 @@ class AppGraph(val app: Application) {
 
   /** One decision at a time: a double tap after the process died must not submit the same appointment twice. */
   private val offerLock = Mutex()
+  /** Serializes accept/reject on pending PC-proposed notes across double taps. */
+  private val proposalLock = Mutex()
+
+  suspend fun acceptExternalProposal(noteId: String): com.bbpillow.haku.network.external.ExternalProposalAcceptOutput? =
+    proposalLock.withLock { safeIo { externalNoteAcceptor.accept(noteId) } }
+
+  suspend fun rejectExternalProposal(noteId: String): Boolean =
+    proposalLock.withLock { safeIo { externalNoteAcceptor.reject(noteId) } ?: false }
 
   /** Keeps an offer so the Home card and the heads-up buttons still work after the process dies. */
   suspend fun keepOffer(proposal: ActionProposalRecord, appName: String?) {
