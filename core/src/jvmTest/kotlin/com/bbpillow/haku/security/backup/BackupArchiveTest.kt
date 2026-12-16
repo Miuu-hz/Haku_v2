@@ -1,5 +1,7 @@
 package com.bbpillow.haku.security.backup
 
+import com.bbpillow.haku.security.JvmGcmCipher
+import com.bbpillow.haku.security.SealedFileSystem
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlin.random.Random
@@ -9,9 +11,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import okio.Buffer
 import okio.BufferedSource
+import okio.Path.Companion.toPath
+import okio.Sink
+import okio.Timeout
 import okio.buffer
+import okio.fakefilesystem.FakeFileSystem
 
 class BackupArchiveTest {
   private val fastParams = BackupKdfParams(memoryKiB = 1024, iterations = 1, parallelism = 1)
@@ -164,6 +171,319 @@ class BackupArchiveTest {
         writeByte(BackupArchive.ENTRY_END.toInt())
       }
       BackupArchiveReader.read(buf, NoopSink)
+    }
+  }
+
+  @Test
+  fun roundTripWithLargeBinaryAndTextAttachments() {
+    val bigBin = Random(77).nextBytes(1_572_864) // 1.5 MiB
+    val extractedText = "เอกสารแนบภาษาไทย: บันทึกประจำวัน 2569".encodeToByteArray()
+    val memoryDay = "## เช้า\nอ่านเอกสารแนบ\n".encodeToByteArray()
+    val files = linkedMapOf(
+      "attachments/page-1/att-bin.bin" to bigBin,
+      "attachments/page-1/att-bin.txt" to extractedText,
+      "memory/daily/2026-12-07.md" to memoryDay,
+    )
+    val manifest = BackupManifestRecord(
+      manifestVersion = 1,
+      createdUtcMs = 1_765_123_456_789L,
+      appVersionCode = 9,
+      hasDb = false,
+      dbKeyHex = "",
+      prefs = emptyMap(),
+      includesAttachments = true,
+    )
+
+    val encrypted = ByteArrayOutputStream()
+    BackupContainer.encrypt(passphrase, encrypted, params = fastParams) { sink ->
+      val writer = BackupArchiveWriter(sink)
+      writer.writeManifest(manifest)
+      for ((path, content) in files) {
+        writer.writeFile(path, content.size.toLong(), Buffer().write(content))
+      }
+      writer.finish()
+    }
+
+    var readManifest: BackupManifestRecord? = null
+    val readFiles = LinkedHashMap<String, ByteArray>()
+    BackupContainer.decrypt(passphrase, ByteArrayInputStream(encrypted.toByteArray())) { source ->
+      BackupArchiveReader.read(
+        source,
+        object : BackupArchiveSink {
+          override fun onManifest(manifest: BackupManifestRecord) { readManifest = manifest }
+          override fun onDb(sizeBytes: Long, source: BufferedSource) { source.readByteArray() }
+          override fun onFile(relPath: String, sizeBytes: Long, source: BufferedSource) {
+            readFiles[relPath] = source.readByteArray()
+          }
+        },
+      )
+    }
+
+    assertEquals(true, readManifest?.includesAttachments)
+    assertEquals(manifest, readManifest)
+    assertEquals(files.keys, readFiles.keys)
+    for ((path, expected) in files) {
+      assertContentEquals(expected, readFiles[path])
+    }
+  }
+
+  @Test
+  fun legacyV8ManifestWithoutIncludesAttachmentsDecodesCleanly() {
+    val legacyManifestStr = "manifestVersion=1\ncreatedUtcMs=1000\nappVersionCode=8\nhasDb=false\ndbKeyHex=\n"
+    val decoded = BackupArchive.decodeManifest(legacyManifestStr.encodeToByteArray())
+    assertFalse(decoded.includesAttachments)
+
+    val encrypted = ByteArrayOutputStream()
+    BackupContainer.encrypt(passphrase, encrypted, params = fastParams) { sink ->
+      val manifestBytes = legacyManifestStr.encodeToByteArray()
+      sink.writeByte(BackupArchive.ENTRY_MANIFEST.toInt())
+      sink.writeShort(0)
+      sink.writeLong(manifestBytes.size.toLong())
+      sink.write(manifestBytes)
+
+      val memBytes = "legacy memory".encodeToByteArray()
+      val pathBytes = "memory/daily/2026-12-01.md".encodeToByteArray()
+      sink.writeByte(BackupArchive.ENTRY_FILE.toInt())
+      sink.writeShort(pathBytes.size)
+      sink.write(pathBytes)
+      sink.writeLong(memBytes.size.toLong())
+      sink.write(memBytes)
+
+      sink.writeByte(BackupArchive.ENTRY_END.toInt())
+      sink.flush()
+    }
+
+    var readManifest: BackupManifestRecord? = null
+    val readFiles = LinkedHashMap<String, ByteArray>()
+    BackupContainer.decrypt(passphrase, ByteArrayInputStream(encrypted.toByteArray())) { source ->
+      BackupArchiveReader.read(
+        source,
+        object : BackupArchiveSink {
+          override fun onManifest(manifest: BackupManifestRecord) { readManifest = manifest }
+          override fun onDb(sizeBytes: Long, source: BufferedSource) { source.readByteArray() }
+          override fun onFile(relPath: String, sizeBytes: Long, source: BufferedSource) {
+            readFiles[relPath] = source.readByteArray()
+          }
+        },
+      )
+    }
+
+    assertFalse(readManifest!!.includesAttachments)
+    assertContentEquals("legacy memory".encodeToByteArray(), readFiles["memory/daily/2026-12-01.md"])
+  }
+
+  @Test
+  fun attachmentPathsAndTraversalRejected() {
+    val badAttachmentPaths = listOf(
+      "attachments/../x",
+      "attachments/p1/../../haku.db",
+      "attachments",
+      "attachments/",
+      "attachments/p1/a.tmp",
+      "attachments/p1/a.sealtmp",
+      "attachments\\p1\\a.bin",
+    )
+    for (path in badAttachmentPaths) {
+      assertFalse(BackupPaths.isAllowedRestoreFile(path), "Should reject path: $path")
+      assertFailsWith<BackupFormatException> {
+        val writer = BackupArchiveWriter(Buffer())
+        writer.writeManifest(BackupManifestRecord(1, 100L, 1, false, "", emptyMap()))
+        writer.writeFile(path, 1L, Buffer().writeByte(1))
+      }
+      assertFailsWith<BackupFormatException> {
+        BackupArchiveReader.read(buildRawArchiveWithFile(path), NoopSink)
+      }
+    }
+
+    for (goodPath in listOf("attachments/p1/att1.bin", "attachments/p1/att1.txt")) {
+      assertTrue(BackupPaths.isAllowedRestoreFile(goodPath), "Should accept path: $goodPath")
+      val outBuf = Buffer()
+      val writer = BackupArchiveWriter(outBuf)
+      writer.writeManifest(BackupManifestRecord(1, 100L, 1, false, "", emptyMap(), includesAttachments = true))
+      writer.writeFile(goodPath, 3L, Buffer().writeUtf8("abc"))
+      writer.finish()
+      val readPaths = mutableListOf<String>()
+      BackupArchiveReader.read(
+        outBuf,
+        object : BackupArchiveSink {
+          override fun onManifest(manifest: BackupManifestRecord) = Unit
+          override fun onDb(sizeBytes: Long, source: BufferedSource) { source.readByteArray() }
+          override fun onFile(relPath: String, sizeBytes: Long, source: BufferedSource) {
+            readPaths += relPath
+            source.readByteArray()
+          }
+        },
+      )
+      assertEquals(listOf(goodPath), readPaths)
+    }
+  }
+
+  @Test
+  fun missingOrCorruptAttachmentSkippedWhileSmallFileFailureAborts() {
+    val fs = FakeFileSystem()
+    val cipherA = JvmGcmCipher()
+    val sealedA = SealedFileSystem(fs, cipherA)
+    val sealedWrongKey = SealedFileSystem(fs, JvmGcmCipher())
+    val root = "/files".toPath()
+    fs.createDirectories(root / "attachments/p1")
+    fs.createDirectories(root / "memory/daily")
+
+    val att1Path = root / "attachments/p1/att1.bin"
+    val att2Path = root / "attachments/p1/att2.bin"
+    val memPath = root / "memory/daily/2026-12-07.md"
+    sealedA.writePlainBytes(att1Path, byteArrayOf(1, 2, 3, 4))
+    sealedA.writePlainBytes(att2Path, byteArrayOf(5, 6, 7, 8))
+    sealedA.writePlainBytes(memPath, "memory ok".encodeToByteArray())
+
+    val enumerated = listOf(
+      "attachments/p1/att1.bin" to att1Path,
+      "attachments/p1/att2.bin" to att2Path,
+      "memory/daily/2026-12-07.md" to memPath,
+    )
+    fs.delete(att2Path)
+
+    val encrypted = ByteArrayOutputStream()
+    lateinit var writeOut: BackupFilesWriteOutput
+    BackupContainer.encrypt(passphrase, encrypted, params = fastParams) { sink ->
+      val writer = BackupArchiveWriter(sink)
+      writer.writeManifest(BackupManifestRecord(1, 100L, 9, false, "", emptyMap(), includesAttachments = true))
+      writeOut = BackupArchive.writeFilesBestEffort(
+        writer = writer,
+        entries = enumerated,
+        readPlainBytes = { sealedA.readPlainBytes(it) },
+      )
+      writer.finish()
+    }
+
+    assertEquals(BackupFilesWriteOutput(writtenFiles = 2, writtenAttachments = 1, skippedFiles = 1, skippedAttachments = 1), writeOut)
+
+    val readFiles = LinkedHashMap<String, ByteArray>()
+    BackupContainer.decrypt(passphrase, ByteArrayInputStream(encrypted.toByteArray())) { source ->
+      BackupArchiveReader.read(
+        source,
+        object : BackupArchiveSink {
+          override fun onManifest(manifest: BackupManifestRecord) = Unit
+          override fun onDb(sizeBytes: Long, source: BufferedSource) { source.readByteArray() }
+          override fun onFile(relPath: String, sizeBytes: Long, source: BufferedSource) {
+            readFiles[relPath] = source.readByteArray()
+          }
+        },
+      )
+    }
+    assertEquals(setOf("attachments/p1/att1.bin", "memory/daily/2026-12-07.md"), readFiles.keys)
+    assertContentEquals(byteArrayOf(1, 2, 3, 4), readFiles["attachments/p1/att1.bin"])
+    assertContentEquals("memory ok".encodeToByteArray(), readFiles["memory/daily/2026-12-07.md"])
+
+    // Wrong-key .bin and corrupt .txt are skipped; .txt counts in skippedFiles/writtenFiles only, not *Attachments.
+    val att1TxtPath = root / "attachments/p1/att1.txt"
+    val badBinPath = root / "attachments/p1/att-bad.bin"
+    val badTxtPath = root / "attachments/p1/att-bad.txt"
+    sealedA.writePlainBytes(att1TxtPath, "extracted".encodeToByteArray())
+    sealedWrongKey.writePlainBytes(badBinPath, byteArrayOf(9, 9, 9))
+    sealedA.writePlainBytes(badTxtPath, "corrupt me".encodeToByteArray())
+    val badTxtRaw = fs.read(badTxtPath) { readByteArray() }.also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
+    fs.write(badTxtPath) { write(badTxtRaw) }
+
+    val errors = mutableListOf<String>()
+    val buf2 = Buffer()
+    val writer2 = BackupArchiveWriter(buf2)
+    writer2.writeManifest(BackupManifestRecord(1, 100L, 9, false, "", emptyMap(), includesAttachments = true))
+    val writeOut2 = BackupArchive.writeFilesBestEffort(
+      writer = writer2,
+      entries = listOf(
+        "attachments/p1/att1.bin" to att1Path,
+        "attachments/p1/att1.txt" to att1TxtPath,
+        "attachments/p1/att-bad.bin" to badBinPath,
+        "attachments/p1/att-bad.txt" to badTxtPath,
+      ),
+      readPlainBytes = { sealedA.readPlainBytes(it) },
+      onReadError = { rel, _ -> errors += rel },
+    )
+    writer2.finish()
+    assertEquals(BackupFilesWriteOutput(writtenFiles = 2, writtenAttachments = 1, skippedFiles = 2, skippedAttachments = 1), writeOut2)
+    assertEquals(listOf("attachments/p1/att-bad.bin", "attachments/p1/att-bad.txt"), errors)
+
+    // Non-attachment read failure must still abort backup.
+    fs.delete(memPath)
+    val writer3 = BackupArchiveWriter(Buffer())
+    writer3.writeManifest(BackupManifestRecord(1, 100L, 9, false, "", emptyMap(), includesAttachments = true))
+    assertFailsWith<Exception> {
+      BackupArchive.writeFilesBestEffort(
+        writer = writer3,
+        entries = listOf("memory/daily/2026-12-07.md" to memPath),
+        readPlainBytes = { sealedA.readPlainBytes(it) },
+      )
+    }
+  }
+
+  @Test
+  fun thaiBackupNoticeFormatsAttachmentAndUnreadableCounts() {
+    assertEquals(
+      "สำรองข้อมูลแล้ว (12 ไฟล์ · ไฟล์แนบ 4 ไฟล์)",
+      BackupNoticeText.thaiBackupResult(fileCount = 12, attachmentFileCount = 4, unreadableCount = 0),
+    )
+    assertEquals(
+      "สำรองข้อมูลแล้ว แต่มี 2 ไฟล์ที่อ่านไม่ได้และไม่อยู่ในไฟล์สำรอง (10 ไฟล์ · ไฟล์แนบ 3 ไฟล์)",
+      BackupNoticeText.thaiBackupResult(fileCount = 10, attachmentFileCount = 3, unreadableCount = 2),
+    )
+  }
+
+  @Test
+  fun writeFilesBestEffortRethrowsCancellationPropagatesSinkIoAndSkipsDisallowedPaths() {
+    // (a) CancellationException from readPlainBytes on attachments/ is rethrown.
+    val cancelWriter = BackupArchiveWriter(Buffer())
+    cancelWriter.writeManifest(BackupManifestRecord(1, 100L, 9, false, "", emptyMap(), includesAttachments = true))
+    assertFailsWith<CancellationException> {
+      BackupArchive.writeFilesBestEffort(
+        writer = cancelWriter,
+        entries = listOf("attachments/p1/att.bin" to "/att.bin".toPath()),
+        readPlainBytes = { throw CancellationException("cancelled") },
+      )
+    }
+
+    // (b) okio.IOException from destination sink propagates and is not counted as skipped.
+    val failingSink = object : Sink {
+      override fun write(source: Buffer, byteCount: Long) {
+        throw okio.IOException("disk full")
+      }
+      override fun flush() = Unit
+      override fun timeout() = Timeout.NONE
+      override fun close() = Unit
+    }.buffer()
+    val sinkWriter = BackupArchiveWriter(failingSink)
+    sinkWriter.writeManifest(BackupManifestRecord(1, 100L, 9, false, "", emptyMap(), includesAttachments = true))
+    var readErrorCalls = 0
+    assertFailsWith<okio.IOException> {
+      BackupArchive.writeFilesBestEffort(
+        writer = sinkWriter,
+        entries = listOf("attachments/p1/big.bin" to "/big.bin".toPath()),
+        readPlainBytes = { ByteArray(16_384) { 1 } }, // exceeds Okio 8 KiB segment buffer so write reaches Sink
+        onReadError = { _, _ -> readErrorCalls++ },
+      )
+    }
+    assertEquals(0, readErrorCalls)
+
+    // (c) Disallowed paths are skipped without throwing or changing counters.
+    val okWriter = BackupArchiveWriter(Buffer())
+    okWriter.writeManifest(BackupManifestRecord(1, 100L, 9, false, "", emptyMap(), includesAttachments = true))
+    val out = BackupArchive.writeFilesBestEffort(
+      writer = okWriter,
+      entries = listOf(
+        "attachments/../escape.bin" to "/escape.bin".toPath(),
+        "mcp-keys/secret.key" to "/secret.key".toPath(),
+      ),
+      readPlainBytes = { error("disallowed path should not be read") },
+    )
+    okWriter.finish()
+    assertEquals(BackupFilesWriteOutput(0, 0, 0, 0), out)
+  }
+
+  @Test
+  fun manifestDecodesIncludesAttachmentsFalseAndRejectsInvalidValue() {
+    val base = "manifestVersion=1\ncreatedUtcMs=1000\nappVersionCode=8\nhasDb=false\ndbKeyHex=\n"
+    assertFalse(BackupArchive.decodeManifest("${base}includesAttachments=false\n".encodeToByteArray()).includesAttachments)
+    assertFailsWith<BackupFormatException> {
+      BackupArchive.decodeManifest("${base}includesAttachments=maybe\n".encodeToByteArray())
     }
   }
 

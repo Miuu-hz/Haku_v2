@@ -62,12 +62,19 @@ object DataKeys {
   val cipher = object : FileCipher {
     override fun seal(plain: ByteArray): ByteArray {
       val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) }
-      return c.iv + c.doFinal(plain)
+      val out = ByteArray(12 + c.getOutputSize(plain.size))
+      c.iv.copyInto(out)
+      val n = c.doFinal(plain, 0, plain.size, out, 12)
+      return if (12 + n == out.size) out else out.copyOf(12 + n)
     }
 
-    override fun open(sealed: ByteArray): ByteArray {
-      val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed, 0, 12)) }
-      return c.doFinal(sealed, 12, sealed.size - 12)
+    override fun open(sealed: ByteArray): ByteArray = open(sealed, 0, sealed.size)
+
+    override fun open(sealed: ByteArray, offset: Int, length: Int): ByteArray {
+      if (length < 28) throw AEADBadTagException("sealed blob too short")
+      val c = Cipher.getInstance("AES/GCM/NoPadding")
+        .apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed, offset, 12)) }
+      return c.doFinal(sealed, offset + 12, length - 12)
     }
   }
 

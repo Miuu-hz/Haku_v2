@@ -1,11 +1,13 @@
 package com.bbpillow.haku.security.backup
 
+import kotlinx.coroutines.CancellationException
 import okio.Buffer
 import okio.BufferedSink
 import okio.BufferedSource
 import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.encodeUtf8
 import okio.EOFException
+import okio.Path
 import okio.Source
 import okio.Timeout
 import okio.buffer
@@ -26,13 +28,24 @@ data class BackupManifestRecord(
   val hasDb: Boolean,
   val dbKeyHex: String,
   val prefs: Map<String, Map<String, BackupPrefValue>>,
+  val includesAttachments: Boolean = false,
 ) {
   companion object {
     const val CURRENT_VERSION = 1
   }
 }
 
+/** Counts of files written and unreadable attachment files skipped during [BackupArchive.writeFilesBestEffort]. */
+data class BackupFilesWriteOutput(
+  val writtenFiles: Int,
+  val writtenAttachments: Int,
+  val skippedFiles: Int,
+  val skippedAttachments: Int,
+)
+
 object BackupPaths {
+  const val ATTACHMENTS_ROOT = "attachments"
+
   val INCLUDED_FILE_ROOTS: Set<String> = setOf(
     "profile.txt",
     "memory",
@@ -41,6 +54,7 @@ object BackupPaths {
     "skills",
     "mcp",
     "external-ai/config",
+    ATTACHMENTS_ROOT,
   )
 
   val EXCLUDED_PREFIXES: Set<String> = setOf(
@@ -59,7 +73,9 @@ object BackupPaths {
   )
 
   private val EXACT_FILE_ROOTS = setOf("profile.txt", "external-ai/config")
-  private val DIR_ROOTS = setOf("memory", "summaries", "agents", "skills", "mcp")
+  private val DIR_ROOTS = setOf("memory", "summaries", "agents", "skills", "mcp", ATTACHMENTS_ROOT)
+
+  fun isAttachmentPath(relPath: String): Boolean = relPath.startsWith("$ATTACHMENTS_ROOT/")
 
   fun isAllowedRestoreFile(relPath: String): Boolean {
     if (relPath.isEmpty() || relPath.startsWith('/') || relPath.contains('\\')) return false
@@ -92,6 +108,9 @@ object BackupArchive {
     lines += "appVersionCode=${manifest.appVersionCode}"
     lines += "hasDb=${manifest.hasDb}"
     lines += "dbKeyHex=${manifest.dbKeyHex}"
+    if (manifest.includesAttachments) {
+      lines += "includesAttachments=true"
+    }
     appendPrefLines(manifest.prefs, lines)
     return lines.joinToString("\n", postfix = "\n").encodeToByteArray()
   }
@@ -103,6 +122,7 @@ object BackupArchive {
     var appVersionCode: Int? = null
     var hasDb: Boolean? = null
     var dbKeyHex: String? = null
+    var includesAttachments = false
     val prefs = LinkedHashMap<String, MutableMap<String, BackupPrefValue>>()
 
     for (line in text.lineSequence()) {
@@ -121,6 +141,11 @@ object BackupArchive {
           else -> throw BackupFormatException("Invalid hasDb")
         }
         "dbKeyHex" -> dbKeyHex = value
+        "includesAttachments" -> includesAttachments = when (value) {
+          "true" -> true
+          "false" -> false
+          else -> throw BackupFormatException("Invalid includesAttachments")
+        }
         "pref" -> decodePrefLine(value, prefs)
       }
     }
@@ -132,6 +157,7 @@ object BackupArchive {
       hasDb = hasDb ?: throw BackupFormatException("Missing hasDb"),
       dbKeyHex = dbKeyHex ?: throw BackupFormatException("Missing dbKeyHex"),
       prefs = prefs,
+      includesAttachments = includesAttachments,
     )
     validateManifestFields(record)
     return record
@@ -221,6 +247,60 @@ object BackupArchive {
       else -> throw BackupFormatException("Unknown pref type: $typeTag")
     }
     out.getOrPut(storeName) { LinkedHashMap() }[prefKey] = value
+  }
+
+  /**
+   * Streams [entries] into [writer]. Only attachment paths (`attachments/...`) are best-effort on read/size errors
+   * (non-attachment read errors still abort); `.bin` originals are counted separately from extracted `.txt` files.
+   */
+  fun writeFilesBestEffort(
+    writer: BackupArchiveWriter,
+    entries: List<Pair<String, Path>>,
+    readPlainBytes: (Path) -> ByteArray,
+    sourceOf: (ByteArray) -> Source = { Buffer().write(it) },
+    onReadError: (relPath: String, error: Throwable) -> Unit = { _, _ -> },
+  ): BackupFilesWriteOutput {
+    var writtenFiles = 0
+    var writtenAttachments = 0
+    var skippedFiles = 0
+    var skippedAttachments = 0
+
+    for ((relPath, path) in entries) {
+      if (!BackupPaths.isAllowedRestoreFile(relPath)) continue
+      val isAttachment = BackupPaths.isAttachmentPath(relPath)
+      val isAttachmentOriginal = isAttachment && relPath.endsWith(".bin")
+      val plain = try {
+        readPlainBytes(path)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        if (!isAttachment) throw e
+        onReadError(relPath, e)
+        skippedFiles++
+        if (isAttachmentOriginal) skippedAttachments++
+        continue
+      }
+      if (plain.size.toLong() > MAX_FILE_BYTES) {
+        val err = BackupFormatException("File size out of bounds: ${plain.size}")
+        if (!isAttachment) throw err
+        onReadError(relPath, err)
+        skippedFiles++
+        if (isAttachmentOriginal) skippedAttachments++
+        continue
+      }
+      sourceOf(plain).use { src ->
+        writer.writeFile(relPath, plain.size.toLong(), src)
+      }
+      writtenFiles++
+      if (isAttachmentOriginal) writtenAttachments++
+    }
+
+    return BackupFilesWriteOutput(
+      writtenFiles = writtenFiles,
+      writtenAttachments = writtenAttachments,
+      skippedFiles = skippedFiles,
+      skippedAttachments = skippedAttachments,
+    )
   }
 }
 

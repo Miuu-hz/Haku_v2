@@ -30,10 +30,12 @@ object RestoreApplier {
   const val STAGE_DIR_NAME = "restore-stage"
   const val FILE_READY = "READY"
   const val FILE_DB_DONE = "DB_DONE"
+  const val FILE_FILES_CLEARED = "FILES_CLEARED"
   const val FILE_FILES_DONE = "FILES_DONE"
   const val FILE_CODE_DONE = "CODE_DONE"
   const val FILE_PREFS_DONE = "PREFS_DONE"
   const val FILE_NO_DB = "NO_DB"
+  const val FILE_REPLACE_ATTACHMENTS = "REPLACE_ATTACHMENTS"
   const val FILE_DB = "haku.db"
   const val FILE_DB_KEY = "haku.dbkey"
   const val FILE_BACKUP_CODE = "backup.code"
@@ -118,10 +120,15 @@ object RestoreApplier {
     if (rawFs.exists(stageDir / FILE_FILES_DONE)) return
 
     onStep(RestoreStep.BEFORE_FILES_COPY)
-    for (root in BackupPaths.INCLUDED_FILE_ROOTS) {
-      rawFs.deleteRecursively(filesDir / root, mustExist = false)
+    val replaceAttachments = rawFs.exists(stageDir / FILE_REPLACE_ATTACHMENTS)
+    if (!rawFs.exists(stageDir / FILE_FILES_CLEARED)) {
+      for (root in BackupPaths.INCLUDED_FILE_ROOTS) {
+        if (root == BackupPaths.ATTACHMENTS_ROOT && !replaceAttachments) continue
+        rawFs.deleteRecursively(filesDir / root, mustExist = false)
+      }
+      // mcp-keys/ and external-ai/key are not in backups and stay as they are: a same-phone restore keeps the user's keys.
+      writeMarker(rawFs, stageDir, FILE_FILES_CLEARED)
     }
-    // mcp-keys/ and external-ai/key are not in backups and stay as they are: a same-phone restore keeps the user's keys.
 
     val stagedFilesDir = stageDir / DIR_FILES
     if (rawFs.exists(stagedFilesDir)) {
@@ -130,7 +137,7 @@ object RestoreApplier {
       var midSignaled = false
       for ((relPath, srcPath) in files) {
         if (!BackupPaths.isAllowedRestoreFile(relPath)) continue
-        copyFile(rawFs, srcPath, filesDir / relPath)
+        moveFile(rawFs, srcPath, filesDir / relPath)
         if (!midSignaled) {
           midSignaled = true
           onStep(RestoreStep.MID_FILES_COPY)
@@ -208,6 +215,19 @@ object RestoreApplier {
       } else if (meta.isRegularFile) {
         out += rel to entry
       }
+    }
+  }
+
+  private fun moveFile(rawFs: FileSystem, src: Path, dst: Path) {
+    // Already moved before a crash: replay treats a missing staged source as success.
+    if (!rawFs.exists(src)) return
+    dst.parent?.let { rawFs.createDirectories(it) }
+    try {
+      rawFs.atomicMove(src, dst)
+    } catch (_: okio.IOException) {
+      if (!rawFs.exists(src)) return
+      copyFile(rawFs, src, dst)
+      rawFs.delete(src, mustExist = false)
     }
   }
 
