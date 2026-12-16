@@ -213,7 +213,11 @@ class PageChunkStore(
     val processed = pipeline.process(TextInput(input.query, input.languageCode))
     if (processed.tokens.isEmpty()) return emptyList()
 
-    val match = matchExpression(processed.tokens.map { it.text }, input.languageCode, input.expandSynonyms)
+    val match = if (input.exactPhrase) {
+      quoted(processed.segmented)
+    } else {
+      matchExpression(processed.tokens.map { it.text }, input.languageCode, input.expandSynonyms)
+    }
     val pageBatches = input.pageIds.chunked(MAX_SQL_VARS)
 
     val ftsHits = mutableListOf<ChunkHitOutput>()
@@ -402,8 +406,11 @@ class PageChunkStore(
       val variants = if (expandSynonyms && synonyms != null) synonyms.expand(word) else setOf(word)
       val phrases = variants.map { pipeline.process(TextInput(it, languageCode)).segmented }.filter { it.isNotBlank() }
       val terms = if (phrases.isEmpty()) listOf(word) else phrases
-      terms.joinToString(" OR ", "(", ")") { "\"" + it.replace("\"", "\"\"") + "\"" }
+      terms.joinToString(" OR ", "(", ")") { quoted(it) }
     }
+
+  /** FTS5 string literal: inner quotes doubled, so no user text can break the MATCH syntax. */
+  private fun quoted(s: String): String = "\"" + s.replace("\"", "\"\"") + "\""
 
   private fun mapChunkRow(st: SQLiteStatement) = PageChunkRecord(
     id = st.getText(0),

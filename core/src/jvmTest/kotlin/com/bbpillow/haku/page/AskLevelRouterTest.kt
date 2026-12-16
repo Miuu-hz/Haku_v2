@@ -79,4 +79,25 @@ class AskLevelRouterTest {
   @Test fun `unsure defaults to specific`() {
     assertEquals(AskLevel.SPECIFIC, AskLevelRouter.route("เอ่อ ไม่รู้").level)
   }
+
+  @Test fun `a document name or a tool function question is one fact not an overview`() {
+    assertEquals(AskLevel.SPECIFIC, AskLevelRouter.route("ในแผนกลยุทธ์ภาษาไทย Unsloth มีไว้ทำอะไร").level)
+    assertEquals(AskLevel.SPECIFIC, AskLevelRouter.route("เครื่องมือนี้ใช้ทำอะไร").level)
+    assertEquals(AskLevel.SPECIFIC, AskLevelRouter.route("กลุ่มลูกค้าแพ็กเกจนี้ราคาเท่าไร").level)
+  }
+
+  @Test fun `a version or date in a document name does not hide a summary ask`() {
+    assertEquals(AskLevel.OVERVIEW, AskLevelRouter.route("สรุปภาพรวมเอกสาร 01-แนวทางและหลักคิด v1 v2 หน่อย").level)
+    assertEquals(AskLevel.OVERVIEW, AskLevelRouter.route("สรุปไฟล์ 2026-05-01-notes ให้หน่อย").level)
+    assertEquals(AskLevel.OVERVIEW, AskLevelRouter.route("สรุปเอกสาร v2 ให้ทีหน่อย").level)
+  }
+
+  @Test fun `existing one-fact and overview behaviour does not change`() {
+    assertEquals(AskLevel.SPECIFIC, AskLevelRouter.route("ความคืบหน้าใบสั่งซื้อ 123 ราคาเท่าไร").level)
+    assertEquals(AskLevel.SPECIFIC, AskLevelRouter.route("ประชุมวันที่ 5 สรุปว่าอะไร").level)
+    assertEquals(AskLevel.SPECIFIC, AskLevelRouter.route("ปัญหาเครื่องพิมพ์รหัส E12 คืออะไร").level)
+    assertEquals(AskLevel.OVERVIEW, AskLevelRouter.route("กลยุทธ์ของเราเป็นยังไง").level)
+    assertEquals(AskLevel.OVERVIEW, AskLevelRouter.route("กลุ่มลูกค้าหลักคือใคร").level)
+    assertEquals(AskLevel.OVERVIEW, AskLevelRouter.route("ขอภาพรวมโปรเจกต์นี้หน่อย").level)
+  }
 }

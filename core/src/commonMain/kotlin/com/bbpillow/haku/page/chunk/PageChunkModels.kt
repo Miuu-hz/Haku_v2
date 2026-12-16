@@ -35,6 +35,8 @@ data class ChunkSearchInput(
   val limit: Int = 40,
   val languageCode: String = "th",
   val expandSynonyms: Boolean = true,
+  /** Search [query] as ONE FTS5 phrase (its tokens adjacent, in order); no synonyms, no per-word split. */
+  val exactPhrase: Boolean = false,
 )
 
 /** Ranked chunk hit from FTS5 or normalized substring fallback. */

@@ -34,6 +34,7 @@ class ChunkRetriever(
     val matchedWords: MutableSet<String> = linkedSetOf(),
     val substringWords: MutableSet<String> = linkedSetOf(),
     var cosAboveFloor: Float = 0f,
+    var phraseHits: Int = 0,
   )
 
   fun retrieve(
@@ -42,13 +43,45 @@ class ChunkRetriever(
     queryVector: FloatArray? = null,
     embedModel: String? = null,
     languageCode: String = "th",
+    maxChunksPerPage: Int = MAX_CHUNKS_PER_PAGE,
   ): ChunkRetrievalOutput {
     if (inScopePageIds.isEmpty()) return ChunkRetrievalOutput(emptyList(), emptyMap())
 
-    val terms = ContextAssembler.contentWords(pipeline, question, languageCode)
+    // Mixed codes (P3.9, AES-256-GCM) are one phrase each; their sub-words are not searched alone.
+    val phrases = exactPhrases(question)
+    val withoutPhrases = phrases.fold(question) { q, p -> q.replace(p, " ") }
+    val allTerms = ContextAssembler.contentWords(pipeline, withoutPhrases, languageCode)
+    val terms = allTerms.filterNot { it in STOPWORDS }.ifEmpty { allTerms }
     val ftsById = linkedMapOf<String, FtsCandidate>()
     val pageWords = linkedMapOf<String, MutableSet<String>>()
     val substringPageIds = linkedSetOf<String>()
+
+    // Tier 0: exact phrases; a phrase hit outranks single-word hits
+    for (phrase in phrases) {
+      val phraseHits = chunks.searchFts(
+        ChunkSearchInput(
+          query = phrase,
+          pageIds = inScopePageIds,
+          limit = FTS_PER_WORD_LIMIT,
+          languageCode = languageCode,
+          exactPhrase = true,
+        ),
+      )
+      for (hit in phraseHits) {
+        if (hit.chunk.pageId !in inScopePageIds) continue
+        val cand = ftsById.getOrPut(hit.chunk.id) { FtsCandidate(hit.chunk, kind = hit.kind) }
+        cand.scoreSum += hit.score
+        if (hit.kind == MatchKind.WORDS) {
+          cand.kind = MatchKind.WORDS
+          cand.phraseHits++
+          cand.matchedWords += phrase
+          pageWords.getOrPut(hit.chunk.pageId) { linkedSetOf() } += phrase
+        } else {
+          cand.substringWords += phrase
+          substringPageIds += hit.chunk.pageId
+        }
+      }
+    }
 
     // Tier 1a: full cleaned query AND boost (when >= 2 terms); inAndHits only for WORDS (not SUBSTRING)
     if (terms.size >= 2) {
@@ -125,6 +158,7 @@ class ChunkRetriever(
 
     val ftsRanked = ftsById.values.sortedWith(
       compareByDescending<FtsCandidate> { it.matchedWords.isNotEmpty() }
+        .thenByDescending { it.phraseHits }
         .thenByDescending { it.inAndHits }
         .thenByDescending { it.matchedWords.size }
         .thenByDescending { it.cosAboveFloor }
@@ -137,7 +171,7 @@ class ChunkRetriever(
 
     // Per-page diversity cap preserving best-hit-first order
     val ftsDistinctPages = ftsRanked.asSequence().map { it.chunk.pageId }.distinct().count()
-    val perPageCap = if (ftsDistinctPages <= 1) SINGLE_PAGE_MAX_CHUNKS else MAX_CHUNKS_PER_PAGE
+    val perPageCap = if (ftsDistinctPages <= 1) maxOf(SINGLE_PAGE_MAX_CHUNKS, maxChunksPerPage) else maxChunksPerPage
     val pageCounts = linkedMapOf<String, Int>()
     val selected = mutableListOf<ChunkHitOutput>()
 
@@ -169,7 +203,7 @@ class ChunkRetriever(
         val record = chunks.chunk(vec.chunkId) ?: continue
         if (record.pageId !in inScopePageIds) continue
         val count = pageCounts[record.pageId] ?: 0
-        if (count >= MAX_CHUNKS_PER_PAGE) continue
+        if (count >= maxChunksPerPage) continue
         pageCounts[record.pageId] = count + 1
         selected += ChunkHitOutput(chunk = record, score = sim.toDouble(), kind = MatchKind.SEMANTIC)
         pageHits[record.pageId] = maxOf(pageHits[record.pageId] ?: 0, 1)
@@ -187,7 +221,34 @@ class ChunkRetriever(
     const val MIN_FTS_HITS = 3
     const val MAX_CHUNKS_PER_PAGE = 3
     const val SINGLE_PAGE_MAX_CHUNKS = 5
-    const val FTS_PER_WORD_LIMIT = 40
+    const val FTS_PER_WORD_LIMIT = 160
     const val VECTOR_TOP_K = 24
+
+    /** Thai function words; applied to chunk search only, and ignored when they are all the question has. */
+    private val STOPWORDS = setOf(
+      "ใน", "อยู่", "จะ", "ใช้", "ตัว", "ตาม", "กันแน่", "ที่", "ของ", "และ", "หรือ", "คือ", "เป็น", "ได้", "ไหม", "มี", "กับ", "จาก", "ให้", "แล้ว",
+    )
+
+    /** Tokens that mix letters, digits and inner punctuation (P3.9, AES-256-GCM, 127.0.0.1:3847), as written. */
+    internal fun exactPhrases(question: String): List<String> {
+      val out = linkedSetOf<String>()
+      var i = 0
+      while (i < question.length) {
+        if (!isRunChar(question[i])) { i++; continue }
+        var j = i
+        while (j < question.length && isRunChar(question[j])) j++
+        val core = question.substring(i, j).trim { !it.isAsciiAlnum() }
+        val letter = core.any { it.isAsciiLetter() }
+        val digit = core.any { it in '0'..'9' }
+        val inner = core.any { !it.isAsciiAlnum() }
+        if ((letter && digit) || ((letter || digit) && inner)) out += core
+        i = j
+      }
+      return out.toList()
+    }
+
+    private fun isRunChar(c: Char) = c.isAsciiAlnum() || c in ".:-_/"
+    private fun Char.isAsciiLetter() = this in 'A'..'Z' || this in 'a'..'z'
+    private fun Char.isAsciiAlnum() = isAsciiLetter() || this in '0'..'9'
   }
 }
