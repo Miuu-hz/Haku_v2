@@ -1,7 +1,7 @@
 package com.bbpillow.haku.language
 
 /**
- * Thai synonym groups (D19), 373 terms in 153 groups.
+ * Thai synonym groups (D19), 381 terms in 157 groups.
  * Rule: same meaning only (another spelling, language, or register); the semantic search covers close meanings.
  * Every term must already be in normalized form (Arabic digits, canonical mark order).
  * Groups are symmetric: any term expands to the whole group; a term in two groups gets both.
@@ -161,6 +161,10 @@ val thaiSynonyms: SynonymTable = SynonymTable(
     listOf("เขียน", "write"),
     listOf("ส่ง", "send"),
     listOf("ค้นหา", "search"),
+    listOf("พอร์ต", "port"),
+    listOf("เซิร์ฟเวอร์", "server"),
+    listOf("สำรอง", "backup"),
+    listOf("เข้ารหัส", "encrypt"),
     listOf("สูญหาย", "lost"),
     listOf("แต่งงาน", "วิวาห์"),
     listOf("วันเกิด", "birthday"),

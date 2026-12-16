@@ -3,6 +3,7 @@ package com.bbpillow.haku.network.external
 import com.bbpillow.haku.language.TextPipeline
 import com.bbpillow.haku.language.TokenEstimator
 import com.bbpillow.haku.memory.MemoryLevel
+import com.bbpillow.haku.memory.index.MatchKind
 import com.bbpillow.haku.memory.index.SearchQueryInput
 import com.bbpillow.haku.memory.index.SearchRepository
 import com.bbpillow.haku.page.AskLevel
@@ -124,6 +125,9 @@ class ExternalRagSource(
         eligibleCategorySummaries = eligibleCategorySummaries,
         catById = catById,
         pageCtx = pageCtx,
+        question = question,
+        queryVector = queryVector,
+        embedModel = embedModel,
       )
     }
   }
@@ -161,7 +165,8 @@ class ExternalRagSource(
     val skippedHits = ArrayList<ChunkHitOutput>()
 
     if (chunks != null) {
-      val retrieved = ChunkRetriever(chunks, pipeline).retrieve(question, unlockedIds, queryVector, embedModel)
+      val retrieved = ChunkRetriever(chunks, pipeline)
+        .retrieve(question, unlockedIds, queryVector, embedModel, maxChunksPerPage = EXTERNAL_MAX_CHUNKS_PER_PAGE)
       val filteredHits = pageCtx.filterExternalChunks(retrieved.chunks)
       for (hit in filteredHits) {
         val c = hit.chunk
@@ -185,6 +190,17 @@ class ExternalRagSource(
         } else {
           skippedHits += hit
         }
+      }
+
+      // Neighbours (ordinal +/- 1) of the top hits: same page as a hit that already passed the filter, filtered again.
+      for (c in neighbourChunks(filteredHits, packedChunkIds, unlockedIds, pageCtx)) {
+        val page = unlockedById[c.pageId] ?: continue
+        val cost = TokenEstimator.estimate(c.text)
+        if (usedTokens + cost > chunkBudget) continue
+        sources += chunkSourceEntry(sources.size + 1, page, c)
+        usedTokens += cost
+        coveredPageIds += page.id
+        packedChunkIds += c.id
       }
 
       if (filteredHits.isEmpty()) {
@@ -258,6 +274,28 @@ class ExternalRagSource(
     )
   }
 
+  private fun neighbourChunks(
+    hits: List<ChunkHitOutput>,
+    exclude: Set<String>,
+    unlockedIds: Set<String>,
+    pageCtx: PageContextSource,
+  ): List<PageChunkRecord> {
+    val repo = chunks ?: return emptyList()
+    val seen = HashSet(exclude)
+    val out = ArrayList<PageChunkRecord>()
+    for (hit in hits.take(NEIGHBOUR_TOP_HITS)) {
+      val c = hit.chunk
+      if (c.pageId !in unlockedIds) continue
+      val near = repo.chunkRange(c.pageId, c.attachmentId, c.ordinal - 1, c.ordinal + 1)
+        .filter { it.pageId == c.pageId && it.id !in seen }
+        .map { ChunkHitOutput(it, 0.0, MatchKind.WORDS) }
+      for (h in pageCtx.filterExternalChunks(near)) {
+        if (seen.add(h.chunk.id)) out += h.chunk
+      }
+    }
+    return out
+  }
+
   private fun retrieveOverview(
     scopeLabel: String,
     effectiveBudget: Int,
@@ -266,6 +304,9 @@ class ExternalRagSource(
     eligibleCategorySummaries: List<PageRecord>,
     catById: Map<String, CategoryRecord>,
     pageCtx: PageContextSource,
+    question: String,
+    queryVector: FloatArray?,
+    embedModel: String?,
   ): ExternalRagContextOutput {
     val manifest = unlockedPages.map { p ->
       val attNames = pages.blocks(p.id)
@@ -285,6 +326,24 @@ class ExternalRagSource(
     val sources = ArrayList<ExternalRagSourceEntry>()
     var usedTokens = 0
     val summarizedPageIds = HashSet<String>()
+    val packedChunkIds = HashSet<String>()
+
+    // At most OVERVIEW_MATCH_SHARE of the budget goes to chunks that match the question; the rest works as before.
+    if (chunks != null) {
+      val matchBudget = (effectiveBudget * OVERVIEW_MATCH_SHARE).toInt()
+      val byId = unlockedPages.associateBy { it.id }
+      val retrieved = ChunkRetriever(chunks, pipeline)
+        .retrieve(question, byId.keys, queryVector, embedModel, maxChunksPerPage = EXTERNAL_MAX_CHUNKS_PER_PAGE)
+      for (hit in pageCtx.filterExternalChunks(retrieved.chunks)) {
+        val c = hit.chunk
+        val page = byId[c.pageId] ?: continue
+        val cost = TokenEstimator.estimate(c.text)
+        if (c.id in packedChunkIds || usedTokens + cost > matchBudget) continue
+        sources += chunkSourceEntry(sources.size + 1, page, c)
+        usedTokens += cost
+        packedChunkIds += c.id
+      }
+    }
 
     val summaryCandidates = buildSummaryCandidates(eligibleCategorySummaries, unlockedPages)
     for (cand in summaryCandidates) {
@@ -324,6 +383,10 @@ class ExternalRagSource(
         val pageChunks = chunksByPage[page.id].orEmpty()
         if (pageChunks.isNotEmpty()) {
           val head = pageChunks[0]
+          if (head.id in packedChunkIds) {
+            firstChunkPacked += page.id
+            continue
+          }
           val fullCost = TokenEstimator.estimate(head.text)
           val override = if (fullCost <= allowed) null else trimToTokenBudget(head.text, allowed)
           val text = override ?: head.text
@@ -364,9 +427,14 @@ class ExternalRagSource(
         for (page in unlockedPages) {
           if (page.id !in firstChunkPacked) continue
           val c = chunksByPage[page.id].orEmpty().getOrNull(chunkIdx) ?: continue
+          if (c.id in packedChunkIds) {
+            addedAny = true
+            continue
+          }
           val cost = TokenEstimator.estimate(c.text)
           if (usedTokens + cost <= effectiveBudget) {
             sources += chunkSourceEntry(sources.size + 1, page, c)
+            packedChunkIds += c.id
             usedTokens += cost
             addedAny = true
           }
@@ -619,5 +687,8 @@ class ExternalRagSource(
     private const val MIN_FALLBACK_PAGE_TOKENS = 80
     private const val MIN_TRIM_TOKENS = 16
     private const val LEGACY_HITS_PER_WORD = 60
+    private const val EXTERNAL_MAX_CHUNKS_PER_PAGE = 6
+    private const val NEIGHBOUR_TOP_HITS = 3
+    private const val OVERVIEW_MATCH_SHARE = 0.3
   }
 }

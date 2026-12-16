@@ -297,4 +297,50 @@ class ChunkRetrieverTest {
     // Substring-only page gets 1 fallback credit when selected, never inflated to 2 real word hits
     assertEquals(1, out.pageHits["p-sub"])
   }
+
+  @Test fun mixedCodeIsOnePhraseAndItsSubWordsAreNotSearchedAlone() {
+    store.replacePage("p-scatter", listOf(chunkInput("p-scatter:body:0", "p-scatter", "ตาราง P3 และ P9 และ 3 และ 9")))
+    store.replacePage("p-phrase", listOf(chunkInput("p-phrase:body:0", "p-phrase", "เฟส P3.9 ใช้ Tavily")))
+
+    val out = retriever.retrieve("P3.9", setOf("p-scatter", "p-phrase"))
+    assertEquals(listOf("p-phrase:body:0"), out.chunks.map { it.chunk.id })
+    val q = "ใน P3.9, ใช้ AES-256-GCM กับ 127.0.0.1:3847 ไหม"
+    assertEquals(listOf("P3.9", "AES-256-GCM", "127.0.0.1:3847"), ChunkRetriever.exactPhrases(q))
+    assertTrue(ChunkRetriever.exactPhrases("ราคา 3847 บาท").isEmpty())
+  }
+
+  @Test fun exactPhraseSearchCannotBreakMatchSyntax() {
+    store.replacePage("p-q", listOf(chunkInput("p-q:body:0", "p-q", "alpha beta")))
+    for (q in listOf("a\"b", "\" OR *", "alpha\" AND (beta", "NEAR(a b)")) {
+      store.searchFts(ChunkSearchInput(query = q, pageIds = setOf("p-q"), exactPhrase = true))
+    }
+    assertEquals(
+      listOf("p-q:body:0"),
+      store.searchFts(ChunkSearchInput(query = "alpha beta", pageIds = setOf("p-q"), exactPhrase = true)).map { it.chunk.id },
+    )
+    assertTrue(
+      store.searchFts(ChunkSearchInput(query = "beta alpha", pageIds = setOf("p-q"), exactPhrase = true))
+        .none { it.kind == MatchKind.WORDS },
+    )
+  }
+
+  @Test fun stopwordsAreIgnoredUnlessTheyAreAllTheQuestionHas() {
+    store.replacePage("p-real", listOf(chunkInput("p-real:body:0", "p-real", "กาแฟ")))
+    store.replacePage("p-stop", listOf(chunkInput("p-stop:body:0", "p-stop", "ใน ใน ใน")))
+    val scope = setOf("p-real", "p-stop")
+    assertEquals(listOf("p-real:body:0"), retriever.retrieve("กาแฟ ใน", scope).chunks.map { it.chunk.id })
+    assertEquals(listOf("p-stop:body:0"), retriever.retrieve("ใน", scope).chunks.map { it.chunk.id })
+  }
+
+  @Test fun maxChunksPerPageIsConfigurableAndDefaultsToThree() {
+    for (p in listOf("p1", "p2")) {
+      store.replacePage(p, (0 until 8).map { chunkInput("$p:body:$it", p, "ราคา ชุด $it", ordinal = it, totalChunks = 8) })
+    }
+    val scope = setOf("p1", "p2")
+    assertEquals(mapOf("p1" to 3, "p2" to 3), retriever.retrieve("ราคา", scope).chunks.groupingBy { it.chunk.pageId }.eachCount())
+    assertEquals(
+      mapOf("p1" to 6, "p2" to 6),
+      retriever.retrieve("ราคา", scope, maxChunksPerPage = 6).chunks.groupingBy { it.chunk.pageId }.eachCount(),
+    )
+  }
 }

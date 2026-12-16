@@ -36,16 +36,28 @@ object AskLevelRouter {
   // one day or an explicit number/date is one fact, whatever else the sentence says (checked after template/analysis cues)
   private val DAY = listOf("เมื่อวาน", "วันนี้", "พรุ่งนี้", "วันที่", "today", "yesterday", "tomorrow")
   private val ALL = listOf("ทั้งหมด", "ทุกอย่าง", "ทุกหน้า")
+  // what one thing is for: a one-fact question even when a document/tool name carries an overview word
+  private val FUNCTION = listOf("มีไว้ทำอะไร", "ไว้ทำอะไร", "ใช้ทำอะไร")
+  // price/quantity asks one fact even about a customer group
+  private val AMOUNT = listOf("ราคา", "ต้นทุน", "เท่าไร", "เท่าไหร่", "กี่", "price", "cost", "howmuch")
+  // a document name, not a request for analysis
+  private const val PLAN_DOC = "แผนกลยุทธ์"
 
   fun route(question: String): AskRoute {
     val q = question.lowercase().filterNot { it.isWhitespace() }
     fun has(words: List<String>) = words.any { it in q }
+    val analysisQ = q.replace(PLAN_DOC, "")
+    val digits = q.any { it.isDigit() }
     return when {
       has(TEMPLATE) -> AskRoute(AskLevel.OVERVIEW, AskTask.TEMPLATE)
-      has(ANALYSIS) -> AskRoute(AskLevel.OVERVIEW, AskTask.ANALYSIS)
-      has(DAY) || q.any { it.isDigit() } -> AskRoute(AskLevel.SPECIFIC, AskTask.SEARCH)
+      has(FUNCTION) && !has(STRONG_SUMMARY) -> AskRoute(AskLevel.SPECIFIC, AskTask.SEARCH)
+      ANALYSIS.any { it in analysisQ } -> AskRoute(AskLevel.OVERVIEW, AskTask.ANALYSIS)
+      // a version/date inside a document name must not hide a summary ask; a spoken day or a one-fact cue still wins
+      digits && !has(DAY) && !has(SPECIFIC) && !has(ONE_FACT_EXTRA) && (has(STRONG_SUMMARY) || "สรุป" in q) ->
+        AskRoute(AskLevel.OVERVIEW, AskTask.SUMMARY)
+      has(DAY) || digits -> AskRoute(AskLevel.SPECIFIC, AskTask.SEARCH)
       has(POSITION) || has(DIRECTION) -> AskRoute(AskLevel.OVERVIEW, AskTask.ANALYSIS)
-      has(BIG_PICTURE) || has(AUDIENCE) || (has(PROGRESS) && !has(SPECIFIC)) -> AskRoute(AskLevel.OVERVIEW, AskTask.SUMMARY)
+      has(BIG_PICTURE) || (has(AUDIENCE) && !has(AMOUNT)) || (has(PROGRESS) && !has(SPECIFIC)) -> AskRoute(AskLevel.OVERVIEW, AskTask.SUMMARY)
       has(STRONG_SUMMARY) -> AskRoute(AskLevel.OVERVIEW, AskTask.SUMMARY)
       "เทียบ" in q && has(ALL) -> AskRoute(AskLevel.OVERVIEW, AskTask.ANALYSIS)
       has(ADVICE) && !has(SPECIFIC) -> AskRoute(AskLevel.OVERVIEW, AskTask.ANALYSIS)

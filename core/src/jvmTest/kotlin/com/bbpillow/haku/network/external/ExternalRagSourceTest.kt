@@ -448,4 +448,42 @@ class ExternalRagSourceTest {
     assertEquals(1, taskOut.lockedExcludedCount)
     assertEquals(listOf("PAGE|p-task-open|page"), taskOut.sources.map { it.itemId })
   }
+
+  private fun putLongPage(id: String, title: String, aiExternal: Boolean, marker: String, filler: String, at: Long) {
+    rig.pages.putPage(PageRecord(id, PageKind.NOTE, null, title, aiExternal = aiExternal, createdUtcMs = 1L, updatedUtcMs = at))
+    val body = filler.repeat(40) + " $marker " + filler.repeat(40)
+    rig.pages.putBlocks(id, listOf(BlockWriteOp.Upsert(BlockRecord("b-$id", id, sort = 1024.0, text = body, updatedUtcMs = at))))
+  }
+
+  @Test fun specificPacksNeighbourChunksOfTopHitsAndNeverLeaksLockedPageText() {
+    putLongPage("p-open", "เอกสารเปิด", true, "zq9marker", "รายละเอียดเปิดของงาน ", 100L)
+    putLongPage("p-locked", "เอกสารล็อก", false, "zq9marker", "ความลับสุดยอดห้ามรั่ว ", 200L)
+    rig.pageIndexer.reindexAll()
+
+    val openChunks = rig.chunks.chunksForPage("p-open")
+    val hit = openChunks.first { "zq9marker" in it.text }
+    assertTrue(openChunks.size >= 3 && hit.ordinal in 1 until openChunks.size - 1, "fixture needs the marker in a middle chunk")
+
+    val out = rig.rag.retrieve(allScope, "zq9marker", mode = "specific", budgetTokens = 16_000)!!
+    val ordinals = out.sources.mapNotNull { it.chunkOrdinal }
+    assertTrue(hit.ordinal - 1 in ordinals && hit.ordinal in ordinals && hit.ordinal + 1 in ordinals, "neighbours missing: $ordinals")
+    assertEquals(ordinals.size, ordinals.distinct().size, "no duplicate chunks")
+    assertTrue(out.usedTokens <= out.budgetTokens)
+    assertTrue(out.sources.all { it.itemId == "PAGE|p-open|page" })
+    assertFalse(out.toString().contains("ความลับสุดยอดห้ามรั่ว"))
+  }
+
+  @Test fun overviewPutsQuestionMatchingChunkFirstWithinThirtyPercentOfBudget() {
+    putLongPage("p-ovm", "หน้ายาว", true, "zq9marker", "รายละเอียดเปิดของงาน ", 100L)
+    rig.pageIndexer.reindexAll()
+    val hit = rig.chunks.chunksForPage("p-ovm").first { "zq9marker" in it.text }
+    assertTrue(hit.ordinal > 0, "fixture needs the marker beyond the head chunk")
+
+    val out = rig.rag.retrieve(allScope, "zq9marker", mode = "overview", budgetTokens = 2_000)!!
+    assertEquals("OVERVIEW", out.level)
+    assertEquals(hit.ordinal, out.sources.first().chunkOrdinal)
+    assertTrue(TokenEstimator.estimate(out.sources.first().text) <= 600)
+    assertEquals(out.sources.map { it.chunkOrdinal }.distinct().size, out.sources.size, "no duplicate chunks")
+    assertTrue(out.usedTokens <= out.budgetTokens)
+  }
 }
