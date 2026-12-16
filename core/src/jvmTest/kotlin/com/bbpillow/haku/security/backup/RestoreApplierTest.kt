@@ -1,13 +1,23 @@
 package com.bbpillow.haku.security.backup
 
+import com.bbpillow.haku.page.attachment.AttachmentStore
+import com.bbpillow.haku.page.attachment.ExtractResult
+import com.bbpillow.haku.page.attachment.SaveResult
 import com.bbpillow.haku.security.JvmGcmCipher
 import com.bbpillow.haku.security.SealedFileSystem
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import okio.BufferedSource
+import okio.ForwardingFileSystem
+import okio.Path
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
 
@@ -221,5 +231,199 @@ class RestoreApplierTest {
     assertEquals("old-db-bytes", env.rawFs.read(env.noBackupDir / "haku.db") { readUtf8() })
     assertEquals("old-key", env.rawFs.read(env.noBackupDir / "haku.dbkey") { readUtf8() })
     assertEquals("old-profile", env.sealedFs.read(env.filesDir / "profile.txt") { readUtf8() })
+  }
+
+  @Test
+  fun crossPhoneKeyReEncryptionRoundTripRestoresLargeAttachmentAndText() {
+    val fastParams = BackupKdfParams(memoryKiB = 1024, iterations = 1, parallelism = 1)
+    val passphrase = "abandon ability able about above absent"
+    val pageId = "page-1"
+    val attId = "att-1"
+    val bigBytes = Random(99).nextBytes(1_572_864) // 1.5 MiB
+    val extractedText = "สวัสดีจากเครื่องเก่า"
+
+    // Phone A saves a sealed attachment + extracted text under Phone A's cipher.
+    val rawFsA = FakeFileSystem()
+    val cipherA = JvmGcmCipher()
+    val sealedFsA = SealedFileSystem(rawFsA, cipherA)
+    val filesDirA = "/phoneA/files".toPath()
+    val storeA = AttachmentStore(sealedFsA, filesDirA / BackupPaths.ATTACHMENTS_ROOT, newId = { attId }) { _, _, _ ->
+      ExtractResult.Text(extractedText)
+    }
+    val saveRes = storeA.save(pageId, "doc.pdf", "application/pdf", bigBytes)
+    assertTrue(saveRes is SaveResult.Saved)
+
+    val encrypted = ByteArrayOutputStream()
+    BackupContainer.encrypt(passphrase, encrypted, params = fastParams) { sink ->
+      val writer = BackupArchiveWriter(sink)
+      writer.writeManifest(BackupManifestRecord(1, 1_765_000_000L, 9, false, "", emptyMap(), includesAttachments = true))
+      BackupArchive.writeFilesBestEffort(
+        writer = writer,
+        entries = listOf(
+          "attachments/$pageId/$attId.bin" to (filesDirA / "attachments/$pageId/$attId.bin"),
+          "attachments/$pageId/$attId.txt" to (filesDirA / "attachments/$pageId/$attId.txt"),
+        ),
+        readPlainBytes = { sealedFsA.readPlainBytes(it) },
+      )
+      writer.finish()
+    }
+
+    // Phone B has a different Keystore cipher and stages + applies the restore.
+    val rawFsB = FakeFileSystem()
+    val cipherB = JvmGcmCipher()
+    val sealedFsB = SealedFileSystem(rawFsB, cipherB)
+    val noBackupB = "/phoneB/nobackup".toPath()
+    val filesDirB = "/phoneB/files".toPath()
+    rawFsB.createDirectories(noBackupB)
+    rawFsB.createDirectories(filesDirB)
+    val stageB = noBackupB / RestoreApplier.STAGE_DIR_NAME
+    rawFsB.createDirectories(stageB)
+
+    BackupContainer.decrypt(passphrase, ByteArrayInputStream(encrypted.toByteArray())) { source ->
+      BackupArchiveReader.read(
+        source,
+        object : BackupArchiveSink {
+          override fun onManifest(manifest: BackupManifestRecord) {
+            if (manifest.includesAttachments) {
+              rawFsB.write(stageB / RestoreApplier.FILE_REPLACE_ATTACHMENTS) { writeUtf8("1\n") }
+            }
+          }
+          override fun onDb(sizeBytes: Long, source: BufferedSource) { source.readByteArray() }
+          override fun onFile(relPath: String, sizeBytes: Long, source: BufferedSource) {
+            val dst = stageB / RestoreApplier.DIR_FILES / relPath
+            dst.parent?.let { rawFsB.createDirectories(it) }
+            sealedFsB.writePlainBytes(dst, source.readByteArray(sizeBytes))
+          }
+        },
+      )
+    }
+    rawFsB.write(stageB / RestoreApplier.FILE_NO_DB) { writeUtf8("1\n") }
+    rawFsB.write(stageB / RestoreApplier.FILE_READY) { writeUtf8("1\n") }
+
+    val result = RestoreApplier.applyPendingIfAny(rawFsB, sealedFsB, noBackupB, filesDirB, FakePrefsApplier())
+    assertEquals(RestoreApplyResult.APPLIED, result)
+
+    val storeB = AttachmentStore(sealedFsB, filesDirB / BackupPaths.ATTACHMENTS_ROOT, newId = { "unused" })
+    assertContentEquals(bigBytes, storeB.read(pageId, attId))
+    assertEquals(extractedText, storeB.text(pageId, attId))
+
+    // Phone A's key cannot decrypt Phone B's re-encrypted files.
+    val wrongKeyFsOnB = SealedFileSystem(rawFsB, cipherA)
+    assertFailsWith<Exception> { wrongKeyFsOnB.readPlainBytes(filesDirB / "attachments/$pageId/$attId.bin") }
+    assertNull(AttachmentStore(wrongKeyFsOnB, filesDirB / BackupPaths.ATTACHMENTS_ROOT, newId = { "unused" }).read(pageId, attId))
+  }
+
+  @Test
+  fun oldBackupWithoutReplaceAttachmentsPreservesExistingPhoneAttachments() {
+    val env = createEnvWithLiveData()
+    env.rawFs.createDirectories(env.filesDir / "attachments/p1")
+    val keepBytes = byteArrayOf(10, 20, 30, 40)
+    env.sealedFs.writePlainBytes(env.filesDir / "attachments/p1/keep.bin", keepBytes)
+
+    // Old backup stage has no FILE_REPLACE_ATTACHMENTS and no attachments/ entries.
+    populateFullStage(env)
+
+    val result = RestoreApplier.applyPendingIfAny(env.rawFs, env.sealedFs, env.noBackupDir, env.filesDir, env.prefsApplier)
+    assertEquals(RestoreApplyResult.APPLIED, result)
+    assertFullyRestored(env)
+    assertTrue(env.rawFs.exists(env.filesDir / "attachments/p1/keep.bin"))
+    assertContentEquals(keepBytes, env.sealedFs.readPlainBytes(env.filesDir / "attachments/p1/keep.bin"))
+  }
+
+  @Test
+  fun newBackupReplacesAttachmentsAndSurvivesCrashAtEveryStep() {
+    for (crashStep in RestoreStep.entries) {
+      val env = createEnvWithLiveData()
+      env.rawFs.createDirectories(env.filesDir / "attachments/p1")
+      env.sealedFs.writePlainBytes(env.filesDir / "attachments/p1/stale.bin", byteArrayOf(1, 2, 3))
+
+      populateFullStage(env)
+      env.rawFs.write(env.stageDir / RestoreApplier.FILE_REPLACE_ATTACHMENTS) { writeUtf8("1\n") }
+      env.rawFs.createDirectories(env.stageDir / RestoreApplier.DIR_FILES / "attachments/p2")
+      val newBytes = byteArrayOf(7, 8, 9, 10)
+      env.sealedFs.writePlainBytes(env.stageDir / RestoreApplier.DIR_FILES / "attachments/p2/new.bin", newBytes)
+
+      assertFailsWith<SimulatedCrashException>("Expected crash at $crashStep") {
+        RestoreApplier.applyPendingIfAny(env.rawFs, env.sealedFs, env.noBackupDir, env.filesDir, env.prefsApplier) { step ->
+          if (step == crashStep) throw SimulatedCrashException(step)
+        }
+      }
+
+      val replay = RestoreApplier.applyPendingIfAny(env.rawFs, env.sealedFs, env.noBackupDir, env.filesDir, env.prefsApplier)
+      // READY is gone only after everything was applied: the replay just sweeps the stage.
+      val expected = if (crashStep == RestoreStep.AFTER_READY_DELETE) RestoreApplyResult.CLEANED_INCOMPLETE else RestoreApplyResult.APPLIED
+      assertEquals(expected, replay)
+      assertFullyRestored(env)
+      assertFalse(env.rawFs.exists(env.filesDir / "attachments/p1/stale.bin"))
+      assertContentEquals(newBytes, env.sealedFs.readPlainBytes(env.filesDir / "attachments/p2/new.bin"))
+    }
+
+    // FILE_REPLACE_ATTACHMENTS with 0 staged attachments clears stale attachments.
+    val emptyEnv = createEnvWithLiveData()
+    emptyEnv.rawFs.createDirectories(emptyEnv.filesDir / "attachments/p1")
+    emptyEnv.sealedFs.writePlainBytes(emptyEnv.filesDir / "attachments/p1/stale.bin", byteArrayOf(1, 2, 3))
+    populateFullStage(emptyEnv)
+    emptyEnv.rawFs.write(emptyEnv.stageDir / RestoreApplier.FILE_REPLACE_ATTACHMENTS) { writeUtf8("1\n") }
+
+    val result = RestoreApplier.applyPendingIfAny(emptyEnv.rawFs, emptyEnv.sealedFs, emptyEnv.noBackupDir, emptyEnv.filesDir, emptyEnv.prefsApplier)
+    assertEquals(RestoreApplyResult.APPLIED, result)
+    assertFullyRestored(emptyEnv)
+    assertFalse(emptyEnv.rawFs.exists(emptyEnv.filesDir / "attachments/p1/stale.bin"))
+  }
+
+  @Test
+  fun replayWithFilesClearedAndHalfMovedDoesNotDeleteMovedFiles() {
+    val env = createEnvWithLiveData()
+    populateFullStage(env)
+    env.rawFs.write(env.stageDir / RestoreApplier.FILE_REPLACE_ATTACHMENTS) { writeUtf8("1\n") }
+
+    // Simulate state right after DB phase + FILES_CLEARED + half of files already moved out of stage/files into filesDir.
+    env.rawFs.write(env.stageDir / RestoreApplier.FILE_DB_DONE) { writeUtf8("1\n") }
+    env.rawFs.write(env.stageDir / RestoreApplier.FILE_FILES_CLEARED) { writeUtf8("1\n") }
+
+    // Live roots were already cleared and the first half (attachments/p2/moved.bin + profile.txt) already moved to filesDir.
+    env.rawFs.deleteRecursively(env.filesDir / "memory", mustExist = false)
+    env.rawFs.createDirectories(env.filesDir / "attachments/p2")
+    val movedBytes = byteArrayOf(11, 22, 33)
+    val remainingBytes = byteArrayOf(44, 55, 66)
+    env.sealedFs.writePlainBytes(env.filesDir / "attachments/p2/moved.bin", movedBytes)
+    env.rawFs.atomicMove(env.stageDir / RestoreApplier.DIR_FILES / "profile.txt", env.filesDir / "profile.txt")
+
+    // Only the remaining attachment (plus memory/skills/external-ai) remains in stage/files.
+    env.rawFs.createDirectories(env.stageDir / RestoreApplier.DIR_FILES / "attachments/p2")
+    env.sealedFs.writePlainBytes(env.stageDir / RestoreApplier.DIR_FILES / "attachments/p2/remaining.bin", remainingBytes)
+
+    val result = RestoreApplier.applyPendingIfAny(env.rawFs, env.sealedFs, env.noBackupDir, env.filesDir, env.prefsApplier)
+    assertEquals(RestoreApplyResult.APPLIED, result)
+    assertFalse(env.rawFs.exists(env.stageDir))
+
+    // Already-moved files must still exist and decrypt cleanly alongside the newly moved files.
+    assertContentEquals(movedBytes, env.sealedFs.readPlainBytes(env.filesDir / "attachments/p2/moved.bin"))
+    assertContentEquals(remainingBytes, env.sealedFs.readPlainBytes(env.filesDir / "attachments/p2/remaining.bin"))
+    assertEquals("restored-profile", env.sealedFs.read(env.filesDir / "profile.txt") { readUtf8() })
+    assertEquals("restored-day", env.sealedFs.read(env.filesDir / "memory/daily/2026-12-07.md") { readUtf8() })
+  }
+
+  @Test
+  fun crossDeviceAtomicMoveFallsBackToCopyAndDelete() {
+    val env = createEnvWithLiveData()
+    populateFullStage(env)
+    env.rawFs.write(env.stageDir / RestoreApplier.FILE_REPLACE_ATTACHMENTS) { writeUtf8("1\n") }
+    env.rawFs.createDirectories(env.stageDir / RestoreApplier.DIR_FILES / "attachments/p2")
+    val attBytes = byteArrayOf(31, 32, 33, 34)
+    env.sealedFs.writePlainBytes(env.stageDir / RestoreApplier.DIR_FILES / "attachments/p2/att.bin", attBytes)
+
+    val stagedFilesPrefix = "${env.stageDir / RestoreApplier.DIR_FILES}/"
+    val exdevFs = object : ForwardingFileSystem(env.rawFs) {
+      override fun atomicMove(source: Path, target: Path) {
+        if (source.toString().startsWith(stagedFilesPrefix)) throw okio.IOException("EXDEV")
+        super.atomicMove(source, target)
+      }
+    }
+
+    val result = RestoreApplier.applyPendingIfAny(exdevFs, env.sealedFs, env.noBackupDir, env.filesDir, env.prefsApplier)
+    assertEquals(RestoreApplyResult.APPLIED, result)
+    assertFullyRestored(env)
+    assertContentEquals(attBytes, env.sealedFs.readPlainBytes(env.filesDir / "attachments/p2/att.bin"))
   }
 }

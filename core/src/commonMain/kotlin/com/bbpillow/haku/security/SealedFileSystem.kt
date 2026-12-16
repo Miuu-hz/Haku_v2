@@ -12,6 +12,9 @@ interface FileCipher {
   fun seal(plain: ByteArray): ByteArray
   /** Throws if the blob was tampered with or sealed under another key. */
   fun open(sealed: ByteArray): ByteArray
+  /** Decrypts a slice [offset, offset + length) of [sealed] without copying when the cipher supports offsets. */
+  fun open(sealed: ByteArray, offset: Int, length: Int): ByteArray =
+    open(if (offset == 0 && length == sealed.size) sealed else sealed.copyOfRange(offset, offset + length))
 }
 
 /**
@@ -22,7 +25,16 @@ interface FileCipher {
  */
 class SealedFileSystem(delegate: FileSystem, private val cipher: FileCipher) : ForwardingFileSystem(delegate) {
 
-  override fun source(file: Path): Source = Buffer().write(open(delegate.read(file) { readByteArray() }))
+  override fun source(file: Path): Source = Buffer().write(readPlainBytes(file))
+
+  /** Reads and decrypts [file] in one pass without wrapping the result in an Okio [Buffer]. */
+  fun readPlainBytes(file: Path): ByteArray = open(delegate.read(file) { readByteArray() })
+
+  /** Seals [plain] and writes `MAGIC + sealed` directly to [delegate] without an intermediate [Buffer]. */
+  fun writePlainBytes(file: Path, plain: ByteArray) {
+    val sealed = cipher.seal(plain)
+    delegate.write(file) { write(MAGIC); write(sealed) }
+  }
 
   override fun sink(file: Path, mustCreate: Boolean): Sink {
     if (mustCreate && delegate.exists(file)) throw okio.IOException("$file already exists")
@@ -56,7 +68,8 @@ class SealedFileSystem(delegate: FileSystem, private val cipher: FileCipher) : F
     }
   }
 
-  private fun open(raw: ByteArray): ByteArray = if (isSealed(raw)) cipher.open(raw.copyOfRange(MAGIC.size, raw.size)) else raw
+  private fun open(raw: ByteArray): ByteArray =
+    if (isSealed(raw)) cipher.open(raw, MAGIC.size, raw.size - MAGIC.size) else raw
 
   private inner class SealOnClose(private val file: Path, private val buffer: Buffer) : Sink by buffer {
     private var closed = false

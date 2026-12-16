@@ -7,7 +7,9 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlin.random.Random
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -75,5 +77,25 @@ class SealedFileSystemTest {
     val day = store.listDays().single()
     assertEquals("ไปหาหมอฟัน", store.readDay(day).single().text)
     assertFalse(rawText("/data/memory/daily/$day.md".toPath()).contains("หมอฟัน"))
+  }
+
+  @Test fun readWritePlainBytesAndSliceOpenRoundTripLargeBinary() {
+    val cipher = JvmGcmCipher()
+    val localSealed = SealedFileSystem(disk, cipher)
+    val payload = Random(2026).nextBytes(1_572_864) // 1.5 MiB
+    val bigPath = "/data/big.bin".toPath()
+
+    localSealed.writePlainBytes(bigPath, payload)
+    val onDisk = disk.read(bigPath) { readByteArray() }
+    assertTrue(SealedFileSystem.isSealed(onDisk))
+    assertContentEquals(payload, localSealed.readPlainBytes(bigPath))
+
+    val sealedSlice = cipher.seal(payload)
+    val padded = byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x55) + sealedSlice + byteArrayOf(0x66, 0x77)
+    assertContentEquals(payload, cipher.open(padded, 5, sealedSlice.size))
+
+    val legacyPath = "/data/legacy.bin".toPath()
+    disk.write(legacyPath) { write(payload) }
+    assertContentEquals(payload, localSealed.readPlainBytes(legacyPath))
   }
 }

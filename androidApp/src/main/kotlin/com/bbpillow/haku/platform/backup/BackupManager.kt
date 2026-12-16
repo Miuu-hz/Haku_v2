@@ -19,6 +19,7 @@ import com.bbpillow.haku.security.backup.BackupAuthException
 import com.bbpillow.haku.security.backup.BackupContainer
 import com.bbpillow.haku.security.backup.BackupCrypto
 import com.bbpillow.haku.security.backup.BackupErrorMessages
+import com.bbpillow.haku.security.backup.BackupFilesWriteOutput
 import com.bbpillow.haku.security.backup.BackupFormatException
 import com.bbpillow.haku.security.backup.BackupIoException
 import com.bbpillow.haku.security.backup.BackupManifestRecord
@@ -33,21 +34,24 @@ import com.bbpillow.haku.security.backup.RestoreApplyResult
 import com.bbpillow.haku.security.backup.RestoreApplier
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okio.Buffer
 import okio.BufferedSource
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import okio.buffer
+import okio.source
 
 data class BackupWriteOutput(
   val fileCount: Int,
   val hasDb: Boolean,
+  val attachmentFileCount: Int = 0,
+  val unreadableFileCount: Int = 0,
 )
 
 sealed interface BackupRestoreStageOutput {
@@ -67,6 +71,7 @@ class BackupManager(private val graph: AppGraph) {
     val snapDbFile = File(app.cacheDir, "$SNAP_DB_PREFIX$uuid.db")
     val snapFilesDir = File(app.cacheDir, "$SNAP_FILES_PREFIX$uuid")
     val kDb = BackupCrypto.randomBytes(BackupContainer.DEK_LEN)
+    graph.attachmentsInFlight.incrementAndGet()
 
     try {
       val snapshot = withContext(CaptureController.dispatcher) {
@@ -84,10 +89,12 @@ class BackupManager(private val graph: AppGraph) {
           hasDb = true,
           dbKeyHex = dbKeyHex,
           prefs = prefs,
+          includesAttachments = true,
         )
         SnapshotData(manifest = manifest, files = snapFiles)
       }
 
+      lateinit var writeOut: BackupFilesWriteOutput
       withContext(Dispatchers.IO) {
         val rawOut = app.contentResolver.openOutputStream(destinationUri, "wt")
           ?: throw BackupIoException("เปิดไฟล์ปลายทางไม่ได้")
@@ -99,11 +106,13 @@ class BackupManager(private val graph: AppGraph) {
               FileSystem.SYSTEM.source(snapDbFile.path.toPath()).use { dbSource ->
                 writer.writeDb(snapDbFile.length(), dbSource)
               }
-              for ((relPath, snapFile) in snapshot.files) {
-                val plainBuf = Buffer()
-                DataKeys.files.source(snapFile.path.toPath()).use { plainBuf.writeAll(it) }
-                writer.writeFile(relPath, plainBuf.size, plainBuf)
-              }
+              writeOut = BackupArchive.writeFilesBestEffort(
+                writer = writer,
+                entries = snapshot.files.map { (r, f) -> r to f.path.toPath() },
+                readPlainBytes = { DataKeys.files.readPlainBytes(it) },
+                sourceOf = { ByteArrayInputStream(it).source() },
+                onReadError = { _, e -> Log.w("HakuBackup", "skipped unreadable file: ${e::class.simpleName}") },
+              )
               writer.finish()
             }
           }
@@ -112,12 +121,18 @@ class BackupManager(private val graph: AppGraph) {
 
       // Read the finished file back with the same code: a backup that can't be opened is worse than none.
       withContext(Dispatchers.IO) { verifyWrittenBackup(destinationUri, passphrase) }
-      return BackupWriteOutput(fileCount = snapshot.files.size, hasDb = true)
+      return BackupWriteOutput(
+        fileCount = writeOut.writtenFiles,
+        hasDb = true,
+        attachmentFileCount = writeOut.writtenAttachments,
+        unreadableFileCount = writeOut.skippedFiles,
+      )
     } catch (e: Throwable) {
       // "wt" already truncated the target: don't leave a half file that looks like a backup.
       runCatching { DocumentsContract.deleteDocument(app.contentResolver, destinationUri) }
       throw e
     } finally {
+      graph.attachmentsInFlight.decrementAndGet()
       kDb.fill(0)
       deleteSnapshotArtifacts(snapDbFile, snapFilesDir)
     }
@@ -169,6 +184,9 @@ class BackupManager(private val graph: AppGraph) {
                 decryptedSource,
                 object : BackupArchiveSink {
                   override fun onManifest(manifestRecord: BackupManifestRecord) {
+                    if (manifestRecord.appVersionCode > BuildConfig.VERSION_CODE) {
+                      throw NewerBackupVersionException()
+                    }
                     manifest = manifestRecord
                     if (manifestRecord.hasDb) {
                       kDb = hexToBytes(manifestRecord.dbKeyHex)
@@ -188,9 +206,8 @@ class BackupManager(private val graph: AppGraph) {
                     }
                     val dst = File(stageDir, "${RestoreApplier.DIR_FILES}/$relPath")
                     dst.parentFile?.mkdirs()
-                    DataKeys.files.sink(dst.path.toPath()).buffer().use { out ->
-                      out.writeAll(source)
-                    }
+                    val plain = source.readByteArray(sizeBytes)
+                    DataKeys.files.writePlainBytes(dst.path.toPath(), plain)
                   }
                 },
               )
@@ -213,6 +230,10 @@ class BackupManager(private val graph: AppGraph) {
           writeSyncedFile(File(stageDir, RestoreApplier.FILE_DB_KEY), sealedKey)
         } else {
           writeSyncedFile(File(stageDir, RestoreApplier.FILE_NO_DB), "1\n".encodeToByteArray())
+        }
+
+        if (m.includesAttachments) {
+          writeSyncedFile(File(stageDir, RestoreApplier.FILE_REPLACE_ATTACHMENTS), "1\n".encodeToByteArray())
         }
 
         val prefsBytes = BackupArchive.encodePrefs(m.prefs)
@@ -250,12 +271,18 @@ class BackupManager(private val graph: AppGraph) {
         CaptureController.stop(app)
         NotificationManagerCompat.from(app).cancelAll()
         BackupRestoreStageOutput.Staged
+      } catch (_: NewerBackupVersionException) {
+        stageDir.deleteRecursively()
+        BackupRestoreStageOutput.Failed("ไฟล์นี้มาจาก Haku รุ่นใหม่กว่า อัปเดตแอปก่อน")
       } catch (e: CancellationException) {
         stageDir.deleteRecursively()
         throw e
       } catch (_: BackupIoException) {
         stageDir.deleteRecursively()
-        BackupRestoreStageOutput.Failed("อ่านไฟล์สำรองไม่สำเร็จ")
+        BackupRestoreStageOutput.Failed("อ่านหรือเขียนไฟล์สำรองไม่สำเร็จ")
+      } catch (_: java.io.IOException) {
+        stageDir.deleteRecursively()
+        BackupRestoreStageOutput.Failed("อ่านหรือเขียนไฟล์สำรองไม่สำเร็จ")
       } catch (_: Throwable) {
         stageDir.deleteRecursively()
         BackupRestoreStageOutput.Failed(BackupErrorMessages.AUTH_ERROR_THAI)
@@ -268,6 +295,7 @@ class BackupManager(private val graph: AppGraph) {
   private fun copySealedFilesSnapshot(filesDir: File, snapFilesDir: File): List<Pair<String, File>> {
     val result = ArrayList<Pair<String, File>>()
     for (root in BackupPaths.INCLUDED_FILE_ROOTS) {
+      if (root == BackupPaths.ATTACHMENTS_ROOT) continue
       val srcRoot = File(filesDir, root)
       if (!srcRoot.exists()) continue
       if (srcRoot.isFile) {
@@ -279,7 +307,19 @@ class BackupManager(private val graph: AppGraph) {
         collectAndCopyDir(srcRoot, root, snapFilesDir, result)
       }
     }
+    val attachmentsDir = File(filesDir, BackupPaths.ATTACHMENTS_ROOT)
+    if (attachmentsDir.isDirectory) {
+      collectLiveFilesDir(attachmentsDir, BackupPaths.ATTACHMENTS_ROOT, result)
+    }
     return result
+  }
+
+  private fun collectLiveFilesDir(
+    dir: File,
+    relPrefix: String,
+    out: MutableList<Pair<String, File>>,
+  ) {
+    collectAllowedFiles(dir, relPrefix, out) { _, child -> child }
   }
 
   private fun collectAndCopyDir(
@@ -288,16 +328,25 @@ class BackupManager(private val graph: AppGraph) {
     snapFilesDir: File,
     out: MutableList<Pair<String, File>>,
   ) {
+    collectAllowedFiles(dir, relPrefix, out) { relPath, child ->
+      File(snapFilesDir, relPath).also { copyRawFile(child, it) }
+    }
+  }
+
+  private fun collectAllowedFiles(
+    dir: File,
+    relPrefix: String,
+    out: MutableList<Pair<String, File>>,
+    resolveFile: (relPath: String, file: File) -> File,
+  ) {
     val children = dir.listFiles()?.sortedBy { it.name } ?: return
     for (child in children) {
       val relPath = "$relPrefix/${child.name}"
       if (child.isDirectory) {
-        collectAndCopyDir(child, relPath, snapFilesDir, out)
+        collectAllowedFiles(child, relPath, out, resolveFile)
       } else if (child.isFile) {
         if (isTransientTemp(child.name) || !BackupPaths.isAllowedRestoreFile(relPath)) continue
-        val dst = File(snapFilesDir, relPath)
-        copyRawFile(child, dst)
-        out += relPath to dst
+        out += relPath to resolveFile(relPath, child)
       }
     }
   }
@@ -356,6 +405,8 @@ class BackupManager(private val graph: AppGraph) {
       hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
     }
   }
+
+  private class NewerBackupVersionException : Exception()
 
   private class SnapshotData(
     val manifest: BackupManifestRecord,

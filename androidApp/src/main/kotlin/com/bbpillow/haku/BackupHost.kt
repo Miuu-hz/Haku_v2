@@ -25,6 +25,7 @@ import com.bbpillow.haku.platform.backup.AppRestarter
 import com.bbpillow.haku.platform.backup.BackupManager
 import com.bbpillow.haku.platform.backup.BackupRestoreStageOutput
 import com.bbpillow.haku.security.backup.BackupCrypto
+import com.bbpillow.haku.security.backup.BackupNoticeText
 import com.bbpillow.haku.security.backup.PassphraseValidation
 import com.bbpillow.haku.security.backup.RecoveryCode
 import com.bbpillow.haku.security.backup.RecoveryCodeKind
@@ -83,7 +84,11 @@ internal fun BackupHost(
         val output = graph.backup.createBackup(uri, passphrase)
         state = state.copy(
           busyMessage = null,
-          notice = "สำรองข้อมูลแล้ว (${output.fileCount} ไฟล์)",
+          notice = BackupNoticeText.thaiBackupResult(
+            fileCount = output.fileCount,
+            attachmentFileCount = output.attachmentFileCount,
+            unreadableCount = output.unreadableFileCount,
+          ),
           isError = false,
         )
       } catch (e: CancellationException) {
