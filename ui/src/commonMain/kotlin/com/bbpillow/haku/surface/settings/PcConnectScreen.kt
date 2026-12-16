@@ -2,6 +2,7 @@ package com.bbpillow.haku.surface.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bbpillow.haku.language.ThaiDateFormat
@@ -37,6 +39,7 @@ import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.network.external.ExternalAccessLogRecord
 import com.bbpillow.haku.network.external.ExternalConsentRequestRecord
 import com.bbpillow.haku.network.external.ExternalOutcome
+import com.bbpillow.haku.network.external.ExternalProposalViewOutput
 import com.bbpillow.haku.network.external.ExternalTool
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
@@ -71,6 +74,8 @@ data class PcConnectUiState(
   val pairingInProgress: Boolean = false,
   val error: String? = null,
   val pendingRequests: List<ExternalConsentRequestRecord> = emptyList(),
+  val pendingProposals: List<ExternalProposalViewOutput> = emptyList(),
+  val busyProposalIds: Set<String> = emptySet(),
   val accessLogs: List<ExternalAccessLogRecord> = emptyList(),
 )
 
@@ -90,6 +95,8 @@ fun PcConnectScreen(
   onAllowOnce: (String) -> Unit,
   onAllowHour: (String) -> Unit,
   onDeny: (String) -> Unit,
+  onAcceptProposal: (String) -> Unit = {},
+  onRejectProposal: (String) -> Unit = {},
   onBack: () -> Unit,
   tzOffsetMinutes: Int = DEFAULT_TZ_OFFSET_MINUTES,
   modifier: Modifier = Modifier,
@@ -159,6 +166,27 @@ fun PcConnectScreen(
           onAllowOnce = { onAllowOnce(req.id) },
           onAllowHour = { onAllowHour(req.id) },
           onDeny = { onDeny(req.id) },
+        )
+      }
+    }
+
+    SectionLabel("ข้อเสนอที่รอรับ", Modifier.padding(top = 4.dp))
+    if (state.pendingProposals.isEmpty()) {
+      SurfaceCard(Modifier.fillMaxWidth()) {
+        Text(
+          "ไม่มีข้อเสนอที่รอรับ",
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.Muted,
+        )
+      }
+    } else {
+      state.pendingProposals.forEach { proposal ->
+        PendingProposalCard(
+          proposal = proposal,
+          busy = proposal.note.id in state.busyProposalIds,
+          tzOffsetMinutes = tzOffsetMinutes,
+          onAccept = { onAcceptProposal(proposal.note.id) },
+          onReject = { onRejectProposal(proposal.note.id) },
         )
       }
     }
@@ -378,6 +406,98 @@ private fun PendingRequestCard(
         CapsuleButton(text = "อนุญาตครั้งเดียว", onClick = onAllowOnce)
         CapsuleButton(text = "อนุญาต 1 ชม.", onClick = onAllowHour)
         CapsuleButton(text = "ไม่อนุญาต", onClick = onDeny, outline = true)
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PendingProposalCard(
+  proposal: ExternalProposalViewOutput,
+  busy: Boolean,
+  tzOffsetMinutes: Int,
+  onAccept: () -> Unit,
+  onReject: () -> Unit,
+) {
+  var expanded by rememberSaveable(proposal.note.id) { mutableStateOf(false) }
+  val isTargeted = proposal.note.targetPageId != null
+  val targetSummary = if (isTargeted) {
+    "หน้าปลายทาง: ${proposal.targetPageTitle ?: "ไม่พบหน้าปลายทาง"}"
+  } else {
+    "สร้างเป็นโน้ตใหม่"
+  }
+  val isLongPreview = proposal.note.text.length > 180 || proposal.note.text.count { it == '\n' } >= 4
+
+  SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Violet) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          StatusChip(text = "AI เขียน · รอรับ", tone = SemanticTone.VIOLET)
+          Text(
+            text = formatLocalTimestamp(proposal.note.atEpochMs, tzOffsetMinutes),
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.Muted,
+          )
+        }
+        Text(
+          text = targetSummary,
+          style = MaterialTheme.typography.titleSmall,
+          color = HakuColors.Ink,
+        )
+      }
+
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text = proposal.note.text,
+          style = MaterialTheme.typography.bodyMedium,
+          color = HakuColors.Body,
+          maxLines = if (expanded) Int.MAX_VALUE else 4,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (isLongPreview) {
+          Text(
+            text = if (expanded) "ย่อ" else "ดูทั้งหมด",
+            style = MaterialTheme.typography.labelMedium,
+            color = HakuColors.VioletInk,
+            modifier = Modifier.clickable { expanded = !expanded },
+          )
+        }
+      }
+
+      if (!proposal.targetAvailable) {
+        val warning = if (isTargeted) {
+          "หน้าปลายทางถูกล็อก ถูกลบ หรือไม่มีสิทธิ์เพิ่มบล็อกในขณะนี้"
+        } else {
+          "โปรเจกต์นี้ไม่อนุญาตให้สร้างโน้ตใหม่แล้ว"
+        }
+        Text(
+          text = warning,
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.RedInk,
+        )
+      }
+
+      Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        CapsuleButton(
+          text = "รับ",
+          enabled = proposal.targetAvailable && !busy,
+          onClick = onAccept,
+          modifier = Modifier.weight(1f),
+        )
+        CapsuleButton(
+          text = "ไม่รับ",
+          enabled = !busy,
+          outline = true,
+          onClick = onReject,
+          modifier = Modifier.weight(1f),
+        )
       }
     }
   }

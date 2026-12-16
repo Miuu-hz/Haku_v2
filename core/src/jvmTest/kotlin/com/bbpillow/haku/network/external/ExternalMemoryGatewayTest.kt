@@ -1,5 +1,7 @@
 package com.bbpillow.haku.network.external
 
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import com.bbpillow.haku.language.TokenEstimator
 import com.bbpillow.haku.memory.CoreFactInput
 import com.bbpillow.haku.memory.DailyEventInput
@@ -1008,7 +1010,142 @@ class ExternalMemoryGatewayTest {
     // Next calls must require fresh consent (continuation, 1h grant, and allowOnce grant all cleared).
     assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "read_item", ExternalToolArgs(project = "p1", itemId = "PAGE|p-long|page", offset = nextOffset, limit = 100)).outcome)
     assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "list_items", ExternalToolArgs(project = "p2")).outcome)
+    // Stale-gen finishUnpair ...
     assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "propose_note", ExternalToolArgs(project = "p2", text = "บันทึกเสนอ")).outcome)
+  }
+
+  @Test fun proposeNoteTargetPageIdValidatesBeforeConsentAndHidesLockedPages() {
+    store.putProject(ExternalProjectRecord("all", "ทั้งหมด", setOf(ExternalProjectRecord.ALL_UNLOCKED), ExternalAccess.READ_PROPOSE, 1L))
+    store.putProject(ExternalProjectRecord("coreonly", "เฉพาะแกน", setOf("you"), ExternalAccess.READ_PROPOSE, 1L))
+    store.putConnection(ExternalConnectionRecord("c1", "Claude", setOf("all", "coreonly"), 1L))
+
+    rig.pages.putCategory(CategoryRecord("cat-m", name = "ประชุม", sort = 1.0, createdUtcMs = 1_000L))
+    val unlockedMeeting = PageRecord("m-open", PageKind.MEETING, "cat-m", "ประชุมทีม", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 100L)
+    val lockedMeeting = PageRecord("m-locked", PageKind.MEETING, "cat-m", "ประชุมลับ", aiExternal = false, createdUtcMs = 1L, updatedUtcMs = 100L)
+    val summaryPage = PageRecord("m-sum", PageKind.SUMMARY, "cat-m", "สรุปหมวด", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 100L)
+    rig.pages.putPage(unlockedMeeting)
+    rig.pages.putPage(lockedMeeting)
+    rig.pages.putPage(summaryPage)
+    rig.pages.putBlocks("m-open", listOf(BlockWriteOp.Upsert(BlockRecord("b1", "m-open", sort = 1024.0, text = "เนื้อหาเดิม", updatedUtcMs = 100L))))
+
+    val savedEvents = mutableListOf<ExternalNoteRecord>()
+    val g = ExternalMemoryGateway(store, rig.source, { rig.now }, onProposalSaved = { savedEvents += it })
+
+    // 1. Malformed target_page_id fails BAD_REQUEST before consent (no consent request created).
+    for (badTarget in listOf("m-open", "PAGE||page", "PAGE|a b|page", "PAGE|a|b|page", "CORE|you|1")) {
+      val bad = g.call("c1", "propose_note", ExternalToolArgs(project = "all", text = "สรุป", targetPageId = badTarget))
+      assertEquals(ExternalOutcome.BAD_REQUEST, bad.outcome, "expected BAD_REQUEST for $badTarget")
+    }
+    assertTrue(store.consentRequests().isEmpty(), "malformed target_page_id must not create consent request")
+
+    // 2. Valid-format target_page_id requires propose consent BEFORE checking locked/missing existence.
+    val needConsentLocked = g.call("c1", "propose_note", ExternalToolArgs(project = "all", text = "สรุป", targetPageId = "PAGE|m-locked|page"))
+    val needConsentMissing = g.call("c1", "propose_note", ExternalToolArgs(project = "all", text = "สรุป", targetPageId = "PAGE|no-such|page"))
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, needConsentLocked.outcome)
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, needConsentMissing.outcome)
+    assertEquals(needConsentLocked.text, needConsentMissing.text)
+
+    // Approve propose scope.
+    assertTrue(g.allowFor("c1:all:propose_note", hour))
+
+    // 3. Locked, missing, SUMMARY, and non-ALL_UNLOCKED project return identical NOT_FOUND and write zero ext_notes.
+    val resLocked = g.call("c1", "propose_note", ExternalToolArgs(project = "all", text = "สรุป", targetPageId = "PAGE|m-locked|page"))
+    val resMissing = g.call("c1", "propose_note", ExternalToolArgs(project = "all", text = "สรุป", targetPageId = "PAGE|no-such|page"))
+    val resSummary = g.call("c1", "propose_note", ExternalToolArgs(project = "all", text = "สรุป", targetPageId = "PAGE|m-sum|page"))
+    assertEquals(ExternalOutcome.NOT_FOUND, resLocked.outcome)
+    assertEquals(ExternalOutcome.NOT_FOUND, resMissing.outcome)
+    assertEquals(ExternalOutcome.NOT_FOUND, resSummary.outcome)
+    assertEquals("No such page in this project.", resLocked.text)
+    assertEquals(resLocked.text, resMissing.text)
+    assertEquals(resLocked.text, resSummary.text)
+
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "propose_note", ExternalToolArgs(project = "coreonly", text = "สรุป", targetPageId = "PAGE|m-open|page")).outcome)
+    assertTrue(g.allowFor("c1:coreonly:propose_note", hour))
+    val resOutOfScope = g.call("c1", "propose_note", ExternalToolArgs(project = "coreonly", text = "สรุป", targetPageId = "PAGE|m-open|page"))
+    assertEquals(ExternalOutcome.NOT_FOUND, resOutOfScope.outcome)
+    assertEquals("No such page in this project.", resOutOfScope.text)
+    assertTrue(store.notes().isEmpty())
+    assertTrue(savedEvents.isEmpty())
+
+    // 4. Unlocked MEETING page succeeds, persists targetPageId=page.id, fires callback, and does not modify pages/blocks yet.
+    val okTargeted = g.call("c1", "propose_note", ExternalToolArgs(project = "all", text = "  สรุปละเอียด  ", targetPageId = "PAGE|m-open|page"))
+    assertEquals(ExternalOutcome.OK, okTargeted.outcome)
+    assertTrue(okTargeted.text.contains("ประชุมทีม"))
+    val saved = store.notes().single()
+    assertEquals("m-open", saved.targetPageId)
+    assertEquals("สรุปละเอียด", saved.text)
+    assertEquals(listOf(saved), savedEvents)
+    assertEquals(1, rig.pages.blocks("m-open").size)
+    assertEquals("b1", rig.pages.blocks("m-open").single().id)
+    assertEquals(100L, rig.pages.page("m-open")!!.updatedUtcMs)
+
+    // Blank target_page_id is treated as absent (standalone note).
+    val okBlank = g.call("c1", "propose_note", ExternalToolArgs(project = "all", text = "โน้ตเดี่ยว", targetPageId = "   "))
+    assertEquals(ExternalOutcome.OK, okBlank.outcome)
+    assertEquals(2, store.notes().size)
+    assertNull(store.notes().last().targetPageId)
+  }
+
+  @Test fun waitingPollHandlesPendingDeniedAndAllowedWithoutRePrompting() {
+    setup()
+    coffee()
+    val prompts = mutableListOf<ExternalConsentPromptOutput>()
+    val g = gatewayWithPrompts(prompts)
+
+    // Initial call (waiting=false) creates request and sends 1 notification.
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "search", ExternalToolArgs(project = "p1", query = "กาแฟ", waiting = false)).outcome)
+    assertEquals(1, prompts.size)
+    assertEquals(1, store.consentRequests().size)
+
+    // Waiting poll while pending returns NEEDS_CONSENT without re-prompting even past REMIND_AFTER_MS.
+    rig.now += ExternalMemoryGateway.REMIND_AFTER_MS + 1_000L
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "search", ExternalToolArgs(project = "p1", query = "กาแฟ", waiting = true)).outcome)
+    assertEquals(1, prompts.size, "waiting=true must not re-prompt while pending")
+    assertEquals(1, store.log(20).size, "repeats while waiting must not fill the access history")
+
+    // Deny removes request -> waiting poll returns DENIED and creates NO new request or notification.
+    assertTrue(g.deny("c1:p1:search"))
+    val deniedOut = g.call("c1", "search", ExternalToolArgs(project = "p1", query = "กาแฟ", waiting = true))
+    assertEquals(ExternalOutcome.DENIED, deniedOut.outcome)
+    assertEquals("The user did not allow this request.", deniedOut.text)
+    assertTrue(store.consentRequests().isEmpty(), "denied waiting poll must not create a new consent request")
+    assertEquals(1, prompts.size, "denied waiting poll must not fire a notification")
+
+    // Next fresh request (waiting=false) prompts again, and once allowed, waiting=true returns OK.
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "search", ExternalToolArgs(project = "p1", query = "กาแฟ", waiting = false)).outcome)
+    assertEquals(2, prompts.size)
+    assertTrue(g.allowOnce("c1:p1:search"))
+    val allowedOut = g.call("c1", "search", ExternalToolArgs(project = "p1", query = "กาแฟ", waiting = true))
+    assertEquals(ExternalOutcome.OK, allowedOut.outcome)
+    assertTrue(allowedOut.text.contains("ชอบดื่มกาแฟ"))
+  }
+
+  @Test fun proposeNoteEnforcesMaxPendingCapAndMigratesLegacyNotesTable() {
+    setup(ExternalAccess.READ_PROPOSE)
+    val gateway = rig.gateway // the rig builds a new one per access; note ids count per instance
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, gateway.call("c1", "propose_note", ExternalToolArgs(project = "p1", text = "n0")).outcome)
+    allowPending(once = false)
+
+    repeat(ExternalMemoryGateway.MAX_PENDING_NOTES) { i ->
+      assertEquals(ExternalOutcome.OK, gateway.call("c1", "propose_note", ExternalToolArgs(project = "p1", text = "note-$i")).outcome)
+    }
+    assertEquals(ExternalOutcome.BAD_REQUEST, gateway.call("c1", "propose_note", ExternalToolArgs(project = "p1", text = "overflow")).outcome)
+    assertEquals(ExternalMemoryGateway.MAX_PENDING_NOTES, store.notes().size)
+
+    // Non-destructive migration from pre-target_page_id ext_notes schema.
+    BundledSQLiteDriver().open(":memory:").use { legacyDb ->
+      legacyDb.execSQL(
+        "CREATE TABLE ext_notes(id TEXT PRIMARY KEY, connection_id TEXT NOT NULL, project_id TEXT NOT NULL, text TEXT NOT NULL, at_ms INTEGER NOT NULL)",
+      )
+      legacyDb.execSQL("INSERT INTO ext_notes(id, connection_id, project_id, text, at_ms) VALUES('legacy-1', 'c1', 'p1', 'old note', 500)")
+      val migrated = ExternalMemoryStore(legacyDb)
+      val legacyRow = migrated.note("legacy-1")!!
+      assertEquals("old note", legacyRow.text)
+      assertNull(legacyRow.targetPageId)
+
+      migrated.addNote(ExternalNoteRecord("new-1", "c1", "p1", "targeted", 600L, targetPageId = "p-target"))
+      assertEquals("p-target", migrated.note("new-1")?.targetPageId)
+    }
   }
 
   private fun parseJsonObject(raw: String): Map<String, Any?> {

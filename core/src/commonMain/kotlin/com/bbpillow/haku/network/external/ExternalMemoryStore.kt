@@ -35,8 +35,12 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     )
     db.execSQL(
       "CREATE TABLE IF NOT EXISTS ext_notes(id TEXT PRIMARY KEY, connection_id TEXT NOT NULL, project_id TEXT NOT NULL, " +
-        "text TEXT NOT NULL, at_ms INTEGER NOT NULL)",
+        "text TEXT NOT NULL, at_ms INTEGER NOT NULL, target_page_id TEXT)",
     )
+    val noteCols = query("PRAGMA table_info(ext_notes)", emptyList()) { it.getText(1) }
+    if ("target_page_id" !in noteCols) {
+      db.execSQL("ALTER TABLE ext_notes ADD COLUMN target_page_id TEXT")
+    }
     db.execSQL(CREATE_EXT_PC_LINK_SQL)
     val pcLinkCols = query("PRAGMA table_info(ext_pc_link)", emptyList()) { it.getText(1) }
     if ("mailbox" !in pcLinkCols) {
@@ -183,14 +187,37 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
   }.filterNotNull()
 
   override fun addNote(record: ExternalNoteRecord) = exec(
-    "INSERT OR REPLACE INTO ext_notes(id, connection_id, project_id, text, at_ms) VALUES(?, ?, ?, ?, ?)",
-    listOf(record.id, record.connectionId, record.projectId, record.text, record.atEpochMs),
+    "INSERT OR REPLACE INTO ext_notes(id, connection_id, project_id, text, at_ms, target_page_id) VALUES(?, ?, ?, ?, ?, ?)",
+    listOf(record.id, record.connectionId, record.projectId, record.text, record.atEpochMs, record.targetPageId),
   )
 
+  override fun note(id: String): ExternalNoteRecord? = query(
+    "SELECT id, connection_id, project_id, text, at_ms, target_page_id FROM ext_notes WHERE id = ?",
+    listOf(id),
+  ) { st ->
+    ExternalNoteRecord(
+      st.getText(0),
+      st.getText(1),
+      st.getText(2),
+      st.getText(3),
+      st.getLong(4),
+      if (st.isNull(5)) null else st.getText(5),
+    )
+  }.firstOrNull()
+
   override fun notes(): List<ExternalNoteRecord> = query(
-    "SELECT id, connection_id, project_id, text, at_ms FROM ext_notes ORDER BY at_ms, rowid",
+    "SELECT id, connection_id, project_id, text, at_ms, target_page_id FROM ext_notes ORDER BY at_ms, rowid",
     emptyList(),
-  ) { st -> ExternalNoteRecord(st.getText(0), st.getText(1), st.getText(2), st.getText(3), st.getLong(4)) }
+  ) { st ->
+    ExternalNoteRecord(
+      st.getText(0),
+      st.getText(1),
+      st.getText(2),
+      st.getText(3),
+      st.getLong(4),
+      if (st.isNull(5)) null else st.getText(5),
+    )
+  }
 
   override fun deleteNote(id: String) = exec("DELETE FROM ext_notes WHERE id = ?", listOf(id))
 

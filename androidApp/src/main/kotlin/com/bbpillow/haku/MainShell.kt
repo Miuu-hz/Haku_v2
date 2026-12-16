@@ -195,7 +195,6 @@ internal const val TAB_NOTES = 0
 internal const val TAB_TODAY = 1
 internal const val TAB_PLAN = 2
 internal const val TAB_FOLLOW = 3
-private const val PAIRING_NOT_READY = "รุ่นทดสอบนี้ยังจับคู่กับคอมไม่ได้ จะเปิดให้ใช้ในรุ่นถัดไป"
 private const val NEW_TASK = "new"
 
 private const val DAY_MS = 86_400_000L
@@ -246,7 +245,6 @@ fun MainShell(
   var modelsOpen by rememberSaveable { mutableStateOf(false) }
   var chatMode by rememberSaveable { mutableStateOf(ChatMode.GENERAL) }
   var a2aOpen by rememberSaveable { mutableStateOf(false) }
-  var pairingNotice by rememberSaveable { mutableStateOf<String?>(null) }
   // the chat's model chip lands on the LLM page: back from there returns to the chat, not to the settings list
   var llmFromChat by rememberSaveable { mutableStateOf(false) }
   val closeSettings = { settingsOpen = false; llmFromChat = false; settingsPage.value = SettingsPage.MAIN }
@@ -452,8 +450,13 @@ fun MainShell(
         )
         a2aOpen -> A2aIntroScreen(
           onBack = { a2aOpen = false },
-          onStartPairing = { pairingNotice = PAIRING_NOT_READY },
-          pairingNotice = pairingNotice,
+          onStartPairing = {
+            a2aOpen = false
+            chatOpen = false
+            llmFromChat = false
+            settingsPage.value = SettingsPage.PC_CONNECT
+            settingsOpen = true
+          },
           contentPadding = FullScreenPadding,
         )
         editingTaskId != null -> TaskEditTab(
@@ -621,8 +624,8 @@ fun MainShell(
             },
             onOpenLlmSettings = { llmFromChat = true; settingsPage.value = SettingsPage.LLM; settingsOpen = true },
             mode = chatMode,
-            // A2A has nowhere to send work until a PC is paired, so it explains itself and the chat keeps its mode
-            onSelectMode = { if (it == ChatMode.A2A) { pairingNotice = null; a2aOpen = true } else chatMode = it },
+            // A2A opens its intro screen which links straight into Settings -> เชื่อมคอม
+            onSelectMode = { if (it == ChatMode.A2A) a2aOpen = true else chatMode = it },
             contextLabel = askPage?.title?.ifBlank { "หน้าไม่มีชื่อ" } ?: NavItems[tab].label,
             pinnedPage = askPage,
             onBack = { chatOpen = false },

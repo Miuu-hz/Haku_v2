@@ -70,6 +70,13 @@ data class ExternalNoteRecord(
   val projectId: String,
   val text: String,
   val atEpochMs: Long,
+  val targetPageId: String? = null,
+)
+
+/** Resolved unlocked non-summary target page for [ExternalTool.PROPOSE_NOTE]. */
+data class ExternalTargetPageOutput(
+  val pageId: String,
+  val title: String,
 )
 
 /** One memory item as handed to an outside AI. [id] is the stable address to cite. */
@@ -174,6 +181,8 @@ data class ExternalToolArgs(
   val question: String? = null,
   val mode: String? = null,
   val budgetTokens: Int? = null,
+  val targetPageId: String? = null,
+  val waiting: Boolean = false,
 )
 
 data class ExternalToolOutput(val outcome: ExternalOutcome, val text: String)
@@ -224,6 +233,12 @@ enum class ExternalTool(
     listOf(
       ExternalToolParam("project", "string", true, "Project id from list_projects."),
       ExternalToolParam("text", "string", true, "The note text (1 to 4000 characters)."),
+      ExternalToolParam(
+        "target_page_id",
+        "string",
+        false,
+        "Optional page item id (PAGE|<id>|page) from list_items, search, or retrieve_context. When set, accepting on the phone appends a new section to that page without overwriting.",
+      ),
     ),
     false,
   ),
@@ -298,6 +313,8 @@ interface ExternalMemorySource {
   fun listAttachments(categories: Set<String>, itemId: String): List<ExternalAttachmentMetaOutput>? = null
 
   fun readAttachmentText(categories: Set<String>, itemId: String, attachmentId: String): ExternalAttachmentTextOutput? = null
+
+  fun resolveUnlockedTargetPage(categories: Set<String>, itemId: String): ExternalTargetPageOutput? = null
 }
 
 /** Question-routed RAG retrieval over unlocked pages, chunks, and summaries for external AI. */
@@ -359,6 +376,7 @@ interface ExternalMemoryRepository {
   fun log(limit: Int): List<ExternalAccessLogRecord>
 
   fun addNote(record: ExternalNoteRecord)
+  fun note(id: String): ExternalNoteRecord? = notes().firstOrNull { it.id == id }
   fun notes(): List<ExternalNoteRecord>
   fun deleteNote(id: String)
 

@@ -343,6 +343,11 @@ class CoreMemorySource(
     )
   }
 
+  override fun resolveUnlockedTargetPage(categories: Set<String>, itemId: String): ExternalTargetPageOutput? =
+    resolveUnlockedPage(categories, itemId)
+      ?.takeIf { it.kind != PageKind.SUMMARY }
+      ?.let { ExternalTargetPageOutput(it.id, pageTitle(it)) }
+
   private fun pageContext(): PageContextSource? = pages?.let(::PageContextSource)
 
   private fun resolveUnlockedPage(categories: Set<String>, itemId: String): PageRecord? {

@@ -16,7 +16,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
@@ -28,8 +27,6 @@ import com.bbpillow.haku.surface.theme.HakuColors
 fun A2aIntroScreen(
   onBack: () -> Unit,
   onStartPairing: () -> Unit,
-  /** Shown under the button after a tap, e.g. that pairing is not available in this build yet. Null = nothing. */
-  pairingNotice: String? = null,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
@@ -62,8 +59,8 @@ fun A2aIntroScreen(
     SurfaceCard(Modifier.fillMaxWidth()) {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("ทำได้ยังไง", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
-        Text("1. ติดตั้ง Haku Host บนคอมของคุณ", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
-        Text("2. สแกนรหัสจับคู่จากมือถือ", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
+        Text("1. เปิด Haku Desktop บนคอมของคุณ", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
+        Text("2. กรอกรหัสจับคู่ 8 หลักในหน้า เชื่อมคอม แล้วเทียบเลข 6 หลัก", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
         Text("3. ส่งงานจากแชท แล้วดูความคืบหน้าบนมือถือ", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
       }
     }
@@ -91,15 +88,5 @@ fun A2aIntroScreen(
     }
 
     CapsuleButton("เริ่มจับคู่", onStartPairing, Modifier.fillMaxWidth())
-
-    if (pairingNotice != null) {
-      Text(
-        text = pairingNotice,
-        style = MaterialTheme.typography.bodySmall,
-        color = HakuColors.Muted,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
   }
 }

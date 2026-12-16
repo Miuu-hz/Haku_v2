@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -34,7 +35,7 @@ internal object ExternalMcpProtocol {
   private val STRICT_INT_REGEX = Regex("^-?\\d+$")
   private val json = Json { ignoreUnknownKeys = true }
 
-  fun parseToolArgs(args: JsonObject): ToolArgsParseResult {
+  fun parseToolArgs(args: JsonObject, waiting: Boolean = false): ToolArgsParseResult {
     val errors = ArrayList<String>(1)
     val parsed = ExternalToolArgs(
       project = args.optStringField("project", errors),
@@ -49,6 +50,8 @@ internal object ExternalMcpProtocol {
       question = args.optStringField("question", errors),
       mode = args.optStringField("mode", errors),
       budgetTokens = args.optIntField("budget_tokens", errors),
+      targetPageId = args.optStringField("target_page_id", errors),
+      waiting = waiting,
     )
     return if (errors.isEmpty()) ToolArgsParseResult.Ok(parsed) else ToolArgsParseResult.Invalid(errors.first())
   }
@@ -123,7 +126,11 @@ internal object ExternalMcpProtocol {
             return rpcResult(id, toolCallResult(errText, isError = true))
           }
         }
-        val parsed = parseToolArgs(argsObj)
+        val metaObj = params["_meta"] as? JsonObject
+        val waiting = (metaObj?.get("haku/waiting") as? JsonPrimitive)
+          ?.takeIf { !it.isString }
+          ?.booleanOrNull == true
+        val parsed = parseToolArgs(argsObj, waiting = waiting)
         if (parsed is ToolArgsParseResult.Invalid) {
           val errText = "${ExternalOutcome.BAD_REQUEST.name}: ${parsed.message}"
           onToolCallLogged(name, ExternalOutcome.BAD_REQUEST, 0)
@@ -203,7 +210,7 @@ internal object ExternalMcpProtocol {
   private fun JsonObject.optStringField(key: String, errors: MutableList<String>): String? {
     val el = this[key] ?: return null
     if (el is JsonNull) return null
-    if (el !is JsonPrimitive) {
+    if (el !is JsonPrimitive || !el.isString) {
       errors += "$key must be a string"
       return null
     }
