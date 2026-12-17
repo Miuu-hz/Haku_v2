@@ -44,9 +44,11 @@ import com.bbpillow.haku.page.TaskPageBridge
 import com.bbpillow.haku.page.editor.BlockOp
 import com.bbpillow.haku.page.editor.BlockTreeRules
 import com.bbpillow.haku.page.editor.PageEditorState
+import com.bbpillow.haku.page.editor.PageMerge
 import com.bbpillow.haku.page.editor.PageSaveDiff
 import com.bbpillow.haku.page.editor.SlashMenu
 import com.bbpillow.haku.page.editor.ToggleProps
+import com.bbpillow.haku.page.editor.UndoStack
 import com.bbpillow.haku.page.editor.applySlashPick
 import com.bbpillow.haku.platform.AttachmentIntake
 import com.bbpillow.haku.platform.PickResult
@@ -71,11 +73,31 @@ private class PagePersistenceRef(
   var editor: PageEditorState? = null,
   var savedPage: PageRecord? = null,
   var savedBlocks: List<BlockRecord> = emptyList(),
+  var savedRevision: Long = 1L,
   /** Live category/tags/lock, edited by the property rows; saved by [PageSaveDiff] like the title. */
   var props: PageProps? = null,
   /** Set once the page is deleted so a late autosave/flush can never bring it back. */
   var deleted: Boolean = false,
 )
+
+private data class LoadedPage(
+  val page: PageRecord,
+  val blocks: List<BlockRecord>,
+  val revision: Long,
+)
+
+private data class StoredPageState(
+  val page: PageRecord,
+  val blocks: List<BlockRecord>,
+  val revision: Long,
+  val linkedTasks: Map<String, TaskRecord>,
+  val categories: List<CategoryRecord>,
+)
+
+private sealed interface CommitResult {
+  data class Ok(val revision: Long) : CommitResult
+  data object ConflictOrMissing : CommitResult
+}
 
 /**
  * Presenter/host glue for [PageScreen]: loads or creates a page on the DB dispatcher,
@@ -125,54 +147,152 @@ internal fun PageHost(
     }
   }
 
+  suspend fun readStoredPage(): StoredPageState? = graph.safeIo {
+    val p = pages.page(pageId) ?: return@safeIo null
+    val b = pages.blocks(pageId)
+    val r = pages.revision(pageId) ?: return@safeIo null
+    val taskIds = (b.mapNotNull { it.taskId } + listOfNotNull(p.taskId)).distinct()
+    val t = taskIds.mapNotNull { tasks.find(it) }.associateBy { it.id }
+    val cats = pages.categories()
+    StoredPageState(p, b, r, t, cats)
+  }
+
+  suspend fun mergeStoredOnMain(stored: StoredPageState): Boolean = withContext(Dispatchers.Main) {
+    val basePage = ref.savedPage ?: return@withContext false
+    val curEditor = ref.editor ?: return@withContext false
+    val curProps = ref.props ?: PageProps.of(basePage)
+    val allTasks = linkedTasks + stored.linkedTasks
+    linkedTasks = allTasks
+    categories = stored.categories
+
+    val baseForMerge = TaskPageBridge.withTaskTitles(ref.savedBlocks, allTasks)
+    val theirsForMerge = TaskPageBridge.withTaskTitles(stored.blocks, allTasks)
+    val mergedBlocks = PageMerge.merge(
+      base = baseForMerge,
+      mine = curEditor.blocks,
+      theirs = theirsForMerge,
+      newId = { UUID.randomUUID().toString() },
+    )
+
+    val baseTitle = basePage.taskId?.let { allTasks[it]?.title } ?: basePage.title
+    val theirsTitle = stored.page.taskId?.let { allTasks[it]?.title } ?: stored.page.title
+    val mergedTitle = PageMerge.mergeTitle(baseTitle, curEditor.title, theirsTitle)
+
+    val mergedCategoryId = if (curProps.categoryId != basePage.categoryId) curProps.categoryId else stored.page.categoryId
+    val mergedTags = if (curProps.tags != basePage.tags) curProps.tags else stored.page.tags
+    // The lock must never be loosened by a merge: if either side says false, the result is false.
+    val mergedAiExternal = curProps.aiExternal && stored.page.aiExternal
+    val mergedProps = curProps.copy(
+      categoryId = mergedCategoryId,
+      tags = mergedTags,
+      aiExternal = mergedAiExternal,
+      kind = stored.page.kind,
+    )
+
+    val focusedBlock = curEditor.focusedBlockId?.let { id -> mergedBlocks.firstOrNull { it.id == id } }
+    val nextCursor = if (focusedBlock != null) curEditor.cursorOffset.coerceIn(0, focusedBlock.text.length) else 0
+
+    ref.savedPage = stored.page
+    ref.savedBlocks = stored.blocks
+    ref.savedRevision = stored.revision
+    updateProps(mergedProps)
+    updateState(
+      curEditor.copy(
+        title = mergedTitle,
+        blocks = mergedBlocks,
+        focusedBlockId = focusedBlock?.id,
+        cursorOffset = nextCursor,
+        // Undo restores whole block lists: one from before the merge would wipe what the PC wrote.
+        undoStack = if (mergedBlocks == curEditor.blocks) curEditor.undoStack else UndoStack(),
+      ),
+      bumpSync = true,
+    )
+    true
+  }
+
   suspend fun flushNow(): Boolean = saveMutex.withLock {
     if (ref.deleted) return@withLock true
-    val current = ref.editor ?: return@withLock true
-    val lastPage = ref.savedPage ?: return@withLock true
-    val lastBlocks = ref.savedBlocks
-    val now = System.currentTimeMillis()
-    val plan = PageSaveDiff.plan(
-      savedPage = lastPage,
-      savedBlocks = lastBlocks,
-      currentTitle = current.title,
-      currentBlocks = current.blocks,
-      nowUtcMs = now,
-      currentCategoryId = ref.props?.categoryId ?: lastPage.categoryId,
-      currentTags = ref.props?.tags ?: lastPage.tags,
-      currentAiExternal = ref.props?.aiExternal ?: lastPage.aiExternal,
-    )
-    if (!plan.hasChanges) return@withLock true
-    val ok = graph.safeIo {
-      if (plan.blockOps.isNotEmpty()) pages.putBlocks(pageId, plan.blockOps)
-      plan.pageToPut?.let { pages.putPage(it) }
-      true
-    } == true
-    if (ok) {
-      if (plan.pageToPut != null) {
-        ref.savedPage = plan.pageToPut
+    var committedPage: PageRecord? = null
+    var committedBlocks: List<BlockRecord>? = null
+    var lastTaskId: String? = null
+    var lastPageTitle: String? = null
+
+    for (attempt in 1..3) {
+      val (current, liveProps) = withContext(Dispatchers.Main) { ref.editor to ref.props }
+      if (current == null) return@withLock true
+      val lastPage = ref.savedPage ?: return@withLock true
+      val lastBlocks = ref.savedBlocks
+      val now = System.currentTimeMillis()
+      val plan = PageSaveDiff.plan(
+        savedPage = lastPage,
+        savedBlocks = lastBlocks,
+        currentTitle = current.title,
+        currentBlocks = current.blocks,
+        nowUtcMs = now,
+        currentCategoryId = liveProps?.categoryId ?: lastPage.categoryId,
+        currentTags = liveProps?.tags ?: lastPage.tags,
+        currentAiExternal = liveProps?.aiExternal ?: lastPage.aiExternal,
+      )
+      if (!plan.hasChanges) {
+        saveError = null
+        return@withLock true
       }
-      ref.savedBlocks = current.blocks
-      saveError = null
-      // renaming a TASK page renames its task
-      val taskId = lastPage.taskId
-      val newTitle = plan.pageToPut?.title
-      val taskTitle = taskId?.let { linkedTasks[it] }?.title
-      // only a title the user changed: the page caps titles at 120 chars, a task at 200, so a plain save must not cut the task
-      if (taskId != null && taskTitle != null && !newTitle.isNullOrBlank() && newTitle != lastPage.title &&
-        newTitle != taskTitle.take(PageRules.MAX_TITLE_CHARS).trim()
-      ) {
-        graph.safeIo { taskPages.setTitle(taskId, newTitle) }?.let { linkedTasks = linkedTasks + (it.id to it) }
+      // A merge can add blocks past the limit; say so, because retrying will not help.
+      if (current.blocks.size > PageRules.MAX_BLOCKS_PER_PAGE) {
+        saveError = MSG_PAGE_FULL
+        return@withLock false
       }
-      // editing a linked TODO's text renames its task; "@name" / a date typed in sets the assignee / due
-      // ponytail: the raw text stays in the block until the page reopens (withTaskTitles); rewriting it here would fight the cursor
-      TaskPageBridge.titleEdits(current.blocks, linkedTasks).forEach { (id, text) ->
-        graph.safeIo { taskPages.applyText(id, text) }?.let { linkedTasks = linkedTasks + (it.id to it) }
+      val pageToWrite = plan.pageToPut ?: lastPage
+      val result = graph.safeIo {
+        val rev = pages.commit(ref.savedRevision, pageToWrite, plan.blockOps)
+        if (rev != null) CommitResult.Ok(rev) else CommitResult.ConflictOrMissing
       }
-      graph.schedulePageReindex(pageId)
-    } else {
-      saveError = NOT_SAVED
+      when (result) {
+        null -> {
+          saveError = NOT_SAVED
+          return@withLock false
+        }
+        is CommitResult.Ok -> {
+          ref.savedRevision = result.revision
+          ref.savedPage = pageToWrite
+          ref.savedBlocks = current.blocks
+          committedPage = pageToWrite
+          committedBlocks = current.blocks
+          lastTaskId = lastPage.taskId
+          lastPageTitle = lastPage.title
+          break
+        }
+        CommitResult.ConflictOrMissing -> {
+          if (attempt == 3) {
+            saveError = NOT_SAVED
+            return@withLock false
+          }
+          val stored = readStoredPage()
+          if (stored == null || !mergeStoredOnMain(stored)) {
+            saveError = NOT_SAVED
+            return@withLock false
+          }
+        }
+      }
     }
-    ok
+    saveError = null
+    // renaming a TASK page renames its task
+    val taskId = lastTaskId
+    val newTitle = committedPage?.title
+    val taskTitle = taskId?.let { linkedTasks[it] }?.title
+    // only a title the user changed: the page caps titles at 120 chars, a task at 200, so a plain save must not cut the task
+    if (taskId != null && taskTitle != null && !newTitle.isNullOrBlank() && newTitle != lastPageTitle &&
+      newTitle != taskTitle.take(PageRules.MAX_TITLE_CHARS).trim()
+    ) {
+      graph.safeIo { taskPages.setTitle(taskId, newTitle) }?.let { linkedTasks = linkedTasks + (it.id to it) }
+    }
+    // editing a linked TODO's text renames its task; "@name" / a date typed in sets the assignee / due
+    // ponytail: the raw text stays in the block until the page reopens (withTaskTitles); rewriting it here would fight the cursor
+    TaskPageBridge.titleEdits(committedBlocks.orEmpty(), linkedTasks).forEach { (id, text) ->
+      graph.safeIo { taskPages.applyText(id, text) }?.let { linkedTasks = linkedTasks + (it.id to it) }
+    }
+    graph.schedulePageReindex(pageId)
+    true
   }
 
   val closePage = {
@@ -185,12 +305,16 @@ internal fun PageHost(
           withContext(Dispatchers.Main) { closing = false }
           return@launch
         }
-        val cur = ref.editor
-        val untouched = cur != null && cur.title.isBlank() &&
-          cur.blocks.all { it.text.isBlank() && it.type == BlockType.TEXT } && cur.blocks.size <= 1
-        if (untouched) {
-          graph.safeIo { pages.deletePage(pageId) }
-          graph.removePageIndex(pageId)
+        // Under the lock and only at the revision we last saw: the PC may just have written to this empty page.
+        saveMutex.withLock {
+          val cur = ref.editor
+          val untouched = cur != null && cur.title.isBlank() &&
+            cur.blocks.all { it.text.isBlank() && it.type == BlockType.TEXT } && cur.blocks.size <= 1
+          val seen = ref.savedRevision
+          val deleted = untouched && graph.safeIo {
+            (pages.revision(pageId) == seen).also { same -> if (same) pages.deletePage(pageId) }
+          } == true
+          if (deleted) graph.removePageIndex(pageId)
         }
         withContext(Dispatchers.Main) { onBack() }
       }
@@ -316,13 +440,14 @@ internal fun PageHost(
         )
         pages.putPage(page)
         pages.putBlocks(pageId, listOf(BlockWriteOp.Upsert(firstBlock)))
-        page to listOf(firstBlock)
+        LoadedPage(page, listOf(firstBlock), pages.revision(pageId) ?: 1L)
       } else {
         existing ?: return@safeIo null
+        pages.markOpened(pageId, now)
         val touched = existing.copy(openedUtcMs = now)
-        pages.putPage(touched)
         val blocks = pages.blocks(pageId)
-        touched to blocks
+        val rev = pages.revision(pageId) ?: 1L
+        LoadedPage(touched, blocks, rev)
       }
     }
     if (loaded == null) {
@@ -333,9 +458,11 @@ internal fun PageHost(
       }
       return@LaunchedEffect
     }
-    val (page, blocks) = loaded
+    val page = loaded.page
+    val blocks = loaded.blocks
     ref.savedPage = page
     ref.savedBlocks = blocks
+    ref.savedRevision = loaded.revision
     pageTaskId = page.taskId
     hakuLines = page.day?.takeIf { page.kind == PageKind.JOURNAL }?.let { day -> graph.safeIo { diary.readDay(day, graph.tzOffsetMinutes).map { it.text } }.orEmpty() }
     val taskIds = (blocks.mapNotNull { it.taskId } + listOfNotNull(page.taskId)).distinct()
@@ -351,12 +478,30 @@ internal fun PageHost(
     )
     ref.editor = initial
     state = initial
+    // A PC edit that landed while this was loading found no editor to merge into.
+    saveMutex.withLock {
+      val stored = readStoredPage()
+      if (stored != null && stored.revision != ref.savedRevision) mergeStoredOnMain(stored)
+    }
   }
 
   LaunchedEffect(state?.title, state?.blocks, props) {
     if (state == null) return@LaunchedEffect
     delay(AUTOSAVE_DEBOUNCE_MS)
     flushNow()
+  }
+
+  LaunchedEffect(graph, pageId) {
+    graph.externalPageEdits.collect { editedId ->
+      if (editedId != pageId) return@collect
+      saveMutex.withLock {
+        if (ref.deleted || ref.editor == null || ref.savedPage == null) return@withLock
+        val stored = readStoredPage() ?: return@withLock
+        if (stored.revision != ref.savedRevision) {
+          mergeStoredOnMain(stored)
+        }
+      }
+    }
   }
 
   val lifecycle = LocalLifecycleOwner.current.lifecycle

@@ -195,6 +195,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -442,6 +443,8 @@ class AppGraph(val app: Application) {
         externalDataVersion.update { it + 1 }
         com.bbpillow.haku.platform.notify.ExternalConsentNotifier(app).showProposalNotice()
       },
+      pageEditor = com.bbpillow.haku.network.external.ExternalPageEditor(pages, pageIndexer) { UUID.randomUUID().toString() },
+      onPageEdited = { id -> externalPageEdits.tryEmit(id) },
     )
     val expenses = ExpenseStore(db)
     /** Goals, life areas and minimums (the user's own answers): gone with forget-everything. */
@@ -614,6 +617,8 @@ class AppGraph(val app: Application) {
   val offersVersion = MutableStateFlow(0)
   /** Goes up whenever external-AI consent requests or access logs change, so an open "เชื่อมคอม" screen reloads. */
   val externalDataVersion = MutableStateFlow(0)
+  /** Emits page ids modified outside the phone editor so an open [PageHost] reloads and merges. */
+  val externalPageEdits = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
   /** One decision at a time: a double tap after the process died must not submit the same appointment twice. */
   private val offerLock = Mutex()

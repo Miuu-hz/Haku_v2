@@ -1,5 +1,6 @@
 package com.bbpillow.haku.platform.network
 
+import com.bbpillow.haku.network.external.ExternalBlockEditOp
 import com.bbpillow.haku.network.external.ExternalOutcome
 import com.bbpillow.haku.network.external.ExternalTool
 import com.bbpillow.haku.network.external.ExternalToolArgs
@@ -52,6 +53,11 @@ internal object ExternalMcpProtocol {
       budgetTokens = args.optIntField("budget_tokens", errors),
       targetPageId = args.optStringField("target_page_id", errors),
       waiting = waiting,
+      expectedRevision = args.optLongField("expected_revision", errors)?.also { rev ->
+        if (rev <= 0L) errors += "expected_revision must be >= 1"
+      },
+      title = args.optStringField("title", errors),
+      editOps = args.optEditOpsField("ops", errors),
     )
     return if (errors.isEmpty()) ToolArgsParseResult.Ok(parsed) else ToolArgsParseResult.Invalid(errors.first())
   }
@@ -218,6 +224,15 @@ internal object ExternalMcpProtocol {
   }
 
   private fun JsonObject.optIntField(key: String, errors: MutableList<String>): Int? {
+    val parsed = optLongField(key, errors) ?: return null
+    if (parsed < Int.MIN_VALUE || parsed > Int.MAX_VALUE) {
+      errors += "$key is out of range"
+      return null
+    }
+    return parsed.toInt()
+  }
+
+  private fun JsonObject.optLongField(key: String, errors: MutableList<String>): Long? {
     val el = this[key] ?: return null
     if (el is JsonNull) return null
     if (el !is JsonPrimitive) {
@@ -230,10 +245,78 @@ internal object ExternalMcpProtocol {
       return null
     }
     val parsed = raw.toLongOrNull()
-    if (parsed == null || parsed < Int.MIN_VALUE || parsed > Int.MAX_VALUE) {
+    if (parsed == null) {
       errors += "$key is out of range"
       return null
     }
-    return parsed.toInt()
+    return parsed
+  }
+
+  private fun JsonObject.optBoolField(key: String, errors: MutableList<String>): Boolean? {
+    val el = this[key] ?: return null
+    if (el is JsonNull) return null
+    if (el !is JsonPrimitive || el.isString) {
+      errors += "$key must be a boolean"
+      return null
+    }
+    return el.booleanOrNull ?: run {
+      errors += "$key must be a boolean"
+      null
+    }
+  }
+
+  private fun JsonObject.reqStringField(key: String, parent: String, errors: MutableList<String>): String? {
+    val el = this[key]
+    if (el == null || el is JsonNull || el !is JsonPrimitive || !el.isString) {
+      errors += "$parent.$key must be a string"
+      return null
+    }
+    return el.content
+  }
+
+  private fun JsonObject.optEditOpsField(key: String, errors: MutableList<String>): List<ExternalBlockEditOp>? {
+    val el = this[key] ?: return null
+    if (el is JsonNull) return null
+    if (el !is JsonArray) {
+      errors += "$key must be an array"
+      return null
+    }
+    val out = ArrayList<ExternalBlockEditOp>(el.size)
+    el.forEachIndexed { idx, item ->
+      if (item !is JsonObject) {
+        errors += "$key[$idx] must be an object"
+        return null
+      }
+      val before = errors.size
+      val opKind = item.reqStringField("op", "$key[$idx]", errors) ?: return null
+      when (opKind) {
+        "update" -> {
+          val id = item.reqStringField("id", "$key[$idx]", errors) ?: return null
+          val text = item.reqStringField("text", "$key[$idx]", errors) ?: return null
+          val type = item.optStringField("type", errors)
+          val checked = item.optBoolField("checked", errors)
+          if (errors.size > before) return null
+          out += ExternalBlockEditOp.Update(id = id, text = text, type = type, checked = checked)
+        }
+        "insert" -> {
+          val id = item.reqStringField("id", "$key[$idx]", errors) ?: return null
+          val afterId = item.optStringField("after_id", errors)
+          val type = item.reqStringField("type", "$key[$idx]", errors) ?: return null
+          val text = item.reqStringField("text", "$key[$idx]", errors) ?: return null
+          val checked = item.optBoolField("checked", errors)
+          if (errors.size > before) return null
+          out += ExternalBlockEditOp.Insert(id = id, afterId = afterId, type = type, text = text, checked = checked)
+        }
+        "delete" -> {
+          val id = item.reqStringField("id", "$key[$idx]", errors) ?: return null
+          out += ExternalBlockEditOp.Delete(id = id)
+        }
+        else -> {
+          errors += "$key[$idx].op must be update, insert, or delete"
+          return null
+        }
+      }
+    }
+    return out
   }
 }

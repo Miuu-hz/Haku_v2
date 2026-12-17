@@ -42,7 +42,8 @@ class PageStore(
         "day TEXT, " +
         "created_ms INTEGER NOT NULL, " +
         "updated_ms INTEGER NOT NULL, " +
-        "opened_ms INTEGER)",
+        "opened_ms INTEGER, " +
+        "revision INTEGER NOT NULL DEFAULT 1)",
     )
     db.execSQL(
       "CREATE TABLE IF NOT EXISTS blocks(" +
@@ -84,6 +85,7 @@ class PageStore(
     addIfMissing("pages", pageCols, "created_ms", "INTEGER NOT NULL DEFAULT 0")
     addIfMissing("pages", pageCols, "updated_ms", "INTEGER NOT NULL DEFAULT 0")
     addIfMissing("pages", pageCols, "opened_ms", "INTEGER")
+    addIfMissing("pages", pageCols, "revision", "INTEGER NOT NULL DEFAULT 1")
 
     val blockCols = tableColumns("blocks")
     addIfMissing("blocks", blockCols, "page_id", "TEXT NOT NULL DEFAULT ''")
@@ -144,10 +146,52 @@ class PageStore(
       ::mapBlockRow,
     )
 
-  override fun putPage(page: PageRecord) {
+  override fun putPage(page: PageRecord) = writePageRow(page)
+
+  override fun putBlocks(pageId: String, ops: List<BlockWriteOp>) {
+    require(pageId.isNotBlank()) { "pageId must not be blank" }
+    if (ops.isEmpty()) return
+    inTransaction {
+      applyBlockOps(pageId, ops)
+      exec("UPDATE pages SET revision = revision + 1 WHERE id = ?", listOf(pageId))
+    }
+  }
+
+  override fun revision(pageId: String): Long? =
+    query("SELECT revision FROM pages WHERE id = ?", listOf(pageId)) { it.getLong(0) }.firstOrNull()
+
+  override fun markOpened(pageId: String, ms: Long) {
+    exec("UPDATE pages SET opened_ms = ? WHERE id = ?", listOf(ms, pageId))
+  }
+
+  override fun commit(expectedRevision: Long, page: PageRecord, ops: List<BlockWriteOp>): Long? = inTransaction {
+    val current = revision(page.id) ?: return@inTransaction null
+    if (current != expectedRevision) return@inTransaction null
+    writePageRow(page)
+    if (ops.isNotEmpty()) {
+      applyBlockOps(page.id, ops)
+    }
+    current + 1L
+  }
+
+  private fun writePageRow(page: PageRecord) {
     PageRules.validatePage(page)
     exec(
-      "INSERT OR REPLACE INTO pages($PAGE_COLUMNS) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO pages($PAGE_COLUMNS) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT(id) DO UPDATE SET " +
+        "kind = excluded.kind, " +
+        "category_id = excluded.category_id, " +
+        "title = excluded.title, " +
+        "icon = excluded.icon, " +
+        "tags = excluded.tags, " +
+        "due_ms = excluded.due_ms, " +
+        "ai_external = excluded.ai_external, " +
+        "task_id = excluded.task_id, " +
+        "day = excluded.day, " +
+        "created_ms = excluded.created_ms, " +
+        "updated_ms = excluded.updated_ms, " +
+        "opened_ms = excluded.opened_ms, " +
+        "revision = revision + 1",
       listOf(
         page.id,
         page.kind.name,
@@ -166,42 +210,38 @@ class PageStore(
     )
   }
 
-  override fun putBlocks(pageId: String, ops: List<BlockWriteOp>) {
-    require(pageId.isNotBlank()) { "pageId must not be blank" }
-    if (ops.isEmpty()) return
-    inTransaction {
-      for (op in ops) {
-        when (op) {
-          is BlockWriteOp.Upsert -> {
-            require(op.block.pageId == pageId) {
-              "block ${op.block.id} belongs to ${op.block.pageId}, expected $pageId"
-            }
-            PageRules.validateBlock(op.block)
-            val b = op.block
-            exec(
-              "INSERT OR REPLACE INTO blocks($BLOCK_COLUMNS) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-              listOf(
-                b.id,
-                b.pageId,
-                b.parentId,
-                b.sort,
-                b.type.name,
-                b.text,
-                b.checked,
-                b.taskId,
-                b.props,
-                b.updatedUtcMs,
-              ),
-            )
+  private fun applyBlockOps(pageId: String, ops: List<BlockWriteOp>) {
+    for (op in ops) {
+      when (op) {
+        is BlockWriteOp.Upsert -> {
+          require(op.block.pageId == pageId) {
+            "block ${op.block.id} belongs to ${op.block.pageId}, expected $pageId"
           }
-          is BlockWriteOp.Delete -> {
-            exec("DELETE FROM blocks WHERE id = ? AND page_id = ?", listOf(op.blockId, pageId))
-          }
+          PageRules.validateBlock(op.block)
+          val b = op.block
+          exec(
+            "INSERT OR REPLACE INTO blocks($BLOCK_COLUMNS) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            listOf(
+              b.id,
+              b.pageId,
+              b.parentId,
+              b.sort,
+              b.type.name,
+              b.text,
+              b.checked,
+              b.taskId,
+              b.props,
+              b.updatedUtcMs,
+            ),
+          )
+        }
+        is BlockWriteOp.Delete -> {
+          exec("DELETE FROM blocks WHERE id = ? AND page_id = ?", listOf(op.blockId, pageId))
         }
       }
-      val total = scalar("SELECT count(*) FROM blocks WHERE page_id = ?", listOf(pageId)).toInt()
-      PageRules.validateBlockCount(total)
     }
+    val total = scalar("SELECT count(*) FROM blocks WHERE page_id = ?", listOf(pageId)).toInt()
+    PageRules.validateBlockCount(total)
   }
 
   override fun deletePage(id: String) {

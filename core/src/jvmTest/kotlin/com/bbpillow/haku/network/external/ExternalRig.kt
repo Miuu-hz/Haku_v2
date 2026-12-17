@@ -19,6 +19,7 @@ import okio.fakefilesystem.FakeFileSystem
 class ExternalRig : AutoCloseable {
   private var n = 0
   private var attSeq = 0
+  private var blockSeq = 0
   private val db: SQLiteConnection = BundledSQLiteDriver().open(":memory:")
   val fs = FakeFileSystem()
   val files = MemoryStore(fs, "/mem".toPath()) { "r${++n}" }
@@ -31,9 +32,10 @@ class ExternalRig : AutoCloseable {
   val pageIndexer = PageIndexer(pages, index, chunks = chunks)
   val source = CoreMemorySource(memory, index, pages)
   val rag = ExternalRagSource(pages, index, pipeline, chunks)
+  val pageEditor = ExternalPageEditor(pages, pageIndexer) { "blk-${++blockSeq}" }
   val store = ExternalMemoryStore(db)
   var now = 1_790_121_600_000L
-  val gateway get() = ExternalMemoryGateway(store, source, { now }, rag = rag)
+  val gateway get() = ExternalMemoryGateway(store, source, { now }, rag = rag, pageEditor = pageEditor)
 
   override fun close() = db.close()
 }

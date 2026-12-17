@@ -39,6 +39,8 @@ object ExternalConsentText {
     ExternalTool.LIST_ATTACHMENTS -> "ขอดูรายชื่อไฟล์แนบในโปรเจกต์ \"$projectName\""
     ExternalTool.READ_ATTACHMENT_TEXT -> "ขออ่านข้อความจากไฟล์แนบในโปรเจกต์ \"$projectName\""
     ExternalTool.RETRIEVE_CONTEXT -> "ขอค้นบริบทคำถาม \"${shorten(query.replace(LINE_BREAKS, " "))}\" ในโปรเจกต์ \"$projectName\""
+    ExternalTool.READ_PAGE_BLOCKS -> "ขออ่านบล็อกของหน้าบันทึกในโปรเจกต์ \"$projectName\""
+    ExternalTool.EDIT_PAGE -> "ขอแก้ไขหน้าบันทึกในโปรเจกต์ \"$projectName\""
   }
 
   /** Cuts to [MAX_QUERY_CHARS] with an ellipsis, without splitting a surrogate pair. */

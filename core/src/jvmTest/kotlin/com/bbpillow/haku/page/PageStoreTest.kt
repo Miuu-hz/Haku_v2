@@ -297,6 +297,106 @@ class PageStoreTest {
     val reopened = PageStore(db)
     assertEquals(state.blocks, reopened.blocks("p-ed"))
   }
+
+  @Test fun oldDatabaseWithoutRevisionColumnOpensWithRevisionOne() {
+    val db = openDb()
+    db.execSQL("CREATE TABLE categories(id TEXT PRIMARY KEY, name TEXT NOT NULL, sort REAL NOT NULL)")
+    db.execSQL("CREATE TABLE pages(id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL DEFAULT '')")
+    db.execSQL("CREATE TABLE blocks(id TEXT PRIMARY KEY, page_id TEXT NOT NULL, sort REAL NOT NULL, type TEXT NOT NULL)")
+    db.execSQL("INSERT INTO pages(id, kind, title) VALUES('p-legacy', 'NOTE', 'เก่า')")
+
+    val store = PageStore(db)
+    assertEquals(1L, store.revision("p-legacy"))
+    assertNull(store.revision("missing"))
+  }
+
+  @Test fun putPagePutBlocksMarkOpenedAndCommitRevisionRules() {
+    val store = PageStore(openDb())
+    val p1 = PageRecord("p1", title = "เริ่มต้น", createdUtcMs = 100L, updatedUtcMs = 100L)
+    store.putPage(p1)
+    assertEquals(1L, store.revision("p1"))
+
+    val b1 = BlockRecord("b1", "p1", sort = FractionalIndex.STEP, text = "หนึ่ง", updatedUtcMs = 100L)
+    store.putBlocks("p1", emptyList())
+    assertEquals(1L, store.revision("p1"))
+
+    store.putBlocks("p1", listOf(BlockWriteOp.Upsert(b1)))
+    assertEquals(2L, store.revision("p1"))
+
+    // putPage on existing page bumps revision and keeps its blocks
+    val p1Updated = p1.copy(title = "แก้หัวข้อ", updatedUtcMs = 200L)
+    store.putPage(p1Updated)
+    assertEquals(3L, store.revision("p1"))
+    assertEquals(listOf(b1), store.blocks("p1"))
+    assertEquals("แก้หัวข้อ", store.page("p1")?.title)
+
+    // markOpened updates openedUtcMs without bumping revision
+    store.markOpened("p1", 555L)
+    assertEquals(3L, store.revision("p1"))
+    assertEquals(555L, store.page("p1")?.openedUtcMs)
+
+    // commit with matching revision writes both and bumps by exactly 1
+    val b2 = BlockRecord("b2", "p1", sort = 2 * FractionalIndex.STEP, text = "สอง", updatedUtcMs = 300L)
+    val p1Committed = p1Updated.copy(title = "บันทึกพร้อมบล็อก", updatedUtcMs = 300L, openedUtcMs = 555L)
+    val nextRev = store.commit(
+      expectedRevision = 3L,
+      page = p1Committed,
+      ops = listOf(BlockWriteOp.Upsert(b2)),
+    )
+    assertEquals(4L, nextRev)
+    assertEquals(4L, store.revision("p1"))
+    assertEquals(p1Committed, store.page("p1"))
+    assertEquals(listOf(b1, b2), store.blocks("p1"))
+  }
+
+  @Test fun staleAndMissingCommitsReturnNullAndOverLimitCommitRollsBack() {
+    val store = PageStore(openDb())
+    val p1 = PageRecord("p1", title = "หน้า", createdUtcMs = 100L, updatedUtcMs = 100L)
+    store.putPage(p1)
+    val initialBlocks = List(PageRules.MAX_BLOCKS_PER_PAGE) { i ->
+      BlockWriteOp.Upsert(
+        BlockRecord("b-$i", "p1", sort = (i + 1) * FractionalIndex.STEP, text = "item $i", updatedUtcMs = 100L),
+      )
+    }
+    store.putBlocks("p1", initialBlocks)
+    assertEquals(2L, store.revision("p1"))
+
+    // Missing page returns null
+    assertNull(
+      store.commit(
+        expectedRevision = 1L,
+        page = PageRecord("missing", title = "ไม่มี", createdUtcMs = 100L, updatedUtcMs = 100L),
+        ops = emptyList(),
+      ),
+    )
+
+    // Stale revision returns null and changes nothing
+    val staleAttempt = store.commit(
+      expectedRevision = 1L,
+      page = p1.copy(title = "ทับไม่ได้", updatedUtcMs = 200L),
+      ops = listOf(BlockWriteOp.Delete("b-0")),
+    )
+    assertNull(staleAttempt)
+    assertEquals(2L, store.revision("p1"))
+    assertEquals("หน้า", store.page("p1")?.title)
+    assertEquals(PageRules.MAX_BLOCKS_PER_PAGE, store.blocks("p1").size)
+
+    // Commit exceeding MAX_BLOCKS_PER_PAGE throws and rolls back page, blocks, and revision
+    assertFailsWith<IllegalArgumentException> {
+      store.commit(
+        expectedRevision = 2L,
+        page = p1.copy(title = "เกินขีดจำกัด", updatedUtcMs = 300L),
+        ops = listOf(
+          BlockWriteOp.Upsert(
+            BlockRecord("b-over", "p1", sort = 9_999_999.0, text = "overflow", updatedUtcMs = 300L),
+          ),
+        ),
+      )
+    }
+    assertEquals(2L, store.revision("p1"))
+    assertEquals("หน้า", store.page("p1")?.title)
+    assertEquals(PageRules.MAX_BLOCKS_PER_PAGE, store.blocks("p1").size)
+  }
 }
 
 class DeletedPageRestoreTest {

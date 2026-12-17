@@ -9,6 +9,8 @@ import com.bbpillow.haku.language.TokenEstimator
  * the exact entry count serialized.
  */
 internal object ExternalJson {
+  const val MAX_PAGE_BLOCKS_RESULT_CHARS = 48_000
+
   fun quote(s: String): String = buildString(s.length + 2) {
     append('"')
     for (ch in s) {
@@ -90,6 +92,59 @@ internal object ExternalJson {
     append(",\"text\":").append(quote(s.text))
     append('}')
   }
+
+  fun serializePageBlock(b: ExternalPageBlockOutput): String = buildString {
+    append("{\"id\":").append(quote(b.id))
+    append(",\"parentId\":").append(quoteOrNull(b.parentId))
+    append(",\"sort\":").append(b.sort)
+    append(",\"type\":").append(quote(b.type))
+    append(",\"text\":").append(quote(b.text))
+    append(",\"checked\":").append(b.checked)
+    append(",\"editable\":").append(b.editable)
+    append(",\"readOnlyReason\":").append(quoteOrNull(b.readOnlyReason))
+    append('}')
+  }
+
+  fun buildPageBlocksResponse(
+    projectId: String,
+    page: ExternalPageBlocksOutput,
+    startOffset: Int,
+    maxChars: Int = MAX_PAGE_BLOCKS_RESULT_CHARS,
+  ): String {
+    val prefix = buildString {
+      append("{\"project\":").append(quote(projectId))
+      append(",\"itemId\":").append(quote(page.itemId))
+      append(",\"title\":").append(quote(page.title))
+      append(",\"kind\":").append(quote(page.kind))
+      append(",\"revision\":").append(page.revision)
+      append(",\"updatedMs\":").append(page.updatedEpochMs)
+      append(",\"blocks\":[")
+    }
+    return packArray(
+      prefix = prefix,
+      entries = page.blocks,
+      sourceNextCursor = page.nextCursor,
+      cursorPrefix = 'b',
+      startOffset = startOffset,
+      maxChars = maxChars,
+      serialize = ::serializePageBlock,
+    )
+  }
+
+  fun buildEditPageOkResponse(out: ExternalPageEditOutput.Ok): String = buildString {
+    append("{\"itemId\":").append(quote(out.itemId))
+    append(",\"revision\":").append(out.revision)
+    append(",\"updatedMs\":").append(out.updatedEpochMs)
+    append(",\"ids\":{")
+    out.ids.entries.forEachIndexed { idx, (clientId, realId) ->
+      if (idx > 0) append(',')
+      append(quote(clientId)).append(':').append(quote(realId))
+    }
+    append("}}")
+  }
+
+  fun buildConflictResponse(currentRevision: Long, updatedEpochMs: Long): String =
+    "{\"currentRevision\":$currentRevision,\"updatedMs\":$updatedEpochMs}"
 
   fun buildCategoriesResponse(
     projectId: String,

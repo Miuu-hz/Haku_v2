@@ -12,13 +12,15 @@ class ExternalMemoryGateway(
   private val repo: ExternalMemoryRepository,
   private val source: ExternalMemorySource,
   private val clock: () -> Long,
-  private val maxCharsPerResult: Int = 6000,
+  private val maxCharsPerResult: Int = DEFAULT_MAX_CHARS_PER_RESULT,
   /** Called when a consent request is stored (the phone shows its notification): a new one, or a pending one asked again after [REMIND_AFTER_MS]. */
   private val onConsentRequested: (ExternalConsentPromptOutput) -> Unit = {},
   private val tzOffsetMinutes: Int = 0,
   private val rag: ExternalRagProvider? = null,
   private val maxRagCharsPerResult: Int = MAX_RAG_RESULT_CHARS,
   private val onProposalSaved: (ExternalNoteRecord) -> Unit = {},
+  private val pageEditor: ExternalPageEditor? = null,
+  private val onPageEdited: (String) -> Unit = {},
 ) {
   private var noteSeq = 0
   private val readContinuations = HashMap<Pair<String, String>, ReadContinuation>()
@@ -54,6 +56,12 @@ class ExternalMemoryGateway(
       projectId = pid
       if (tool == ExternalTool.PROPOSE_NOTE && project.access != ExternalAccess.READ_PROPOSE) {
         return@run denied("This project does not allow proposing notes.")
+      }
+      if (
+        tool == ExternalTool.EDIT_PAGE &&
+        (project.access != ExternalAccess.READ_PROPOSE || ExternalProjectRecord.ALL_UNLOCKED !in project.categories)
+      ) {
+        return@run denied("This project does not allow editing pages.")
       }
       val query = args.query?.trim().orEmpty()
       val itemId = args.itemId?.trim().orEmpty()
@@ -109,6 +117,29 @@ class ExternalMemoryGateway(
           if (args.budgetTokens != null && args.budgetTokens < 1) {
             return@run bad("budget_tokens must be >= 1.")
           }
+        }
+        ExternalTool.READ_PAGE_BLOCKS -> {
+          if (pageEditor == null) return@run bad("Not supported.")
+          if (itemId.isEmpty()) return@run bad("Missing required argument: item_id.")
+          if (!TARGET_PAGE_ID_REGEX.matches(itemId)) return@run bad("Invalid item_id format.")
+          if (args.limit != null && args.limit < 1) return@run bad("limit must be >= 1.")
+          if (cursor != null && CoreMemorySource.parseCursorStrict(cursor, 'b') == null) {
+            return@run bad("Invalid cursor format.")
+          }
+        }
+        ExternalTool.EDIT_PAGE -> {
+          if (pageEditor == null) return@run bad("Not supported.")
+          if (itemId.isEmpty()) return@run bad("Missing required argument: item_id.")
+          if (!TARGET_PAGE_ID_REGEX.matches(itemId)) return@run bad("Invalid item_id format.")
+          val expectedRevision = args.expectedRevision
+            ?: return@run bad("Missing required argument: expected_revision.")
+          val editInput = ExternalPageEditInput(
+            itemId = itemId,
+            expectedRevision = expectedRevision,
+            title = args.title,
+            ops = args.editOps.orEmpty(),
+          )
+          ExternalPageEditor.validateInput(editInput)?.let { return@run bad(it) }
         }
         else -> Unit
       }
@@ -172,6 +203,8 @@ class ExternalMemoryGateway(
         ExternalTool.PROPOSE_NOTE -> propose(conn, project, note, targetPageId, now)
         ExternalTool.LIST_ATTACHMENTS -> listAttachments(project, itemId)
         ExternalTool.RETRIEVE_CONTEXT -> retrieveContext(project, question, category, mode, args.budgetTokens, queryVector, embedModel)
+        ExternalTool.READ_PAGE_BLOCKS -> readPageBlocks(project, itemId, cursor, args.limit)
+        ExternalTool.EDIT_PAGE -> editPage(project, itemId, args.expectedRevision!!, args.title, args.editOps.orEmpty(), now)
         else -> error("Unreachable tool: ${tool.toolName}")
       }
       if (result.outcome == ExternalOutcome.OK && grant != null && grant.once) {
@@ -321,6 +354,55 @@ class ExternalMemoryGateway(
     return ok(ExternalJson.buildAttachmentsResponse(project.id, itemId, list, maxCharsPerResult))
   }
 
+  private fun readPageBlocks(
+    project: ExternalProjectRecord,
+    itemId: String,
+    cursor: String?,
+    limit: Int?,
+  ): ExternalToolOutput {
+    val editor = pageEditor ?: return bad("Not supported.")
+    val startOffset = cursor?.let { CoreMemorySource.parseCursorStrict(it, 'b') } ?: 0
+    val budget = if (maxCharsPerResult < DEFAULT_MAX_CHARS_PER_RESULT) {
+      maxCharsPerResult
+    } else {
+      ExternalJson.MAX_PAGE_BLOCKS_RESULT_CHARS
+    }
+    return when (val res = editor.readBlocks(project.categories, itemId, cursor, limit)) {
+      ExternalPageBlocksResult.NotFound -> ExternalToolOutput(ExternalOutcome.NOT_FOUND, NO_SUCH_PAGE_MESSAGE)
+      is ExternalPageBlocksResult.BadRequest -> bad(res.message)
+      is ExternalPageBlocksResult.Ok -> ok(ExternalJson.buildPageBlocksResponse(project.id, res.page, startOffset, budget))
+    }
+  }
+
+  private fun editPage(
+    project: ExternalProjectRecord,
+    itemId: String,
+    expectedRevision: Long,
+    title: String?,
+    ops: List<ExternalBlockEditOp>,
+    now: Long,
+  ): ExternalToolOutput {
+    val editor = pageEditor ?: return bad("Not supported.")
+    val input = ExternalPageEditInput(
+      itemId = itemId,
+      expectedRevision = expectedRevision,
+      title = title,
+      ops = ops,
+    )
+    return when (val res = editor.applyEdit(project.categories, input, now)) {
+      ExternalPageEditOutput.NotFound -> ExternalToolOutput(ExternalOutcome.NOT_FOUND, NO_SUCH_PAGE_MESSAGE)
+      is ExternalPageEditOutput.BadRequest -> bad(res.message)
+      is ExternalPageEditOutput.Conflict -> ExternalToolOutput(
+        ExternalOutcome.CONFLICT,
+        ExternalJson.buildConflictResponse(res.currentRevision, res.updatedEpochMs),
+      )
+      is ExternalPageEditOutput.Ok -> {
+        ExternalPageEditor.parsePageId(itemId)?.let(onPageEdited)
+        ok(ExternalJson.buildEditPageOkResponse(res))
+      }
+    }
+  }
+
   private fun retrieveContext(
     project: ExternalProjectRecord,
     question: String,
@@ -425,7 +507,7 @@ class ExternalMemoryGateway(
     }
     val resolved = if (targetPageId != null) {
       source.resolveUnlockedTargetPage(project.categories, targetPageId)
-        ?: return ExternalToolOutput(ExternalOutcome.NOT_FOUND, "No such page in this project.")
+        ?: return ExternalToolOutput(ExternalOutcome.NOT_FOUND, NO_SUCH_PAGE_MESSAGE)
     } else {
       null
     }
@@ -535,6 +617,8 @@ class ExternalMemoryGateway(
     private val VALID_RAG_MODES = setOf("auto", "specific", "mixed", "overview")
     private val LINE_BREAKS = Regex("[\\r\\n]+")
 
+    private const val DEFAULT_MAX_CHARS_PER_RESULT = 6000
+    private const val NO_SUCH_PAGE_MESSAGE = "No such page in this project."
     private const val DEFAULT_LIMIT = 8
     private const val MAX_LIMIT = 20
     private const val DEFAULT_CATEGORY_LIMIT = 50

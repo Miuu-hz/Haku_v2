@@ -239,7 +239,7 @@ private fun PcConnectSwitchCard(
         HakuSwitch(checked = enabled, enabled = canToggle, onCheckedChange = onToggle)
       }
       Text(
-        "ค้นและอ่านทุกความจำที่ไม่ได้ล็อก (รวมบันทึกรายวัน) · เสนอโน้ตได้ · ไม่เห็นหน้าที่ล็อกและไฟล์เสียง",
+        "ค้นและอ่านทุกความจำที่ไม่ได้ล็อก (รวมบันทึกรายวัน) · เสนอโน้ตและแก้หน้าโน้ตกับประชุมได้เมื่อคุณอนุญาต · ไม่เห็นหน้าที่ล็อกและไฟล์เสียง",
         style = MaterialTheme.typography.bodySmall,
         color = HakuColors.Ink,
       )
@@ -570,6 +570,8 @@ private fun String.thaiToolLabel(): String = when (this) {
   ExternalTool.LIST_ATTACHMENTS.toolName -> "ดูรายชื่อไฟล์แนบ"
   ExternalTool.READ_ATTACHMENT_TEXT.toolName -> "อ่านข้อความไฟล์แนบ"
   ExternalTool.RETRIEVE_CONTEXT.toolName -> "ค้นบริบทคำถาม"
+  ExternalTool.READ_PAGE_BLOCKS.toolName -> "อ่านบล็อกหน้าบันทึก"
+  ExternalTool.EDIT_PAGE.toolName -> "แก้ไขหน้าบันทึก"
   else -> this
 }
 
@@ -579,12 +581,13 @@ private fun ExternalOutcome.thaiLabel(): String = when (this) {
   ExternalOutcome.DENIED -> "ไม่อนุญาต"
   ExternalOutcome.NOT_FOUND -> "ไม่พบข้อมูล"
   ExternalOutcome.BAD_REQUEST -> "คำขอไม่ถูกต้อง"
+  ExternalOutcome.CONFLICT -> "ข้อมูลชนกัน"
   ExternalOutcome.REVOKED -> "ถูกเพิกถอน"
 }
 
 private fun ExternalOutcome.semanticTone(): SemanticTone = when (this) {
   ExternalOutcome.OK -> SemanticTone.GREEN
-  ExternalOutcome.NEEDS_CONSENT, ExternalOutcome.BAD_REQUEST -> SemanticTone.ORANGE
+  ExternalOutcome.NEEDS_CONSENT, ExternalOutcome.BAD_REQUEST, ExternalOutcome.CONFLICT -> SemanticTone.ORANGE
   ExternalOutcome.DENIED, ExternalOutcome.REVOKED -> SemanticTone.RED
   ExternalOutcome.NOT_FOUND -> SemanticTone.GREY
 }
