@@ -35,6 +35,7 @@ private class FakePageRepo(
   private val failOnPutBlocks: Boolean = false,
 ) : PageRepository {
   private val pageMap = linkedMapOf<String, PageRecord>()
+  private val revisions = linkedMapOf<String, Long>()
   private val categoryMap = linkedMapOf<String, CategoryRecord>()
   private val blockMap = linkedMapOf<String, MutableList<BlockRecord>>()
 
@@ -59,11 +60,13 @@ private class FakePageRepo(
   override fun putPage(page: PageRecord) {
     PageRules.validatePage(page)
     pageMap[page.id] = page
+    revisions[page.id] = (revisions[page.id] ?: 0L) + 1L
   }
 
   override fun putBlocks(pageId: String, ops: List<BlockWriteOp>) {
     if (failOnPutBlocks) throw IllegalStateException("putBlocks failed")
     require(pageId.isNotBlank())
+    if (ops.isEmpty()) return
     val list = blockMap.getOrPut(pageId) { mutableListOf() }
     for (op in ops) {
       when (op) {
@@ -77,11 +80,15 @@ private class FakePageRepo(
       }
     }
     PageRules.validateBlockCount(list.size)
+    if (pageId in pageMap) {
+      revisions[pageId] = (revisions[pageId] ?: 1L) + 1L
+    }
   }
 
   override fun deletePage(id: String) {
     blockMap.remove(id)
     pageMap.remove(id)
+    revisions.remove(id)
   }
 
   override fun category(id: String): CategoryRecord? = categoryMap[id]
@@ -106,7 +113,39 @@ private class FakePageRepo(
   override fun clear() {
     blockMap.clear()
     pageMap.clear()
+    revisions.clear()
     categoryMap.clear()
+  }
+
+  override fun revision(pageId: String): Long? = if (pageId in pageMap) revisions[pageId] ?: 1L else null
+
+  override fun markOpened(pageId: String, ms: Long) {
+    pageMap[pageId]?.let { pageMap[pageId] = it.copy(openedUtcMs = ms) }
+  }
+
+  override fun commit(expectedRevision: Long, page: PageRecord, ops: List<BlockWriteOp>): Long? {
+    val current = revision(page.id) ?: return null
+    if (current != expectedRevision) return null
+    if (failOnPutBlocks && ops.isNotEmpty()) throw IllegalStateException("putBlocks failed")
+    PageRules.validatePage(page)
+    val nextBlocks = blockMap[page.id].orEmpty().toMutableList()
+    for (op in ops) {
+      when (op) {
+        is BlockWriteOp.Upsert -> {
+          require(op.block.pageId == page.id)
+          PageRules.validateBlock(op.block)
+          nextBlocks.removeAll { it.id == op.block.id }
+          nextBlocks.add(op.block)
+        }
+        is BlockWriteOp.Delete -> nextBlocks.removeAll { it.id == op.blockId }
+      }
+    }
+    PageRules.validateBlockCount(nextBlocks.size)
+    pageMap[page.id] = page
+    blockMap[page.id] = nextBlocks
+    val nextRev = current + 1L
+    revisions[page.id] = nextRev
+    return nextRev
   }
 }
 

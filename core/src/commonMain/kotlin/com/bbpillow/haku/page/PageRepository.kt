@@ -47,4 +47,16 @@ interface PageRepository {
 
   /** Removes all blocks, pages, and categories. */
   fun clear()
+
+  /** Current optimistic-concurrency revision of [pageId], or null when the page is missing. */
+  fun revision(pageId: String): Long?
+
+  /** Updates `opened_ms` for [pageId] without bumping its revision. */
+  fun markOpened(pageId: String, ms: Long)
+
+  /**
+   * Atomically validates and writes [page] and [ops] if [page]'s stored revision equals [expectedRevision],
+   * bumping the revision by 1 and returning the new revision; returns null when the page is missing or stale.
+   */
+  fun commit(expectedRevision: Long, page: PageRecord, ops: List<BlockWriteOp>): Long?
 }

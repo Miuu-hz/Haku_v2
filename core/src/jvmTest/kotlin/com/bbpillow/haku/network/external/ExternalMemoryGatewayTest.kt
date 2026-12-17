@@ -203,6 +203,8 @@ class ExternalMemoryGatewayTest {
         "list_attachments",
         "read_attachment_text",
         "retrieve_context",
+        "read_page_blocks",
+        "edit_page",
       ),
       ExternalTool.entries.map { it.toolName },
     )
@@ -236,6 +238,14 @@ class ExternalMemoryGatewayTest {
     assertTrue(ExternalTool.RETRIEVE_CONTEXT.params.single { it.name == "budget_tokens" }.let { !it.required && it.type == "integer" })
 
     assertFalse(ExternalTool.PROPOSE_NOTE.readOnly)
+    assertEquals(ExternalGrantRecord.SCOPE_PROPOSE, ExternalTool.PROPOSE_NOTE.grantScope())
+    assertTrue(ExternalTool.READ_PAGE_BLOCKS.readOnly)
+    assertEquals(ExternalGrantRecord.SCOPE_READ, ExternalTool.READ_PAGE_BLOCKS.grantScope())
+    assertEquals(listOf("project", "item_id", "cursor", "limit"), ExternalTool.READ_PAGE_BLOCKS.params.map { it.name })
+    assertFalse(ExternalTool.EDIT_PAGE.readOnly)
+    assertEquals(ExternalGrantRecord.SCOPE_EDIT, ExternalTool.EDIT_PAGE.grantScope())
+    assertEquals(listOf("project", "item_id", "expected_revision", "title", "ops"), ExternalTool.EDIT_PAGE.params.map { it.name })
+    assertEquals("array", ExternalTool.EDIT_PAGE.params.single { it.name == "ops" }.type)
     assertTrue(ExternalTool.SEARCH.description.contains("cite", ignoreCase = true))
   }
 
@@ -1146,6 +1156,119 @@ class ExternalMemoryGatewayTest {
       migrated.addNote(ExternalNoteRecord("new-1", "c1", "p1", "targeted", 600L, targetPageId = "p-target"))
       assertEquals("p-target", migrated.note("new-1")?.targetPageId)
     }
+  }
+
+  @Test fun readPageBlocksAndEditPageRequirePageEditorEnforceScopeEditAndFireCallback() {
+    store.putProject(ExternalProjectRecord("all", "ทั้งหมด", setOf(ExternalProjectRecord.ALL_UNLOCKED), ExternalAccess.READ_PROPOSE, 1L))
+    store.putProject(ExternalProjectRecord("readonly", "อ่านอย่างเดียว", setOf(ExternalProjectRecord.ALL_UNLOCKED), ExternalAccess.READ, 1L))
+    store.putProject(ExternalProjectRecord("coreonly", "เฉพาะแกน", setOf("you"), ExternalAccess.READ_PROPOSE, 1L))
+    store.putConnection(ExternalConnectionRecord("c1", "Claude", setOf("all", "readonly", "coreonly"), 1L))
+
+    val page = PageRecord("p1", PageKind.NOTE, null, "หัวข้อเดิม", aiExternal = true, createdUtcMs = 1L, updatedUtcMs = 100L)
+    rig.pages.putPage(page)
+    rig.pages.putBlocks("p1", listOf(BlockWriteOp.Upsert(BlockRecord("b1", "p1", sort = 1024.0, text = "ข้อความเดิม", updatedUtcMs = 100L))))
+    val rev1 = rig.pages.revision("p1")!!
+
+    // Without pageEditor, both tools return BAD_REQUEST "Not supported." (after edit_page's access check)
+    val noEditorGateway = ExternalMemoryGateway(store, rig.source, { rig.now })
+    val noEditRead = noEditorGateway.call("c1", "read_page_blocks", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page"))
+    assertEquals(ExternalOutcome.BAD_REQUEST, noEditRead.outcome)
+    assertEquals("Not supported.", noEditRead.text)
+
+    assertEquals(
+      ExternalOutcome.DENIED,
+      noEditorGateway.call("c1", "edit_page", ExternalToolArgs(project = "readonly", itemId = "PAGE|p1|page", expectedRevision = rev1, title = "ใหม่")).outcome,
+    )
+    assertEquals(
+      ExternalOutcome.DENIED,
+      noEditorGateway.call("c1", "edit_page", ExternalToolArgs(project = "coreonly", itemId = "PAGE|p1|page", expectedRevision = rev1, title = "ใหม่")).outcome,
+    )
+    val noEditWrite = noEditorGateway.call("c1", "edit_page", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page", expectedRevision = rev1, title = "ใหม่"))
+    assertEquals(ExternalOutcome.BAD_REQUEST, noEditWrite.outcome)
+    assertEquals("Not supported.", noEditWrite.text)
+    assertTrue(store.consentRequests().isEmpty())
+
+    val prompts = mutableListOf<ExternalConsentPromptOutput>()
+    val editedPages = mutableListOf<String>()
+    val g = ExternalMemoryGateway(
+      store,
+      rig.source,
+      { rig.now },
+      onConsentRequested = { prompts += it },
+      pageEditor = rig.pageEditor,
+      onPageEdited = { editedPages += it },
+    )
+
+    // READ_PAGE_BLOCKS uses SCOPE_READ; 1-hour READ + PROPOSE grants still leave EDIT_PAGE needing SCOPE_EDIT
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "read_page_blocks", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page")).outcome)
+    assertTrue(g.allowFor("c1:all:read_page_blocks", hour))
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, g.call("c1", "propose_note", ExternalToolArgs(project = "all", text = "เสนอ")).outcome)
+    assertTrue(g.allowFor("c1:all:propose_note", hour))
+
+    val readOk = g.call("c1", "read_page_blocks", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page"))
+    assertEquals(ExternalOutcome.OK, readOk.outcome)
+
+    // EDIT_PAGE validation runs before SCOPE_EDIT consent
+    assertEquals(
+      ExternalOutcome.BAD_REQUEST,
+      g.call("c1", "edit_page", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page", expectedRevision = 0L, title = "ใหม่")).outcome,
+    )
+    assertEquals(2, prompts.size)
+
+    // Needs SCOPE_EDIT consent despite active 1-hour READ and PROPOSE grants
+    val editNeed = g.call(
+      "c1",
+      "edit_page",
+      ExternalToolArgs(project = "all", itemId = "PAGE|p1|page", expectedRevision = rev1, title = "หัวข้อลับใหม่"),
+    )
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, editNeed.outcome)
+    assertEquals(3, prompts.size)
+    val editPrompt = prompts.last()
+    assertTrue(editPrompt.body.startsWith("ขอแก้ไขหน้าบันทึกในโปรเจกต์ \"ทั้งหมด\""))
+    assertFalse(editPrompt.body.contains("หัวข้อลับใหม่"))
+    assertFalse(editPrompt.body.contains("p1"))
+    assertEquals(ExternalConsentText.PUBLIC_BODY, editPrompt.publicBody)
+
+    // allowOnce on edit_page: CONFLICT does NOT consume allowOnce; OK DOES consume it
+    assertTrue(g.allowOnce("c1:all:edit_page"))
+    val staleConflict = g.call(
+      "c1",
+      "edit_page",
+      ExternalToolArgs(project = "all", itemId = "PAGE|p1|page", expectedRevision = rev1 + 5, title = "ชน"),
+    )
+    assertEquals(ExternalOutcome.CONFLICT, staleConflict.outcome)
+    assertEquals("{\"currentRevision\":$rev1,\"updatedMs\":100}", staleConflict.text)
+    assertTrue(editedPages.isEmpty())
+
+    rig.now = 500L
+    val editOk = g.call(
+      "c1",
+      "edit_page",
+      ExternalToolArgs(
+        project = "all",
+        itemId = "PAGE|p1|page",
+        expectedRevision = rev1,
+        title = "หัวข้อลับใหม่",
+        editOps = listOf(ExternalBlockEditOp.Update("b1", "เนื้อหาลับใหม่")),
+      ),
+    )
+    assertEquals(ExternalOutcome.OK, editOk.outcome)
+    assertEquals(listOf("p1"), editedPages)
+    assertEquals(rev1 + 1, rig.pages.revision("p1"))
+
+    // Once-grant consumed -> asks again
+    assertEquals(
+      ExternalOutcome.NEEDS_CONSENT,
+      g.call("c1", "edit_page", ExternalToolArgs(project = "all", itemId = "PAGE|p1|page", expectedRevision = rev1 + 1, title = "อีกครั้ง")).outcome,
+    )
+
+    val logs = store.log(100)
+    assertTrue(logs.any { it.tool == "edit_page" && it.outcome == ExternalOutcome.OK && it.charsSent == editOk.text.length })
+    assertTrue(logs.any { it.tool == "edit_page" && it.outcome == ExternalOutcome.CONFLICT && it.charsSent == 0 })
+    assertTrue(logs.any { it.tool == "edit_page" && it.outcome == ExternalOutcome.DENIED && it.charsSent == 0 })
+    val logDump = logs.toString()
+    assertFalse(logDump.contains("หัวข้อลับใหม่"))
+    assertFalse(logDump.contains("เนื้อหาลับใหม่"))
   }
 
   private fun parseJsonObject(raw: String): Map<String, Any?> {

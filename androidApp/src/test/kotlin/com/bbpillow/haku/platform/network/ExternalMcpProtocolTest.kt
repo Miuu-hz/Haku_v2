@@ -1,6 +1,7 @@
 package com.bbpillow.haku.platform.network
 
 import com.bbpillow.haku.network.external.ExternalAccessLogRecord
+import com.bbpillow.haku.network.external.ExternalBlockEditOp
 import com.bbpillow.haku.network.external.ExternalConnectionRecord
 import com.bbpillow.haku.network.external.ExternalConsentRequestRecord
 import com.bbpillow.haku.network.external.ExternalGrantRecord
@@ -84,6 +85,19 @@ class ExternalMcpProtocolTest {
     assertEquals(listOf("project", "text"), proposeRequired)
     assertFalse("waiting" in proposeNoteProps)
     assertFalse("haku/waiting" in proposeNoteProps)
+
+    assertTrue("read_page_blocks" in byName)
+    assertTrue(byName["read_page_blocks"]!!.jsonObject["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
+    val editPageSchema = byName["edit_page"]!!.jsonObject["inputSchema"]!!.jsonObject
+    val editPageProps = editPageSchema["properties"]!!.jsonObject
+    assertEquals("integer", editPageProps["expected_revision"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+    assertEquals("string", editPageProps["title"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+    assertEquals("array", editPageProps["ops"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+    assertEquals(
+      listOf("project", "item_id", "expected_revision"),
+      editPageSchema["required"]!!.jsonArray.map { it.jsonPrimitive.content },
+    )
+    assertFalse(byName["edit_page"]!!.jsonObject["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
 
     val unknown = handleRaw("""{"jsonrpc":"2.0","id":4,"method":"no/suchMethod"}""")
     assertEquals(200, unknown.status)
@@ -352,6 +366,109 @@ class ExternalMcpProtocolTest {
     val text = result["content"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content
     assertEquals("REVOKED: the user turned off the PC connection", text)
     assertFalse(text.contains("REVOKED: REVOKED:"))
+
+    val conflictResp = handleRaw(
+      """{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"edit_page","arguments":{"project":"all","item_id":"PAGE|p1|page","expected_revision":2,"title":"t"}}}""",
+    ) { _, _ ->
+      ExternalToolOutput(ExternalOutcome.CONFLICT, """{"currentRevision":3,"updatedMs":100}""")
+    }
+    val conflictRes = parseObj(conflictResp.body)["result"]!!.jsonObject
+    assertTrue(conflictRes["isError"]!!.jsonPrimitive.boolean)
+    assertEquals(
+      """CONFLICT: {"currentRevision":3,"updatedMs":100}""",
+      conflictRes["content"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content,
+    )
+  }
+
+  @Test
+  fun parseToolArgsStrictlyParsesEditPageFieldsAndRejectsMalformedOpsWithoutInvokingGateway() {
+    var captured: ExternalToolArgs? = null
+    val validResp = handleRaw(
+      """
+      {
+        "jsonrpc":"2.0",
+        "id":50,
+        "method":"tools/call",
+        "params":{
+          "name":"edit_page",
+          "arguments":{
+            "project":"all",
+            "item_id":"PAGE|p1|page",
+            "expected_revision":3,
+            "title":"หัวข้อใหม่",
+            "ops":[
+              {"op":"update","id":"b1","text":"แก้ข้อความ","type":"H2","checked":false},
+              {"op":"insert","id":"tmp1","after_id":null,"type":"TODO","text":"งานใหม่","checked":true},
+              {"op":"insert","id":"tmp2","after_id":"tmp1","type":"TEXT","text":""},
+              {"op":"delete","id":"b2"}
+            ]
+          }
+        }
+      }
+      """.trimIndent(),
+    ) { _, args ->
+      captured = args
+      ExternalToolOutput(ExternalOutcome.OK, """{"itemId":"PAGE|p1|page","revision":4,"updatedMs":100,"ids":{"tmp1":"r1","tmp2":"r2"}}""")
+    }
+    assertEquals(200, validResp.status)
+    assertEquals(3L, captured?.expectedRevision)
+    assertEquals("หัวข้อใหม่", captured?.title)
+    assertEquals(
+      listOf(
+        ExternalBlockEditOp.Update(id = "b1", text = "แก้ข้อความ", type = "H2", checked = false),
+        ExternalBlockEditOp.Insert(id = "tmp1", afterId = null, type = "TODO", text = "งานใหม่", checked = true),
+        ExternalBlockEditOp.Insert(id = "tmp2", afterId = "tmp1", type = "TEXT", text = "", checked = null),
+        ExternalBlockEditOp.Delete(id = "b2"),
+      ),
+      captured?.editOps,
+    )
+
+    val badRevisions = listOf("1.5", "1.0", "\"abc\"", "true", "[]", "{}", "99999999999999999999999", "0", "-1")
+    for (badRev in badRevisions) {
+      val argsJson = """{"project":"all","item_id":"PAGE|p1|page","expected_revision":$badRev,"title":"x"}"""
+      assertTrue(ExternalMcpProtocol.parseToolArgs(parseObj(argsJson)) is ToolArgsParseResult.Invalid, "expected Invalid for $argsJson")
+      assertToolsCallBadRequest(
+        """{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"edit_page","arguments":$argsJson}}""",
+        expectedTool = "edit_page",
+        context = "expected_revision=$badRev",
+      )
+    }
+
+    for (badTitle in listOf("123", "true", "[]", "{}")) {
+      val argsJson = """{"project":"all","item_id":"PAGE|p1|page","expected_revision":1,"title":$badTitle}"""
+      assertTrue(ExternalMcpProtocol.parseToolArgs(parseObj(argsJson)) is ToolArgsParseResult.Invalid, "expected Invalid for $argsJson")
+      assertToolsCallBadRequest(
+        """{"jsonrpc":"2.0","id":52,"method":"tools/call","params":{"name":"edit_page","arguments":$argsJson}}""",
+        expectedTool = "edit_page",
+        context = "title=$badTitle",
+      )
+    }
+
+    val malformedOps = listOf(
+      "{}",
+      "\"bad\"",
+      "123",
+      "[123]",
+      """[{"op":"move","id":"b1"}]""",
+      """[{"op":"update","id":1,"text":"x"}]""",
+      """[{"op":"update","id":"b1","text":123}]""",
+      """[{"op":"update","id":"b1","text":"x","type":123}]""",
+      """[{"op":"update","id":"b1","text":"x","checked":"true"}]""",
+      """[{"op":"update","id":"b1","text":"x","checked":1}]""",
+      """[{"op":"insert","id":"t1","after_id":123,"type":"TEXT","text":"x"}]""",
+      """[{"op":"insert","id":"t1","type":true,"text":"x"}]""",
+      """[{"op":"insert","id":"t1","type":"TEXT","text":null}]""",
+      """[{"op":"delete","id":null}]""",
+    )
+    for (badOps in malformedOps) {
+      val argsJson = """{"project":"all","item_id":"PAGE|p1|page","expected_revision":1,"ops":$badOps}"""
+      assertTrue(ExternalMcpProtocol.parseToolArgs(parseObj(argsJson)) is ToolArgsParseResult.Invalid, "expected Invalid for ops=$badOps")
+      assertToolsCallBadRequest(
+        """{"jsonrpc":"2.0","id":53,"method":"tools/call","params":{"name":"edit_page","arguments":$argsJson}}""",
+        expectedTool = "edit_page",
+        context = "ops=$badOps",
+      )
+    }
   }
 
   @Test
