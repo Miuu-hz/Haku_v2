@@ -7,6 +7,7 @@ package com.bbpillow.haku.network.external
  */
 object A2aTaskJson {
   private const val MAX_DEPTH = 32
+  private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
 
   fun encodeStartRequest(input: A2aTaskStartInput): String = buildString {
     val cleanProject = input.project.trim().ifEmpty { A2aTaskLimits.DEFAULT_PROJECT }
@@ -67,16 +68,47 @@ object A2aTaskJson {
     append('}')
   }
 
+  /** [diffSha256] is the lowercase hex SHA-256 of the exact `diffText` the user saw ([A2aTaskRules.sha256Hex]). */
   fun encodeApprovalRespondRequest(
     taskId: String,
     approvalId: String,
     decision: A2aApprovalDecision,
+    diffSha256: String,
   ): String = buildString {
+    require(SHA256_HEX_REGEX.matches(diffSha256)) { "diffSha256 must be 64 lowercase hex chars" }
     append("{\"v\":").append(A2aTaskLimits.PROTOCOL_VERSION)
     append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_APPROVAL_RESPOND))
     append(",\"taskId\":").append(ExternalJson.quote(taskId))
     append(",\"approvalId\":").append(ExternalJson.quote(approvalId))
     append(",\"decision\":").append(ExternalJson.quote(decision.wire))
+    append(",\"diffSha256\":").append(ExternalJson.quote(diffSha256))
+    append('}')
+  }
+
+  fun encodeQuestionGetRequest(taskId: String, questionId: String): String = buildString {
+    append("{\"v\":").append(A2aTaskLimits.PROTOCOL_VERSION)
+    append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_QUESTION_GET))
+    append(",\"taskId\":").append(ExternalJson.quote(taskId))
+    append(",\"questionId\":").append(ExternalJson.quote(questionId))
+    append('}')
+  }
+
+  /** Exactly one of [choiceIndex] (>= 0) or [text] (1..1000 chars) must be given. */
+  fun encodeQuestionAnswerRequest(
+    taskId: String,
+    questionId: String,
+    choiceIndex: Int? = null,
+    text: String? = null,
+  ): String = buildString {
+    require((choiceIndex == null) != (text == null)) { "exactly one of choiceIndex or text" }
+    require(choiceIndex == null || choiceIndex >= 0) { "choiceIndex must be >= 0" }
+    require(text == null || text.length in 1..A2aTaskLimits.MAX_QUESTION_TEXT_CHARS) { "text must be 1..1000 chars" }
+    append("{\"v\":").append(A2aTaskLimits.PROTOCOL_VERSION)
+    append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_QUESTION_ANSWER))
+    append(",\"taskId\":").append(ExternalJson.quote(taskId))
+    append(",\"questionId\":").append(ExternalJson.quote(questionId))
+    if (choiceIndex != null) append(",\"choiceIndex\":").append(choiceIndex)
+    if (text != null) append(",\"text\":").append(ExternalJson.quote(text))
     append('}')
   }
 
@@ -117,6 +149,18 @@ object A2aTaskJson {
     val hasResultText = root.containsKey("resultText")
     val hasWorkspace = root.containsKey("workspace")
     val hasApproval = root.containsKey("approval")
+
+    if (root.containsKey("question")) {
+      if (!hasTask || hasTasks || hasResultText || hasWorkspace || hasApproval) return null
+      @Suppress("UNCHECKED_CAST")
+      val taskMap = root["task"] as? Map<String, Any?> ?: return null
+      val task = decodeTaskSummary(taskMap) ?: return null
+      @Suppress("UNCHECKED_CAST")
+      val qMap = root["question"] as? Map<String, Any?> ?: return null
+      val question = decodeQuestionDetail(qMap) ?: return null
+      if (question.taskId != task.taskId) return null
+      return A2aTaskRpcOutput.QuestionDetail(task, question)
+    }
 
     return when {
       hasWorkspace && !hasTask && !hasTasks && !hasResultText && !hasApproval -> {
@@ -212,6 +256,19 @@ object A2aTaskJson {
       (obj["approvalCount"] as? Long)?.toIntInRange() ?: return null
     }
 
+    val pendingQuestion = if (!obj.containsKey("pendingQuestion") || obj["pendingQuestion"] == null) {
+      null
+    } else {
+      @Suppress("UNCHECKED_CAST")
+      val qMap = obj["pendingQuestion"] as? Map<String, Any?> ?: return null
+      decodeQuestionSummary(qMap) ?: return null
+    }
+    val questionCount = if (!obj.containsKey("questionCount")) {
+      0
+    } else {
+      (obj["questionCount"] as? Long)?.toIntInRange() ?: return null
+    }
+
     return A2aTaskSummaryRecord(
       taskId = taskId,
       clientTaskId = clientTaskId,
@@ -231,6 +288,8 @@ object A2aTaskJson {
       workspaceName = workspaceName,
       pendingApproval = pendingApproval,
       approvalCount = approvalCount,
+      pendingQuestion = pendingQuestion,
+      questionCount = questionCount,
     )
   }
 
@@ -252,10 +311,10 @@ object A2aTaskJson {
   }
 
   private fun decodeApprovalSummary(obj: Map<String, Any?>): A2aApprovalSummaryRecord? {
-    val approvalId = (obj["approvalId"] as? String)?.takeIf { it.isNotBlank() } ?: return null
-    val kind = A2aApprovalKind.fromWire(obj["kind"] as? String) ?: return null
+    val approvalId = (obj["approvalId"] as? String)?.takeIf { A2aTaskRules.isHex32(it) } ?: return null
+    val kind = decodeApprovalKind(obj["kind"]) ?: return null
     val tool = (obj["tool"] as? String)?.takeIf { it.isNotBlank() } ?: return null
-    val relativePath = (obj["relativePath"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val relativePath = decodeRelativePath(obj["relativePath"]) ?: return null
     val isNewFile = obj["isNewFile"] as? Boolean ?: return null
     val linesAdded = (obj["linesAdded"] as? Long)?.toIntInRange() ?: return null
     val linesRemoved = (obj["linesRemoved"] as? Long)?.toIntInRange() ?: return null
@@ -276,13 +335,15 @@ object A2aTaskJson {
   }
 
   private fun decodeApprovalDetail(obj: Map<String, Any?>): A2aApprovalDetailRecord? {
-    val approvalId = (obj["approvalId"] as? String)?.takeIf { it.isNotBlank() } ?: return null
-    val taskId = (obj["taskId"] as? String)?.takeIf { it.isNotBlank() } ?: return null
-    val (wsNameOk, workspaceName) = optionalString(obj, "workspaceName")
+    val approvalId = (obj["approvalId"] as? String)?.takeIf { A2aTaskRules.isHex32(it) } ?: return null
+    val taskId = (obj["taskId"] as? String)?.takeIf { A2aTaskRules.isHex32(it) } ?: return null
+    val (wsNameOk, rawWorkspaceName) = optionalString(obj, "workspaceName")
     if (!wsNameOk) return null
-    val kind = A2aApprovalKind.fromWire(obj["kind"] as? String) ?: return null
+    if (rawWorkspaceName != null && rawWorkspaceName.length > A2aTaskLimits.MAX_APPROVAL_WORKSPACE_NAME_CHARS) return null
+    val workspaceName = rawWorkspaceName?.let { A2aTaskRules.displaySafe(it) }
+    val kind = decodeApprovalKind(obj["kind"]) ?: return null
     val tool = (obj["tool"] as? String)?.takeIf { it.isNotBlank() } ?: return null
-    val relativePath = (obj["relativePath"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val relativePath = decodeRelativePath(obj["relativePath"]) ?: return null
     val isNewFile = obj["isNewFile"] as? Boolean ?: return null
     val replaceAll = obj["replaceAll"] as? Boolean ?: return null
     val diffText = (obj["diffText"] as? String)?.takeIf { it.length <= A2aTaskLimits.MAX_APPROVAL_DIFF_CHARS } ?: return null
@@ -310,6 +371,50 @@ object A2aTaskJson {
       expiresAtMs = expiresAtMs,
     )
   }
+
+  private fun decodeQuestionSummary(obj: Map<String, Any?>): A2aQuestionSummaryRecord? {
+    val questionId = (obj["questionId"] as? String)?.takeIf { A2aTaskRules.isHex32(it) } ?: return null
+    val createdAtMs = (obj["createdAtMs"] as? Long)?.takeIf { it >= 0L } ?: return null
+    val expiresAtMs = (obj["expiresAtMs"] as? Long)?.takeIf { it >= 0L } ?: return null
+    return A2aQuestionSummaryRecord(questionId, createdAtMs, expiresAtMs)
+  }
+
+  private fun decodeQuestionDetail(obj: Map<String, Any?>): A2aQuestionDetailRecord? {
+    val questionId = (obj["questionId"] as? String)?.takeIf { A2aTaskRules.isHex32(it) } ?: return null
+    val taskId = (obj["taskId"] as? String)?.takeIf { A2aTaskRules.isHex32(it) } ?: return null
+    val text = (obj["text"] as? String)
+      ?.takeIf { it.isNotBlank() && it.length <= A2aTaskLimits.MAX_QUESTION_TEXT_CHARS }
+      ?: return null
+    val rawOptions = obj["options"] as? List<*> ?: return null
+    if (rawOptions.size > A2aTaskLimits.MAX_QUESTION_OPTIONS) return null
+    val options = ArrayList<String>(rawOptions.size)
+    for (item in rawOptions) {
+      val opt = (item as? String)?.takeIf { it.isNotBlank() && it.length <= A2aTaskLimits.MAX_QUESTION_OPTION_CHARS }
+        ?: return null
+      options += A2aTaskRules.displaySafe(opt)
+    }
+    val allowFreeText = obj["allowFreeText"] as? Boolean ?: return null
+    val createdAtMs = (obj["createdAtMs"] as? Long)?.takeIf { it >= 0L } ?: return null
+    val expiresAtMs = (obj["expiresAtMs"] as? Long)?.takeIf { it >= 0L } ?: return null
+    return A2aQuestionDetailRecord(
+      questionId = questionId,
+      taskId = taskId,
+      text = A2aTaskRules.displaySafe(text),
+      options = options,
+      allowFreeText = allowFreeText,
+      createdAtMs = createdAtMs,
+      expiresAtMs = expiresAtMs,
+    )
+  }
+
+  /** Reads are never owner-approved, so `file_read` fails closed. */
+  private fun decodeApprovalKind(raw: Any?): A2aApprovalKind? =
+    A2aApprovalKind.fromWire(raw as? String)?.takeIf { it != A2aApprovalKind.FILE_READ }
+
+  private fun decodeRelativePath(raw: Any?): String? =
+    (raw as? String)
+      ?.takeIf { it.isNotBlank() && it.length <= A2aTaskLimits.MAX_APPROVAL_PATH_CHARS }
+      ?.let { A2aTaskRules.displaySafe(it) }
 
   private fun optionalString(obj: Map<String, Any?>, key: String): Pair<Boolean, String?> {
     if (!obj.containsKey(key)) return true to null
