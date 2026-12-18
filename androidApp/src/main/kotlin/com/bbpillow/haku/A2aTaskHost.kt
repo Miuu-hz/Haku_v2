@@ -4,7 +4,6 @@ import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -13,9 +12,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.DialogWindowProvider
-import android.view.WindowManager
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -218,7 +214,6 @@ internal fun A2aTaskHost(
       detail = detail,
       nowMs = ::monotonicNowMs,
       receivedAtMs = uiState.approvalReceivedAtMs,
-      windowEffect = { SecureDialogWindow() },
       loading = detail.approvalId in uiState.loadingApprovalIds,
       responding = uiState.respondingApprovalId == detail.approvalId,
       stopping = detail.taskId in uiState.stoppingTaskIds,
@@ -292,13 +287,6 @@ internal fun A2aTaskHost(
 private fun monotonicNowMs(): Long = System.nanoTime() / 1_000_000L
 
 /** Keeps the approval diff out of screenshots and the recents thumbnail while its dialog window is shown. */
-@Composable
-private fun SecureDialogWindow() {
-  val view = LocalView.current
-  SideEffect {
-    (view.parent as? DialogWindowProvider)?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-  }
-}
 
 private fun toastRejectedAttachment(activity: FragmentActivity, outcome: A2aPageAttachmentOutput) {
   val msg = when (outcome) {
