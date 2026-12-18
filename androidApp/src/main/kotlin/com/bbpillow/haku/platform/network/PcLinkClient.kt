@@ -141,6 +141,22 @@ data class PendingPairing(
   val secrets: PairingSecrets,
 )
 
+sealed interface PcLinkTaskRpcResult {
+  class Ok(val bodyUtf8: ByteArray) : PcLinkTaskRpcResult {
+    override fun equals(other: Any?): Boolean =
+      this === other || (other is Ok && bodyUtf8.contentEquals(other.bodyUtf8))
+
+    override fun hashCode(): Int = bodyUtf8.contentHashCode()
+  }
+
+  data object NotConnected : PcLinkTaskRpcResult
+  data object SessionExpired : PcLinkTaskRpcResult
+  data object Unpaired : PcLinkTaskRpcResult
+  data object PcOffline : PcLinkTaskRpcResult
+  data class HttpError(val httpStatus: Int, val code: String?) : PcLinkTaskRpcResult
+  data class BadReply(val reason: String) : PcLinkTaskRpcResult
+}
+
 /**
  * Outbound Haku Phone Link v1 client:
  * - Commit / Reveal / Confirm ECDH P-256 pairing with 6-digit SAS
@@ -159,8 +175,28 @@ internal class PcLinkClient(
 ) {
   private class RunHandle(
     val link: PcLinkRecord,
+    private val authKey: ByteArray,
+    val onStatus: (PcLinkConnStatus) -> Unit,
+    val onUnpaired: () -> Unit,
   ) {
     @Volatile var cancelled: Boolean = false
+    val sessionRef = AtomicReference<ActiveSession?>(null)
+    val unpairedFired = AtomicBoolean(false)
+    private val keyLock = Any()
+    private var keyZeroed = false
+
+    fun copyAuthKeyOrNull(): ByteArray? = synchronized(keyLock) {
+      if (cancelled || keyZeroed) null else authKey.copyOf()
+    }
+
+    fun zeroAuthKey() {
+      synchronized(keyLock) {
+        if (!keyZeroed) {
+          keyZeroed = true
+          authKey.fill(0)
+        }
+      }
+    }
   }
 
   private val relayBase: String = normalizeRelayBaseUrl(relayBaseUrl, allowInsecureForTests)
@@ -175,6 +211,8 @@ internal class PcLinkClient(
   private var dispatchPool: ExecutorService? = null
 
   val running: Boolean get() = activeRun?.let { !it.cancelled } == true
+  val hasActiveSession: Boolean
+    get() = activeRun?.let { !it.cancelled && it.sessionRef.get() != null } == true
 
   fun startPairing(
     pairingCode: String,
@@ -369,7 +407,7 @@ internal class PcLinkClient(
       }
       stopLocked()
       wakeLock.withLock { lastNotifiedNetworkAvailable = null }
-      val run = RunHandle(cleanLink)
+      val run = RunHandle(cleanLink, authKey, onStatus, onUnpaired)
       activeRun = run
       val workerCounter = AtomicInteger(1)
       val threadFactory = ThreadFactory { r ->
@@ -391,11 +429,8 @@ internal class PcLinkClient(
             run = run,
             link = cleanLink,
             rootKey = rootKey,
-            authKey = authKey,
             pool = pool,
             isNetworkReady = isNetworkReady,
-            onStatus = onStatus,
-            onUnpaired = onUnpaired,
             dispatchJsonRpc = dispatchJsonRpc,
           )
         },
@@ -403,6 +438,99 @@ internal class PcLinkClient(
       ).apply { isDaemon = true }
       pollThread = thread
       thread.start()
+    }
+  }
+
+  fun sendTaskRpc(payloadUtf8: ByteArray): PcLinkTaskRpcResult {
+    val run = activeRun ?: return PcLinkTaskRpcResult.NotConnected
+    if (run.cancelled) return PcLinkTaskRpcResult.NotConnected
+    val active = run.sessionRef.get() ?: return PcLinkTaskRpcResult.NotConnected
+    val link = run.link
+    val reqId = PcLinkCrypto.randomHex(16)
+    val sealed = active.sealOutbound(link.pairId, reqId, payloadUtf8)
+    if (sealed == null) {
+      log("task_rpc_seq_rollover")
+      if (!run.cancelled && run.sessionRef.compareAndSet(active, null)) {
+        runCatching { transport.abortActive() }
+      }
+      return PcLinkTaskRpcResult.SessionExpired
+    }
+    val sealedJson = encodeEnvelope(sealed).toByteArray(Charsets.UTF_8)
+    val taskPath = "/phone/task/${active.sessionId}"
+    val authKeyCopy = run.copyAuthKeyOrNull() ?: return PcLinkTaskRpcResult.NotConnected
+    val resp = try {
+      if (run.cancelled) return PcLinkTaskRpcResult.NotConnected
+      signedRequest(
+        mailbox = link.mailbox,
+        method = "POST",
+        path = taskPath,
+        pairId = link.pairId,
+        authKey = authKeyCopy,
+        body = sealedJson,
+        readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
+      )
+    } catch (e: IOException) {
+      log("task_rpc_io_error type=${e::class.simpleName}")
+      return if (run.cancelled) PcLinkTaskRpcResult.NotConnected else PcLinkTaskRpcResult.PcOffline
+    } catch (e: Exception) {
+      log("task_rpc_error type=${e::class.simpleName}")
+      return if (run.cancelled) PcLinkTaskRpcResult.NotConnected else PcLinkTaskRpcResult.PcOffline
+    } finally {
+      authKeyCopy.fill(0)
+    }
+
+    if (run.cancelled) return PcLinkTaskRpcResult.NotConnected
+
+    return when (resp.status) {
+      200 -> {
+        val envelope = parseEnvelope(resp.body)
+        if (envelope == null || !HEX32_REGEX.matches(envelope.reqId)) {
+          log("task_rpc_bad_reply invalid_envelope")
+          return PcLinkTaskRpcResult.BadReply("invalid_envelope")
+        }
+        if (envelope.reqId != reqId) {
+          log("task_rpc_bad_reply req_id_mismatch")
+          return PcLinkTaskRpcResult.BadReply("req_id_mismatch")
+        }
+        val plaintext = try {
+          active.openInbound(
+            envelope = envelope,
+            expectedPairId = link.pairId,
+            expectedReqId = reqId,
+          )
+        } catch (e: Exception) {
+          log("task_rpc_bad_reply open_failed type=${e::class.simpleName}")
+          return PcLinkTaskRpcResult.BadReply("open_failed")
+        }
+        PcLinkTaskRpcResult.Ok(plaintext)
+      }
+      401 -> {
+        val code = parseErrorCode(resp.body)
+        log("task_rpc_http status=401 code=${code ?: "unknown"}")
+        if (code == "unpaired") {
+          triggerUnpaired(run)
+          PcLinkTaskRpcResult.Unpaired
+        } else {
+          PcLinkTaskRpcResult.HttpError(401, code)
+        }
+      }
+      404, 409 -> {
+        val code = parseErrorCode(resp.body)
+        log("task_rpc_http status=${resp.status} code=${code ?: "unknown"}")
+        if (!run.cancelled && run.sessionRef.compareAndSet(active, null)) {
+          runCatching { transport.abortActive() }
+        }
+        PcLinkTaskRpcResult.SessionExpired
+      }
+      503, 504 -> {
+        log("task_rpc_http status=${resp.status} code=${parseErrorCode(resp.body) ?: "unknown"}")
+        PcLinkTaskRpcResult.PcOffline
+      }
+      else -> {
+        val code = parseErrorCode(resp.body)
+        log("task_rpc_http status=${resp.status} code=${code ?: "unknown"}")
+        PcLinkTaskRpcResult.HttpError(resp.status, code)
+      }
     }
   }
 
@@ -434,7 +562,10 @@ internal class PcLinkClient(
   private fun stopLocked() {
     // Nothing running: don't abort connections that belong to pairing calls.
     if (activeRun == null && pollThread == null && dispatchPool == null) return
-    activeRun?.cancelled = true
+    activeRun?.let {
+      it.cancelled = true
+      it.sessionRef.set(null)
+    }
     activeRun = null
     runCatching { transport.abortActive() }
     wakeLock.withLock {
@@ -447,44 +578,41 @@ internal class PcLinkClient(
     dispatchPool = null
   }
 
+  private fun triggerUnpaired(run: RunHandle) {
+    val shouldNotify = synchronized(lifecycleLock) {
+      if (run.cancelled) return
+      run.cancelled = true
+      run.sessionRef.set(null)
+      if (activeRun === run) {
+        activeRun = null
+        runCatching { transport.abortActive() }
+        pollThread?.interrupt()
+        pollThread = null
+        dispatchPool?.shutdownNow()
+        dispatchPool = null
+      }
+      run.unpairedFired.compareAndSet(false, true)
+    }
+    wakeLock.withLock { wakeCondition.signalAll() }
+    if (shouldNotify) {
+      run.onStatus(PcLinkConnStatus.OFF)
+      run.onUnpaired()
+    }
+  }
+
   private fun runLoop(
     run: RunHandle,
     link: PcLinkRecord,
     rootKey: ByteArray,
-    authKey: ByteArray,
     pool: ExecutorService,
     isNetworkReady: () -> Boolean,
-    onStatus: (PcLinkConnStatus) -> Unit,
-    onUnpaired: () -> Unit,
     dispatchJsonRpc: (ByteArray) -> McpHttpResponse,
   ) {
-    val unpairedFired = AtomicBoolean(false)
     fun emitStatus(status: PcLinkConnStatus) {
-      if (!run.cancelled) onStatus(status)
+      if (!run.cancelled) run.onStatus(status)
     }
 
-    fun triggerUnpaired() {
-      val shouldNotify = synchronized(lifecycleLock) {
-        if (run.cancelled) return
-        run.cancelled = true
-        if (activeRun === run) {
-          activeRun = null
-          runCatching { transport.abortActive() }
-          pollThread?.interrupt()
-          pollThread = null
-          dispatchPool?.shutdownNow()
-          dispatchPool = null
-        }
-        unpairedFired.compareAndSet(false, true)
-      }
-      wakeLock.withLock { wakeCondition.signalAll() }
-      if (shouldNotify) {
-        onStatus(PcLinkConnStatus.OFF)
-        onUnpaired()
-      }
-    }
-
-    val sessionRef = AtomicReference<ActiveSession?>(null) // read by pool threads
+    val sessionRef = run.sessionRef
     var backoffIdx = 0
     var consecutiveSessionResets = 0
 
@@ -501,16 +629,22 @@ internal class PcLinkClient(
 
         val active = sessionRef.get() ?: run {
           emitStatus(PcLinkConnStatus.CONNECTING)
-          val res = openSession(link, rootKey, authKey)
+          val authKeyCopy = run.copyAuthKeyOrNull() ?: return
+          val res = try {
+            openSession(link, rootKey, authKeyCopy)
+          } finally {
+            authKeyCopy.fill(0)
+          }
           if (run.cancelled) return
           when (res) {
             is SessionOpenResult.Ok -> {
+              sessionRef.set(res.session)
               emitStatus(PcLinkConnStatus.CONNECTED)
-              res.session.also { sessionRef.set(it) }
+              res.session
             }
             is SessionOpenResult.Unpaired -> {
               log("session_unpaired")
-              triggerUnpaired()
+              triggerUnpaired(run)
               return
             }
             is SessionOpenResult.RetryableFailure -> {
@@ -531,18 +665,26 @@ internal class PcLinkClient(
         }
 
         val pollPath = "/phone/poll/${active.sessionId}"
+        val pollAuthKey = run.copyAuthKeyOrNull() ?: return
         val pollResp = try {
           signedRequest(
             mailbox = link.mailbox,
             method = "GET",
             path = pollPath,
             pairId = link.pairId,
-            authKey = authKey,
+            authKey = pollAuthKey,
             body = null,
             readTimeoutMs = POLL_READ_TIMEOUT_MS,
           )
         } catch (e: Exception) {
           if (run.cancelled) return
+          if (sessionRef.get() == null) {
+            consecutiveSessionResets++
+            if (consecutiveSessionResets == 1) {
+              backoffIdx = 0
+              continue
+            }
+          }
           log("poll_error type=${e::class.simpleName}")
           if (!run.cancelled && isNetworkReady()) {
             emitStatus(PcLinkConnStatus.PC_OFFLINE)
@@ -550,6 +692,8 @@ internal class PcLinkClient(
             backoffIdx = minOf(backoffIdx + 1, BACKOFF_MS.lastIndex)
           }
           continue
+        } finally {
+          pollAuthKey.fill(0)
         }
 
         if (run.cancelled) return
@@ -570,14 +714,10 @@ internal class PcLinkClient(
               continue
             }
             val plaintext = try {
-              PcLinkCrypto.open(
-                key = active.keys.kP2m,
+              active.openInbound(
                 envelope = envelope,
                 expectedPairId = link.pairId,
-                expectedSessionId = active.sessionId,
-                expectedDir = PcLinkConstants.DIR_P2M,
                 expectedReqId = null,
-                replayWindow = active.recvWindow,
               )
             } catch (e: Exception) {
               log("poll_drop open_failed type=${e::class.simpleName}")
@@ -585,7 +725,7 @@ internal class PcLinkClient(
             }
             if (run.cancelled) return
             val reqId = envelope.reqId
-            val workerAuthKey = authKey.copyOf()
+            val workerAuthKey = run.copyAuthKeyOrNull() ?: return
             try {
               pool.execute {
                 try {
@@ -601,7 +741,7 @@ internal class PcLinkClient(
                     onSessionInvalid = {
                       if (!run.cancelled) sessionRef.compareAndSet(active, null)
                     },
-                    onUnpaired = { triggerUnpaired() },
+                    onUnpaired = { triggerUnpaired(run) },
                   )
                 } finally {
                   workerAuthKey.fill(0)
@@ -619,7 +759,7 @@ internal class PcLinkClient(
             val code = parseErrorCode(pollResp.body)
             log("poll_http status=401 code=${code ?: "unknown"}")
             if (code == "unpaired") {
-              triggerUnpaired()
+              triggerUnpaired(run)
               return
             }
             if (!run.cancelled && isNetworkReady()) {
@@ -677,13 +817,14 @@ internal class PcLinkClient(
           false
         }
       }
+      run.sessionRef.set(null)
       pool.shutdownNow()
       wakeLock.withLock { wakeCondition.signalAll() }
       if (unexpectedExit) {
-        runCatching { onStatus(PcLinkConnStatus.OFF) }
+        runCatching { run.onStatus(PcLinkConnStatus.OFF) }
       }
       rootKey.fill(0)
-      authKey.fill(0)
+      run.zeroAuthKey()
     }
   }
 
@@ -716,7 +857,7 @@ internal class PcLinkClient(
         put("bodyText", mcpResp.body)
       }
       val replyPlainBytes = json.encodeToString(JsonObject.serializer(), replyObj).toByteArray(Charsets.UTF_8)
-      val sealed = active.sealReply(link.pairId, reqId, replyPlainBytes)
+      val sealed = active.sealOutbound(link.pairId, reqId, replyPlainBytes)
       if (sealed == null) {
         log("reply_seq_rollover")
         onSessionInvalid()
@@ -1003,13 +1144,30 @@ internal class PcLinkClient(
     val sessionId: String,
     val keys: SessionKeys,
   ) {
-    val recvWindow = PcLinkReplayWindow(64)
+    private val recvLock = Any()
+    private val recvWindow = PcLinkReplayWindow(64)
     private val seqLock = Any()
     private var sendSeq: Long = 0L
 
     fun currentSendSeq(): Long = synchronized(seqLock) { sendSeq }
 
-    fun sealReply(pairId: String, reqId: String, plaintextUtf8: ByteArray): PcLinkEnvelope? {
+    fun openInbound(
+      envelope: PcLinkEnvelope,
+      expectedPairId: String,
+      expectedReqId: String?,
+    ): ByteArray = synchronized(recvLock) {
+      PcLinkCrypto.open(
+        key = keys.kP2m,
+        envelope = envelope,
+        expectedPairId = expectedPairId,
+        expectedSessionId = sessionId,
+        expectedDir = PcLinkConstants.DIR_P2M,
+        expectedReqId = expectedReqId,
+        replayWindow = recvWindow,
+      )
+    }
+
+    fun sealOutbound(pairId: String, reqId: String, plaintextUtf8: ByteArray): PcLinkEnvelope? {
       val seq = synchronized(seqLock) {
         val next = sendSeq + 1L
         if (next >= PcLinkConstants.MAX_SEQ) return null

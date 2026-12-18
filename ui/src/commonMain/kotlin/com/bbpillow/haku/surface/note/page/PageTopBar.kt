@@ -42,6 +42,7 @@ internal fun PageTopBar(
   aiExternal: Boolean,
   onBack: () -> Unit,
   onDeletePage: () -> Unit,
+  onSendToPc: (() -> Unit)? = null,
 ) {
   var menuOpen by remember { mutableStateOf(false) }
   var confirmOpen by remember { mutableStateOf(false) }
@@ -82,6 +83,15 @@ internal fun PageTopBar(
         containerColor = HakuColors.Surface,
         shape = HakuRadius.Small,
       ) {
+        if (onSendToPc != null) {
+          DropdownMenuItem(
+            text = { Text("ส่งให้คอมทำต่อ", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink) },
+            onClick = {
+              menuOpen = false
+              onSendToPc()
+            },
+          )
+        }
         DropdownMenuItem(
           text = { Text("ลบหน้า", style = MaterialTheme.typography.bodyMedium, color = HakuColors.RedInk) },
           onClick = {

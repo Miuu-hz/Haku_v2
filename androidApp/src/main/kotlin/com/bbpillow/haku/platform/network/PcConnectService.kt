@@ -114,6 +114,7 @@ class PcConnectService : Service() {
   override fun onDestroy() {
     stopped = true
     unregisterNetworkCallback()
+    controller.detachLinkClient(linkClient)
     runCatching { linkClient.stop() }
     controller.setServiceRunning(false)
     controller.onLinkStatusChanged(PcLinkConnStatus.OFF)
@@ -166,6 +167,7 @@ class PcConnectService : Service() {
         return
       }
       controller.setServiceRunning(true)
+      controller.attachLinkClient(linkClient)
       linkClient.start(
         link = link,
         isNetworkReady = { !stopped && controller.hasValidatedInternet() },
@@ -192,6 +194,7 @@ class PcConnectService : Service() {
       )
       if (staleOrStop(gen)) {
         if (!stopped) {
+          controller.detachLinkClient(linkClient)
           runCatching { linkClient.stop() }
           controller.setServiceRunning(false)
           unregisterNetworkCallback()
@@ -301,6 +304,7 @@ class PcConnectService : Service() {
   private fun shutdownAndStop() {
     stopped = true
     unregisterNetworkCallback()
+    controller.detachLinkClient(linkClient)
     runCatching { linkClient.stop() }
     controller.setServiceRunning(false)
     controller.onLinkStatusChanged(PcLinkConnStatus.OFF)
