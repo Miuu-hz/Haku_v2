@@ -2,7 +2,9 @@ package com.bbpillow.haku.platform.network
 
 import com.bbpillow.haku.network.external.A2aPageAttachmentOutput
 import com.bbpillow.haku.network.external.A2aTaskAttachmentInput
+import com.bbpillow.haku.network.external.A2aTaskLimits
 import com.bbpillow.haku.network.external.A2aTaskStartInput
+import com.bbpillow.haku.network.external.A2aTaskState
 import com.bbpillow.haku.network.external.A2aTaskStateStore
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -17,9 +19,12 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 class A2aTaskControllerTest {
   private val testMainExecutor = Executors.newSingleThreadExecutor()
@@ -289,5 +294,255 @@ class A2aTaskControllerTest {
     releaseCheck.complete(Unit)
     first.join()
     assertEquals(1, rpcCalls.get())
+  }
+
+  @Test
+  fun revalidateDraftAttachmentClearsDraftOnLockedNotFoundEmptyAndKeepsOnReady() = runBlocking {
+    var nextOutcome: A2aPageAttachmentOutput? = null
+    val controller = A2aTaskController(
+      sendRpc = { error("revalidateDraftAttachment must not send RPC") },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      preparePageAttachment = { nextOutcome },
+      mainDispatcher = testMainDispatcher,
+    )
+
+    val initialReady = A2aPageAttachmentOutput.Ready(
+      pageId = "page-1",
+      attachment = A2aTaskAttachmentInput(title = "ชื่อเดิม", text = "ข้อความเดิม"),
+      truncated = false,
+    )
+
+    // Ready: draft kept and refreshed with latest attachment contents
+    controller.setDraftAttachment(initialReady)
+    withContext(testMainDispatcher) {}
+    val updatedReady = A2aPageAttachmentOutput.Ready(
+      pageId = "page-1",
+      attachment = A2aTaskAttachmentInput(title = "ชื่อใหม่", text = "ข้อความใหม่"),
+      truncated = true,
+    )
+    nextOutcome = updatedReady
+    val readyResult = withTimeout(2_000) { controller.revalidateDraftAttachment() }
+    assertEquals(updatedReady, readyResult)
+    val keptDraft = assertNotNull(controller.state.value.draftAttachment)
+    assertEquals("page-1", keptDraft.pageId)
+    assertEquals("ชื่อใหม่", keptDraft.title)
+    assertEquals("ข้อความใหม่", keptDraft.text)
+    assertTrue(keptDraft.truncated)
+    assertNull(controller.state.value.error)
+
+    // Locked: draft cleared, error set
+    nextOutcome = A2aPageAttachmentOutput.Locked("page-1")
+    val lockedResult = withTimeout(2_000) { controller.revalidateDraftAttachment() }
+    assertTrue(lockedResult is A2aPageAttachmentOutput.Locked)
+    assertNull(controller.state.value.draftAttachment)
+    assertEquals(A2aTaskController.MSG_ATTACHMENT_LOCKED, controller.state.value.error)
+
+    // NotFound: draft cleared, error set
+    controller.setDraftAttachment(initialReady)
+    withContext(testMainDispatcher) {}
+    nextOutcome = A2aPageAttachmentOutput.NotFound("page-1")
+    val notFoundResult = withTimeout(2_000) { controller.revalidateDraftAttachment() }
+    assertTrue(notFoundResult is A2aPageAttachmentOutput.NotFound)
+    assertNull(controller.state.value.draftAttachment)
+    assertEquals(A2aTaskController.MSG_ATTACHMENT_NOT_FOUND, controller.state.value.error)
+
+    // Empty: draft cleared, error set
+    controller.setDraftAttachment(initialReady)
+    withContext(testMainDispatcher) {}
+    nextOutcome = A2aPageAttachmentOutput.Empty("page-1")
+    val emptyResult = withTimeout(2_000) { controller.revalidateDraftAttachment() }
+    assertTrue(emptyResult is A2aPageAttachmentOutput.Empty)
+    assertNull(controller.state.value.draftAttachment)
+    assertEquals(A2aTaskController.MSG_ATTACHMENT_EMPTY, controller.state.value.error)
+  }
+
+  @Test
+  fun stopTaskHappyPathAndRpcError() = runBlocking {
+    val store = A2aTaskStateStore()
+    var nextReply: (ByteArray) -> PcLinkTaskRpcResult = { payload ->
+      val body = String(payload, Charsets.UTF_8)
+      assertTrue(body.contains(""""op":"task.stop""""))
+      assertTrue(body.contains(""""taskId":"t-running""""))
+      PcLinkTaskRpcResult.Ok(taskResponseJson("t-running", "stopped").toByteArray(Charsets.UTF_8))
+    }
+
+    val controller = A2aTaskController(
+      sendRpc = { payload -> nextReply(payload) },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      stateStore = store,
+      mainDispatcher = testMainDispatcher,
+    )
+
+    // Happy path
+    val stopped = withTimeout(2_000) { controller.stopTask("t-running") }
+    assertNotNull(stopped)
+    assertEquals("t-running", stopped.taskId)
+    assertEquals(A2aTaskState.STOPPED, stopped.state)
+    assertEquals(A2aTaskState.STOPPED, controller.state.value.tasks.single { it.taskId == "t-running" }.state)
+    assertEquals(A2aTaskState.STOPPED, store.task("t-running")?.state)
+    assertTrue(controller.state.value.stoppingTaskIds.isEmpty())
+    assertNull(controller.state.value.error)
+
+    // RPC Error (ok=false)
+    nextReply = { payload ->
+      val body = String(payload, Charsets.UTF_8)
+      assertTrue(body.contains(""""op":"task.stop""""))
+      assertTrue(body.contains(""""taskId":"t-missing""""))
+      PcLinkTaskRpcResult.Ok(
+        """{"v":1,"ok":false,"error":{"code":"not_found","message":"ไม่พบงานบนคอม"}}""".toByteArray(Charsets.UTF_8),
+      )
+    }
+    val errResult = withTimeout(2_000) { controller.stopTask("t-missing") }
+    assertNull(errResult)
+    assertEquals("ไม่พบงานบนคอม", controller.state.value.error)
+    assertTrue(controller.state.value.stoppingTaskIds.isEmpty())
+  }
+
+  @Test
+  fun clearDuringInFlightStopTaskDropsReply() = runBlocking {
+    val store = A2aTaskStateStore()
+    val rpcEntered = CompletableDeferred<Unit>()
+    val releaseRpc = CompletableDeferred<Unit>()
+
+    val controller = A2aTaskController(
+      sendRpc = {
+        rpcEntered.complete(Unit)
+        releaseRpc.await()
+        PcLinkTaskRpcResult.Ok(taskResponseJson("t-stop-late", "stopped").toByteArray(Charsets.UTF_8))
+      },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      stateStore = store,
+      mainDispatcher = testMainDispatcher,
+    )
+
+    val stopJob = launch(Dispatchers.Default) {
+      val stopped = controller.stopTask("t-stop-late")
+      assertNull(stopped, "stop reply arriving after clear() must be dropped")
+    }
+
+    withTimeout(2_000) { rpcEntered.await() }
+    assertTrue("t-stop-late" in controller.state.value.stoppingTaskIds)
+
+    controller.clear()
+    withContext(testMainDispatcher) {}
+
+    releaseRpc.complete(Unit)
+    withTimeout(2_000) { stopJob.join() }
+    withContext(testMainDispatcher) {}
+
+    assertTrue(controller.state.value.tasks.isEmpty())
+    assertTrue(store.tasks().isEmpty())
+    assertTrue(controller.state.value.stoppingTaskIds.isEmpty())
+    assertNull(controller.state.value.error)
+  }
+
+  @Test
+  fun sendWithSessionRetrySucceedsAfterSessionReopens() = runBlocking {
+    val calls = AtomicInteger(0)
+    val hasSession = AtomicBoolean(false)
+    val firstCallExpired = CompletableDeferred<Unit>()
+
+    val controller = A2aTaskController(
+      sendRpc = {
+        if (calls.incrementAndGet() == 1) {
+          hasSession.set(false)
+          firstCallExpired.complete(Unit)
+          PcLinkTaskRpcResult.SessionExpired
+        } else {
+          PcLinkTaskRpcResult.Ok(
+            """{"v":1,"ok":true,"tasks":[${taskSummaryJson("t-reopened", "running")}]}""".toByteArray(Charsets.UTF_8),
+          )
+        }
+      },
+      hasActiveSession = { hasSession.get() },
+      isConnectionEnabled = { true },
+      mainDispatcher = testMainDispatcher,
+      sessionReopenWaitMs = 2_000L,
+    )
+
+    val resultDeferred = async(Dispatchers.Default) {
+      controller.refreshTasks(silent = false)
+    }
+
+    withTimeout(2_000) { firstCallExpired.await() }
+    delay(20)
+    hasSession.set(true)
+
+    val tasks = withTimeout(2_000) { resultDeferred.await() }
+    assertNotNull(tasks)
+    assertEquals(listOf("t-reopened"), tasks.map { it.taskId })
+    assertEquals(listOf("t-reopened"), controller.state.value.tasks.map { it.taskId })
+    assertEquals(2, calls.get())
+    assertNull(controller.state.value.error)
+  }
+
+  @Test
+  fun startTaskValidationErrorKeepsDraft() = runBlocking {
+    val rpcCalls = AtomicInteger(0)
+    val ready = A2aPageAttachmentOutput.Ready(
+      pageId = "page-keep",
+      attachment = A2aTaskAttachmentInput(title = "บันทึกสำคัญ", text = "เนื้อหาในหน้า"),
+      truncated = false,
+    )
+    val controller = A2aTaskController(
+      sendRpc = {
+        rpcCalls.incrementAndGet()
+        PcLinkTaskRpcResult.Ok(taskResponseJson("t-never", "queued").toByteArray(Charsets.UTF_8))
+      },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      preparePageAttachment = { ready },
+      mainDispatcher = testMainDispatcher,
+    )
+
+    controller.setDraftPrompt("   ")
+    controller.setDraftAttachment(ready)
+    withContext(testMainDispatcher) {}
+
+    // 1) Blank prompt validation error keeps draftPrompt and draftAttachment
+    val resBlank = withTimeout(2_000) {
+      controller.startTask(
+        input = A2aTaskStartInput(
+          clientTaskId = "client-val-1",
+          prompt = "   ",
+          attachment = ready.attachment,
+        ),
+        attachmentPageId = "page-keep",
+      )
+    }
+    assertNull(resBlank)
+    assertEquals(0, rpcCalls.get())
+    assertEquals("กรุณาพิมพ์คำสั่งก่อน", controller.state.value.error)
+    assertEquals("   ", controller.state.value.draftPrompt)
+    val keptAfterBlank = assertNotNull(controller.state.value.draftAttachment)
+    assertEquals("page-keep", keptAfterBlank.pageId)
+    assertEquals("บันทึกสำคัญ", keptAfterBlank.title)
+    assertEquals("เนื้อหาในหน้า", keptAfterBlank.text)
+
+    // 2) Oversized prompt validation error also keeps draftPrompt and draftAttachment
+    val longPrompt = "ก".repeat(A2aTaskLimits.MAX_PROMPT_CHARS + 1)
+    controller.setDraftPrompt(longPrompt)
+    withContext(testMainDispatcher) {}
+    val resTooLong = withTimeout(2_000) {
+      controller.startTask(
+        input = A2aTaskStartInput(
+          clientTaskId = "client-val-2",
+          prompt = longPrompt,
+          attachment = ready.attachment,
+        ),
+        attachmentPageId = "page-keep",
+      )
+    }
+    assertNull(resTooLong)
+    assertEquals(0, rpcCalls.get())
+    assertEquals("ข้อความยาวเกินกำหนด กรุณาย่อข้อความแล้วลองใหม่", controller.state.value.error)
+    assertEquals(longPrompt, controller.state.value.draftPrompt)
+    val keptAfterTooLong = assertNotNull(controller.state.value.draftAttachment)
+    assertEquals("page-keep", keptAfterTooLong.pageId)
+    assertEquals("บันทึกสำคัญ", keptAfterTooLong.title)
+    assertEquals("เนื้อหาในหน้า", keptAfterTooLong.text)
   }
 }
