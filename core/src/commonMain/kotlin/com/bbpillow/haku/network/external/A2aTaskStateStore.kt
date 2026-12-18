@@ -18,9 +18,13 @@ class A2aTaskStateStore(
 
   private val _tasks = MutableStateFlow<List<A2aTaskSummaryRecord>>(emptyList())
   private val _results = MutableStateFlow<Map<String, String>>(emptyMap())
+  private val _workspaceInfo = MutableStateFlow<A2aWorkspaceInfoRecord?>(null)
+  private val _activeApprovalDetail = MutableStateFlow<A2aApprovalDetailRecord?>(null)
 
   val tasksFlow: StateFlow<List<A2aTaskSummaryRecord>> = _tasks.asStateFlow()
   val resultsFlow: StateFlow<Map<String, String>> = _results.asStateFlow()
+  val workspaceInfoFlow: StateFlow<A2aWorkspaceInfoRecord?> = _workspaceInfo.asStateFlow()
+  val activeApprovalDetailFlow: StateFlow<A2aApprovalDetailRecord?> = _activeApprovalDetail.asStateFlow()
 
   fun tasks(): List<A2aTaskSummaryRecord> = _tasks.value
 
@@ -28,6 +32,27 @@ class A2aTaskStateStore(
     _tasks.value.firstOrNull { it.taskId == taskId }
 
   fun resultText(taskId: String): String? = _results.value[taskId]
+
+  fun workspaceInfo(): A2aWorkspaceInfoRecord? = _workspaceInfo.value
+
+  fun activeApprovalDetail(): A2aApprovalDetailRecord? = _activeApprovalDetail.value
+
+  fun putWorkspaceInfo(info: A2aWorkspaceInfoRecord?) {
+    _workspaceInfo.value = info
+  }
+
+  fun putActiveApprovalDetail(detail: A2aApprovalDetailRecord?) {
+    if (detail == null) {
+      _activeApprovalDetail.value = null
+      return
+    }
+    val currentTask = task(detail.taskId)
+    if (currentTask != null && !isApprovalValidForTask(detail, currentTask)) {
+      _activeApprovalDetail.value = null
+      return
+    }
+    _activeApprovalDetail.value = detail
+  }
 
   fun mergeTask(task: A2aTaskSummaryRecord) {
     val byId = LinkedHashMap<String, A2aTaskSummaryRecord>(_tasks.value.size + 1)
@@ -63,15 +88,14 @@ class A2aTaskStateStore(
   }
 
   fun hasActiveTasks(): Boolean = _tasks.value.any { task ->
-    task.state == A2aTaskState.QUEUED ||
-      task.state == A2aTaskState.RUNNING ||
-      task.proposalState == A2aProposalState.SENDING ||
-      task.proposalState == A2aProposalState.NEEDS_CONSENT
+    task.state.isActive || task.proposalState.isInFlight
   }
 
   fun clear() {
     _tasks.value = emptyList()
     _results.value = emptyMap()
+    _workspaceInfo.value = null
+    _activeApprovalDetail.value = null
   }
 
   private fun applyNormalized(items: Collection<A2aTaskSummaryRecord>) {
@@ -90,7 +114,22 @@ class A2aTaskStateStore(
         _results.value = pruned
       }
     }
+
+    val active = _activeApprovalDetail.value
+    if (active != null) {
+      val matchingTask = sortedCapped.firstOrNull { it.taskId == active.taskId }
+      if (matchingTask == null || !isApprovalValidForTask(active, matchingTask)) {
+        _activeApprovalDetail.value = null
+      }
+    }
   }
+
+  private fun isApprovalValidForTask(
+    detail: A2aApprovalDetailRecord,
+    task: A2aTaskSummaryRecord,
+  ): Boolean =
+    task.state == A2aTaskState.WAITING_APPROVAL &&
+      (task.pendingApproval == null || task.pendingApproval.approvalId == detail.approvalId)
 
   private companion object {
     val NEWEST_FIRST = compareByDescending<A2aTaskSummaryRecord> { it.createdAtMs }

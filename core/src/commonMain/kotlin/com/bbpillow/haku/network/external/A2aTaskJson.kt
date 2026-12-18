@@ -2,7 +2,8 @@ package com.bbpillow.haku.network.external
 
 /**
  * Pure-Kotlin wire JSON codec for A2A phone-to-PC RPC envelopes (`task.start`, `task.status`,
- * `task.result`, `task.stop`) and strict fail-closed response decoding.
+ * `task.result`, `task.stop`, `workspace.info`, `approval.get`, `approval.respond`) and strict
+ * fail-closed response decoding.
  */
 object A2aTaskJson {
   private const val MAX_DEPTH = 32
@@ -14,6 +15,7 @@ object A2aTaskJson {
     append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_TASK_START))
     append(",\"clientTaskId\":").append(ExternalJson.quote(input.clientTaskId))
     append(",\"project\":").append(ExternalJson.quote(cleanProject))
+    append(",\"mode\":").append(ExternalJson.quote(input.mode.wire))
     append(",\"prompt\":").append(ExternalJson.quote(cleanPrompt))
     val att = input.attachment
     if (att != null) {
@@ -48,6 +50,33 @@ object A2aTaskJson {
     append("{\"v\":").append(A2aTaskLimits.PROTOCOL_VERSION)
     append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_TASK_STOP))
     append(",\"taskId\":").append(ExternalJson.quote(taskId))
+    append('}')
+  }
+
+  fun encodeWorkspaceInfoRequest(): String = buildString {
+    append("{\"v\":").append(A2aTaskLimits.PROTOCOL_VERSION)
+    append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_WORKSPACE_INFO))
+    append('}')
+  }
+
+  fun encodeApprovalGetRequest(taskId: String, approvalId: String): String = buildString {
+    append("{\"v\":").append(A2aTaskLimits.PROTOCOL_VERSION)
+    append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_APPROVAL_GET))
+    append(",\"taskId\":").append(ExternalJson.quote(taskId))
+    append(",\"approvalId\":").append(ExternalJson.quote(approvalId))
+    append('}')
+  }
+
+  fun encodeApprovalRespondRequest(
+    taskId: String,
+    approvalId: String,
+    decision: A2aApprovalDecision,
+  ): String = buildString {
+    append("{\"v\":").append(A2aTaskLimits.PROTOCOL_VERSION)
+    append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_APPROVAL_RESPOND))
+    append(",\"taskId\":").append(ExternalJson.quote(taskId))
+    append(",\"approvalId\":").append(ExternalJson.quote(approvalId))
+    append(",\"decision\":").append(ExternalJson.quote(decision.wire))
     append('}')
   }
 
@@ -86,9 +115,23 @@ object A2aTaskJson {
     val hasTask = root.containsKey("task")
     val hasTasks = root.containsKey("tasks")
     val hasResultText = root.containsKey("resultText")
+    val hasWorkspace = root.containsKey("workspace")
+    val hasApproval = root.containsKey("approval")
 
     return when {
-      hasTasks && !hasTask && !hasResultText -> {
+      hasWorkspace && !hasTask && !hasTasks && !hasResultText && !hasApproval -> {
+        @Suppress("UNCHECKED_CAST")
+        val wsMap = root["workspace"] as? Map<String, Any?> ?: return null
+        val ws = decodeWorkspaceInfo(wsMap) ?: return null
+        A2aTaskRpcOutput.WorkspaceInfo(ws)
+      }
+      hasApproval && !hasTask && !hasTasks && !hasResultText && !hasWorkspace -> {
+        @Suppress("UNCHECKED_CAST")
+        val apprMap = root["approval"] as? Map<String, Any?> ?: return null
+        val appr = decodeApprovalDetail(apprMap) ?: return null
+        A2aTaskRpcOutput.ApprovalDetail(appr)
+      }
+      hasTasks && !hasTask && !hasResultText && !hasWorkspace && !hasApproval -> {
         val rawList = root["tasks"] as? List<*> ?: return null
         val decoded = ArrayList<A2aTaskSummaryRecord>(rawList.size)
         for (item in rawList) {
@@ -99,7 +142,7 @@ object A2aTaskJson {
         }
         A2aTaskRpcOutput.TaskList(decoded)
       }
-      hasTask && !hasTasks -> {
+      hasTask && !hasTasks && !hasWorkspace && !hasApproval -> {
         @Suppress("UNCHECKED_CAST")
         val taskMap = root["task"] as? Map<String, Any?> ?: return null
         val task = decodeTaskSummary(taskMap) ?: return null
@@ -147,6 +190,28 @@ object A2aTaskJson {
 
     val queuePosition = (obj["queuePosition"] as? Long)?.toIntInRange() ?: return null
 
+    val mode = if (!obj.containsKey("mode")) {
+      A2aTaskMode.THINK
+    } else {
+      A2aTaskMode.fromWire(obj["mode"] as? String) ?: return null
+    }
+    val (wsNameOk, workspaceName) = optionalString(obj, "workspaceName")
+    if (!wsNameOk) return null
+
+    val pendingApproval = if (!obj.containsKey("pendingApproval") || obj["pendingApproval"] == null) {
+      null
+    } else {
+      @Suppress("UNCHECKED_CAST")
+      val apprMap = obj["pendingApproval"] as? Map<String, Any?> ?: return null
+      decodeApprovalSummary(apprMap) ?: return null
+    }
+
+    val approvalCount = if (!obj.containsKey("approvalCount")) {
+      0
+    } else {
+      (obj["approvalCount"] as? Long)?.toIntInRange() ?: return null
+    }
+
     return A2aTaskSummaryRecord(
       taskId = taskId,
       clientTaskId = clientTaskId,
@@ -162,6 +227,87 @@ object A2aTaskJson {
       errorMessage = errorMessage,
       proposalMessage = proposalMessage,
       queuePosition = queuePosition,
+      mode = mode,
+      workspaceName = workspaceName,
+      pendingApproval = pendingApproval,
+      approvalCount = approvalCount,
+    )
+  }
+
+  private fun decodeWorkspaceInfo(obj: Map<String, Any?>): A2aWorkspaceInfoRecord? {
+    val configured = obj["configured"] as? Boolean ?: return null
+    val (nameOk, name) = optionalString(obj, "name")
+    if (!nameOk) return null
+    val rawCaps = obj["capabilities"] as? List<*> ?: return null
+    val capabilities = ArrayList<String>(rawCaps.size)
+    for (item in rawCaps) {
+      val cap = (item as? String)?.takeIf { it.isNotBlank() } ?: return null
+      capabilities += cap
+    }
+    return A2aWorkspaceInfoRecord(
+      configured = configured,
+      name = name,
+      capabilities = capabilities,
+    )
+  }
+
+  private fun decodeApprovalSummary(obj: Map<String, Any?>): A2aApprovalSummaryRecord? {
+    val approvalId = (obj["approvalId"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val kind = A2aApprovalKind.fromWire(obj["kind"] as? String) ?: return null
+    val tool = (obj["tool"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val relativePath = (obj["relativePath"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val isNewFile = obj["isNewFile"] as? Boolean ?: return null
+    val linesAdded = (obj["linesAdded"] as? Long)?.toIntInRange() ?: return null
+    val linesRemoved = (obj["linesRemoved"] as? Long)?.toIntInRange() ?: return null
+    val createdAtMs = (obj["createdAtMs"] as? Long)?.takeIf { it >= 0L } ?: return null
+    val expiresAtMs = (obj["expiresAtMs"] as? Long)?.takeIf { it >= 0L } ?: return null
+
+    return A2aApprovalSummaryRecord(
+      approvalId = approvalId,
+      kind = kind,
+      tool = tool,
+      relativePath = relativePath,
+      isNewFile = isNewFile,
+      linesAdded = linesAdded,
+      linesRemoved = linesRemoved,
+      createdAtMs = createdAtMs,
+      expiresAtMs = expiresAtMs,
+    )
+  }
+
+  private fun decodeApprovalDetail(obj: Map<String, Any?>): A2aApprovalDetailRecord? {
+    val approvalId = (obj["approvalId"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val taskId = (obj["taskId"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val (wsNameOk, workspaceName) = optionalString(obj, "workspaceName")
+    if (!wsNameOk) return null
+    val kind = A2aApprovalKind.fromWire(obj["kind"] as? String) ?: return null
+    val tool = (obj["tool"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val relativePath = (obj["relativePath"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val isNewFile = obj["isNewFile"] as? Boolean ?: return null
+    val replaceAll = obj["replaceAll"] as? Boolean ?: return null
+    val diffText = (obj["diffText"] as? String)?.takeIf { it.length <= A2aTaskLimits.MAX_APPROVAL_DIFF_CHARS } ?: return null
+    val linesAdded = (obj["linesAdded"] as? Long)?.toIntInRange() ?: return null
+    val linesRemoved = (obj["linesRemoved"] as? Long)?.toIntInRange() ?: return null
+    val (cmdOk, command) = optionalString(obj, "command")
+    if (!cmdOk) return null
+    val createdAtMs = (obj["createdAtMs"] as? Long)?.takeIf { it >= 0L } ?: return null
+    val expiresAtMs = (obj["expiresAtMs"] as? Long)?.takeIf { it >= 0L } ?: return null
+
+    return A2aApprovalDetailRecord(
+      approvalId = approvalId,
+      taskId = taskId,
+      workspaceName = workspaceName,
+      kind = kind,
+      tool = tool,
+      relativePath = relativePath,
+      isNewFile = isNewFile,
+      replaceAll = replaceAll,
+      diffText = diffText,
+      linesAdded = linesAdded,
+      linesRemoved = linesRemoved,
+      command = command,
+      createdAtMs = createdAtMs,
+      expiresAtMs = expiresAtMs,
     )
   }
 
