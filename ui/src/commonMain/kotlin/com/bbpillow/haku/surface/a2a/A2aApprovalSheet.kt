@@ -31,6 +31,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.bbpillow.haku.network.external.A2aApprovalDetailRecord
 import com.bbpillow.haku.network.external.A2aApprovalKind
+import com.bbpillow.haku.network.external.A2aTaskRules
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
@@ -42,7 +43,7 @@ import kotlinx.coroutines.delay
 /**
  * Full-diff biometric approval dialog/sheet for a PC workspace file edit/write request.
  * Shows the exact [A2aApprovalDetailRecord.relativePath], full diff without truncation,
- * live countdown to [A2aApprovalDetailRecord.expiresAtMs], and routes "อนุมัติ (สแกนนิ้ว)"
+ * countdown from receive time, and routes "อนุมัติ (ปลดล็อกยืนยัน)"
  * through the host's fail-closed [com.bbpillow.haku.platform.BiometricLock] gate.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -50,6 +51,7 @@ import kotlinx.coroutines.delay
 fun A2aApprovalSheet(
   detail: A2aApprovalDetailRecord,
   nowMs: () -> Long,
+  receivedAtMs: Long,
   loading: Boolean = false,
   responding: Boolean = false,
   stopping: Boolean = false,
@@ -58,13 +60,17 @@ fun A2aApprovalSheet(
   onDeny: () -> Unit,
   onStopTask: () -> Unit,
   onDismiss: () -> Unit,
+  /** Runs inside the dialog window; the Android host uses it to set FLAG_SECURE on that window. */
+  windowEffect: @Composable () -> Unit = {},
 ) {
-  var remainingMs by remember(detail.approvalId, detail.expiresAtMs) {
-    mutableLongStateOf((detail.expiresAtMs - nowMs()).coerceAtLeast(0L))
+  // PC expiresAtMs is never compared with the phone clock: count the PC-side lifetime down from receive time
+  val lifetimeMs = (detail.expiresAtMs - detail.createdAtMs).coerceAtLeast(0L)
+  var remainingMs by remember(detail.approvalId, receivedAtMs) {
+    mutableLongStateOf((lifetimeMs - (nowMs() - receivedAtMs)).coerceIn(0L, lifetimeMs))
   }
-  LaunchedEffect(detail.approvalId, detail.expiresAtMs) {
+  LaunchedEffect(detail.approvalId, receivedAtMs) {
     while (true) {
-      val left = (detail.expiresAtMs - nowMs()).coerceAtLeast(0L)
+      val left = (lifetimeMs - (nowMs() - receivedAtMs)).coerceIn(0L, lifetimeMs)
       remainingMs = left
       if (left <= 0L) break
       delay(500L)
@@ -76,8 +82,11 @@ fun A2aApprovalSheet(
   val (kindLabel, kindTone) = when {
     detail.kind == A2aApprovalKind.FILE_WRITE || detail.isNewFile -> "สร้างไฟล์ใหม่" to SemanticTone.GREEN
     detail.kind == A2aApprovalKind.FILE_EDIT -> "แก้ไขไฟล์" to SemanticTone.ORANGE
-    else -> "อ่านไฟล์" to SemanticTone.BLUE
+    else -> "ไม่รองรับ" to SemanticTone.RED
   }
+  val supported = detail.kind == A2aApprovalKind.FILE_WRITE || detail.kind == A2aApprovalKind.FILE_EDIT
+  val safePath = remember(detail.relativePath) { A2aTaskRules.displaySafe(detail.relativePath) }
+  val safeWorkspace = remember(detail.workspaceName) { detail.workspaceName?.let(A2aTaskRules::displaySafe) }
 
   val diffLines = remember(detail.approvalId, detail.diffText) {
     detail.diffText.split('\n')
@@ -100,8 +109,9 @@ fun A2aApprovalSheet(
           .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        windowEffect()
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          detail.workspaceName?.takeIf { it.isNotBlank() }?.let { wsName ->
+          safeWorkspace?.takeIf { it.isNotBlank() }?.let { wsName ->
             Text(
               text = "โฟลเดอร์: $wsName",
               style = MaterialTheme.typography.labelMedium,
@@ -123,7 +133,7 @@ fun A2aApprovalSheet(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
           Text(
-            text = detail.relativePath,
+            text = safePath,
             style = MaterialTheme.typography.bodyMedium.copy(
               fontFamily = FontFamily.Monospace,
               fontWeight = FontWeight.SemiBold,
@@ -202,12 +212,20 @@ fun A2aApprovalSheet(
           }
         }
 
-        CapsuleButton(
-          text = if (responding) "กำลังส่งคำตอบ…" else "อนุมัติ (สแกนนิ้ว)",
-          enabled = !isExpired && !responding && !stopping && !loading,
-          onClick = onApprove,
-          modifier = Modifier.fillMaxWidth(),
-        )
+        if (supported) {
+          CapsuleButton(
+            text = if (responding) "กำลังส่งคำตอบ…" else "อนุมัติ (ปลดล็อกยืนยัน)",
+            enabled = !isExpired && !responding && !stopping && !loading,
+            onClick = onApprove,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        } else {
+          Text(
+            text = "คำขอแบบนี้ยังไม่รองรับ อนุมัติไม่ได้",
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.RedInk,
+          )
+        }
 
         Row(
           modifier = Modifier.fillMaxWidth(),

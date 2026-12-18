@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.network.external.A2aApprovalDetailRecord
+import com.bbpillow.haku.network.external.A2aQuestionDetailRecord
 import com.bbpillow.haku.network.external.A2aProposalState
 import com.bbpillow.haku.network.external.A2aTaskAttachmentInput
 import com.bbpillow.haku.network.external.A2aTaskLimits
@@ -77,8 +78,14 @@ data class A2aTasksUiState(
   val workspaceInfo: A2aWorkspaceInfoRecord? = null,
   val selectedMode: A2aTaskMode = A2aTaskMode.THINK,
   val activeApprovalDetail: A2aApprovalDetailRecord? = null,
-  val loadingApprovalId: String? = null,
+  val loadingApprovalIds: Set<String> = emptySet(),
   val respondingApprovalId: String? = null,
+  /** Monotonic clock (ms) when the approval detail arrived; the sheet counts down from it, never against the PC clock. */
+  val approvalReceivedAtMs: Long = 0L,
+  val activeQuestionDetail: A2aQuestionDetailRecord? = null,
+  val loadingQuestionIds: Set<String> = emptySet(),
+  val respondingQuestionId: String? = null,
+  val questionReceivedAtMs: Long = 0L,
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -98,6 +105,7 @@ fun A2aTaskScreen(
   onStopTask: (taskId: String) -> Unit,
   onViewResult: (taskId: String) -> Unit,
   onOpenApproval: (taskId: String, approvalId: String) -> Unit = { _, _ -> },
+  onOpenQuestion: (taskId: String, questionId: String) -> Unit = { _, _ -> },
   onOpenProposals: () -> Unit,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
@@ -246,8 +254,8 @@ fun A2aTaskScreen(
           task = task,
           stopping = task.taskId in state.stoppingTaskIds,
           loadingResult = task.taskId in state.loadingResultTaskIds,
-          loadingApproval = task.pendingApproval?.approvalId != null &&
-            task.pendingApproval?.approvalId == state.loadingApprovalId,
+          loadingApproval = task.pendingApproval?.approvalId?.let { it in state.loadingApprovalIds } == true,
+          loadingQuestion = task.pendingQuestion?.questionId?.let { it in state.loadingQuestionIds } == true,
           hasCachedResult = state.results.containsKey(task.taskId),
           onStop = { onStopTask(task.taskId) },
           onViewResult = {
@@ -257,6 +265,10 @@ fun A2aTaskScreen(
           onOpenApproval = {
             val approvalId = task.pendingApproval?.approvalId ?: return@A2aTaskCard
             onOpenApproval(task.taskId, approvalId)
+          },
+          onOpenQuestion = {
+            val questionId = task.pendingQuestion?.questionId ?: return@A2aTaskCard
+            onOpenQuestion(task.taskId, questionId)
           },
         )
       }
@@ -592,10 +604,12 @@ private fun A2aTaskCard(
   stopping: Boolean,
   loadingResult: Boolean,
   loadingApproval: Boolean,
+  loadingQuestion: Boolean,
   hasCachedResult: Boolean,
   onStop: () -> Unit,
   onViewResult: () -> Unit,
   onOpenApproval: () -> Unit,
+  onOpenQuestion: () -> Unit,
 ) {
   val (stateLabel, stateTone, stateCheck) = when (task.state) {
     A2aTaskState.QUEUED -> {
@@ -604,6 +618,7 @@ private fun A2aTaskCard(
     }
     A2aTaskState.RUNNING -> Triple("กำลังทำ…", SemanticTone.BLUE, false)
     A2aTaskState.WAITING_APPROVAL -> Triple("รออนุมัติบนมือถือ", SemanticTone.ORANGE, false)
+    A2aTaskState.WAITING_ANSWER -> Triple("รอคำตอบจากคุณ", SemanticTone.ORANGE, false)
     A2aTaskState.DONE -> Triple("เสร็จแล้ว", SemanticTone.GREEN, true)
     A2aTaskState.FAILED -> Triple("ไม่สำเร็จ", SemanticTone.RED, false)
     A2aTaskState.STOPPED -> Triple("หยุดแล้ว", SemanticTone.ORANGE, false)
@@ -620,6 +635,7 @@ private fun A2aTaskCard(
 
   val canStop = task.state.isActive
   val canApprove = task.state == A2aTaskState.WAITING_APPROVAL && task.pendingApproval != null
+  val canAnswer = task.state == A2aTaskState.WAITING_ANSWER && task.pendingQuestion != null
   val canViewResult = task.outputChars > 0 ||
     task.state == A2aTaskState.DONE ||
     task.state == A2aTaskState.STOPPED ||
@@ -658,7 +674,7 @@ private fun A2aTaskCard(
       if (canApprove) {
         task.pendingApproval?.let { appr ->
           Text(
-            text = "รอตรวจไฟล์: ${appr.relativePath} (+${appr.linesAdded} / -${appr.linesRemoved})",
+            text = "รอตรวจไฟล์: ${A2aTaskRules.displaySafe(appr.relativePath)} (+${appr.linesAdded} / -${appr.linesRemoved})",
             style = MaterialTheme.typography.bodySmall,
             color = HakuColors.OrangeInk,
           )
@@ -689,7 +705,7 @@ private fun A2aTaskCard(
         Text(text = msg, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
       }
 
-      if (canApprove || canStop || canViewResult) {
+      if (canApprove || canAnswer || canStop || canViewResult) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -702,6 +718,14 @@ private fun A2aTaskCard(
               modifier = Modifier.weight(1f),
             )
           }
+          if (canAnswer) {
+            CapsuleButton(
+              text = if (loadingQuestion) "กำลังโหลด…" else "ตอบคำถาม",
+              enabled = !loadingQuestion && !stopping,
+              onClick = onOpenQuestion,
+              modifier = Modifier.weight(1f),
+            )
+          }
           if (canStop) {
             CapsuleButton(
               text = if (stopping) "กำลังหยุด…" else "หยุด",
@@ -711,7 +735,7 @@ private fun A2aTaskCard(
               modifier = Modifier.weight(1f),
             )
           }
-          if (canViewResult && !canApprove) {
+          if (canViewResult && !canApprove && !canAnswer) {
             CapsuleButton(
               text = if (loadingResult) "กำลังโหลด…" else "ดูผลลัพธ์",
               enabled = !loadingResult,

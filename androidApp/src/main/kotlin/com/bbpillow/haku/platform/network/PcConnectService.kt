@@ -32,6 +32,7 @@ import com.bbpillow.haku.network.external.ExternalToolArgs
 import com.bbpillow.haku.network.external.ExternalToolOutput
 import com.bbpillow.haku.network.external.PcConnectConfig
 import com.bbpillow.haku.platform.notify.A2aApprovalNotifier
+import com.bbpillow.haku.platform.notify.A2aQuestionNotifier
 import com.bbpillow.haku.surface.settings.PcLinkConnStatus
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -209,6 +210,13 @@ class PcConnectService : Service() {
                   kind = kind,
                 )
                 graph.a2aTasks.onApprovalWakeup(taskId, approvalId)
+              }
+            },
+            onQuestionNotify = { taskId, questionId ->
+              if (!stopped && controller.acceptingCalls) {
+                Log.i(TAG, "a2a_question_notify taskId=$taskId questionId=$questionId")
+                A2aQuestionNotifier.show(this@PcConnectService, taskId, questionId)
+                graph.a2aTasks.onQuestionWakeup(taskId, questionId)
               }
             },
           )
@@ -468,6 +476,7 @@ internal suspend fun executeExternalToolCall(
 }
 
 internal const val METHOD_A2A_APPROVAL_NOTIFY = "haku/a2a_approval_notify"
+internal const val METHOD_A2A_QUESTION_NOTIFY = "haku/a2a_question_notify"
 private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
 private val serviceJson = Json { ignoreUnknownKeys = true }
 
@@ -482,6 +491,7 @@ internal fun dispatchPcLinkJsonRpc(
     workspaceName: String?,
     kind: A2aApprovalKind?,
   ) -> Unit,
+  onQuestionNotify: (taskId: String, questionId: String) -> Unit = { _, _ -> },
   handleMcp: (ByteArray) -> McpHttpResponse = { raw ->
     ExternalMcpProtocol.handleJsonRpc(
       body = raw,
@@ -498,6 +508,7 @@ internal fun dispatchPcLinkJsonRpc(
   }
   val obj = element as? JsonObject ?: return handleMcp(body)
   val method = (obj["method"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return handleMcp(body)
+  if (method == METHOD_A2A_QUESTION_NOTIFY) return handleQuestionNotify(obj, onQuestionNotify)
   if (method != METHOD_A2A_APPROVAL_NOTIFY) return handleMcp(body)
 
   if ("id" !in obj) return McpHttpResponse(202)
@@ -524,6 +535,27 @@ internal fun dispatchPcLinkJsonRpc(
 
   onApprovalNotify(taskId, approvalId, workspaceName, kind)
 
+  val payload = buildJsonObject {
+    put("jsonrpc", "2.0")
+    put("id", id)
+    put("result", buildJsonObject { put("ok", true) })
+  }
+  return McpHttpResponse(200, serviceJson.encodeToString(JsonObject.serializer(), payload))
+}
+
+private fun handleQuestionNotify(
+  obj: JsonObject,
+  onQuestionNotify: (taskId: String, questionId: String) -> Unit,
+): McpHttpResponse {
+  if ("id" !in obj) return McpHttpResponse(202)
+  val id: JsonElement = obj["id"] ?: JsonNull
+  val params = obj["params"] as? JsonObject ?: return serviceJsonRpcError(id, -32602, "invalid params")
+  val taskId = (params["taskId"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+  val questionId = (params["questionId"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+  if (taskId == null || questionId == null || !HEX32_REGEX.matches(taskId) || !HEX32_REGEX.matches(questionId)) {
+    return serviceJsonRpcError(id, -32602, "invalid params")
+  }
+  onQuestionNotify(taskId, questionId)
   val payload = buildJsonObject {
     put("jsonrpc", "2.0")
     put("id", id)

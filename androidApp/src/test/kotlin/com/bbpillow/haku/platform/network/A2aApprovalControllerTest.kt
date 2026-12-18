@@ -1,6 +1,5 @@
 package com.bbpillow.haku.platform.network
 
-import com.bbpillow.haku.network.external.A2aApprovalDecision
 import com.bbpillow.haku.network.external.A2aApprovalKind
 import com.bbpillow.haku.network.external.A2aTaskMode
 import com.bbpillow.haku.network.external.A2aTaskStartInput
@@ -20,6 +19,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -39,6 +39,28 @@ class A2aApprovalControllerTest {
 
   private val taskHex = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
   private val approvalHex = "0123456789abcdef0123456789abcdef"
+  private val diffSha = com.bbpillow.haku.network.external.A2aTaskRules.sha256Hex(
+    "--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,1 @@\n-old\n+new\n",
+  )
+
+  private fun waitingTask(): com.bbpillow.haku.network.external.A2aTaskSummaryRecord =
+    com.bbpillow.haku.network.external.A2aTaskSummaryRecord(
+      taskId = taskHex,
+      state = A2aTaskState.WAITING_APPROVAL,
+      title = "งานทดสอบ",
+      createdAtMs = 1_797_120_000_000L,
+      mode = A2aTaskMode.WORKSPACE,
+      workspaceName = "my-project",
+      pendingApproval = com.bbpillow.haku.network.external.A2aApprovalSummaryRecord(
+        approvalId = approvalHex,
+        kind = A2aApprovalKind.FILE_EDIT,
+        tool = "Edit",
+        relativePath = "README.md",
+        createdAtMs = 1_797_120_010_000L,
+        expiresAtMs = 1_797_120_100_000L,
+      ),
+      approvalCount = 1,
+    )
 
   @AfterTest
   fun tearDown() {
@@ -49,9 +71,13 @@ class A2aApprovalControllerTest {
   fun biometricFailClosedPreventsAllowWhenUnavailableOrCancelledAndAllowsDenyWithoutBiometric() = runBlocking {
     val sentBodies = CopyOnWriteArrayList<String>()
     val allowRpcSent = CompletableDeferred<Unit>()
+    val store = A2aTaskStateStore()
     val controller = A2aTaskController(
       sendRpc = { payload ->
         val body = String(payload, Charsets.UTF_8)
+        if (body.contains(""""op":"approval.get"""")) {
+          return@A2aTaskController PcLinkTaskRpcResult.Ok(approvalDetailResponseJson(taskHex, approvalHex).toByteArray(Charsets.UTF_8))
+        }
         sentBodies += body
         if (body.contains(""""decision":"allow"""")) {
           allowRpcSent.complete(Unit)
@@ -65,8 +91,11 @@ class A2aApprovalControllerTest {
       },
       hasActiveSession = { true },
       isConnectionEnabled = { true },
+      stateStore = store,
       mainDispatcher = testMainDispatcher,
     )
+    store.mergeTaskList(listOf(waitingTask()))
+    assertNotNull(withTimeout(2_000) { controller.loadApprovalDetail(taskHex, approvalHex) })
 
     // 1) Biometric unavailable -> fail closed, prompt not shown, no RPC sent
     var unavailableCount = 0
@@ -103,13 +132,17 @@ class A2aApprovalControllerTest {
 
     // 3) Deny works directly without touching biometric
     val deniedTask = withTimeout(2_000) {
-      controller.respondApproval(taskHex, approvalHex, A2aApprovalDecision.DENY)
+      controller.denyApproval(taskHex, approvalHex)
     }
     assertNotNull(deniedTask)
     assertEquals(A2aTaskState.RUNNING, deniedTask.state)
     assertEquals(1, sentBodies.size)
     assertTrue(sentBodies[0].contains(""""decision":"deny""""))
+    assertTrue(sentBodies[0].contains(""""diffSha256":"$diffSha""""))
     assertEquals(1, promptCount)
+    // the reply cleared the detail: reload so the gate has a diff to hash for the allow below
+    store.mergeTaskList(listOf(waitingTask()))
+    assertNotNull(withTimeout(2_000) { controller.loadApprovalDetail(taskHex, approvalHex) })
 
     // 4) Biometric succeeds -> sends decision="allow"
     var allowCalled = false
@@ -131,6 +164,112 @@ class A2aApprovalControllerTest {
     assertEquals(2, promptCount)
     assertEquals(2, sentBodies.size)
     assertTrue(sentBodies[1].contains(""""decision":"allow""""))
+    assertTrue(sentBodies[1].contains(""""diffSha256":"$diffSha""""), "allow must carry the sha256 of the diff shown")
+  }
+
+  @Test
+  fun gateAndDenyWithoutLoadedDetailSendNothing() = runBlocking {
+    val sent = CopyOnWriteArrayList<String>()
+    val controller = A2aTaskController(
+      sendRpc = { payload -> sent += String(payload, Charsets.UTF_8); error("must not send") },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      mainDispatcher = testMainDispatcher,
+    )
+    var prompts = 0
+    controller.approveWithBiometricGate(
+      taskId = taskHex,
+      approvalId = approvalHex,
+      isBiometricAvailable = { true },
+      promptBiometric = { prompts++ },
+      onUnavailable = {},
+      scope = this,
+    )
+    assertNull(controller.denyApproval(taskHex, approvalHex))
+    assertEquals(0, prompts)
+    assertTrue(sent.isEmpty())
+  }
+
+  @Test
+  fun loadApprovalDetailIgnoresMismatchedIdsAndTracksLoadingPerId() = runBlocking {
+    val store = A2aTaskStateStore()
+    val otherApproval = "ffffffffffffffffffffffffffffffff"
+    val controller = A2aTaskController(
+      sendRpc = {
+        // PC answers with a different approval than requested
+        PcLinkTaskRpcResult.Ok(approvalDetailResponseJson(taskHex, otherApproval).toByteArray(Charsets.UTF_8))
+      },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      stateStore = store,
+      mainDispatcher = testMainDispatcher,
+    )
+    store.mergeTaskList(listOf(waitingTask()))
+    assertNull(withTimeout(2_000) { controller.loadApprovalDetail(taskHex, approvalHex) })
+    assertNull(controller.state.value.activeApprovalDetail)
+    assertNull(store.activeApprovalDetail())
+    assertTrue(controller.state.value.loadingApprovalIds.isEmpty())
+  }
+
+  @Test
+  fun clearWhileSheetOpenDropsDetailAndLateReplyIsIgnored() = runBlocking {
+    val store = A2aTaskStateStore()
+    val entered = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    val cancelled = CopyOnWriteArrayList<String?>()
+    val controller = A2aTaskController(
+      sendRpc = { payload ->
+        val body = String(payload, Charsets.UTF_8)
+        if (body.contains(""""op":"approval.get"""")) {
+          return@A2aTaskController PcLinkTaskRpcResult.Ok(approvalDetailResponseJson(taskHex, approvalHex).toByteArray(Charsets.UTF_8))
+        }
+        entered.complete(Unit)
+        release.await()
+        PcLinkTaskRpcResult.Ok(taskResponseJson(taskHex, "running").toByteArray(Charsets.UTF_8))
+      },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      stateStore = store,
+      mainDispatcher = testMainDispatcher,
+      onCancelApprovalNotification = { cancelled += it },
+    )
+    store.mergeTaskList(listOf(waitingTask()))
+    assertNotNull(withTimeout(2_000) { controller.loadApprovalDetail(taskHex, approvalHex) })
+    val reply = async(Dispatchers.Default) { controller.denyApproval(taskHex, approvalHex) }
+    withTimeout(2_000) { entered.await() }
+    controller.clear() // unpair / forget while the sheet is open and a reply is in flight
+    release.complete(Unit)
+    assertNull(withTimeout(2_000) { reply.await() }, "reply after clear() must be dropped")
+    withContext(testMainDispatcher) {}
+    assertNull(controller.state.value.activeApprovalDetail)
+    assertTrue(controller.state.value.tasks.isEmpty())
+    assertTrue(store.tasks().isEmpty())
+    assertTrue(null in cancelled)
+  }
+
+  @Test
+  fun stopWhileSheetOpenClearsDetailAndCancelsNotification() = runBlocking {
+    val store = A2aTaskStateStore()
+    val cancelled = CopyOnWriteArrayList<String?>()
+    val controller = A2aTaskController(
+      sendRpc = { payload ->
+        val body = String(payload, Charsets.UTF_8)
+        if (body.contains(""""op":"approval.get"""")) {
+          return@A2aTaskController PcLinkTaskRpcResult.Ok(approvalDetailResponseJson(taskHex, approvalHex).toByteArray(Charsets.UTF_8))
+        }
+        PcLinkTaskRpcResult.Ok(taskResponseJson(taskHex, "stopped").toByteArray(Charsets.UTF_8))
+      },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      stateStore = store,
+      mainDispatcher = testMainDispatcher,
+      onCancelApprovalNotification = { cancelled += it },
+    )
+    store.mergeTaskList(listOf(waitingTask()))
+    assertNotNull(withTimeout(2_000) { controller.loadApprovalDetail(taskHex, approvalHex) })
+    assertNotNull(withTimeout(2_000) { controller.stopTask(taskHex) })
+    assertNull(controller.state.value.activeApprovalDetail)
+    assertTrue(approvalHex in cancelled)
   }
 
   @Test
@@ -140,9 +279,13 @@ class A2aApprovalControllerTest {
     val releaseRpc = CompletableDeferred<Unit>()
     val cancelledIds = CopyOnWriteArrayList<String?>()
 
+    val store = A2aTaskStateStore()
     val controller = A2aTaskController(
       sendRpc = { payload ->
         val body = String(payload, Charsets.UTF_8)
+        if (body.contains(""""op":"approval.get"""")) {
+          return@A2aTaskController PcLinkTaskRpcResult.Ok(approvalDetailResponseJson(taskHex, approvalHex).toByteArray(Charsets.UTF_8))
+        }
         assertTrue(body.contains(""""op":"approval.respond""""))
         rpcCount.incrementAndGet()
         rpcEntered.complete(Unit)
@@ -151,17 +294,20 @@ class A2aApprovalControllerTest {
       },
       hasActiveSession = { true },
       isConnectionEnabled = { true },
+      stateStore = store,
       mainDispatcher = testMainDispatcher,
       onCancelApprovalNotification = { cancelledIds += it },
     )
+    store.mergeTaskList(listOf(waitingTask()))
+    assertNotNull(withTimeout(2_000) { controller.loadApprovalDetail(taskHex, approvalHex) })
 
     val first = async(Dispatchers.Default) {
-      controller.respondApproval(taskHex, approvalHex, A2aApprovalDecision.ALLOW)
+      controller.denyApproval(taskHex, approvalHex)
     }
     withTimeout(2_000) { rpcEntered.await() }
 
     val second = withTimeout(2_000) {
-      controller.respondApproval(taskHex, approvalHex, A2aApprovalDecision.DENY)
+      controller.denyApproval(taskHex, approvalHex)
     }
     assertNull(second, "concurrent double-tap while responding must be ignored")
     assertEquals(1, rpcCount.get())
@@ -194,9 +340,7 @@ class A2aApprovalControllerTest {
           )
           body.contains(""""op":"task.status"""") -> {
             statusCalls++
-            PcLinkTaskRpcResult.Ok(
-              """{"v":1,"ok":true,"tasks":[${taskSummaryJson(taskHex, "running")}]}""".toByteArray(Charsets.UTF_8),
-            )
+            PcLinkTaskRpcResult.Ok(taskResponseJson(taskHex, "running").toByteArray(Charsets.UTF_8))
           }
           else -> error("unexpected payload: $body")
         }
@@ -239,13 +383,12 @@ class A2aApprovalControllerTest {
     assertNotNull(controller.state.value.activeApprovalDetail)
 
     // Respond after expiration -> clears sheet, cancels notification, refreshes task list cleanly
-    val resp = withTimeout(2_000) {
-      controller.respondApproval(taskHex, approvalHex, A2aApprovalDecision.ALLOW)
-    }
-    assertNull(resp)
+    allowViaGate(controller)
+    withTimeout(2_000) { while (controller.state.value.error == null) delay(10) }
     assertNull(controller.state.value.activeApprovalDetail)
     assertNull(store.activeApprovalDetail())
-    assertEquals("คำขออนุมัตินี้หมดเวลาหรือถูกดำเนินการไปแล้ว", controller.state.value.error)
+    // the task is already running: an allow may have landed, so show that, not a bare "expired"
+    assertEquals("คำขอนี้ถูกจัดการแล้ว ดูสถานะงานในรายการ", controller.state.value.error)
     assertEquals(1, statusCalls)
     assertEquals(A2aTaskState.RUNNING, controller.state.value.tasks.single().state)
     assertTrue(approvalHex in cancelledIds)
@@ -416,10 +559,8 @@ class A2aApprovalControllerTest {
     assertNotNull(detail)
     assertEquals(secretPath, detail.relativePath)
 
-    val resumed = withTimeout(2_000) {
-      controller.respondApproval(taskHex, approvalHex, A2aApprovalDecision.ALLOW)
-    }
-    assertNotNull(resumed)
+    allowViaGate(controller)
+    withTimeout(2_000) { while (controller.state.value.tasks.singleOrNull()?.state != A2aTaskState.RUNNING) delay(10) }
 
     assertTrue(logs.isNotEmpty())
     val joinedLogs = logs.joinToString("\n")
@@ -428,6 +569,19 @@ class A2aApprovalControllerTest {
     assertFalse(joinedLogs.contains("OLD_SECRET_VAL"), "logs must never contain diff content")
     assertFalse(joinedLogs.contains("NEW_SECRET_VAL"), "logs must never contain diff content")
     assertFalse(joinedLogs.contains(secretWorkspace), "logs must never contain workspace folder name")
+  }
+
+  private suspend fun allowViaGate(controller: A2aTaskController) {
+    kotlinx.coroutines.coroutineScope {
+      controller.approveWithBiometricGate(
+        taskId = taskHex,
+        approvalId = approvalHex,
+        isBiometricAvailable = { true },
+        promptBiometric = { onResult -> onResult(true) },
+        onUnavailable = {},
+        scope = this,
+      )
+    }
   }
 
   private fun taskSummaryJson(
