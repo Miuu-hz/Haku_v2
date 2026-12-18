@@ -102,6 +102,7 @@ class MainActivity : FragmentActivity() {
       ?.takeIf { HEX32_REGEX.matches(it) }
     val a2aApprovalId = runCatching { intent.getStringExtra(EXTRA_A2A_APPROVAL_ID) }.getOrNull()?.trim()
       ?.takeIf { HEX32_REGEX.matches(it) }
+    if (runCatching { intent.getBooleanExtra(EXTRA_OPEN_A2A, false) }.getOrDefault(false)) graph.openA2aScreen.value = true
     if (a2aTaskId != null && a2aApprovalId != null) {
       graph.openA2aApproval.value = A2aApprovalNavTarget(a2aTaskId, a2aApprovalId)
     }
@@ -154,6 +155,7 @@ class MainActivity : FragmentActivity() {
     private const val EXTRA_OPEN_PC_CONNECT = "open_pc_connect"
     private const val EXTRA_A2A_TASK_ID = "a2a_task_id"
     private const val EXTRA_A2A_APPROVAL_ID = "a2a_approval_id"
+    private const val EXTRA_OPEN_A2A = "open_a2a"
     private const val EXTRA_PAGE_ID = "page_id"
     private const val MAX_PAGE_ID_CHARS = 64
     private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
@@ -180,6 +182,11 @@ class MainActivity : FragmentActivity() {
     fun pcConnectIntent(context: Context): Intent = Intent(context, MainActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .putExtra(EXTRA_OPEN_PC_CONNECT, true)
+
+    /** A2A question notification tap: brings up [MainActivity] and opens [A2aTaskHost] behind the app lock. */
+    fun a2aOpenIntent(context: Context): Intent = Intent(context, MainActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      .putExtra(EXTRA_OPEN_A2A, true)
 
     /** A2A approval notification tap: brings up [MainActivity] and routes to [A2aTaskHost] behind the app lock. */
     fun a2aApprovalIntent(context: Context, taskId: String, approvalId: String): Intent =

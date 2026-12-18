@@ -415,6 +415,22 @@ fun MainShell(
     graph.a2aTasks.requestApprovalOpen(target.taskId, target.approvalId)
     a2aOpen = true
   }
+  val requestedA2aScreen by graph.openA2aScreen.collectAsState()
+  LaunchedEffect(requestedA2aScreen) {
+    if (!requestedA2aScreen) return@LaunchedEffect
+    graph.openA2aScreen.value = false
+    plusOpen = false
+    modelsOpen = false
+    closeSettings()
+    editingTaskId = null
+    openPageId = null
+    openPageIsNew = false
+    openAttachment = null
+    meetingOpen = false
+    chatOpen = false
+    graph.pcConnect.refreshState()
+    a2aOpen = true
+  }
   val meetingState by graph.meetingRecorder.state.collectAsState()
   val pcState by graph.pcConnect.state.collectAsState()
   LaunchedEffect(Unit) { graph.meetingRecorder.refreshPending() }

@@ -233,6 +233,8 @@ class AppGraph(val app: Application) {
   val openPcConnect = MutableStateFlow(false)
   /** A2A approval notification tap: opens [A2aTaskHost] and loads that approval once on screen (after the app lock). */
   val openA2aApproval = MutableStateFlow<A2aApprovalNavTarget?>(null)
+  /** A2A question notification tap: opens [A2aTaskHost] (it loads the pending question itself). */
+  val openA2aScreen = MutableStateFlow(false)
 
   /** On-device meeting recording & transcription controller (foreground service + pending PCM state). */
   val meetingRecorder by lazy { MeetingRecorderController(app) }
@@ -252,11 +254,20 @@ class AppGraph(val app: Application) {
           com.bbpillow.haku.platform.notify.A2aApprovalNotifier.cancel(app, approvalId)
         }
       },
+      onCancelQuestionNotification = { questionId ->
+        if (questionId == null) {
+          com.bbpillow.haku.platform.notify.A2aQuestionNotifier.cancelAll(app)
+        } else {
+          com.bbpillow.haku.platform.notify.A2aQuestionNotifier.cancel(app, questionId)
+        }
+      },
     ).also { ctrl ->
       pcConnect.addOnUnpairedListener {
         openA2aApproval.value = null
+        openA2aScreen.value = false
         ctrl.clear()
         com.bbpillow.haku.platform.notify.A2aApprovalNotifier.cancelAll(app)
+        com.bbpillow.haku.platform.notify.A2aQuestionNotifier.cancelAll(app)
       }
     }
   }
@@ -749,8 +760,10 @@ class AppGraph(val app: Application) {
     meetingRecorder.purgeAllForForget()
     pcConnect.forgetAll()
     openA2aApproval.value = null
+    openA2aScreen.value = false
     a2aTasks.clear()
     com.bbpillow.haku.platform.notify.A2aApprovalNotifier.cancelAll(app)
+    com.bbpillow.haku.platform.notify.A2aQuestionNotifier.cancelAll(app)
     val state = safeIo { transparency.forgetEverything() } ?: return null
     actionGate.clear()
     lastContext.clear()

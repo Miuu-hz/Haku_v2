@@ -26,6 +26,7 @@ object A2aApprovalNotifier {
   private const val PUBLIC_TITLE = "Haku Desktop ขออนุมัติการทำงาน"
   private const val NOTIFICATION_ID = 7960
   private const val TAG = "HakuA2aNotify"
+  private const val TIMEOUT_MS = 90_000L
 
   private val activeApprovalIds: MutableSet<String> = Collections.synchronizedSet(HashSet())
 
@@ -65,6 +66,7 @@ object A2aApprovalNotifier {
       .setPublicVersion(lockScreen)
       .setContentIntent(openPendingIntent)
       .setAutoCancel(true)
+      .setTimeoutAfter(TIMEOUT_MS)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
       .setGroup("a2a_approval:$approvalId")
@@ -106,9 +108,9 @@ object A2aApprovalNotifier {
     }
     val cleanWs = workspaceName?.trim()?.takeIf { it.isNotEmpty() }
     return if (cleanWs != null) {
-      "$actionLabel ใน $cleanWs · แตะเพื่อตรวจดูและสแกนนิ้ว"
+      "$actionLabel ใน $cleanWs · แตะเพื่อตรวจดูและปลดล็อกยืนยัน"
     } else {
-      "$actionLabel · แตะเพื่อตรวจดูและสแกนนิ้ว"
+      "$actionLabel · แตะเพื่อตรวจดูและปลดล็อกยืนยัน"
     }
   }
 
