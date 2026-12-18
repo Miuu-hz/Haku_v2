@@ -140,7 +140,15 @@ internal fun NotesTab(
     if (meetingState?.phase == MeetingPhase.DONE) reload++
   }
 
-  LaunchedEffect(resumes, reload, sub, pagesVersion) {
+  // the app can stay open past midnight with no resume: reload once the local day turns (E2E 18 Dec: card kept Thursday)
+  var dayTurn by remember { mutableIntStateOf(0) }
+  LaunchedEffect(dayTurn) {
+    val local = System.currentTimeMillis() + graph.tzOffsetMinutes * 60_000L
+    delay(DAY_MS - local.mod(DAY_MS) + 1_000L)
+    dayTurn++
+  }
+
+  LaunchedEffect(resumes, reload, sub, pagesVersion, dayTurn) {
     val now = System.currentTimeMillis()
     when (sub) {
       null -> {

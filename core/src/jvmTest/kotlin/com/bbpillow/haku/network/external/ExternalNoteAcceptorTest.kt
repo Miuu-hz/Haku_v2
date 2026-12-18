@@ -38,6 +38,24 @@ class ExternalNoteAcceptorTest {
       clock = { rig.now },
     )
 
+  @Test fun acceptTurnsMarkdownCheckboxesIntoTodoBlocks() {
+    setupProject()
+    val note = ExternalNoteRecord(
+      id = "note-todo",
+      connectionId = "c1",
+      projectId = "all",
+      text = "งานจากคอม\n- [ ] โทรหาร้านกาแฟ\n* [x] ส่งใบเสนอราคา\n- [X] นัดทีม\n- ไม่ใช่งาน",
+      atEpochMs = 3_000L,
+    )
+    rig.store.addNote(note)
+    val out = acceptor().accept(note.id) as ExternalProposalAcceptOutput.CreatedPage
+    val blocks = rig.pages.blocks(out.pageId)
+    assertEquals(listOf(BlockType.TEXT, BlockType.TODO, BlockType.TODO, BlockType.TODO, BlockType.TEXT), blocks.map { it.type })
+    assertEquals(listOf("โทรหาร้านกาแฟ", "ส่งใบเสนอราคา", "นัดทีม"), blocks.subList(1, 4).map { it.text })
+    assertEquals(listOf(false, true, true), blocks.subList(1, 4).map { it.checked })
+    assertEquals("• ไม่ใช่งาน", blocks[4].text)
+  }
+
   @Test fun acceptTargetedAppendsBlocksLeavesExistingUntouchedReindexesAndDeletesPendingRow() {
     setupProject()
     rig.pages.putCategory(CategoryRecord("cat-m", name = "ประชุม", sort = 1.0, createdUtcMs = 1_000L))

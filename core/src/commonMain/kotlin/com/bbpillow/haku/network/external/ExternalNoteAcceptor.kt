@@ -156,6 +156,7 @@ class ExternalNoteAcceptor(
           sort = sort,
           type = spec.type,
           text = spec.text,
+          checked = spec.checked,
           updatedUtcMs = now,
         )
       }
@@ -189,13 +190,14 @@ class ExternalNoteAcceptor(
           sort = sorts[idx],
           type = spec.type,
           text = spec.text,
+          checked = spec.checked,
           updatedUtcMs = now,
         ),
       )
     }
   }
 
-  private data class BlockSpec(val type: BlockType, val text: String)
+  private data class BlockSpec(val type: BlockType, val text: String, val checked: Boolean = false)
 
   private fun toBlockSpecs(rawText: String, targetedSection: Boolean): List<BlockSpec> {
     val lines = rawText
@@ -215,7 +217,14 @@ class ExternalNoteAcceptor(
     for (line in lines) {
       val h1 = H1_LINE.matchEntire(line)
       val h2 = H2_LINE.matchEntire(line)
+      val todo = TODO_LINE.matchEntire(line)
       val bullet = BULLET_LINE.matchEntire(line)
+      if (todo != null) {
+        val body = todo.groupValues[2].trim()
+        val done = todo.groupValues[1].isNotBlank()
+        for (chunk in splitAtBoundary(body, PageRules.MAX_BLOCK_TEXT_CHARS)) specs += BlockSpec(BlockType.TODO, chunk, done)
+        continue
+      }
       val (type, body) = when {
         h1 != null -> (if (targetedSection) BlockType.H2 else BlockType.H1) to h1.groupValues[1].trim()
         h2 != null -> BlockType.H2 to h2.groupValues[1].trim()
@@ -297,6 +306,7 @@ class ExternalNoteAcceptor(
 
     private val H1_LINE = Regex("""^#\s+(.+)$""")
     private val H2_LINE = Regex("""^#{2,6}\s+(.+)$""")
+    private val TODO_LINE = Regex("""^[-*•]\s+\[([ xX])\]\s+(.+)$""")
     private val BULLET_LINE = Regex("""^[-*•]\s+(.+)$""")
     private val LEADING_DECORATION = Regex("""^[#*\-•>\s]+""")
     private val WHITESPACE = Regex("\\s+")
