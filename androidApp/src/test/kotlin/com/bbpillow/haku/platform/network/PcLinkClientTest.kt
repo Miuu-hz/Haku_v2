@@ -14,6 +14,7 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -1683,6 +1684,316 @@ class PcLinkClientTest {
     assertTrue(sleeps.isEmpty(), "reopening after reply 404 session_expired should happen immediately without backoff")
   }
 
+  @Test
+  fun sendTaskRpcHappyPathSignsTaskEndpointSealsM2pAndOpensP2mReply() {
+    val server = FakePcServerTransport()
+    val client = testClient(server)
+    val link = client.confirmPairing(client.startPairing(TEST_CODE, "phone-test-01", "Pixel"))
+    val connected = CountDownLatch(1)
+
+    client.start(
+      link = link,
+      isNetworkReady = { true },
+      onStatus = { if (it == PcLinkConnStatus.CONNECTED) connected.countDown() },
+      onUnpaired = { error("unexpected unpair") },
+      dispatchJsonRpc = { McpHttpResponse(200, "{}") },
+    )
+    assertTrue(connected.await(5, TimeUnit.SECONDS), "expected CONNECTED")
+    // Wait until runLoop publishes active session
+    val deadline = System.currentTimeMillis() + 2_000L
+    while (!client.hasActiveSession && System.currentTimeMillis() < deadline) {
+      Thread.sleep(5)
+    }
+    assertTrue(client.hasActiveSession)
+
+    val requestJson = """{"v":1,"op":"task.status"}"""
+    val responseJson = """{"v":1,"ok":true,"tasks":[]}"""
+    server.enqueueTaskOutcome { sid, reqId, _, keys ->
+      val env = PcLinkCrypto.seal(
+        key = keys.kP2m,
+        pairId = link.pairId,
+        sessionId = sid,
+        dir = PcLinkConstants.DIR_P2M,
+        seq = server.nextPcSeq(),
+        reqId = reqId,
+        plaintextUtf8 = responseJson.toByteArray(Charsets.UTF_8),
+      )
+      PcLinkHttpResponse(200, encodeEnvelope(env))
+    }
+
+    val result = client.sendTaskRpc(requestJson.toByteArray(Charsets.UTF_8))
+    client.stop()
+
+    assertTrue(result is PcLinkTaskRpcResult.Ok)
+    assertEquals(responseJson, String(result.bodyUtf8, Charsets.UTF_8))
+    assertEquals(1, server.taskRequests.get())
+    assertEquals(requestJson, server.decryptedTasks.single().second)
+    val taskUrl = server.requestedUrls.first { it.contains("/phone/task/") }
+    assertTrue(taskUrl.startsWith("$TEST_RELAY/m/$TEST_MAILBOX/phone/task/"))
+  }
+
+  @Test
+  fun sendTaskRpcConcurrentWithPollGuardsReplayWindow() {
+    val server = FakePcServerTransport()
+    val client = testClient(server)
+    val link = client.confirmPairing(client.startPairing(TEST_CODE, "phone-test-01", "Pixel"))
+    val connected = CountDownLatch(1)
+    val pollDispatchCount = AtomicInteger(0)
+
+    client.start(
+      link = link,
+      isNetworkReady = { true },
+      onStatus = { if (it == PcLinkConnStatus.CONNECTED) connected.countDown() },
+      onUnpaired = { error("unexpected unpair") },
+      dispatchJsonRpc = { body ->
+        pollDispatchCount.incrementAndGet()
+        ExternalMcpProtocol.handleJsonRpc(
+          body = body,
+          versionName = "0.0.5",
+          callTool = { _, _ -> ExternalToolOutput(ExternalOutcome.OK, "ok") },
+        )
+      },
+    )
+    assertTrue(connected.await(5, TimeUnit.SECONDS))
+    val deadline = System.currentTimeMillis() + 2_000L
+    while (!client.hasActiveSession && System.currentTimeMillis() < deadline) {
+      Thread.sleep(5)
+    }
+    assertTrue(client.hasActiveSession)
+
+    // Interleave 20 p2m poll pings with 24 concurrent sendTaskRpc calls on 4 threads.
+    repeat(20) { idx ->
+      server.enqueuePollAction { sid, keys ->
+        val reqId = PcLinkCrypto.randomHex(16)
+        val env = PcLinkCrypto.seal(
+          key = keys.kP2m,
+          pairId = link.pairId,
+          sessionId = sid,
+          dir = PcLinkConstants.DIR_P2M,
+          seq = server.nextPcSeq(),
+          reqId = reqId,
+          plaintextUtf8 = """{"jsonrpc":"2.0","id":$idx,"method":"ping"}""".toByteArray(Charsets.UTF_8),
+        )
+        PcLinkHttpResponse(200, encodeEnvelope(env))
+      }
+    }
+
+    val pool = Executors.newFixedThreadPool(4)
+    val totalRpc = 24
+    val futures = (0 until totalRpc).map { i ->
+      pool.submit<PcLinkTaskRpcResult> {
+        client.sendTaskRpc("""{"v":1,"op":"task.status","i":$i}""".toByteArray(Charsets.UTF_8))
+      }
+    }
+    val results = futures.map { it.get(5, TimeUnit.SECONDS) }
+    pool.shutdown()
+
+    val pollDeadline = System.currentTimeMillis() + 5_000L
+    while (pollDispatchCount.get() < 20 && System.currentTimeMillis() < pollDeadline) {
+      Thread.sleep(10)
+    }
+    client.stop()
+
+    assertTrue(results.all { it is PcLinkTaskRpcResult.Ok }, "expected all concurrent RPCs to succeed, got $results")
+    assertEquals(20, pollDispatchCount.get())
+  }
+
+  @Test
+  fun sendTaskRpc401UnpairedTriggersOnUnpairedAndStopsClient() {
+    val server = FakePcServerTransport()
+    val client = testClient(server)
+    val link = client.confirmPairing(client.startPairing(TEST_CODE, "phone-test-01", "Pixel"))
+    val connected = CountDownLatch(1)
+    val unpairedLatch = CountDownLatch(1)
+    val unpairedCalls = AtomicInteger(0)
+    val statuses = CopyOnWriteArrayList<PcLinkConnStatus>()
+
+    client.start(
+      link = link,
+      isNetworkReady = { true },
+      onStatus = {
+        statuses.add(it)
+        if (it == PcLinkConnStatus.CONNECTED) connected.countDown()
+      },
+      onUnpaired = {
+        unpairedCalls.incrementAndGet()
+        unpairedLatch.countDown()
+      },
+      dispatchJsonRpc = { McpHttpResponse(200, "{}") },
+    )
+    assertTrue(connected.await(5, TimeUnit.SECONDS))
+    val deadline = System.currentTimeMillis() + 2_000L
+    while (!client.hasActiveSession && System.currentTimeMillis() < deadline) {
+      Thread.sleep(5)
+    }
+
+    server.enqueueTaskOutcome { _, _, _, _ ->
+      PcLinkHttpResponse(401, """{"error":{"code":"unpaired","message":"Unpaired"}}""".toByteArray())
+    }
+
+    val result = client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray(Charsets.UTF_8))
+    assertEquals(PcLinkTaskRpcResult.Unpaired, result)
+    assertTrue(unpairedLatch.await(5, TimeUnit.SECONDS))
+    Thread.sleep(50)
+    assertFalse(client.running)
+    assertEquals(1, unpairedCalls.get())
+    assertEquals(PcLinkConnStatus.OFF, statuses.last())
+    assertEquals(PcLinkTaskRpcResult.NotConnected, client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray(Charsets.UTF_8)))
+  }
+
+  @Test
+  fun sendTaskRpc404SessionExpiredAnd409ClearSessionForReopen() {
+    val server = FakePcServerTransport()
+    val twoSessions = CountDownLatch(2)
+    server.onSessionOpened = { twoSessions.countDown() }
+    val client = testClient(server)
+    val link = client.confirmPairing(client.startPairing(TEST_CODE, "phone-test-01", "Pixel"))
+
+    client.start(
+      link = link,
+      isNetworkReady = { true },
+      onStatus = {},
+      onUnpaired = { error("unexpected unpair") },
+      dispatchJsonRpc = { McpHttpResponse(200, "{}") },
+    )
+    val deadline = System.currentTimeMillis() + 2_000L
+    while (!client.hasActiveSession && System.currentTimeMillis() < deadline) {
+      Thread.sleep(5)
+    }
+    assertTrue(client.hasActiveSession)
+
+    server.enqueueTaskOutcome { _, _, _, _ ->
+      PcLinkHttpResponse(404, """{"error":{"code":"session_expired","message":"Unknown session"}}""".toByteArray())
+    }
+    val res1 = client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray(Charsets.UTF_8))
+    assertEquals(PcLinkTaskRpcResult.SessionExpired, res1)
+
+    assertTrue(twoSessions.await(5, TimeUnit.SECONDS), "expected session reopen after 404")
+    val deadline2 = System.currentTimeMillis() + 2_000L
+    while (!client.hasActiveSession && System.currentTimeMillis() < deadline2) {
+      Thread.sleep(5)
+    }
+    assertTrue(client.hasActiveSession)
+
+    val res2 = client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray(Charsets.UTF_8))
+    assertTrue(res2 is PcLinkTaskRpcResult.Ok, "expected RPC on reopened session to succeed, got $res2")
+
+    // Also verify 409 session_replaced behaves identically
+    val threeSessions = CountDownLatch(1)
+    server.onSessionOpened = { threeSessions.countDown() }
+    server.enqueueTaskOutcome { _, _, _, _ ->
+      PcLinkHttpResponse(409, """{"error":{"code":"session_replaced","message":"Replaced"}}""".toByteArray())
+    }
+    val res3 = client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray(Charsets.UTF_8))
+    assertEquals(PcLinkTaskRpcResult.SessionExpired, res3)
+    assertTrue(threeSessions.await(5, TimeUnit.SECONDS), "expected session reopen after 409")
+
+    client.stop()
+  }
+
+  @Test
+  fun sendTaskRpc503PcOffline504AndIoErrorReturnPcOfflineWithoutUnpairing() {
+    val server = FakePcServerTransport()
+    val client = testClient(server)
+    val link = client.confirmPairing(client.startPairing(TEST_CODE, "phone-test-01", "Pixel"))
+    val unpairedCalls = AtomicInteger(0)
+
+    client.start(
+      link = link,
+      isNetworkReady = { true },
+      onStatus = {},
+      onUnpaired = { unpairedCalls.incrementAndGet() },
+      dispatchJsonRpc = { McpHttpResponse(200, "{}") },
+    )
+    val deadline = System.currentTimeMillis() + 2_000L
+    while (!client.hasActiveSession && System.currentTimeMillis() < deadline) {
+      Thread.sleep(5)
+    }
+    assertTrue(client.hasActiveSession)
+
+    server.enqueueTaskOutcome { _, _, _, _ ->
+      PcLinkHttpResponse(503, """{"error":{"code":"pc_offline","message":"offline"}}""".toByteArray())
+    }
+    server.enqueueTaskOutcome { _, _, _, _ ->
+      PcLinkHttpResponse(504, """{"error":{"code":"pc_timeout","message":"timeout"}}""".toByteArray())
+    }
+    server.enqueueTaskOutcome { _, _, _, _ ->
+      throw IOException("socket reset")
+    }
+
+    assertEquals(PcLinkTaskRpcResult.PcOffline, client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray()))
+    assertEquals(PcLinkTaskRpcResult.PcOffline, client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray()))
+    assertEquals(PcLinkTaskRpcResult.PcOffline, client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray()))
+    assertTrue(client.running)
+    assertEquals(0, unpairedCalls.get())
+
+    // Subsequent normal RPC succeeds on the same session
+    val ok = client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray())
+    assertTrue(ok is PcLinkTaskRpcResult.Ok)
+    client.stop()
+  }
+
+  @Test
+  fun sendTaskRpcRejectsTamperedReplyAndWrongReqId() {
+    val server = FakePcServerTransport()
+    val client = testClient(server)
+    val link = client.confirmPairing(client.startPairing(TEST_CODE, "phone-test-01", "Pixel"))
+
+    assertEquals(PcLinkTaskRpcResult.NotConnected, client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray()))
+
+    client.start(
+      link = link,
+      isNetworkReady = { true },
+      onStatus = {},
+      onUnpaired = { error("unexpected unpair") },
+      dispatchJsonRpc = { McpHttpResponse(200, "{}") },
+    )
+    val deadline = System.currentTimeMillis() + 2_000L
+    while (!client.hasActiveSession && System.currentTimeMillis() < deadline) {
+      Thread.sleep(5)
+    }
+    assertTrue(client.hasActiveSession)
+
+    // 1) Tampered ciphertext
+    server.enqueueTaskOutcome { sid, reqId, _, keys ->
+      val env = PcLinkCrypto.seal(
+        key = keys.kP2m,
+        pairId = link.pairId,
+        sessionId = sid,
+        dir = PcLinkConstants.DIR_P2M,
+        seq = server.nextPcSeq(),
+        reqId = reqId,
+        plaintextUtf8 = """{"v":1,"ok":true,"tasks":[]}""".toByteArray(Charsets.UTF_8),
+      )
+      val flipped = if (env.ct.last() == 'A') 'B' else 'A'
+      PcLinkHttpResponse(200, encodeEnvelope(env.copy(ct = env.ct.dropLast(1) + flipped)))
+    }
+    val tamperedRes = client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray())
+    assertTrue(tamperedRes is PcLinkTaskRpcResult.BadReply)
+
+    // 2) Wrong reqId (even when validly encrypted for the session)
+    server.enqueueTaskOutcome { sid, reqId, _, keys ->
+      val wrongReqId = if (reqId.startsWith("0")) "1" + reqId.drop(1) else "0" + reqId.drop(1)
+      val env = PcLinkCrypto.seal(
+        key = keys.kP2m,
+        pairId = link.pairId,
+        sessionId = sid,
+        dir = PcLinkConstants.DIR_P2M,
+        seq = server.nextPcSeq(),
+        reqId = wrongReqId,
+        plaintextUtf8 = """{"v":1,"ok":true,"tasks":[]}""".toByteArray(Charsets.UTF_8),
+      )
+      PcLinkHttpResponse(200, encodeEnvelope(env))
+    }
+    val wrongReqRes = client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray())
+    assertTrue(wrongReqRes is PcLinkTaskRpcResult.BadReply)
+
+    // 3) Valid subsequent RPC succeeds (neither tampered nor wrong-reqId broke replay window)
+    val okRes = client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray())
+    assertTrue(okRes is PcLinkTaskRpcResult.Ok)
+    client.stop()
+  }
+
   private fun encodeEnvelope(env: PcLinkEnvelope): ByteArray = json.encodeToString(
     JsonObject.serializer(),
     buildJsonObject {
@@ -1699,7 +2010,7 @@ class PcLinkClientTest {
   private fun hexToBytes(hex: String): ByteArray =
     ByteArray(hex.length / 2) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
 
-  private class FakePcServerTransport(
+  private inner class FakePcServerTransport(
     private val tamperServerMac: Boolean = false,
     private val badPcPub: Boolean = false,
   ) : PcLinkHttpTransport {
@@ -1716,17 +2027,21 @@ class PcLinkClientTest {
     private var activeSessionId: String? = null
     private var activeKeys: SessionKeys? = null
     private var pcRecvWindow = PcLinkReplayWindow(64)
+    private var pcSendSeq = 0L
 
     private val sessionErrors = ArrayDeque<Exception>()
     private val pollOutcomes = ArrayDeque<() -> PcLinkHttpResponse>()
     private val replyOutcomes = ArrayDeque<() -> PcLinkHttpResponse>()
+    private val taskOutcomes = ArrayDeque<(String, String, ByteArray, SessionKeys) -> PcLinkHttpResponse>()
     val sessionRequests = AtomicInteger(0)
     val pollRequests = AtomicInteger(0)
     val replyRequests = AtomicInteger(0)
+    val taskRequests = AtomicInteger(0)
     val pollThreadRef = AtomicReference<Thread?>(null)
     val replySessionIds = CopyOnWriteArrayList<String>()
     val cancelledPairIds = CopyOnWriteArrayList<String>()
     val decryptedReplies = CopyOnWriteArrayList<Pair<String, String>>()
+    val decryptedTasks = CopyOnWriteArrayList<Pair<String, String>>()
     val replyLatch = CountDownLatch(1)
     var onReplyRecorded: (() -> Unit)? = null
     var onSessionOpened: ((String) -> Unit)? = null
@@ -1749,6 +2064,16 @@ class PcLinkClientTest {
 
     fun enqueueReplyOutcome(block: () -> PcLinkHttpResponse) = synchronized(lock) {
       replyOutcomes.addLast(block)
+    }
+
+    fun enqueueTaskOutcome(block: (sid: String, reqId: String, plain: ByteArray, keys: SessionKeys) -> PcLinkHttpResponse) =
+      synchronized(lock) {
+        taskOutcomes.addLast(block)
+      }
+
+    fun nextPcSeq(): Long = synchronized(lock) {
+      pcSendSeq += 1L
+      pcSendSeq
     }
 
     fun enqueuePollAction(block: (sessionId: String, keys: SessionKeys) -> PcLinkHttpResponse) = synchronized(lock) {
@@ -1785,6 +2110,7 @@ class PcLinkClientTest {
         method == "POST" && path == "/phone/session" -> handleSession(method, path, headers, body ?: ByteArray(0))
         method == "GET" && path.startsWith("/phone/poll/") -> handlePoll(method, path, headers)
         method == "POST" && path.startsWith("/phone/reply/") -> handleReply(method, path, headers, body ?: ByteArray(0))
+        method == "POST" && path.startsWith("/phone/task/") -> handleTask(method, path, headers, body ?: ByteArray(0))
         else -> PcLinkHttpResponse(404, """{"error":{"code":"not_found","message":"Not found"}}""".toByteArray())
       }
     }
@@ -1894,6 +2220,7 @@ class PcLinkClientTest {
       activeSessionId = sessionId
       activeKeys = PcLinkCrypto.deriveSessionKeys(secrets!!.rootKey, sessionId, phoneNonce, pcNonce)
       pcRecvWindow = PcLinkReplayWindow(64)
+      synchronized(lock) { pcSendSeq = 0L }
       onSessionOpened?.invoke(sessionId)
       val resp = buildJsonObject {
         put("v", 1)
@@ -1965,6 +2292,59 @@ class PcLinkClientTest {
       replyLatch.countDown()
       onReplyRecorded?.invoke()
       return PcLinkHttpResponse(200, """{"ok":true}""".toByteArray())
+    }
+
+    private fun handleTask(
+      method: String,
+      path: String,
+      headers: Map<String, String>,
+      body: ByteArray,
+    ): PcLinkHttpResponse {
+      taskRequests.incrementAndGet()
+      verifyAuth(method, path, headers, body)
+      val sid = path.removePrefix("/phone/task/")
+      if (sid != activeSessionId) {
+        return PcLinkHttpResponse(404, """{"error":{"code":"session_expired","message":"expired"}}""".toByteArray())
+      }
+      val obj = json.parseToJsonElement(String(body, Charsets.UTF_8)).jsonObject
+      val env = PcLinkEnvelope(
+        v = obj["v"]!!.jsonPrimitive.int,
+        pairId = obj["pairId"]!!.jsonPrimitive.content,
+        sessionId = obj["sessionId"]!!.jsonPrimitive.content,
+        dir = obj["dir"]!!.jsonPrimitive.content,
+        seq = obj["seq"]!!.jsonPrimitive.long,
+        reqId = obj["reqId"]!!.jsonPrimitive.content,
+        ct = obj["ct"]!!.jsonPrimitive.content,
+      )
+      val keys = activeKeys!!
+      val plain = synchronized(lock) {
+        PcLinkCrypto.open(
+          key = keys.kM2p,
+          envelope = env,
+          expectedPairId = pairId,
+          expectedSessionId = sid,
+          expectedDir = PcLinkConstants.DIR_M2P,
+          expectedReqId = env.reqId,
+          replayWindow = pcRecvWindow,
+        )
+      }
+      decryptedTasks.add(env.reqId to String(plain, Charsets.UTF_8))
+      val outcome = synchronized(lock) {
+        if (taskOutcomes.isNotEmpty()) taskOutcomes.removeFirst() else null
+      }
+      if (outcome != null) {
+        return outcome(sid, env.reqId, plain, keys)
+      }
+      val respEnv = PcLinkCrypto.seal(
+        key = keys.kP2m,
+        pairId = pairId,
+        sessionId = sid,
+        dir = PcLinkConstants.DIR_P2M,
+        seq = nextPcSeq(),
+        reqId = env.reqId,
+        plaintextUtf8 = """{"v":1,"ok":true,"tasks":[]}""".toByteArray(Charsets.UTF_8),
+      )
+      return PcLinkHttpResponse(200, encodeEnvelope(respEnv))
     }
   }
 }

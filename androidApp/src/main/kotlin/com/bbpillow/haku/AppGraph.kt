@@ -113,6 +113,7 @@ import com.bbpillow.haku.platform.LiteRtTextEmbedder
 import com.bbpillow.haku.platform.LlmSettingsPrefs
 import com.bbpillow.haku.platform.SharedEngines
 import com.bbpillow.haku.platform.voice.MeetingRecorderController
+import com.bbpillow.haku.platform.network.A2aTaskController
 import com.bbpillow.haku.platform.network.PcConnectController
 import com.google.ai.edge.litertlm.Engine
 import com.bbpillow.haku.platform.ModelDownloader
@@ -232,6 +233,12 @@ class AppGraph(val app: Application) {
   val meetingRecorder by lazy { MeetingRecorderController(app) }
   /** E2E-encrypted Phone Link controller for pairing with Haku Desktop. */
   val pcConnect by lazy { PcConnectController(app) }
+  /** Phone-to-PC A2A task RPC controller (RAM-only). */
+  val a2aTasks by lazy {
+    A2aTaskController(pcConnect).also { ctrl ->
+      pcConnect.addOnUnpairedListener { ctrl.clear() }
+    }
+  }
 
   /** P4.7: what another app shared; the chat takes it once it is on screen (so after the app lock). */
   val sharedIn = MutableStateFlow<SharedIn?>(null)
@@ -720,6 +727,7 @@ class AppGraph(val app: Application) {
     deletedPages.clear() // an undo must not bring a page back after "forget everything"
     meetingRecorder.purgeAllForForget()
     pcConnect.forgetAll()
+    a2aTasks.clear()
     val state = safeIo { transparency.forgetEverything() } ?: return null
     actionGate.clear()
     lastContext.clear()

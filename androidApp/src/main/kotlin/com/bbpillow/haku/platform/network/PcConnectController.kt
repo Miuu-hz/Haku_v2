@@ -22,7 +22,9 @@ import com.bbpillow.haku.safeIo
 import com.bbpillow.haku.surface.settings.PcLinkConnStatus
 import com.bbpillow.haku.surface.settings.PendingPairingUi
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -343,6 +345,8 @@ class PcConnectController(private val app: Application) {
 
   @Volatile private var serviceRunning = false
   @Volatile private var activePendingPairing: PendingPairing? = null
+  private val activeLinkClient = AtomicReference<PcLinkClient?>(null)
+  private val unpairedListeners = CopyOnWriteArrayList<() -> Unit>()
 
   private val transitionMutex = Mutex()
   private val transitionGen = AtomicLong(0L)
@@ -432,6 +436,7 @@ class PcConnectController(private val app: Application) {
     activePendingPairing = null
     pairingOpSeq.incrementAndGet()
     val gen = coordinator.beginUnpair()
+    notifyUnpairedListeners()
     graph.scope.launch {
       coordinator.finishUnpair(
         gen = gen,
@@ -465,6 +470,21 @@ class PcConnectController(private val app: Application) {
       if (stalePending != null) {
         graph.scope.launch(Dispatchers.IO) { linkClient.cancelPairing(stalePending) }
       }
+    }
+    notifyUnpairedListeners()
+  }
+
+  fun addOnUnpairedListener(listener: () -> Unit) {
+    unpairedListeners.add(listener)
+  }
+
+  suspend fun sendTaskRpc(payloadUtf8: ByteArray): PcLinkTaskRpcResult {
+    val client = activeLinkClient.get()
+    if (!serviceRunning || !acceptingCalls || client == null || !client.running) {
+      return PcLinkTaskRpcResult.NotConnected
+    }
+    return withContext(Dispatchers.IO) {
+      client.sendTaskRpc(payloadUtf8)
     }
   }
 
@@ -623,6 +643,23 @@ class PcConnectController(private val app: Application) {
 
   internal fun setServiceRunning(running: Boolean) {
     serviceRunning = running
+  }
+
+  internal fun attachLinkClient(client: PcLinkClient) {
+    activeLinkClient.set(client)
+  }
+
+  internal fun detachLinkClient(client: PcLinkClient) {
+    activeLinkClient.compareAndSet(client, null)
+  }
+
+  internal fun hasActiveSession(): Boolean =
+    serviceRunning && acceptingCalls && activeLinkClient.get()?.hasActiveSession == true
+
+  private fun notifyUnpairedListeners() {
+    for (listener in unpairedListeners) {
+      runCatching { listener() }
+    }
   }
 
   internal fun onLinkStatusChanged(status: PcLinkConnStatus) {

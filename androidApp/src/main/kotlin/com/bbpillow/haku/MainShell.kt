@@ -94,6 +94,8 @@ import com.bbpillow.haku.platform.signals.CalendarWriter
 import com.bbpillow.haku.skill.McpServerRecord
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.network.external.A2aPageAttachmentOutput
+import com.bbpillow.haku.network.external.A2aTaskRules
 import com.bbpillow.haku.surface.chat.A2aIntroScreen
 import com.bbpillow.haku.surface.chat.AppointmentProposal
 import com.bbpillow.haku.surface.chat.AppointmentStatus
@@ -397,9 +399,16 @@ fun MainShell(
     settingsOpen = true
   }
   val meetingState by graph.meetingRecorder.state.collectAsState()
+  val pcState by graph.pcConnect.state.collectAsState()
   LaunchedEffect(Unit) { graph.meetingRecorder.refreshPending() }
   LaunchedEffect(Unit) { graph.purgeAttachmentsAtStart() } // M2: files of pages deleted in an earlier run
-  LaunchedEffect(Unit) { graph.pcConnect.autoConnectIfEnabled() }
+  LaunchedEffect(Unit) {
+    graph.pcConnect.refreshState()
+    graph.pcConnect.autoConnectIfEnabled()
+  }
+  LaunchedEffect(a2aOpen) {
+    if (a2aOpen) graph.pcConnect.refreshState()
+  }
   val shared by graph.sharedIn.collectAsState()
   LaunchedEffect(shared) {
     if (shared == null) return@LaunchedEffect
@@ -449,17 +458,32 @@ fun MainShell(
           onOpenMyData = { closeSettings(); switchTab(TAB_NOTES); notesSub = NotesSub.MEMORY },
           onOpenPlus = { plusOpen = true },
         )
-        a2aOpen -> A2aIntroScreen(
-          onBack = { a2aOpen = false },
-          onStartPairing = {
-            a2aOpen = false
-            chatOpen = false
-            llmFromChat = false
-            settingsPage.value = SettingsPage.PC_CONNECT
-            settingsOpen = true
-          },
-          contentPadding = FullScreenPadding,
-        )
+        a2aOpen -> if (pcState.pairedDesktopName != null) {
+          A2aTaskHost(
+            graph = graph,
+            activity = activity,
+            onBack = { a2aOpen = false },
+            onOpenProposals = {
+              a2aOpen = false
+              chatOpen = false
+              llmFromChat = false
+              settingsPage.value = SettingsPage.PC_CONNECT
+              settingsOpen = true
+            },
+          )
+        } else {
+          A2aIntroScreen(
+            onBack = { a2aOpen = false },
+            onStartPairing = {
+              a2aOpen = false
+              chatOpen = false
+              llmFromChat = false
+              settingsPage.value = SettingsPage.PC_CONNECT
+              settingsOpen = true
+            },
+            contentPadding = FullScreenPadding,
+          )
+        }
         editingTaskId != null -> TaskEditTab(
           graph = graph,
           id = editingTaskId!!,
@@ -495,6 +519,33 @@ fun MainShell(
                 resetChat()
                 askPage = ask
                 chatOpen = true
+              }
+            }
+          },
+          onSendToPc = { id ->
+            shellScope.launch {
+              graph.pcConnect.refreshState()
+              when (val prepared = graph.safeIo { A2aTaskRules.preparePageAttachment(pages, id) }) {
+                is A2aPageAttachmentOutput.Locked -> {
+                  Toast.makeText(
+                    activity,
+                    "หน้านี้ล็อกอยู่ (ในเครื่อง) ปลดล็อกก่อนหากต้องการแนบส่งให้คอม",
+                    Toast.LENGTH_LONG,
+                  ).show()
+                }
+                is A2aPageAttachmentOutput.Ready -> {
+                  graph.a2aTasks.setDraftAttachment(prepared)
+                  a2aOpen = true
+                }
+                is A2aPageAttachmentOutput.Empty -> {
+                  Toast.makeText(activity, "หน้านี้ยังไม่มีข้อความ", Toast.LENGTH_SHORT).show()
+                }
+                is A2aPageAttachmentOutput.NotFound -> {
+                  Toast.makeText(activity, "หน้านี้ถูกลบไปแล้ว", Toast.LENGTH_SHORT).show()
+                }
+                null -> {
+                  Toast.makeText(activity, "อ่านหน้าไม่สำเร็จ ลองอีกครั้ง", Toast.LENGTH_SHORT).show()
+                }
               }
             }
           },

@@ -107,6 +107,7 @@ fun PageScreen(
   attachments: AttachmentRendering? = null,
   /** TASK and JOURNAL pages: rows shown under the page properties. */
   extraRows: (@Composable () -> Unit)? = null,
+  onSendToPc: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val listState = rememberLazyListState()
@@ -176,6 +177,7 @@ fun PageScreen(
       aiExternal = props.aiExternal,
       onBack = onBack,
       onDeletePage = onDeletePage,
+      onSendToPc = onSendToPc,
     )
 
     if (saveError != null) {

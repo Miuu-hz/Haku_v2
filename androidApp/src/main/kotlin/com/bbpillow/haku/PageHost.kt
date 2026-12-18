@@ -111,6 +111,7 @@ internal fun PageHost(
   onBack: () -> Unit,
   onOpenTaskEditor: (taskId: String) -> Unit = {},
   onAskAboutPage: (pageId: String) -> Unit = {},
+  onSendToPc: (pageId: String) -> Unit = {},
 ) {
   // tasks behind linked TODO blocks and this TASK page; the single source for checked/due/assignee/status
   var linkedTasks by remember(pageId) { mutableStateOf<Map<String, TaskRecord>>(emptyMap()) }
@@ -764,6 +765,16 @@ internal fun PageHost(
     onTagsChange = { tags -> updateProps(liveProps.copy(tags = tags)) },
     onAiExternalChange = { on -> updateProps(liveProps.copy(aiExternal = on)) },
     onDeletePage = deletePage,
+    onSendToPc = {
+      if (!closing) {
+        graph.scope.launch {
+          val saved = flushNow()
+          if (saved) {
+            withContext(Dispatchers.Main) { onSendToPc(pageId) }
+          }
+        }
+      }
+    },
     attachments = rendering,
     onAttachImage = { blockId ->
       beforeAttach(blockId)
