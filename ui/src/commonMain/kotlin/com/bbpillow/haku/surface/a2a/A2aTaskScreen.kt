@@ -66,6 +66,7 @@ data class A2aTasksUiState(
   val refreshing: Boolean = false,
   val stoppingTaskIds: Set<String> = emptySet(),
   val loadingResultTaskIds: Set<String> = emptySet(),
+  val failedResultTaskIds: Set<String> = emptySet(),
   val error: String? = null,
 )
 
@@ -300,6 +301,7 @@ fun A2aTaskScreen(
     val task = state.tasks.firstOrNull { it.taskId == taskId }
     val cached = state.results[taskId]
     val loading = taskId in state.loadingResultTaskIds
+    val failed = taskId in state.failedResultTaskIds && cached == null
     val bodyText = when {
       cached != null -> cached
       loading -> "กำลังโหลดผลลัพธ์…"
@@ -315,20 +317,29 @@ fun A2aTaskScreen(
         )
       },
       text = {
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 360.dp)
-            .background(HakuColors.SurfaceSubtle, HakuRadius.Small)
-            .border(1.dp, HakuColors.Line, HakuRadius.Small)
-            .verticalScroll(rememberScrollState())
-            .padding(12.dp),
-        ) {
-          Text(
-            text = bodyText,
-            style = MaterialTheme.typography.bodySmall,
-            color = HakuColors.Ink,
-          )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (failed) {
+            Text(
+              text = "โหลดผลเต็มไม่สำเร็จ แสดงตัวอย่างแทน",
+              style = MaterialTheme.typography.bodySmall,
+              color = HakuColors.OrangeInk,
+            )
+          }
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(max = 360.dp)
+              .background(HakuColors.SurfaceSubtle, HakuRadius.Small)
+              .border(1.dp, HakuColors.Line, HakuRadius.Small)
+              .verticalScroll(rememberScrollState())
+              .padding(12.dp),
+          ) {
+            Text(
+              text = bodyText,
+              style = MaterialTheme.typography.bodySmall,
+              color = HakuColors.Ink,
+            )
+          }
         }
       },
       confirmButton = {
