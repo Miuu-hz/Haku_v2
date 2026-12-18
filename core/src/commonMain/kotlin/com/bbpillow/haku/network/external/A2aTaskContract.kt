@@ -5,10 +5,23 @@ import com.bbpillow.haku.page.PageRepository
 import com.bbpillow.haku.page.editor.GraphemeBoundary
 import com.bbpillow.haku.page.editor.PageEditorState
 
+/** Execution mode of a PC-side A2A task on the shared wire protocol. */
+enum class A2aTaskMode(val wire: String) {
+  THINK("think"),
+  WORKSPACE("workspace"),
+  ;
+
+  companion object {
+    fun fromWire(value: String?): A2aTaskMode? =
+      if (value == null) null else entries.firstOrNull { it.wire == value }
+  }
+}
+
 /** Lifecycle state of a PC-side A2A task on the shared wire protocol. */
 enum class A2aTaskState(val wire: String) {
   QUEUED("queued"),
   RUNNING("running"),
+  WAITING_APPROVAL("waiting_approval"),
   DONE("done"),
   FAILED("failed"),
   STOPPED("stopped"),
@@ -17,8 +30,36 @@ enum class A2aTaskState(val wire: String) {
   val isTerminal: Boolean
     get() = this == DONE || this == FAILED || this == STOPPED
 
+  val isActive: Boolean
+    get() = this == QUEUED || this == RUNNING || this == WAITING_APPROVAL
+
   companion object {
     fun fromWire(value: String?): A2aTaskState? =
+      if (value == null) null else entries.firstOrNull { it.wire == value }
+  }
+}
+
+/** Type of workspace action awaiting user approval on the phone. */
+enum class A2aApprovalKind(val wire: String) {
+  FILE_EDIT("file_edit"),
+  FILE_WRITE("file_write"),
+  FILE_READ("file_read"),
+  ;
+
+  companion object {
+    fun fromWire(value: String?): A2aApprovalKind? =
+      if (value == null) null else entries.firstOrNull { it.wire == value }
+  }
+}
+
+/** User decision returned from the phone for a pending workspace approval request. */
+enum class A2aApprovalDecision(val wire: String) {
+  ALLOW("allow"),
+  DENY("deny"),
+  ;
+
+  companion object {
+    fun fromWire(value: String?): A2aApprovalDecision? =
       if (value == null) null else entries.firstOrNull { it.wire == value }
   }
 }
@@ -54,6 +95,45 @@ data class A2aTaskStartInput(
   val prompt: String,
   val project: String = A2aTaskLimits.DEFAULT_PROJECT,
   val attachment: A2aTaskAttachmentInput? = null,
+  val mode: A2aTaskMode = A2aTaskMode.THINK,
+)
+
+/** Compact approval metadata embedded in [A2aTaskSummaryRecord] while `state == WAITING_APPROVAL`. */
+data class A2aApprovalSummaryRecord(
+  val approvalId: String,
+  val kind: A2aApprovalKind,
+  val tool: String,
+  val relativePath: String,
+  val isNewFile: Boolean = false,
+  val linesAdded: Int = 0,
+  val linesRemoved: Int = 0,
+  val createdAtMs: Long,
+  val expiresAtMs: Long,
+)
+
+/** Full approval payload fetched via `approval.get` before prompting biometric consent. */
+data class A2aApprovalDetailRecord(
+  val approvalId: String,
+  val taskId: String,
+  val workspaceName: String? = null,
+  val kind: A2aApprovalKind,
+  val tool: String,
+  val relativePath: String,
+  val isNewFile: Boolean = false,
+  val replaceAll: Boolean = false,
+  val diffText: String,
+  val linesAdded: Int = 0,
+  val linesRemoved: Int = 0,
+  val command: String? = null,
+  val createdAtMs: Long,
+  val expiresAtMs: Long,
+)
+
+/** Configured PC workspace status returned by `workspace.info`. */
+data class A2aWorkspaceInfoRecord(
+  val configured: Boolean,
+  val name: String? = null,
+  val capabilities: List<String> = emptyList(),
 )
 
 /** Shared wire summary record for one A2A task (`TaskSummary`). */
@@ -72,6 +152,10 @@ data class A2aTaskSummaryRecord(
   val errorMessage: String? = null,
   val proposalMessage: String? = null,
   val queuePosition: Int = 0,
+  val mode: A2aTaskMode = A2aTaskMode.THINK,
+  val workspaceName: String? = null,
+  val pendingApproval: A2aApprovalSummaryRecord? = null,
+  val approvalCount: Int = 0,
 )
 
 /** Full or partial task result returned by `task.result`. */
@@ -91,6 +175,8 @@ sealed interface A2aTaskRpcOutput {
   data class Task(val task: A2aTaskSummaryRecord) : A2aTaskRpcOutput
   data class TaskList(val tasks: List<A2aTaskSummaryRecord>) : A2aTaskRpcOutput
   data class TaskResult(val result: A2aTaskResultOutput) : A2aTaskRpcOutput
+  data class WorkspaceInfo(val workspace: A2aWorkspaceInfoRecord) : A2aTaskRpcOutput
+  data class ApprovalDetail(val approval: A2aApprovalDetailRecord) : A2aTaskRpcOutput
   data class Error(val error: A2aTaskErrorOutput) : A2aTaskRpcOutput
 }
 
@@ -124,6 +210,9 @@ object A2aTaskLimits {
   const val OP_TASK_STATUS = "task.status"
   const val OP_TASK_RESULT = "task.result"
   const val OP_TASK_STOP = "task.stop"
+  const val OP_WORKSPACE_INFO = "workspace.info"
+  const val OP_APPROVAL_GET = "approval.get"
+  const val OP_APPROVAL_RESPOND = "approval.respond"
 
   const val DEFAULT_PROJECT = "all"
 
@@ -137,6 +226,10 @@ object A2aTaskLimits {
   const val MAX_TITLE_CHARS = 80
   const val MAX_RECENT_TASKS = 20
   const val MAX_ACTIVE_TASKS = 5
+
+  const val MAX_APPROVAL_DIFF_CHARS = 32_000
+  const val MAX_APPROVALS_PER_TASK = 20
+  const val APPROVAL_TIMEOUT_MS = 90_000L
 }
 
 /** Pure-Kotlin validation, outbound preview assembly, and fail-closed page attachment preparation. */
