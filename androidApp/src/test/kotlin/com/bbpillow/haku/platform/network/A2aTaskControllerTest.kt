@@ -259,4 +259,35 @@ class A2aTaskControllerTest {
 
   private fun taskResultResponseJson(taskId: String, state: String, resultText: String): String =
     """{"v":1,"ok":true,"task":${taskSummaryJson(taskId, state)},"resultText":"$resultText"}"""
+
+  @Test
+  fun doubleConfirmWhileAttachmentIsCheckedSendsOnce() = runBlocking {
+    val rpcCalls = AtomicInteger(0)
+    val checkEntered = CompletableDeferred<Unit>()
+    val releaseCheck = CompletableDeferred<Unit>()
+    val ready = A2aPageAttachmentOutput.Ready("p-1", A2aTaskAttachmentInput(title = "t", text = "เนื้อหา"))
+    val controller = A2aTaskController(
+      sendRpc = {
+        rpcCalls.incrementAndGet()
+        PcLinkTaskRpcResult.Ok(taskResponseJson("t-1", "queued").toByteArray(Charsets.UTF_8))
+      },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      stateStore = A2aTaskStateStore(),
+      mainDispatcher = testMainDispatcher,
+      preparePageAttachment = {
+        checkEntered.complete(Unit)
+        releaseCheck.await()
+        ready
+      },
+    )
+    val input = A2aTaskStartInput(clientTaskId = "c-1", prompt = "ช่วยสรุป", attachment = ready.attachment)
+    val first = launch(Dispatchers.Default) { controller.startTask(input, attachmentPageId = "p-1") }
+    checkEntered.await()
+    val second = kotlinx.coroutines.withTimeout(2_000) { controller.startTask(input.copy(clientTaskId = "c-2"), attachmentPageId = "p-1") }
+    assertNull(second, "a second confirm during the attachment check must be ignored")
+    releaseCheck.complete(Unit)
+    first.join()
+    assertEquals(1, rpcCalls.get())
+  }
 }
