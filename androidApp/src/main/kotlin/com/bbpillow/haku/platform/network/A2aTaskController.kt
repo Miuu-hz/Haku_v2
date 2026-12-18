@@ -96,14 +96,16 @@ class A2aTaskController internal constructor(
     }
   }
 
+  private var startBusy = false
+
   fun clear() {
-    val clearGen = generation.incrementAndGet()
+    generation.incrementAndGet()
     mainScope.launch {
-      if (generation.get() == clearGen) {
-        pinnedResults.clear()
-        stateStore.clear()
-        _state.value = A2aTasksUiState()
-      }
+      // bump again on Main: an op that started between the off-Main bump and this wipe must not commit after it
+      generation.incrementAndGet()
+      pinnedResults.clear()
+      stateStore.clear()
+      _state.value = A2aTasksUiState()
     }
   }
 
@@ -136,7 +138,10 @@ class A2aTaskController internal constructor(
     onAttachmentRejected: ((A2aPageAttachmentOutput) -> Unit)? = null,
   ): A2aTaskSummaryRecord? = withContext(mainDispatcher) {
     val opGen = generation.get()
-    if (_state.value.starting) return@withContext null
+    if (_state.value.starting || startBusy) return@withContext null
+    // ponytail: Main-only flag covers the attachment check before `starting` is set (double tap on confirm)
+    startBusy = true
+    try {
 
     val pageIdToVerify = attachmentPageId
       ?: if (input.attachment != null) _state.value.draftAttachment?.pageId else null
@@ -218,6 +223,9 @@ class A2aTaskController internal constructor(
       if (generation.get() == opGen) {
         _state.update { it.copy(starting = false) }
       }
+    }
+    } finally {
+      startBusy = false
     }
   }
 
