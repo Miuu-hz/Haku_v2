@@ -181,8 +181,9 @@ class PcLinkClientTest {
         keys.kP2m, link.pairId, sid, PcLinkConstants.DIR_P2M, 2L, req2,
         """{"jsonrpc":"2.0","id":2,"method":"ping"}""".toByteArray(),
       )
-      val flippedLast = if (env.ct.last() == 'A') 'B' else 'A'
-      val tampered = env.copy(ct = env.ct.dropLast(1) + flippedLast)
+      val mid = env.ct.length / 2 // not the last char: it can hold only padding bits
+      val flipped = if (env.ct[mid] == 'A') 'B' else 'A'
+      val tampered = env.copy(ct = env.ct.substring(0, mid) + flipped + env.ct.substring(mid + 1))
       PcLinkHttpResponse(200, encodeEnvelope(tampered))
     }
     // 3) Replayed seq=1
@@ -1965,8 +1966,10 @@ class PcLinkClientTest {
         reqId = reqId,
         plaintextUtf8 = """{"v":1,"ok":true,"tasks":[]}""".toByteArray(Charsets.UTF_8),
       )
-      val flipped = if (env.ct.last() == 'A') 'B' else 'A'
-      PcLinkHttpResponse(200, encodeEnvelope(env.copy(ct = env.ct.dropLast(1) + flipped)))
+      // flip a middle char: the last base64 char can hold only padding bits, so changing it may not change the bytes
+      val i = env.ct.length / 2
+      val flipped = if (env.ct[i] == 'A') 'B' else 'A'
+      PcLinkHttpResponse(200, encodeEnvelope(env.copy(ct = env.ct.substring(0, i) + flipped + env.ct.substring(i + 1))))
     }
     val tamperedRes = client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray())
     assertTrue(tamperedRes is PcLinkTaskRpcResult.BadReply)

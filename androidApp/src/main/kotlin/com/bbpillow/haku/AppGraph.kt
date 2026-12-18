@@ -204,6 +204,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.Path.Companion.toPath
 
+/** Notification tap target for an A2A PC workspace approval request. */
+data class A2aApprovalNavTarget(val taskId: String, val approvalId: String)
+
 /**
  * Manual DI (P3.6): one SQLite connection (CaptureController's, `noBackupFilesDir/haku.db`), the stores over it and the
  * presenters, each built once. Stores and memory files are not thread-safe, so every call goes through [io], which runs
@@ -228,6 +231,8 @@ class AppGraph(val app: Application) {
   val openPageId = MutableStateFlow<String?>(null)
   /** PC-connect notification tap: opens Settings -> เชื่อมคอม once on screen (after the app lock). */
   val openPcConnect = MutableStateFlow(false)
+  /** A2A approval notification tap: opens [A2aTaskHost] and loads that approval once on screen (after the app lock). */
+  val openA2aApproval = MutableStateFlow<A2aApprovalNavTarget?>(null)
 
   /** On-device meeting recording & transcription controller (foreground service + pending PCM state). */
   val meetingRecorder by lazy { MeetingRecorderController(app) }
@@ -240,8 +245,19 @@ class AppGraph(val app: Application) {
       preparePageAttachment = { pageId ->
         safeIo { com.bbpillow.haku.network.external.A2aTaskRules.preparePageAttachment(pages, pageId) }
       },
+      onCancelApprovalNotification = { approvalId ->
+        if (approvalId == null) {
+          com.bbpillow.haku.platform.notify.A2aApprovalNotifier.cancelAll(app)
+        } else {
+          com.bbpillow.haku.platform.notify.A2aApprovalNotifier.cancel(app, approvalId)
+        }
+      },
     ).also { ctrl ->
-      pcConnect.addOnUnpairedListener { ctrl.clear() }
+      pcConnect.addOnUnpairedListener {
+        openA2aApproval.value = null
+        ctrl.clear()
+        com.bbpillow.haku.platform.notify.A2aApprovalNotifier.cancelAll(app)
+      }
     }
   }
 
@@ -732,7 +748,9 @@ class AppGraph(val app: Application) {
     deletedPages.clear() // an undo must not bring a page back after "forget everything"
     meetingRecorder.purgeAllForForget()
     pcConnect.forgetAll()
+    openA2aApproval.value = null
     a2aTasks.clear()
+    com.bbpillow.haku.platform.notify.A2aApprovalNotifier.cancelAll(app)
     val state = safeIo { transparency.forgetEverything() } ?: return null
     actionGate.clear()
     lastContext.clear()

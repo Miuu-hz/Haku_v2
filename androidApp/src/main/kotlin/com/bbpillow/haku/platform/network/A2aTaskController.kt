@@ -1,14 +1,19 @@
 package com.bbpillow.haku.platform.network
 
 import android.util.Log
+import com.bbpillow.haku.network.external.A2aApprovalDecision
+import com.bbpillow.haku.network.external.A2aApprovalDetailRecord
 import com.bbpillow.haku.network.external.A2aPageAttachmentOutput
 import com.bbpillow.haku.network.external.A2aTaskJson
 import com.bbpillow.haku.network.external.A2aTaskLimits
+import com.bbpillow.haku.network.external.A2aTaskMode
 import com.bbpillow.haku.network.external.A2aTaskRpcOutput
 import com.bbpillow.haku.network.external.A2aTaskRules
 import com.bbpillow.haku.network.external.A2aTaskStartInput
+import com.bbpillow.haku.network.external.A2aTaskState
 import com.bbpillow.haku.network.external.A2aTaskStateStore
 import com.bbpillow.haku.network.external.A2aTaskSummaryRecord
+import com.bbpillow.haku.network.external.A2aWorkspaceInfoRecord
 import com.bbpillow.haku.surface.a2a.A2aDraftAttachmentUi
 import com.bbpillow.haku.surface.a2a.A2aTasksUiState
 import java.util.concurrent.atomic.AtomicLong
@@ -25,8 +30,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Coordinates phone-to-PC A2A task RPCs (`task.start`, `task.status`, `task.result`, `task.stop`)
- * over the active [PcConnectController] session, backed by RAM-only [A2aTaskStateStore].
+ * Coordinates phone-to-PC A2A task RPCs (`task.start`, `task.status`, `task.result`, `task.stop`,
+ * `workspace.info`, `approval.get`, `approval.respond`) over the active [PcConnectController]
+ * session, backed by RAM-only [A2aTaskStateStore].
  * All [A2aTaskStateStore] mutations are serialized onto [mainDispatcher].
  */
 class A2aTaskController internal constructor(
@@ -37,16 +43,19 @@ class A2aTaskController internal constructor(
   private val stateStore: A2aTaskStateStore = A2aTaskStateStore(),
   private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
   private val sessionReopenWaitMs: Long = SESSION_REOPEN_WAIT_MS,
+  private val onCancelApprovalNotification: (approvalId: String?) -> Unit = {},
   private val log: (String) -> Unit = {},
 ) {
   constructor(
     pcConnect: PcConnectController,
     preparePageAttachment: (suspend (pageId: String) -> A2aPageAttachmentOutput?)? = null,
+    onCancelApprovalNotification: (approvalId: String?) -> Unit = {},
   ) : this(
     sendRpc = pcConnect::sendTaskRpc,
     hasActiveSession = pcConnect::hasActiveSession,
     isConnectionEnabled = { pcConnect.state.value.enabled },
     preparePageAttachment = preparePageAttachment,
+    onCancelApprovalNotification = onCancelApprovalNotification,
     log = { msg -> Log.i(TAG, msg) },
   )
 
@@ -58,7 +67,57 @@ class A2aTaskController internal constructor(
   private val _state = MutableStateFlow(A2aTasksUiState())
   val state: StateFlow<A2aTasksUiState> = _state.asStateFlow()
 
+  private val _pendingApprovalTarget = MutableStateFlow<Pair<String, String>?>(null)
+  val pendingApprovalTarget: StateFlow<Pair<String, String>?> = _pendingApprovalTarget.asStateFlow()
+
   fun hasActiveTasks(): Boolean = stateStore.hasActiveTasks()
+
+  fun setSelectedMode(mode: A2aTaskMode) {
+    val opGen = generation.get()
+    mainScope.launch {
+      if (generation.get() == opGen) {
+        val allowed = mode == A2aTaskMode.THINK || _state.value.workspaceInfo?.configured == true
+        if (allowed) {
+          _state.update { it.copy(selectedMode = mode, error = null) }
+        }
+      }
+    }
+  }
+
+  fun requestApprovalOpen(taskId: String, approvalId: String) {
+    if (taskId.isBlank() || approvalId.isBlank()) return
+    _pendingApprovalTarget.value = taskId to approvalId
+  }
+
+  fun consumePendingApprovalTarget(target: Pair<String, String>) {
+    _pendingApprovalTarget.compareAndSet(target, null)
+  }
+
+  fun dismissApprovalSheet() {
+    val opGen = generation.get()
+    mainScope.launch {
+      if (generation.get() == opGen) {
+        stateStore.putActiveApprovalDetail(null)
+        _state.update { it.copy(activeApprovalDetail = null) }
+      }
+    }
+  }
+
+  fun onApprovalWakeup(taskId: String, approvalId: String) {
+    if (taskId.isBlank() || approvalId.isBlank()) return
+    val opGen = generation.get()
+    log("approval.wakeup taskId=$taskId approvalId=$approvalId")
+    mainScope.launch {
+      if (generation.get() != opGen) return@launch
+      if (!isConnectionEnabled() || !hasActiveSession()) return@launch
+      refreshTask(taskId)
+      if (generation.get() != opGen) return@launch
+      val currentTask = stateStore.task(taskId)
+      if (currentTask == null || (currentTask.state == A2aTaskState.WAITING_APPROVAL && currentTask.pendingApproval?.approvalId == approvalId)) {
+        loadApprovalDetail(taskId, approvalId)
+      }
+    }
+  }
 
   fun setDraftPrompt(prompt: String) {
     val opGen = generation.get()
@@ -97,12 +156,17 @@ class A2aTaskController internal constructor(
   }
 
   private var startBusy = false
+  private var respondingApprovalBusy: String? = null
 
   fun clear() {
     generation.incrementAndGet()
+    _pendingApprovalTarget.value = null
+    onCancelApprovalNotification(null)
     mainScope.launch {
       // bump again on Main: an op that started between the off-Main bump and this wipe must not commit after it
       generation.incrementAndGet()
+      startBusy = false
+      respondingApprovalBusy = null
       pinnedResults.clear()
       stateStore.clear()
       _state.value = A2aTasksUiState()
@@ -203,6 +267,7 @@ class A2aTaskController internal constructor(
               draftAttachment = null,
               tasks = stateStore.tasks(),
               results = mergedResultsLocked(),
+              activeApprovalDetail = stateStore.activeApprovalDetail(),
               error = null,
             )
           }
@@ -253,11 +318,14 @@ class A2aTaskController internal constructor(
       val decoded = A2aTaskJson.decodeResponse(String(rpc.bodyUtf8, Charsets.UTF_8))
       when (decoded) {
         is A2aTaskRpcOutput.TaskList -> {
+          val beforeIds = activeApprovalIdsLocked()
           stateStore.mergeTaskList(decoded.tasks)
+          cancelStaleApprovalNotifications(beforeIds)
           _state.update {
             it.copy(
               tasks = stateStore.tasks(),
               results = mergedResultsLocked(),
+              activeApprovalDetail = stateStore.activeApprovalDetail(),
               error = if (silent) it.error else null,
             )
           }
@@ -303,12 +371,15 @@ class A2aTaskController internal constructor(
     }
     when (val decoded = A2aTaskJson.decodeResponse(String(rpc.bodyUtf8, Charsets.UTF_8))) {
       is A2aTaskRpcOutput.Task -> {
+        val beforeIds = activeApprovalIdsLocked()
         mutationSeq.incrementAndGet()
         stateStore.mergeTask(decoded.task)
+        cancelStaleApprovalNotifications(beforeIds)
         _state.update {
           it.copy(
             tasks = stateStore.tasks(),
             results = mergedResultsLocked(),
+            activeApprovalDetail = stateStore.activeApprovalDetail(),
             error = null,
           )
         }
@@ -371,6 +442,7 @@ class A2aTaskController internal constructor(
             it.copy(
               tasks = stateStore.tasks(),
               results = mergedResultsLocked(),
+              activeApprovalDetail = stateStore.activeApprovalDetail(),
               failedResultTaskIds = it.failedResultTaskIds - taskId,
               error = null,
             )
@@ -420,13 +492,16 @@ class A2aTaskController internal constructor(
       }
       when (val decoded = A2aTaskJson.decodeResponse(String(rpc.bodyUtf8, Charsets.UTF_8))) {
         is A2aTaskRpcOutput.Task -> {
+          val beforeIds = activeApprovalIdsLocked()
           mutationSeq.incrementAndGet()
           stateStore.mergeTask(decoded.task)
+          cancelStaleApprovalNotifications(beforeIds)
           log("task.stop ok taskId=${decoded.task.taskId} state=${decoded.task.state}")
           _state.update {
             it.copy(
               tasks = stateStore.tasks(),
               results = mergedResultsLocked(),
+              activeApprovalDetail = stateStore.activeApprovalDetail(),
               error = null,
             )
           }
@@ -446,6 +521,234 @@ class A2aTaskController internal constructor(
     } finally {
       if (generation.get() == opGen) {
         _state.update { it.copy(stoppingTaskIds = it.stoppingTaskIds - taskId) }
+      }
+    }
+  }
+
+  suspend fun refreshWorkspaceInfo(silent: Boolean = true): A2aWorkspaceInfoRecord? = withContext(mainDispatcher) {
+    val opGen = generation.get()
+    val payload = A2aTaskJson.encodeWorkspaceInfoRequest().toByteArray(Charsets.UTF_8)
+    val rpc = sendWithSessionRetry(payload)
+    if (generation.get() != opGen) return@withContext null
+    if (rpc !is PcLinkTaskRpcResult.Ok) {
+      if (!silent) {
+        log("workspace.info failed result=${rpc::class.simpleName}")
+        _state.update { it.copy(error = mapTransportError(rpc)) }
+      }
+      return@withContext null
+    }
+    when (val decoded = A2aTaskJson.decodeResponse(String(rpc.bodyUtf8, Charsets.UTF_8))) {
+      is A2aTaskRpcOutput.WorkspaceInfo -> {
+        stateStore.putWorkspaceInfo(decoded.workspace)
+        log("workspace.info ok configured=${decoded.workspace.configured} caps=${decoded.workspace.capabilities.size}")
+        _state.update {
+          it.copy(
+            workspaceInfo = decoded.workspace,
+            selectedMode = if (decoded.workspace.configured) it.selectedMode else A2aTaskMode.THINK,
+            error = if (silent) it.error else null,
+          )
+        }
+        decoded.workspace
+      }
+      is A2aTaskRpcOutput.Error -> {
+        if (!silent) {
+          log("workspace.info error code=${decoded.error.code}")
+          _state.update { it.copy(error = decoded.error.message.ifBlank { mapRpcErrorCode(decoded.error.code) }) }
+        }
+        null
+      }
+      else -> {
+        if (!silent) {
+          log("workspace.info bad_reply")
+          _state.update { it.copy(error = MSG_BAD_REPLY) }
+        }
+        null
+      }
+    }
+  }
+
+  suspend fun loadApprovalDetail(taskId: String, approvalId: String): A2aApprovalDetailRecord? = withContext(mainDispatcher) {
+    if (taskId.isBlank() || approvalId.isBlank()) return@withContext null
+    val opGen = generation.get()
+    if (_state.value.loadingApprovalId == approvalId) return@withContext null
+    _state.update { it.copy(loadingApprovalId = approvalId, error = null) }
+    try {
+      val cachedTask = stateStore.task(taskId)
+      if (cachedTask != null &&
+        (cachedTask.state != A2aTaskState.WAITING_APPROVAL ||
+          (cachedTask.pendingApproval != null && cachedTask.pendingApproval?.approvalId != approvalId))
+      ) {
+        refreshTask(taskId)
+        if (generation.get() != opGen) return@withContext null
+      }
+      val payload = A2aTaskJson.encodeApprovalGetRequest(taskId, approvalId).toByteArray(Charsets.UTF_8)
+      val rpc = sendWithSessionRetry(payload)
+      if (generation.get() != opGen) return@withContext null
+      if (rpc !is PcLinkTaskRpcResult.Ok) {
+        log("approval.get failed taskId=$taskId approvalId=$approvalId result=${rpc::class.simpleName}")
+        _state.update { it.copy(error = mapTransportError(rpc)) }
+        return@withContext null
+      }
+      when (val decoded = A2aTaskJson.decodeResponse(String(rpc.bodyUtf8, Charsets.UTF_8))) {
+        is A2aTaskRpcOutput.ApprovalDetail -> {
+          stateStore.putActiveApprovalDetail(decoded.approval)
+          val stored = stateStore.activeApprovalDetail()
+          log("approval.get ok taskId=$taskId approvalId=$approvalId kind=${decoded.approval.kind.wire}")
+          _state.update {
+            it.copy(
+              activeApprovalDetail = stored,
+              error = null,
+            )
+          }
+          stored
+        }
+        is A2aTaskRpcOutput.Error -> {
+          log("approval.get error taskId=$taskId approvalId=$approvalId code=${decoded.error.code}")
+          val msg = decoded.error.message.ifBlank { mapRpcErrorCode(decoded.error.code) }
+          if (decoded.error.code == "approval_expired" ||
+            decoded.error.code == "approval_not_found" ||
+            decoded.error.code == "not_found"
+          ) {
+            if (stateStore.activeApprovalDetail()?.approvalId == approvalId) {
+              stateStore.putActiveApprovalDetail(null)
+            }
+            onCancelApprovalNotification(approvalId)
+            _state.update {
+              it.copy(
+                activeApprovalDetail = stateStore.activeApprovalDetail(),
+                error = msg,
+              )
+            }
+            refreshTasks(silent = true)
+          } else {
+            _state.update { it.copy(error = msg) }
+          }
+          null
+        }
+        else -> {
+          log("approval.get bad_reply taskId=$taskId approvalId=$approvalId")
+          _state.update { it.copy(error = MSG_BAD_REPLY) }
+          null
+        }
+      }
+    } finally {
+      if (generation.get() == opGen) {
+        _state.update { it.copy(loadingApprovalId = null) }
+      }
+    }
+  }
+
+  suspend fun respondApproval(
+    taskId: String,
+    approvalId: String,
+    decision: A2aApprovalDecision,
+  ): A2aTaskSummaryRecord? = withContext(mainDispatcher) {
+    if (taskId.isBlank() || approvalId.isBlank()) return@withContext null
+    val opGen = generation.get()
+    if (respondingApprovalBusy != null || _state.value.respondingApprovalId != null) {
+      return@withContext null
+    }
+    respondingApprovalBusy = approvalId
+    _state.update { it.copy(respondingApprovalId = approvalId, error = null) }
+    try {
+      val payload = A2aTaskJson.encodeApprovalRespondRequest(taskId, approvalId, decision).toByteArray(Charsets.UTF_8)
+      val rpc = sendWithSessionRetry(payload)
+      if (generation.get() != opGen) return@withContext null
+      if (rpc !is PcLinkTaskRpcResult.Ok) {
+        log("approval.respond failed taskId=$taskId approvalId=$approvalId decision=${decision.wire} result=${rpc::class.simpleName}")
+        _state.update { it.copy(error = mapTransportError(rpc)) }
+        return@withContext null
+      }
+      when (val decoded = A2aTaskJson.decodeResponse(String(rpc.bodyUtf8, Charsets.UTF_8))) {
+        is A2aTaskRpcOutput.Task -> {
+          mutationSeq.incrementAndGet()
+          stateStore.mergeTask(decoded.task)
+          if (stateStore.activeApprovalDetail()?.approvalId == approvalId) {
+            stateStore.putActiveApprovalDetail(null)
+          }
+          onCancelApprovalNotification(approvalId)
+          log("approval.respond ok taskId=${decoded.task.taskId} approvalId=$approvalId decision=${decision.wire} state=${decoded.task.state}")
+          _state.update {
+            it.copy(
+              tasks = stateStore.tasks(),
+              results = mergedResultsLocked(),
+              activeApprovalDetail = stateStore.activeApprovalDetail(),
+              error = null,
+            )
+          }
+          decoded.task
+        }
+        is A2aTaskRpcOutput.Error -> {
+          log("approval.respond error taskId=$taskId approvalId=$approvalId decision=${decision.wire} code=${decoded.error.code}")
+          val msg = decoded.error.message.ifBlank { mapRpcErrorCode(decoded.error.code) }
+          if (decoded.error.code == "approval_expired" || decoded.error.code == "approval_not_found") {
+            if (stateStore.activeApprovalDetail()?.approvalId == approvalId) {
+              stateStore.putActiveApprovalDetail(null)
+            }
+            onCancelApprovalNotification(approvalId)
+            _state.update {
+              it.copy(
+                activeApprovalDetail = stateStore.activeApprovalDetail(),
+                error = msg,
+              )
+            }
+            refreshTasks(silent = true)
+          } else {
+            _state.update { it.copy(error = msg) }
+          }
+          null
+        }
+        else -> {
+          log("approval.respond bad_reply taskId=$taskId approvalId=$approvalId")
+          _state.update { it.copy(error = MSG_BAD_REPLY) }
+          null
+        }
+      }
+    } finally {
+      if (generation.get() == opGen) {
+        respondingApprovalBusy = null
+        _state.update { it.copy(respondingApprovalId = null) }
+      }
+    }
+  }
+
+  internal fun approveWithBiometricGate(
+    taskId: String,
+    approvalId: String,
+    isBiometricAvailable: () -> Boolean,
+    promptBiometric: (onResult: (Boolean) -> Unit) -> Unit,
+    onUnavailable: () -> Unit,
+    scope: CoroutineScope = mainScope,
+  ) {
+    if (_state.value.respondingApprovalId != null || respondingApprovalBusy != null) return
+    if (!isBiometricAvailable()) {
+      onUnavailable()
+      return
+    }
+    promptBiometric { passed ->
+      if (passed) {
+        scope.launch {
+          respondApproval(taskId, approvalId, A2aApprovalDecision.ALLOW)
+        }
+      }
+    }
+  }
+
+  private fun activeApprovalIdsLocked(): Set<String> = buildSet {
+    stateStore.tasks().forEach { task ->
+      if (task.state == A2aTaskState.WAITING_APPROVAL) {
+        task.pendingApproval?.approvalId?.let(::add)
+      }
+    }
+    stateStore.activeApprovalDetail()?.approvalId?.let(::add)
+  }
+
+  private fun cancelStaleApprovalNotifications(beforeIds: Set<String>) {
+    if (beforeIds.isEmpty()) return
+    val afterIds = activeApprovalIdsLocked()
+    for (id in beforeIds) {
+      if (id !in afterIds) {
+        onCancelApprovalNotification(id)
       }
     }
   }
@@ -510,6 +813,9 @@ class A2aTaskController internal constructor(
     "queue_full" -> "คิวงานบนคอมเต็มแล้ว กรุณารอสักครู่"
     "not_found" -> "ไม่พบงานนี้บนคอม"
     "bad_request" -> "คำสั่งไม่ถูกต้อง"
+    "workspace_not_configured" -> "ยังไม่ได้เลือกโฟลเดอร์ทำงานบนคอม กรุณาตั้งค่าใน Haku Desktop ก่อน"
+    "approval_expired" -> "คำขออนุมัตินี้หมดเวลาหรือถูกดำเนินการไปแล้ว"
+    "approval_not_found" -> "ไม่พบคำขออนุมัตินี้บนคอม"
     else -> "คอมทำงานไม่สำเร็จ"
   }
 
