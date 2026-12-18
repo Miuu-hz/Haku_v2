@@ -1,0 +1,253 @@
+package com.bbpillow.haku.network.external
+
+import com.bbpillow.haku.page.PageContextSource
+import com.bbpillow.haku.page.PageRepository
+import com.bbpillow.haku.page.editor.GraphemeBoundary
+import com.bbpillow.haku.page.editor.PageEditorState
+
+/** Lifecycle state of a PC-side A2A task on the shared wire protocol. */
+enum class A2aTaskState(val wire: String) {
+  QUEUED("queued"),
+  RUNNING("running"),
+  DONE("done"),
+  FAILED("failed"),
+  STOPPED("stopped"),
+  ;
+
+  val isTerminal: Boolean
+    get() = this == DONE || this == FAILED || this == STOPPED
+
+  companion object {
+    fun fromWire(value: String?): A2aTaskState? =
+      if (value == null) null else entries.firstOrNull { it.wire == value }
+  }
+}
+
+/** Delivery state of the resulting PC-to-phone note proposal for a finished task. */
+enum class A2aProposalState(val wire: String) {
+  NONE("none"),
+  SENDING("sending"),
+  NEEDS_CONSENT("needs_consent"),
+  DELIVERED("delivered"),
+  PENDING_DELIVERY("pending_delivery"),
+  FAILED("failed"),
+  ;
+
+  val isInFlight: Boolean
+    get() = this == SENDING || this == NEEDS_CONSENT
+
+  companion object {
+    fun fromWire(value: String?): A2aProposalState? =
+      if (value == null) null else entries.firstOrNull { it.wire == value }
+  }
+}
+
+/** Optional page or text attachment bundled into an outbound `task.start` request. */
+data class A2aTaskAttachmentInput(
+  val title: String? = null,
+  val text: String,
+)
+
+/** Input payload for initiating a PC-side A2A task (`task.start`). */
+data class A2aTaskStartInput(
+  val clientTaskId: String,
+  val prompt: String,
+  val project: String = A2aTaskLimits.DEFAULT_PROJECT,
+  val attachment: A2aTaskAttachmentInput? = null,
+)
+
+/** Shared wire summary record for one A2A task (`TaskSummary`). */
+data class A2aTaskSummaryRecord(
+  val taskId: String,
+  val clientTaskId: String? = null,
+  val state: A2aTaskState,
+  val proposalState: A2aProposalState = A2aProposalState.NONE,
+  val title: String,
+  val createdAtMs: Long,
+  val startedAtMs: Long? = null,
+  val finishedAtMs: Long? = null,
+  val outputChars: Int = 0,
+  val preview: String = "",
+  val errorCode: String? = null,
+  val errorMessage: String? = null,
+  val proposalMessage: String? = null,
+  val queuePosition: Int = 0,
+)
+
+/** Full or partial task result returned by `task.result`. */
+data class A2aTaskResultOutput(
+  val task: A2aTaskSummaryRecord,
+  val resultText: String?,
+)
+
+/** Structured RPC error returned when `ok == false`. */
+data class A2aTaskErrorOutput(
+  val code: String,
+  val message: String,
+)
+
+/** Decoded RPC response envelope from PC hub `/phone/task/<sessionId>`. */
+sealed interface A2aTaskRpcOutput {
+  data class Task(val task: A2aTaskSummaryRecord) : A2aTaskRpcOutput
+  data class TaskList(val tasks: List<A2aTaskSummaryRecord>) : A2aTaskRpcOutput
+  data class TaskResult(val result: A2aTaskResultOutput) : A2aTaskRpcOutput
+  data class Error(val error: A2aTaskErrorOutput) : A2aTaskRpcOutput
+}
+
+/** Fail-closed result of preparing a Haku page as an outbound A2A task attachment. */
+sealed interface A2aPageAttachmentOutput {
+  data class Ready(
+    val pageId: String,
+    val attachment: A2aTaskAttachmentInput,
+    val truncated: Boolean = false,
+  ) : A2aPageAttachmentOutput
+
+  data class Locked(val pageId: String) : A2aPageAttachmentOutput
+  data class NotFound(val pageId: String) : A2aPageAttachmentOutput
+  data class Empty(val pageId: String) : A2aPageAttachmentOutput
+}
+
+/** Exact outbound preview shown to the user before sending a task to the PC. */
+data class A2aTaskPreviewOutput(
+  val prompt: String,
+  val attachmentTitle: String?,
+  val attachmentText: String?,
+  val outboundText: String,
+  val totalChars: Int,
+)
+
+/** Shared wire protocol constants and size ceilings for A2A tasks. */
+object A2aTaskLimits {
+  const val PROTOCOL_VERSION = 1
+
+  const val OP_TASK_START = "task.start"
+  const val OP_TASK_STATUS = "task.status"
+  const val OP_TASK_RESULT = "task.result"
+  const val OP_TASK_STOP = "task.stop"
+
+  const val DEFAULT_PROJECT = "all"
+
+  const val MAX_PROMPT_CHARS = 12_000
+  const val MAX_ATTACHMENT_CHARS = 36_000
+  const val MAX_COMBINED_CHARS = 48_000
+  const val PREVIEW_CHARS = 600
+
+  const val MAX_CLIENT_TASK_ID_CHARS = 64
+  const val MAX_ATTACHMENT_TITLE_CHARS = 120
+  const val MAX_TITLE_CHARS = 80
+  const val MAX_RECENT_TASKS = 20
+  const val MAX_ACTIVE_TASKS = 5
+}
+
+/** Pure-Kotlin validation, outbound preview assembly, and fail-closed page attachment preparation. */
+object A2aTaskRules {
+  private val CLIENT_TASK_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
+
+  /** Returns null when [input] satisfies all wire constraints, or a descriptive reason otherwise. */
+  fun validateInput(input: A2aTaskStartInput): String? {
+    if (!CLIENT_TASK_ID_REGEX.matches(input.clientTaskId)) {
+      return "Invalid clientTaskId format."
+    }
+    if (input.project.isBlank()) {
+      return "Project must not be blank."
+    }
+    val trimmedPrompt = input.prompt.trim()
+    if (trimmedPrompt.isEmpty()) {
+      return "Prompt must not be blank."
+    }
+    if (trimmedPrompt.length > A2aTaskLimits.MAX_PROMPT_CHARS) {
+      return "Prompt exceeds ${A2aTaskLimits.MAX_PROMPT_CHARS} characters."
+    }
+    val att = input.attachment
+    if (att != null) {
+      val cleanTitle = att.title?.trim()
+      if (cleanTitle != null && cleanTitle.length > A2aTaskLimits.MAX_ATTACHMENT_TITLE_CHARS) {
+        return "Attachment title exceeds ${A2aTaskLimits.MAX_ATTACHMENT_TITLE_CHARS} characters."
+      }
+      if (att.text.isBlank()) {
+        return "Attachment text must not be blank."
+      }
+      if (att.text.length > A2aTaskLimits.MAX_ATTACHMENT_CHARS) {
+        return "Attachment text exceeds ${A2aTaskLimits.MAX_ATTACHMENT_CHARS} characters."
+      }
+      if (trimmedPrompt.length + att.text.length > A2aTaskLimits.MAX_COMBINED_CHARS) {
+        return "Combined prompt and attachment exceed ${A2aTaskLimits.MAX_COMBINED_CHARS} characters."
+      }
+    }
+    return null
+  }
+
+  /** Builds the exact outbound text preview and character count shown to the user before sending. */
+  fun buildPreview(input: A2aTaskStartInput): A2aTaskPreviewOutput {
+    val cleanPrompt = input.prompt.trim()
+    val att = input.attachment
+    val cleanTitle = att?.title?.trim()?.takeIf { it.isNotEmpty() }
+    val outboundText = buildString {
+      append(cleanPrompt)
+      if (att != null) {
+        append("\n\n")
+        if (cleanTitle != null && !att.text.startsWith("# $cleanTitle")) {
+          append("# ").append(cleanTitle).append("\n\n")
+        }
+        append(att.text)
+      }
+    }
+    return A2aTaskPreviewOutput(
+      prompt = cleanPrompt,
+      attachmentTitle = cleanTitle,
+      attachmentText = att?.text,
+      outboundText = outboundText,
+      totalChars = outboundText.length,
+    )
+  }
+
+  /**
+   * Renders [pageId] to markdown for an A2A attachment if and only if [PageContextSource.mayLeave] allows it.
+   * Fail-closed: locked pages and SUMMARY pages with any locked/missing source return [A2aPageAttachmentOutput.Locked].
+   */
+  fun preparePageAttachment(
+    pages: PageRepository,
+    pageId: String,
+    maxChars: Int = A2aTaskLimits.MAX_ATTACHMENT_CHARS,
+  ): A2aPageAttachmentOutput {
+    if (pageId.isBlank()) return A2aPageAttachmentOutput.NotFound(pageId)
+    val page = pages.page(pageId) ?: return A2aPageAttachmentOutput.NotFound(pageId)
+    if (!PageContextSource(pages).mayLeave(page)) {
+      return A2aPageAttachmentOutput.Locked(page.id)
+    }
+    val blocks = pages.blocks(page.id)
+    val markdown = PageEditorState(pageId = page.id, title = page.title, blocks = blocks)
+      .toMarkdown(includeTitle = true)
+      .trim()
+    if (markdown.isBlank()) {
+      return A2aPageAttachmentOutput.Empty(page.id)
+    }
+    val effectiveMax = maxChars.coerceAtLeast(0)
+    val clipped = truncateGraphemeSafe(markdown, effectiveMax)
+    if (clipped.isBlank()) {
+      return A2aPageAttachmentOutput.Empty(page.id)
+    }
+    val cleanTitle = page.title.trim()
+      .takeIf { it.isNotEmpty() }
+      ?.let { truncateGraphemeSafe(it, A2aTaskLimits.MAX_ATTACHMENT_TITLE_CHARS) }
+      ?.takeIf { it.isNotEmpty() }
+    return A2aPageAttachmentOutput.Ready(
+      pageId = page.id,
+      attachment = A2aTaskAttachmentInput(title = cleanTitle, text = clipped),
+      truncated = clipped.length < markdown.length,
+    )
+  }
+
+  /** Truncates [text] to at most [maxChars] UTF-16 code units without splitting any grapheme cluster. */
+  fun truncateGraphemeSafe(text: String, maxChars: Int): String {
+    if (maxChars <= 0) return ""
+    if (text.length <= maxChars) return text
+    var pos = 0
+    while (pos < maxChars) {
+      val next = GraphemeBoundary.nextGraphemeEnd(text, pos)
+      if (next > maxChars) break
+      pos = next
+    }
+    return text.substring(0, pos)
+  }
+}
