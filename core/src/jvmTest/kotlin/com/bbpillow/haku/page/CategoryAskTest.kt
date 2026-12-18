@@ -55,6 +55,31 @@ class CategoryAskTest {
     page("p-life", "life", "บันทึกชีวิต", "ราคาทุนสินค้า ที่บ้าน 99 บาท")
   }
 
+  @Test fun allPagesScopeIncludesPagesWithNoCategory() {
+    business()
+    page("p-loose", null, "รับจากคอม", "งบประชุม 700 บาท")
+    reindex()
+    val ctx = ask.context(setOf(CategoryAsk.ALL_PAGES), "งบประชุมเท่าไร")
+    assertEquals("p-loose", ctx.sources.first().pageId)
+    assertEquals(CategoryAsk.ALL_PAGES_LABEL, ctx.scopeLabel)
+  }
+
+  @Test fun notesFirstOnlyWhenTheQuestionNamesTheNotes() {
+    business()
+    reindex()
+    assertTrue(ask.notesFirst("ในโน้ตของฉันเขียนอะไรไว้"), "names notes")
+    assertTrue(ask.notesFirst("ฉันจดรหัสตู้ไว้ว่าอะไร"), "จด…ไว้")
+    assertTrue(ask.notesFirst("ฉันจดราคา Haku Plus ไว้ว่าเท่าไร"), "จด … ไว้ across spaces (Fold5 18 Dec)")
+    assertFalse(ask.notesFirst("ราคาทุนสินค้าเท่าไร"), "word overlap alone is not enough (Fold5 18 Dec)")
+    assertFalse(ask.notesFirst("กรุงเทพอยู่ภาคไหน"))
+    assertFalse(ask.notesFirst("เมื่อวานราคาทุนสินค้าเท่าไร"), "a day word stays with the diary")
+    assertFalse(ask.notesFirst("@ai ราคาทุนสินค้าเท่าไร"), "an @ mention picks its own tool")
+  }
+
+  @Test fun notesFirstIsOffWithNoPages() {
+    assertFalse(ask.notesFirst("ในโน้ตของฉันเขียนอะไรไว้"))
+  }
+
   @Test fun aParentCategoryTakesItsChildrenButNeverASibling() {
     business()
     assertEquals(setOf("biz", "mgmt", "mkt"), ask.scope(setOf("biz")))

@@ -49,6 +49,8 @@ class ExternalConsentNotifier(private val context: Context) {
       .setAutoCancel(true)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+      // own group: otherwise the system bundles it under the "connected" notice and the buttons need a second tap
+      .setGroup("consent:${prompt.requestId}")
       .addAction(0, "อนุญาตครั้งเดียว", actionIntent(ACTION_ALLOW_ONCE, prompt.requestId))
       .addAction(0, "อนุญาต 1 ชม.", actionIntent(ACTION_ALLOW_HOUR, prompt.requestId))
       .addAction(0, "ไม่อนุญาต", actionIntent(ACTION_DENY, prompt.requestId))
@@ -84,6 +86,7 @@ class ExternalConsentNotifier(private val context: Context) {
       .setAutoCancel(true)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+      .setGroup(PROPOSAL_TAG)
       .build()
     NotificationManagerCompat.from(context).notify(PROPOSAL_TAG, PROPOSAL_NOTIFICATION_ID, notification)
   }

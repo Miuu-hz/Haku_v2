@@ -100,6 +100,11 @@ class AskDebugReceiver : BroadcastReceiver() {
                 intent.getStringExtra("dump")?.let { val d0 = System.currentTimeMillis(); dumpContext(context, app.graph, it, question, ids, ctxTokens); dumpMs = System.currentTimeMillis() - d0 }
                 return@withLock askCategories(app.graph, question, ids, ctxTokens, stop, instructions) { streamedPieces++ }
               }
+              // as the Chat tab with no chip (MainShell onAsk): a question the notes clearly hold goes to all note pages
+              if (app.graph.safeIo { categoryAsk.notesFirst(question) } == true) {
+                Log.i(TAG, "notes-first: asking all note pages")
+                return@withLock askCategories(app.graph, question, setOf(com.bbpillow.haku.page.CategoryAsk.ALL_PAGES), app.graph.llmSettings.load().contextTokens, stop, instructions) { streamedPieces++ }
+              }
               if (!chat) return@withLock askHaku(app.graph, question, instructions = instructions, allowDiary = allowDiary)
               val fitted = compactChat(app.graph, chatSession ?: ChatSessionState(System.currentTimeMillis()), app.graph.llmSettings.load().contextTokens)
               askHaku(app.graph, question, ChatMode.GENERAL, fitted, stop, instructions = instructions) {

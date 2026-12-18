@@ -203,11 +203,12 @@ class AppointmentParserTest {
     assertEquals("2026-11-06T03:00:00.000Z", iso(draft.startUtcMs))
   }
 
-  @Test fun `weekday wan-chan-na matches next monday plus week`() {
+  // owner, 18 Dec 2026: "จันทร์หน้า" said on a Friday is the coming Monday (next calendar week), not ten days on
+  @Test fun `weekday wan-chan-na said on friday is the coming monday`() {
     val draft = AppointmentParser.parse("นัดสัมภาษณ์งานวันจันทร์หน้า 10:00", now, TZ)
     assertNotNull(draft)
     assertEquals("สัมภาษณ์งาน", draft.title)
-    assertEquals("2026-11-09T03:00:00.000Z", iso(draft.startUtcMs))
+    assertEquals("2026-11-02T03:00:00.000Z", iso(draft.startUtcMs))
   }
 
   @Test fun `weekday sao-nee matches tomorrow`() {

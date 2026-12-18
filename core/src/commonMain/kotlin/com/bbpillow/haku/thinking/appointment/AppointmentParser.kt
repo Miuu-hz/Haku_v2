@@ -212,12 +212,16 @@ object AppointmentParser {
     val m = Regex("""(?:ในวัน|ใน|วัน)?(พฤหัสบดี|พฤหัส|อาทิตย์|จันทร์|อังคาร|พุธ|ศุกร์|เสาร์)(นี้|หน้า)?""").find(text) ?: return null
     val targetWd = WEEKDAYS[m.groupValues[1]] ?: return null
     val isNextWeek = m.groupValues[2] == "หน้า"
-    val diff = if (targetWd == todayWd) {
-      if (isNextWeek) (if (isTimeAhead) 7L else 14L)
-      else (if (isTimeAhead) 0L else 7L)
+    val diff = if (isNextWeek) {
+      // "Xหน้า" = X in next calendar week, Mon–Sun (owner, 18 Dec 2026): said Fri → จันทร์หน้า is 3 days on, not 10.
+      // Nobody says "Xหน้า" for tomorrow (Sun → จันทร์หน้า), so that one moves a week on.
+      fun mondayIndex(wd: Int) = (wd + 6) % 7
+      val d = (7 - mondayIndex(todayWd) + mondayIndex(targetWd)).toLong()
+      if (d <= 1L) d + 7L else d
+    } else if (targetWd == todayWd) {
+      if (isTimeAhead) 0L else 7L
     } else {
-      val nextDiff = (targetWd - todayWd).mod(7).toLong()
-      if (isNextWeek) nextDiff + 7L else nextDiff
+      (targetWd - todayWd).mod(7).toLong()
     }
     return (nowLocalDay + diff) to m.range
   }

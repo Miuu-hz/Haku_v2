@@ -86,9 +86,10 @@ class CategoryAsk(
     queryVector: FloatArray? = null,
     embedModel: String? = null,
   ): CategoryAskContext {
-    val label = categoryIds.mapNotNull { pages.category(it)?.name }.joinToString(", ").ifBlank { "ที่เลือก" }
+    val all = ALL_PAGES in categoryIds
+    val label = if (all) ALL_PAGES_LABEL else categoryIds.mapNotNull { pages.category(it)?.name }.joinToString(", ").ifBlank { "ที่เลือก" }
     val pageContext = if (toExternal) PageContextSource(pages) else null
-    val inScope = scope(categoryIds).flatMap { pages.pages(it) }
+    val inScope = (if (all) pages.pages(null) else scope(categoryIds).flatMap { pages.pages(it) })
       .distinctBy { it.id }
       .filter { it.kind == PageKind.NOTE && (pageContext == null || pageContext.mayLeave(it)) }
     if (inScope.isEmpty()) return CategoryAskContext(label, 0, emptyList(), "")
@@ -335,6 +336,19 @@ class CategoryAsk(
     return window.subList(lo, hi + 1)
   }
 
+  /**
+   * Main chat with no category chosen: true when the question names the notes ("ในโน้ต…", "ฉันจด…ไว้"), so the note pages
+   * answer instead of the diary or general knowledge. A day word ("เมื่อวาน") stays with the diary.
+   * ponytail: cue words only. Word overlap was tried and failed on Fold5 18 Dec (the 17 notebook docs hold nearly every
+   * common word: 15/24 general and 32/60 diary questions were pulled in). Next: ask the notes only after the normal path has no answer.
+   */
+  fun notesFirst(question: String): Boolean {
+    val q = question.lowercase()
+    if (q.trimStart().startsWith("@") || DIARY_DAYS.any { it in q }) return false // "@ai …" picks its own tool
+    if (!NOTE_CUE.containsMatchIn(q)) return false
+    return pages.pages(null).any { it.kind == PageKind.NOTE }
+  }
+
   private fun legacyHits(question: String, ids: Set<String>): Map<String, Int> {
     if (ids.isEmpty()) return emptyMap()
     // per word, not AND: one word the pages never use must not hide the pages the other words hit
@@ -348,6 +362,12 @@ class CategoryAsk(
   }
 
   companion object {
+    /** A scope id meaning every note page, those with no category included (main chat, no chip chosen). */
+    const val ALL_PAGES = "*"
+    const val ALL_PAGES_LABEL = "โน้ตทั้งหมด"
+    private val DIARY_DAYS = listOf("เมื่อวาน", "วันนี้", "เมื่อคืน", "เช้านี้", "คืนนี้", "ที่แล้ว", "สัปดาห์นี้", "อาทิตย์นี้", "ไปไหน")
+    private val NOTE_CUE = Regex("""โน้ต|โน๊ต|note|(จด|เขียน|บันทึก).{0,40}ไว้""")
+
     /** More than one page's worth: the pinned single-page ask uses 900. */
     const val DEFAULT_BUDGET_TOKENS = 2_400
     const val MIN_BUDGET_TOKENS = 200
