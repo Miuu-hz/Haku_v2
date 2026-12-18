@@ -471,10 +471,18 @@ internal class PcLinkClient(
       )
     } catch (e: IOException) {
       log("task_rpc_io_error type=${e::class.simpleName}")
-      return if (run.cancelled) PcLinkTaskRpcResult.NotConnected else PcLinkTaskRpcResult.PcOffline
+      return when {
+        run.cancelled -> PcLinkTaskRpcResult.NotConnected
+        run.sessionRef.get() !== active -> PcLinkTaskRpcResult.SessionExpired
+        else -> PcLinkTaskRpcResult.PcOffline
+      }
     } catch (e: Exception) {
       log("task_rpc_error type=${e::class.simpleName}")
-      return if (run.cancelled) PcLinkTaskRpcResult.NotConnected else PcLinkTaskRpcResult.PcOffline
+      return when {
+        run.cancelled -> PcLinkTaskRpcResult.NotConnected
+        run.sessionRef.get() !== active -> PcLinkTaskRpcResult.SessionExpired
+        else -> PcLinkTaskRpcResult.PcOffline
+      }
     } finally {
       authKeyCopy.fill(0)
     }
@@ -514,13 +522,29 @@ internal class PcLinkClient(
           PcLinkTaskRpcResult.HttpError(401, code)
         }
       }
-      404, 409 -> {
+      404 -> {
         val code = parseErrorCode(resp.body)
-        log("task_rpc_http status=${resp.status} code=${code ?: "unknown"}")
-        if (!run.cancelled && run.sessionRef.compareAndSet(active, null)) {
-          runCatching { transport.abortActive() }
+        log("task_rpc_http status=404 code=${code ?: "unknown"}")
+        if (code == "session_expired") {
+          if (!run.cancelled && run.sessionRef.compareAndSet(active, null)) {
+            runCatching { transport.abortActive() }
+          }
+          PcLinkTaskRpcResult.SessionExpired
+        } else {
+          PcLinkTaskRpcResult.HttpError(404, code)
         }
-        PcLinkTaskRpcResult.SessionExpired
+      }
+      409 -> {
+        val code = parseErrorCode(resp.body)
+        log("task_rpc_http status=409 code=${code ?: "unknown"}")
+        if (code == "session_replaced") {
+          if (!run.cancelled && run.sessionRef.compareAndSet(active, null)) {
+            runCatching { transport.abortActive() }
+          }
+          PcLinkTaskRpcResult.SessionExpired
+        } else {
+          PcLinkTaskRpcResult.HttpError(409, code)
+        }
       }
       503, 504 -> {
         log("task_rpc_http status=${resp.status} code=${parseErrorCode(resp.body) ?: "unknown"}")

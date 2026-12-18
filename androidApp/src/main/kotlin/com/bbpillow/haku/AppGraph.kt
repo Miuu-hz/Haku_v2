@@ -235,7 +235,12 @@ class AppGraph(val app: Application) {
   val pcConnect by lazy { PcConnectController(app) }
   /** Phone-to-PC A2A task RPC controller (RAM-only). */
   val a2aTasks by lazy {
-    A2aTaskController(pcConnect).also { ctrl ->
+    A2aTaskController(
+      pcConnect = pcConnect,
+      preparePageAttachment = { pageId ->
+        safeIo { com.bbpillow.haku.network.external.A2aTaskRules.preparePageAttachment(pages, pageId) }
+      },
+    ).also { ctrl ->
       pcConnect.addOnUnpairedListener { ctrl.clear() }
     }
   }

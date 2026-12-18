@@ -77,7 +77,7 @@ private class PagePersistenceRef(
   /** Live category/tags/lock, edited by the property rows; saved by [PageSaveDiff] like the title. */
   var props: PageProps? = null,
   /** Set once the page is deleted so a late autosave/flush can never bring it back. */
-  var deleted: Boolean = false,
+  @Volatile var deleted: Boolean = false,
 )
 
 private data class LoadedPage(
@@ -766,11 +766,16 @@ internal fun PageHost(
     onAiExternalChange = { on -> updateProps(liveProps.copy(aiExternal = on)) },
     onDeletePage = deletePage,
     onSendToPc = {
-      if (!closing) {
+      if (!closing && !ref.deleted) {
         graph.scope.launch {
           val saved = flushNow()
           if (saved) {
-            withContext(Dispatchers.Main) { onSendToPc(pageId) }
+            val stillOpen = saveMutex.withLock { !ref.deleted }
+            if (stillOpen) {
+              withContext(Dispatchers.Main) {
+                if (!closing && !ref.deleted) onSendToPc(pageId)
+              }
+            }
           }
         }
       }

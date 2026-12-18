@@ -1,5 +1,6 @@
 package com.bbpillow.haku
 
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -13,10 +14,12 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.bbpillow.haku.network.external.A2aPageAttachmentOutput
 import com.bbpillow.haku.network.external.A2aTaskAttachmentInput
 import com.bbpillow.haku.network.external.A2aTaskLimits
 import com.bbpillow.haku.network.external.A2aTaskStartInput
 import com.bbpillow.haku.network.external.A2aTaskState
+import com.bbpillow.haku.platform.network.A2aTaskController
 import com.bbpillow.haku.platform.notify.NotifyAccess
 import com.bbpillow.haku.surface.a2a.A2aTaskScreen
 import com.bbpillow.haku.surface.settings.PcLinkConnStatus
@@ -28,7 +31,8 @@ private const val A2A_POLL_INTERVAL_MS = 2_000L
 
 /**
  * Host for [A2aTaskScreen]: binds [AppGraph.a2aTasks] and [AppGraph.pcConnect], polls active
- * tasks every 2s while connected, and refreshes on `ON_RESUME` and `CONNECTED` transitions.
+ * tasks every 2s while connected, revalidates any attached page on open/resume/send, and
+ * refreshes on `ON_RESUME` and `CONNECTED` transitions.
  */
 @Composable
 internal fun A2aTaskHost(
@@ -55,6 +59,13 @@ internal fun A2aTaskHost(
   var pendingProposalsCount by remember { mutableIntStateOf(0) }
   LaunchedEffect(dataVersion, resumeTick) {
     pendingProposalsCount = graph.safeIo { externalNoteAcceptor.listPending().size } ?: 0
+  }
+
+  LaunchedEffect(resumeTick) {
+    val outcome = graph.a2aTasks.revalidateDraftAttachment()
+    if (outcome != null && outcome !is A2aPageAttachmentOutput.Ready) {
+      toastRejectedAttachment(activity, outcome)
+    }
   }
 
   LaunchedEffect(pcState.status, resumeTick) {
@@ -92,12 +103,14 @@ internal fun A2aTaskHost(
     onConfirmSend = { prompt, attachment ->
       scope.launch {
         graph.a2aTasks.startTask(
-          A2aTaskStartInput(
+          input = A2aTaskStartInput(
             clientTaskId = UUID.randomUUID().toString(),
             prompt = prompt,
             project = A2aTaskLimits.DEFAULT_PROJECT,
             attachment = attachment?.let { A2aTaskAttachmentInput(title = it.title, text = it.text) },
           ),
+          attachmentPageId = attachment?.pageId,
+          onAttachmentRejected = { outcome -> toastRejectedAttachment(activity, outcome) },
         )
       }
     },
@@ -119,4 +132,14 @@ internal fun A2aTaskHost(
     onOpenProposals = onOpenProposals,
     contentPadding = FullScreenPadding,
   )
+}
+
+private fun toastRejectedAttachment(activity: FragmentActivity, outcome: A2aPageAttachmentOutput) {
+  val msg = when (outcome) {
+    is A2aPageAttachmentOutput.Locked -> A2aTaskController.MSG_ATTACHMENT_LOCKED
+    is A2aPageAttachmentOutput.Empty -> A2aTaskController.MSG_ATTACHMENT_EMPTY
+    is A2aPageAttachmentOutput.NotFound -> A2aTaskController.MSG_ATTACHMENT_NOT_FOUND
+    is A2aPageAttachmentOutput.Ready -> return
+  }
+  Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
 }

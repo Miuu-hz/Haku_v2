@@ -534,7 +534,9 @@ fun MainShell(
                   ).show()
                 }
                 is A2aPageAttachmentOutput.Ready -> {
-                  graph.a2aTasks.setDraftAttachment(prepared)
+                  if (graph.pcConnect.state.value.pairedDesktopName != null) {
+                    graph.a2aTasks.setDraftAttachment(prepared)
+                  }
                   a2aOpen = true
                 }
                 is A2aPageAttachmentOutput.Empty -> {

@@ -1994,6 +1994,130 @@ class PcLinkClientTest {
     client.stop()
   }
 
+  @Test
+  fun sendTaskRpc401NonUnpaired404NotFoundAnd413ReturnHttpErrorAndKeepSession() {
+    val server = FakePcServerTransport()
+    val client = testClient(server)
+    val link = client.confirmPairing(client.startPairing(TEST_CODE, "phone-test-01", "Pixel"))
+    val unpairedCalls = AtomicInteger(0)
+
+    client.start(
+      link = link,
+      isNetworkReady = { true },
+      onStatus = {},
+      onUnpaired = { unpairedCalls.incrementAndGet() },
+      dispatchJsonRpc = { McpHttpResponse(200, "{}") },
+    )
+    val deadline = System.currentTimeMillis() + 2_000L
+    while (!client.hasActiveSession && System.currentTimeMillis() < deadline) {
+      Thread.sleep(5)
+    }
+    assertTrue(client.hasActiveSession)
+
+    // 1) 401 with code != "unpaired" returns HttpError and does NOT unpair
+    server.enqueueTaskOutcome { _, _, _, _ ->
+      PcLinkHttpResponse(401, """{"error":{"code":"clock_skew","message":"Clock skew"}}""".toByteArray())
+    }
+    assertEquals(
+      PcLinkTaskRpcResult.HttpError(401, "clock_skew"),
+      client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray()),
+    )
+    assertTrue(client.running)
+    assertTrue(client.hasActiveSession)
+    assertEquals(0, unpairedCalls.get())
+
+    // 2) 404 with code != "session_expired" returns HttpError and keeps the session
+    server.enqueueTaskOutcome { _, _, _, _ ->
+      PcLinkHttpResponse(404, """{"error":{"code":"not_found","message":"Missing"}}""".toByteArray())
+    }
+    assertEquals(
+      PcLinkTaskRpcResult.HttpError(404, "not_found"),
+      client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray()),
+    )
+    assertTrue(client.hasActiveSession)
+    assertEquals(1, server.sessionRequests.get())
+
+    // 3) 409 with code != "session_replaced" returns HttpError and keeps the session
+    server.enqueueTaskOutcome { _, _, _, _ ->
+      PcLinkHttpResponse(409, """{"error":{"code":"conflict","message":"Conflict"}}""".toByteArray())
+    }
+    assertEquals(
+      PcLinkTaskRpcResult.HttpError(409, "conflict"),
+      client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray()),
+    )
+    assertTrue(client.hasActiveSession)
+    assertEquals(1, server.sessionRequests.get())
+
+    // 4) 413 payload_too_large returns HttpError and keeps the session
+    server.enqueueTaskOutcome { _, _, _, _ ->
+      PcLinkHttpResponse(413, """{"error":{"code":"payload_too_large","message":"Too large"}}""".toByteArray())
+    }
+    assertEquals(
+      PcLinkTaskRpcResult.HttpError(413, "payload_too_large"),
+      client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray()),
+    )
+    assertTrue(client.hasActiveSession)
+    assertEquals(1, server.sessionRequests.get())
+
+    // Session is still alive for a subsequent valid RPC
+    val ok = client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray())
+    assertTrue(ok is PcLinkTaskRpcResult.Ok)
+    assertEquals(1, server.sessionRequests.get())
+    client.stop()
+  }
+
+  @Test
+  fun sendTaskRpcIoExceptionAfterSessionClearedReturnsSessionExpired() {
+    val server = FakePcServerTransport()
+    val twoSessions = CountDownLatch(2)
+    server.onSessionOpened = { twoSessions.countDown() }
+    val client = testClient(server)
+    val link = client.confirmPairing(client.startPairing(TEST_CODE, "phone-test-01", "Pixel"))
+
+    client.start(
+      link = link,
+      isNetworkReady = { true },
+      onStatus = {},
+      onUnpaired = { error("unexpected unpair") },
+      dispatchJsonRpc = { McpHttpResponse(200, "{}") },
+    )
+    val deadline = System.currentTimeMillis() + 2_000L
+    while (!client.hasActiveSession && System.currentTimeMillis() < deadline) {
+      Thread.sleep(5)
+    }
+    assertTrue(client.hasActiveSession)
+
+    val firstEntered = CountDownLatch(1)
+    val releaseFirst = CountDownLatch(1)
+    // Call 1 blocks on /phone/task; Call 2 gets 404 session_expired and clears sessionRef;
+    // Call 1 then fails with IOException and must report SessionExpired (not PcOffline).
+    server.enqueueTaskOutcome { _, _, _, _ ->
+      firstEntered.countDown()
+      releaseFirst.await(5, TimeUnit.SECONDS)
+      throw IOException("aborted by session reset")
+    }
+    server.enqueueTaskOutcome { _, _, _, _ ->
+      PcLinkHttpResponse(404, """{"error":{"code":"session_expired","message":"Expired"}}""".toByteArray())
+    }
+
+    val pool = Executors.newFixedThreadPool(2)
+    val firstFuture = pool.submit<PcLinkTaskRpcResult> {
+      client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray())
+    }
+    assertTrue(firstEntered.await(5, TimeUnit.SECONDS))
+
+    val secondFuture = pool.submit<PcLinkTaskRpcResult> {
+      client.sendTaskRpc("""{"v":1,"op":"task.status"}""".toByteArray())
+    }
+    assertEquals(PcLinkTaskRpcResult.SessionExpired, secondFuture.get(5, TimeUnit.SECONDS))
+    releaseFirst.countDown()
+    assertEquals(PcLinkTaskRpcResult.SessionExpired, firstFuture.get(5, TimeUnit.SECONDS))
+
+    assertTrue(twoSessions.await(5, TimeUnit.SECONDS))
+    pool.shutdown()
+    client.stop()
+  }
+
   private fun encodeEnvelope(env: PcLinkEnvelope): ByteArray = json.encodeToString(
     JsonObject.serializer(),
     buildJsonObject {
