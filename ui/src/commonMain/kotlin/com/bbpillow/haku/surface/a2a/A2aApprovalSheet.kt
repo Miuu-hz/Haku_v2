@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.bbpillow.haku.network.external.A2aApprovalDetailRecord
 import com.bbpillow.haku.network.external.A2aApprovalKind
 import com.bbpillow.haku.network.external.A2aTaskRules
@@ -61,7 +62,6 @@ fun A2aApprovalSheet(
   onStopTask: () -> Unit,
   onDismiss: () -> Unit,
   /** Runs inside the dialog window; the Android host uses it to set FLAG_SECURE on that window. */
-  windowEffect: @Composable () -> Unit = {},
 ) {
   // PC expiresAtMs is never compared with the phone clock: count the PC-side lifetime down from receive time
   val lifetimeMs = (detail.expiresAtMs - detail.createdAtMs).coerceAtLeast(0L)
@@ -94,7 +94,8 @@ fun A2aApprovalSheet(
 
   Dialog(
     onDismissRequest = { if (!responding && !stopping) onDismiss() },
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+    // FLAG_SECURE on the dialog window: no screenshots / recents of the diff
+    properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn),
   ) {
     Surface(
       modifier = Modifier
@@ -109,7 +110,6 @@ fun A2aApprovalSheet(
           .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        windowEffect()
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
           safeWorkspace?.takeIf { it.isNotBlank() }?.let { wsName ->
             Text(
