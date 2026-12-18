@@ -98,6 +98,13 @@ class MainActivity : FragmentActivity() {
     if (openMeeting) graph.openMeeting.value = true
     val openPcConnect = runCatching { intent.getBooleanExtra(EXTRA_OPEN_PC_CONNECT, false) }.getOrDefault(false)
     if (openPcConnect) graph.openPcConnect.value = true
+    val a2aTaskId = runCatching { intent.getStringExtra(EXTRA_A2A_TASK_ID) }.getOrNull()?.trim()
+      ?.takeIf { HEX32_REGEX.matches(it) }
+    val a2aApprovalId = runCatching { intent.getStringExtra(EXTRA_A2A_APPROVAL_ID) }.getOrNull()?.trim()
+      ?.takeIf { HEX32_REGEX.matches(it) }
+    if (a2aTaskId != null && a2aApprovalId != null) {
+      graph.openA2aApproval.value = A2aApprovalNavTarget(a2aTaskId, a2aApprovalId)
+    }
     val pageId = runCatching { intent.getStringExtra(EXTRA_PAGE_ID) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_PAGE_ID_CHARS }
     if (pageId != null) graph.openPageId.value = pageId
   }
@@ -145,8 +152,11 @@ class MainActivity : FragmentActivity() {
     private const val MAX_TASK_ID_CHARS = 64
     private const val EXTRA_OPEN_MEETING = "open_meeting"
     private const val EXTRA_OPEN_PC_CONNECT = "open_pc_connect"
+    private const val EXTRA_A2A_TASK_ID = "a2a_task_id"
+    private const val EXTRA_A2A_APPROVAL_ID = "a2a_approval_id"
     private const val EXTRA_PAGE_ID = "page_id"
     private const val MAX_PAGE_ID_CHARS = 64
+    private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
 
     /** A notification's tap: the app as it is (a chat being answered goes on), on [tab]. */
     fun intent(context: Context, tab: Int): Intent = Intent(context, MainActivity::class.java)
@@ -170,6 +180,13 @@ class MainActivity : FragmentActivity() {
     fun pcConnectIntent(context: Context): Intent = Intent(context, MainActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .putExtra(EXTRA_OPEN_PC_CONNECT, true)
+
+    /** A2A approval notification tap: brings up [MainActivity] and routes to [A2aTaskHost] behind the app lock. */
+    fun a2aApprovalIntent(context: Context, taskId: String, approvalId: String): Intent =
+      Intent(context, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        .putExtra(EXTRA_A2A_TASK_ID, taskId)
+        .putExtra(EXTRA_A2A_APPROVAL_ID, approvalId)
   }
 }
 

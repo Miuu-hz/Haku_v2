@@ -17,11 +17,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,13 +35,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.network.external.A2aApprovalDetailRecord
 import com.bbpillow.haku.network.external.A2aProposalState
 import com.bbpillow.haku.network.external.A2aTaskAttachmentInput
 import com.bbpillow.haku.network.external.A2aTaskLimits
+import com.bbpillow.haku.network.external.A2aTaskMode
 import com.bbpillow.haku.network.external.A2aTaskRules
 import com.bbpillow.haku.network.external.A2aTaskStartInput
 import com.bbpillow.haku.network.external.A2aTaskState
 import com.bbpillow.haku.network.external.A2aTaskSummaryRecord
+import com.bbpillow.haku.network.external.A2aWorkspaceInfoRecord
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.HakuIcons
@@ -68,6 +74,11 @@ data class A2aTasksUiState(
   val loadingResultTaskIds: Set<String> = emptySet(),
   val failedResultTaskIds: Set<String> = emptySet(),
   val error: String? = null,
+  val workspaceInfo: A2aWorkspaceInfoRecord? = null,
+  val selectedMode: A2aTaskMode = A2aTaskMode.THINK,
+  val activeApprovalDetail: A2aApprovalDetailRecord? = null,
+  val loadingApprovalId: String? = null,
+  val respondingApprovalId: String? = null,
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -81,10 +92,12 @@ fun A2aTaskScreen(
   onEnablePcConnect: () -> Unit,
   onPromptChange: (String) -> Unit,
   onRemoveAttachment: () -> Unit,
-  onConfirmSend: (prompt: String, attachment: A2aDraftAttachmentUi?) -> Unit,
+  onSelectMode: (A2aTaskMode) -> Unit = {},
+  onConfirmSend: (prompt: String, attachment: A2aDraftAttachmentUi?, mode: A2aTaskMode) -> Unit,
   onRefreshTasks: () -> Unit,
   onStopTask: (taskId: String) -> Unit,
   onViewResult: (taskId: String) -> Unit,
+  onOpenApproval: (taskId: String, approvalId: String) -> Unit = { _, _ -> },
   onOpenProposals: () -> Unit,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
@@ -95,6 +108,12 @@ fun A2aTaskScreen(
   val trimmedPrompt = state.draftPrompt.trim()
   val attachmentChars = state.draftAttachment?.text?.length ?: 0
   val totalChars = state.draftPrompt.length + attachmentChars
+  val workspaceConfigured = state.workspaceInfo?.configured == true
+  val effectiveMode = if (state.selectedMode == A2aTaskMode.WORKSPACE && workspaceConfigured) {
+    A2aTaskMode.WORKSPACE
+  } else {
+    A2aTaskMode.THINK
+  }
 
   Column(
     modifier = modifier
@@ -122,6 +141,14 @@ fun A2aTaskScreen(
 
     SurfaceCard(Modifier.fillMaxWidth()) {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ModeSelector(
+          selectedMode = effectiveMode,
+          workspaceInfo = state.workspaceInfo,
+          connStatus = connStatus,
+          enabled = !state.starting,
+          onSelectMode = onSelectMode,
+        )
+
         state.draftAttachment?.let { att ->
           AttachedPageChip(
             attachment = att,
@@ -219,11 +246,17 @@ fun A2aTaskScreen(
           task = task,
           stopping = task.taskId in state.stoppingTaskIds,
           loadingResult = task.taskId in state.loadingResultTaskIds,
+          loadingApproval = task.pendingApproval?.approvalId != null &&
+            task.pendingApproval?.approvalId == state.loadingApprovalId,
           hasCachedResult = state.results.containsKey(task.taskId),
           onStop = { onStopTask(task.taskId) },
           onViewResult = {
             viewingResultTaskId = task.taskId
             onViewResult(task.taskId)
+          },
+          onOpenApproval = {
+            val approvalId = task.pendingApproval?.approvalId ?: return@A2aTaskCard
+            onOpenApproval(task.taskId, approvalId)
           },
         )
       }
@@ -231,17 +264,25 @@ fun A2aTaskScreen(
   }
 
   if (showPreviewModal) {
-    val preview = remember(state.draftPrompt, state.draftAttachment) {
+    val preview = remember(state.draftPrompt, state.draftAttachment, effectiveMode) {
       A2aTaskRules.buildPreview(
         A2aTaskStartInput(
           clientTaskId = "preview",
           prompt = state.draftPrompt,
+          mode = effectiveMode,
           attachment = state.draftAttachment?.let {
             A2aTaskAttachmentInput(title = it.title, text = it.text)
           },
         ),
       )
     }
+    val previewBadgeText = if (effectiveMode == A2aTaskMode.WORKSPACE) {
+      val wsName = state.workspaceInfo?.name?.takeIf { it.isNotBlank() }
+      if (wsName != null) "ทำงานในโฟลเดอร์: $wsName" else "โฟลเดอร์บนคอม"
+    } else {
+      "คิดและเขียนเท่านั้น"
+    }
+    val previewBadgeTone = if (effectiveMode == A2aTaskMode.WORKSPACE) SemanticTone.ORANGE else SemanticTone.BLUE
     AlertDialog(
       onDismissRequest = { showPreviewModal = false },
       title = { Text("ตรวจสอบก่อนส่ง", style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink) },
@@ -251,7 +292,7 @@ fun A2aTaskScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
-            StatusChip(text = "คิดและเขียนเท่านั้น", tone = SemanticTone.BLUE)
+            StatusChip(text = previewBadgeText, tone = previewBadgeTone)
             Text(
               text = "${preview.totalChars} ตัวอักษร",
               style = MaterialTheme.typography.bodySmall,
@@ -281,7 +322,7 @@ fun A2aTaskScreen(
           enabled = !state.starting && preview.prompt.isNotEmpty(),
           onClick = {
             showPreviewModal = false
-            onConfirmSend(preview.prompt, state.draftAttachment)
+            onConfirmSend(preview.prompt, state.draftAttachment, effectiveMode)
           },
         )
       },
@@ -449,15 +490,112 @@ private fun AttachedPageChip(
   }
 }
 
+@Composable
+private fun ModeSelector(
+  selectedMode: A2aTaskMode,
+  workspaceInfo: A2aWorkspaceInfoRecord?,
+  connStatus: PcLinkConnStatus,
+  enabled: Boolean,
+  onSelectMode: (A2aTaskMode) -> Unit,
+) {
+  val workspaceConfigured = workspaceInfo?.configured == true
+  val folderName = workspaceInfo?.name?.takeIf { it.isNotBlank() }
+  val workspaceLabel = if (workspaceConfigured && folderName != null) {
+    "ทำงานในโฟลเดอร์: $folderName"
+  } else {
+    "ทำงานในโฟลเดอร์บนคอม"
+  }
+
+  Column(
+    modifier = Modifier.fillMaxWidth().selectableGroup(),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Text(
+      text = "โหมดการทำงาน",
+      style = MaterialTheme.typography.labelMedium,
+      color = HakuColors.Muted,
+    )
+    ModeOptionRow(
+      label = "คิดและเขียนเท่านั้น",
+      selected = selectedMode == A2aTaskMode.THINK,
+      enabled = enabled,
+      onClick = { onSelectMode(A2aTaskMode.THINK) },
+    )
+    ModeOptionRow(
+      label = workspaceLabel,
+      selected = selectedMode == A2aTaskMode.WORKSPACE,
+      enabled = enabled && workspaceConfigured,
+      onClick = { onSelectMode(A2aTaskMode.WORKSPACE) },
+    )
+    if (!workspaceConfigured) {
+      val hint = if (connStatus != PcLinkConnStatus.CONNECTED && workspaceInfo == null) {
+        "เชื่อมคอมเพื่อตรวจสอบโฟลเดอร์ที่ตั้งไว้บน Haku Desktop"
+      } else {
+        "ยังไม่ได้เลือกโฟลเดอร์บนคอม ตั้งค่าได้ใน Haku Desktop"
+      }
+      Text(
+        text = hint,
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Muted,
+      )
+    }
+  }
+}
+
+@Composable
+private fun ModeOptionRow(
+  label: String,
+  selected: Boolean,
+  enabled: Boolean,
+  onClick: () -> Unit,
+) {
+  val bg = when {
+    !enabled -> HakuColors.Track
+    selected -> HakuColors.SurfaceSelected
+    else -> HakuColors.SurfaceSubtle
+  }
+  val borderColor = if (selected && enabled) HakuColors.Ink else HakuColors.Line
+  val textColor = if (enabled) HakuColors.Ink else HakuColors.Muted
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .defaultMinSize(minHeight = 44.dp)
+      .background(bg, HakuRadius.Small)
+      .border(1.dp, borderColor, HakuRadius.Small)
+      .selectable(
+        selected = selected,
+        enabled = enabled,
+        role = Role.RadioButton,
+        onClick = onClick,
+      )
+      .padding(horizontal = 10.dp, vertical = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    RadioButton(
+      selected = selected,
+      onClick = null,
+      enabled = enabled,
+    )
+    Text(
+      text = label,
+      style = MaterialTheme.typography.bodyMedium,
+      color = textColor,
+    )
+  }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun A2aTaskCard(
   task: A2aTaskSummaryRecord,
   stopping: Boolean,
   loadingResult: Boolean,
+  loadingApproval: Boolean,
   hasCachedResult: Boolean,
   onStop: () -> Unit,
   onViewResult: () -> Unit,
+  onOpenApproval: () -> Unit,
 ) {
   val (stateLabel, stateTone, stateCheck) = when (task.state) {
     A2aTaskState.QUEUED -> {
@@ -465,6 +603,7 @@ private fun A2aTaskCard(
       Triple(label, SemanticTone.GREY, false)
     }
     A2aTaskState.RUNNING -> Triple("กำลังทำ…", SemanticTone.BLUE, false)
+    A2aTaskState.WAITING_APPROVAL -> Triple("รออนุมัติบนมือถือ", SemanticTone.ORANGE, false)
     A2aTaskState.DONE -> Triple("เสร็จแล้ว", SemanticTone.GREEN, true)
     A2aTaskState.FAILED -> Triple("ไม่สำเร็จ", SemanticTone.RED, false)
     A2aTaskState.STOPPED -> Triple("หยุดแล้ว", SemanticTone.ORANGE, false)
@@ -479,7 +618,8 @@ private fun A2aTaskCard(
     A2aProposalState.FAILED -> "ส่งข้อเสนอไม่สำเร็จ" to SemanticTone.RED
   }
 
-  val canStop = task.state == A2aTaskState.QUEUED || task.state == A2aTaskState.RUNNING
+  val canStop = task.state.isActive
+  val canApprove = task.state == A2aTaskState.WAITING_APPROVAL && task.pendingApproval != null
   val canViewResult = task.outputChars > 0 ||
     task.state == A2aTaskState.DONE ||
     task.state == A2aTaskState.STOPPED ||
@@ -498,6 +638,10 @@ private fun A2aTaskCard(
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         StatusChip(text = stateLabel, tone = stateTone, showCheck = stateCheck)
+        if (task.mode == A2aTaskMode.WORKSPACE) {
+          val wsChip = task.workspaceName?.takeIf { it.isNotBlank() }?.let { "โฟลเดอร์: $it" } ?: "โฟลเดอร์บนคอม"
+          StatusChip(text = wsChip, tone = SemanticTone.GREY)
+        }
         if (proposalBadge != null) {
           StatusChip(text = proposalBadge.first, tone = proposalBadge.second)
         }
@@ -507,6 +651,16 @@ private fun A2aTaskCard(
             style = MaterialTheme.typography.bodySmall,
             color = HakuColors.Muted,
             modifier = Modifier.align(Alignment.CenterVertically),
+          )
+        }
+      }
+
+      if (canApprove) {
+        task.pendingApproval?.let { appr ->
+          Text(
+            text = "รอตรวจไฟล์: ${appr.relativePath} (+${appr.linesAdded} / -${appr.linesRemoved})",
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.OrangeInk,
           )
         }
       }
@@ -535,11 +689,19 @@ private fun A2aTaskCard(
         Text(text = msg, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
       }
 
-      if (canStop || canViewResult) {
+      if (canApprove || canStop || canViewResult) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+          if (canApprove) {
+            CapsuleButton(
+              text = if (loadingApproval) "กำลังโหลด…" else "ตรวจสอบและอนุมัติ",
+              enabled = !loadingApproval && !stopping,
+              onClick = onOpenApproval,
+              modifier = Modifier.weight(1f),
+            )
+          }
           if (canStop) {
             CapsuleButton(
               text = if (stopping) "กำลังหยุด…" else "หยุด",
@@ -549,7 +711,7 @@ private fun A2aTaskCard(
               modifier = Modifier.weight(1f),
             )
           }
-          if (canViewResult) {
+          if (canViewResult && !canApprove) {
             CapsuleButton(
               text = if (loadingResult) "กำลังโหลด…" else "ดูผลลัพธ์",
               enabled = !loadingResult,

@@ -23,6 +23,7 @@ import com.bbpillow.haku.BuildConfig
 import com.bbpillow.haku.HakuApplication
 import com.bbpillow.haku.MainActivity
 import com.bbpillow.haku.R
+import com.bbpillow.haku.network.external.A2aApprovalKind
 import com.bbpillow.haku.network.external.ExternalGrantRecord
 import com.bbpillow.haku.network.external.ExternalMemoryRepository
 import com.bbpillow.haku.network.external.ExternalOutcome
@@ -30,7 +31,15 @@ import com.bbpillow.haku.network.external.ExternalTool
 import com.bbpillow.haku.network.external.ExternalToolArgs
 import com.bbpillow.haku.network.external.ExternalToolOutput
 import com.bbpillow.haku.network.external.PcConnectConfig
+import com.bbpillow.haku.platform.notify.A2aApprovalNotifier
 import com.bbpillow.haku.surface.settings.PcLinkConnStatus
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -181,13 +190,26 @@ class PcConnectService : Service() {
         },
         dispatchJsonRpc = { reqBytes ->
           val t0 = System.currentTimeMillis()
-          ExternalMcpProtocol.handleJsonRpc(
+          dispatchPcLinkJsonRpc(
             body = reqBytes,
             versionName = BuildConfig.VERSION_NAME,
             callTool = ::handleToolCall,
             onToolCallLogged = { tool, outcome, chars ->
               Log.i(TAG, "tools/call tool=$tool outcome=$outcome chars=$chars ms=${System.currentTimeMillis() - t0}")
               if (outcome == ExternalOutcome.NEEDS_CONSENT) Log.i(TAG, "consent pending")
+            },
+            onApprovalNotify = { taskId, approvalId, workspaceName, kind ->
+              if (!stopped && controller.acceptingCalls) {
+                Log.i(TAG, "a2a_approval_notify taskId=$taskId approvalId=$approvalId")
+                A2aApprovalNotifier.show(
+                  context = this@PcConnectService,
+                  taskId = taskId,
+                  approvalId = approvalId,
+                  workspaceName = workspaceName,
+                  kind = kind,
+                )
+                graph.a2aTasks.onApprovalWakeup(taskId, approvalId)
+              }
             },
           )
         },
@@ -443,4 +465,81 @@ internal suspend fun executeExternalToolCall(
     return ExternalToolOutput(ExternalOutcome.REVOKED, PC_CONNECT_REVOKED_MESSAGE)
   }
   return invokeGateway(embedded?.first, embedded?.second)
+}
+
+internal const val METHOD_A2A_APPROVAL_NOTIFY = "haku/a2a_approval_notify"
+private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
+private val serviceJson = Json { ignoreUnknownKeys = true }
+
+internal fun dispatchPcLinkJsonRpc(
+  body: ByteArray,
+  versionName: String,
+  callTool: (String, ExternalToolArgs) -> ExternalToolOutput,
+  onToolCallLogged: (tool: String, outcome: ExternalOutcome, chars: Int) -> Unit = { _, _, _ -> },
+  onApprovalNotify: (
+    taskId: String,
+    approvalId: String,
+    workspaceName: String?,
+    kind: A2aApprovalKind?,
+  ) -> Unit,
+  handleMcp: (ByteArray) -> McpHttpResponse = { raw ->
+    ExternalMcpProtocol.handleJsonRpc(
+      body = raw,
+      versionName = versionName,
+      callTool = callTool,
+      onToolCallLogged = onToolCallLogged,
+    )
+  },
+): McpHttpResponse {
+  val element = try {
+    serviceJson.parseToJsonElement(String(body, Charsets.UTF_8))
+  } catch (_: Exception) {
+    return handleMcp(body)
+  }
+  val obj = element as? JsonObject ?: return handleMcp(body)
+  val method = (obj["method"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return handleMcp(body)
+  if (method != METHOD_A2A_APPROVAL_NOTIFY) return handleMcp(body)
+
+  if ("id" !in obj) return McpHttpResponse(202)
+  val id: JsonElement = obj["id"] ?: JsonNull
+  val params = obj["params"] as? JsonObject
+    ?: return serviceJsonRpcError(id, -32602, "invalid params")
+
+  val taskId = (params["taskId"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+  val approvalId = (params["approvalId"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+  if (taskId == null || approvalId == null || !HEX32_REGEX.matches(taskId) || !HEX32_REGEX.matches(approvalId)) {
+    return serviceJsonRpcError(id, -32602, "invalid params")
+  }
+
+  val workspaceName = (params["workspaceName"] as? JsonPrimitive)
+    ?.takeIf { it.isString }
+    ?.content
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?.take(120)
+  val kind = (params["kind"] as? JsonPrimitive)
+    ?.takeIf { it.isString }
+    ?.content
+    ?.let(A2aApprovalKind::fromWire)
+
+  onApprovalNotify(taskId, approvalId, workspaceName, kind)
+
+  val payload = buildJsonObject {
+    put("jsonrpc", "2.0")
+    put("id", id)
+    put("result", buildJsonObject { put("ok", true) })
+  }
+  return McpHttpResponse(200, serviceJson.encodeToString(JsonObject.serializer(), payload))
+}
+
+private fun serviceJsonRpcError(id: JsonElement, code: Int, message: String): McpHttpResponse {
+  val payload = buildJsonObject {
+    put("jsonrpc", "2.0")
+    put("id", id)
+    put("error", buildJsonObject {
+      put("code", code)
+      put("message", message)
+    })
+  }
+  return McpHttpResponse(200, serviceJson.encodeToString(JsonObject.serializer(), payload))
 }

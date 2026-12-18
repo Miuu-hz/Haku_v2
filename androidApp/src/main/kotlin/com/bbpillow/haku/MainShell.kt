@@ -398,6 +398,23 @@ fun MainShell(
     settingsPage.value = SettingsPage.PC_CONNECT
     settingsOpen = true
   }
+  val requestedA2aApproval by graph.openA2aApproval.collectAsState()
+  LaunchedEffect(requestedA2aApproval) {
+    val target = requestedA2aApproval ?: return@LaunchedEffect
+    graph.openA2aApproval.value = null
+    plusOpen = false
+    modelsOpen = false
+    closeSettings()
+    editingTaskId = null
+    openPageId = null
+    openPageIsNew = false
+    openAttachment = null
+    meetingOpen = false
+    chatOpen = false
+    graph.pcConnect.refreshState()
+    graph.a2aTasks.requestApprovalOpen(target.taskId, target.approvalId)
+    a2aOpen = true
+  }
   val meetingState by graph.meetingRecorder.state.collectAsState()
   val pcState by graph.pcConnect.state.collectAsState()
   LaunchedEffect(Unit) { graph.meetingRecorder.refreshPending() }
