@@ -151,6 +151,7 @@ import com.bbpillow.haku.platform.notify.TaskReminderWorker
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRules
 import com.bbpillow.haku.page.CategoryAsk
+import com.bbpillow.haku.page.NotesFallback
 import com.bbpillow.haku.page.OverviewAsk
 import com.bbpillow.haku.page.OverviewContext
 import com.bbpillow.haku.page.HakuBlocks
@@ -1720,7 +1721,16 @@ private fun ChatTab(
         if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, projectId = activeFolder?.takeIf { folderScope(it) == chosen }?.id, onPartial = partial)
         // no chip: a question the notes clearly hold goes to all note pages, not to the diary or general knowledge (E2E 18 Dec)
         else if (pinnedPage == null && folderScope(activeFolder).isEmpty() && graph.safeIo { categoryAsk.notesFirst(q) } == true) askCategories(graph, q, setOf(CategoryAsk.ALL_PAGES), contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, onPartial = partial)
-        else askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage, instructions = if (pinnedPage == null) activeFolder?.agent?.instructions.orEmpty() else "", allowDiary = diaryAllowed, folder = if (pinnedPage == null) activeFolder else null)
+        else {
+          val first = askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage, instructions = if (pinnedPage == null) activeFolder?.agent?.instructions.orEmpty() else "", allowDiary = diaryAllowed, folder = if (pinnedPage == null) activeFolder else null)
+          if (pinnedPage == null && folderScope(activeFolder).isEmpty() && first != null && NotesFallback.shouldTry(q, first) && !chatStop.discarded) {
+            progress("กำลังค้นในโน้ต")
+            val notes = askCategories(graph, q, setOf(CategoryAsk.ALL_PAGES), contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, onPartial = partial)
+            NotesFallback.pick(first, notes)
+          } else {
+            first
+          }
+        }
       }
     },
     onSwitchRoute = { q, target ->

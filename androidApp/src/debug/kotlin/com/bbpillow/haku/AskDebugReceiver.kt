@@ -9,6 +9,7 @@ import android.os.Debug
 import android.util.Log
 import com.bbpillow.haku.agent.AgentFormat
 import com.bbpillow.haku.agent.AgentMemory
+import com.bbpillow.haku.page.NotesFallback
 import com.bbpillow.haku.platform.LiteRtLocalModel
 import com.bbpillow.haku.surface.chat.ChatAnswerOutput
 import com.bbpillow.haku.surface.chat.ChatAnswerSource
@@ -106,11 +107,18 @@ class AskDebugReceiver : BroadcastReceiver() {
                 return@withLock askCategories(app.graph, question, setOf(com.bbpillow.haku.page.CategoryAsk.ALL_PAGES), app.graph.llmSettings.load().contextTokens, stop, instructions) { streamedPieces++ }
               }
               if (!chat) return@withLock askHaku(app.graph, question, instructions = instructions, allowDiary = allowDiary)
-              val fitted = compactChat(app.graph, chatSession ?: ChatSessionState(System.currentTimeMillis()), app.graph.llmSettings.load().contextTokens)
-              askHaku(app.graph, question, ChatMode.GENERAL, fitted, stop, instructions = instructions) {
+              val ctxTokens = app.graph.llmSettings.load().contextTokens
+              val fitted = compactChat(app.graph, chatSession ?: ChatSessionState(System.currentTimeMillis()), ctxTokens)
+              val first = askHaku(app.graph, question, ChatMode.GENERAL, fitted, stop, instructions = instructions) {
                 if (streamedPieces++ == 0 && stopMs > 0) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(stop::stop, stopMs)
-              }.also { answer ->
-                chatSession = answer?.let(fitted::after) ?: fitted
+              }
+              val tried = first != null && NotesFallback.shouldTry(question, first) && !stop.discarded
+              val notes = if (tried) askCategories(app.graph, question, setOf(com.bbpillow.haku.page.CategoryAsk.ALL_PAGES), ctxTokens, stop, instructions) { streamedPieces++ } else null
+              val answer = if (first != null && tried) NotesFallback.pick(first, notes) else first
+              val used = tried && notes != null && answer === notes
+              Log.i(TAG, "notes-fallback: tried=$tried used=$used")
+              answer.also {
+                chatSession = it?.let(fitted::after) ?: fitted
                 Log.i(TAG, "chat history: ${chatSession?.general?.map { it.user.take(24) to it.model.length }} turns=${chatSession?.turns} compactions=${chatSession?.compactions}")
               }
             }
