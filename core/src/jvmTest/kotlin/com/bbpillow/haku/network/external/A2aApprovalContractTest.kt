@@ -2,6 +2,7 @@ package com.bbpillow.haku.network.external
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -81,7 +82,7 @@ class A2aApprovalContractTest {
 
     val allowReq = assertNotNull(
       A2aTaskJson.parseJsonObject(
-        A2aTaskJson.encodeApprovalRespondRequest(taskId, approvalId, A2aApprovalDecision.ALLOW),
+        A2aTaskJson.encodeApprovalRespondRequest(taskId, approvalId, A2aApprovalDecision.ALLOW, SHA),
       ),
     )
     assertEquals(1L, allowReq["v"])
@@ -89,10 +90,11 @@ class A2aApprovalContractTest {
     assertEquals(taskId, allowReq["taskId"])
     assertEquals(approvalId, allowReq["approvalId"])
     assertEquals("allow", allowReq["decision"])
+    assertEquals(SHA, allowReq["diffSha256"])
 
     val denyReq = assertNotNull(
       A2aTaskJson.parseJsonObject(
-        A2aTaskJson.encodeApprovalRespondRequest(taskId, approvalId, A2aApprovalDecision.DENY),
+        A2aTaskJson.encodeApprovalRespondRequest(taskId, approvalId, A2aApprovalDecision.DENY, SHA),
       ),
     )
     assertEquals("deny", denyReq["decision"])
@@ -488,5 +490,86 @@ class A2aApprovalContractTest {
     assertNull(store.activeApprovalDetail())
     assertNull(store.activeApprovalDetailFlow.value)
     assertFalse(store.hasActiveTasks())
+  }
+
+  private companion object {
+    const val SHA = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    const val TID = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+    const val AID = "0123456789abcdef0123456789abcdef"
+
+    fun approvalJson(
+      approvalId: String = AID,
+      taskId: String = TID,
+      kind: String = "file_edit",
+      path: String = "README.md",
+      ws: String = "my-project",
+      diff: String = "d",
+    ) = "{\"v\":1,\"ok\":true,\"approval\":{\"approvalId\":\"$approvalId\",\"taskId\":\"$taskId\"," +
+      "\"workspaceName\":\"$ws\",\"kind\":\"$kind\",\"tool\":\"Edit\",\"relativePath\":\"$path\"," +
+      "\"isNewFile\":false,\"replaceAll\":false,\"diffText\":\"$diff\",\"linesAdded\":1,\"linesRemoved\":1," +
+      "\"createdAtMs\":1,\"expiresAtMs\":2}}"
+  }
+
+  @Test fun sha256HelperMatchesKnownVectorAndRespondRequiresValidDigest() {
+    assertEquals(SHA, A2aTaskRules.sha256Hex("hello"))
+    assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", A2aTaskRules.sha256Hex(""))
+    assertFailsWith<IllegalArgumentException> {
+      A2aTaskJson.encodeApprovalRespondRequest(TID, AID, A2aApprovalDecision.ALLOW, "abc")
+    }
+  }
+
+  @Test fun approvalDecoderRejectsFileReadBadIdsAndOversizedFields() {
+    assertNotNull(A2aTaskJson.decodeResponse(approvalJson()))
+    assertNull(A2aTaskJson.decodeResponse(approvalJson(kind = "file_read")))
+    assertNull(A2aTaskJson.decodeResponse(approvalJson(approvalId = "ABCDEF0123456789abcdef0123456789")))
+    assertNull(A2aTaskJson.decodeResponse(approvalJson(approvalId = "short")))
+    assertNull(A2aTaskJson.decodeResponse(approvalJson(taskId = "t1")))
+    assertNotNull(A2aTaskJson.decodeResponse(approvalJson(path = "a".repeat(512))))
+    assertNull(A2aTaskJson.decodeResponse(approvalJson(path = "a".repeat(513))))
+    assertNotNull(A2aTaskJson.decodeResponse(approvalJson(ws = "w".repeat(120))))
+    assertNull(A2aTaskJson.decodeResponse(approvalJson(ws = "w".repeat(121))))
+    assertNotNull(A2aTaskJson.decodeResponse(approvalJson(diff = "x".repeat(32_000))))
+    assertNull(A2aTaskJson.decodeResponse(approvalJson(diff = "x".repeat(32_001))))
+  }
+
+  @Test fun approvalDecoderMakesSpoofCharactersVisible() {
+    val out = assertIs<A2aTaskRpcOutput.ApprovalDetail>(
+      A2aTaskJson.decodeResponse(approvalJson(path = "a\\u202Eb\\u200Bc.txt", ws = "w\\u0007s")),
+    )
+    assertEquals("a\uFFFDb\uFFFDc.txt", out.approval.relativePath)
+    assertEquals("w\uFFFDs", out.approval.workspaceName)
+  }
+
+  @Test fun displaySafeKeepsNewlineTabAndThaiButReplacesControlAndBidi() {
+    assertEquals("a\nb\tสวัสดี 😀", A2aTaskRules.displaySafe("a\nb\tสวัสดี 😀"))
+    for (c in listOf('\u0000', '\r', '\u007F', '\u0085', '\u200B', '\u200F', '\u202A', '\u202E', '\u2066', '\u2069', '\uFEFF')) {
+      assertEquals("x\uFFFDy", A2aTaskRules.displaySafe("x${c}y"), "char ${c.code}")
+    }
+    assertEquals("a\u2065b\u2070", A2aTaskRules.displaySafe("a\u2065b\u2070"))
+  }
+
+  @Test fun stateStoreAcceptsApprovalDetailOnlyForKnownWaitingTaskWithMatchingIds() {
+    val store = A2aTaskStateStore()
+    val summary = A2aApprovalSummaryRecord(AID, A2aApprovalKind.FILE_EDIT, "Edit", "a.txt", false, 1, 1, 1L, 2L)
+    val detail = A2aApprovalDetailRecord(AID, TID, "ws", A2aApprovalKind.FILE_EDIT, "Edit", "a.txt", diffText = "d", createdAtMs = 1L, expiresAtMs = 2L)
+    val waiting = A2aTaskSummaryRecord(
+      taskId = TID, state = A2aTaskState.WAITING_APPROVAL, title = "t", createdAtMs = 1L,
+      mode = A2aTaskMode.WORKSPACE, pendingApproval = summary,
+    )
+
+    store.putActiveApprovalDetail(detail) // unknown task
+    assertNull(store.activeApprovalDetail())
+
+    store.mergeTask(waiting.copy(pendingApproval = null)) // no pending approval
+    store.putActiveApprovalDetail(detail)
+    assertNull(store.activeApprovalDetail())
+
+    store.mergeTask(waiting.copy(pendingApproval = summary.copy(approvalId = "f".repeat(32)))) // other id
+    store.putActiveApprovalDetail(detail)
+    assertNull(store.activeApprovalDetail())
+
+    store.mergeTask(waiting)
+    store.putActiveApprovalDetail(detail)
+    assertEquals(detail, store.activeApprovalDetail())
   }
 }

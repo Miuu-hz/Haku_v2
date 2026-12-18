@@ -4,6 +4,7 @@ import com.bbpillow.haku.page.PageContextSource
 import com.bbpillow.haku.page.PageRepository
 import com.bbpillow.haku.page.editor.GraphemeBoundary
 import com.bbpillow.haku.page.editor.PageEditorState
+import okio.ByteString.Companion.encodeUtf8
 
 /** Execution mode of a PC-side A2A task on the shared wire protocol. */
 enum class A2aTaskMode(val wire: String) {
@@ -22,6 +23,7 @@ enum class A2aTaskState(val wire: String) {
   QUEUED("queued"),
   RUNNING("running"),
   WAITING_APPROVAL("waiting_approval"),
+  WAITING_ANSWER("waiting_answer"),
   DONE("done"),
   FAILED("failed"),
   STOPPED("stopped"),
@@ -31,7 +33,7 @@ enum class A2aTaskState(val wire: String) {
     get() = this == DONE || this == FAILED || this == STOPPED
 
   val isActive: Boolean
-    get() = this == QUEUED || this == RUNNING || this == WAITING_APPROVAL
+    get() = this == QUEUED || this == RUNNING || this == WAITING_APPROVAL || this == WAITING_ANSWER
 
   companion object {
     fun fromWire(value: String?): A2aTaskState? =
@@ -43,6 +45,7 @@ enum class A2aTaskState(val wire: String) {
 enum class A2aApprovalKind(val wire: String) {
   FILE_EDIT("file_edit"),
   FILE_WRITE("file_write"),
+  /** Known wire value only; reads are never owner-approved, so the decoder rejects it (fail closed). */
   FILE_READ("file_read"),
   ;
 
@@ -129,6 +132,24 @@ data class A2aApprovalDetailRecord(
   val expiresAtMs: Long,
 )
 
+/** Compact pending-question metadata embedded in [A2aTaskSummaryRecord] while `state == WAITING_ANSWER`. */
+data class A2aQuestionSummaryRecord(
+  val questionId: String,
+  val createdAtMs: Long,
+  val expiresAtMs: Long,
+)
+
+/** Full question payload fetched via `question.get`. [text] and [options] are already [A2aTaskRules.displaySafe]. */
+data class A2aQuestionDetailRecord(
+  val questionId: String,
+  val taskId: String,
+  val text: String,
+  val options: List<String> = emptyList(),
+  val allowFreeText: Boolean = true,
+  val createdAtMs: Long,
+  val expiresAtMs: Long,
+)
+
 /** Configured PC workspace status returned by `workspace.info`. */
 data class A2aWorkspaceInfoRecord(
   val configured: Boolean,
@@ -156,6 +177,8 @@ data class A2aTaskSummaryRecord(
   val workspaceName: String? = null,
   val pendingApproval: A2aApprovalSummaryRecord? = null,
   val approvalCount: Int = 0,
+  val pendingQuestion: A2aQuestionSummaryRecord? = null,
+  val questionCount: Int = 0,
 )
 
 /** Full or partial task result returned by `task.result`. */
@@ -177,6 +200,7 @@ sealed interface A2aTaskRpcOutput {
   data class TaskResult(val result: A2aTaskResultOutput) : A2aTaskRpcOutput
   data class WorkspaceInfo(val workspace: A2aWorkspaceInfoRecord) : A2aTaskRpcOutput
   data class ApprovalDetail(val approval: A2aApprovalDetailRecord) : A2aTaskRpcOutput
+  data class QuestionDetail(val task: A2aTaskSummaryRecord, val question: A2aQuestionDetailRecord) : A2aTaskRpcOutput
   data class Error(val error: A2aTaskErrorOutput) : A2aTaskRpcOutput
 }
 
@@ -213,6 +237,10 @@ object A2aTaskLimits {
   const val OP_WORKSPACE_INFO = "workspace.info"
   const val OP_APPROVAL_GET = "approval.get"
   const val OP_APPROVAL_RESPOND = "approval.respond"
+  const val OP_QUESTION_GET = "question.get"
+  const val OP_QUESTION_ANSWER = "question.answer"
+
+  const val ERROR_QUESTION_EXPIRED = "question_expired"
 
   const val DEFAULT_PROJECT = "all"
 
@@ -230,11 +258,49 @@ object A2aTaskLimits {
   const val MAX_APPROVAL_DIFF_CHARS = 32_000
   const val MAX_APPROVALS_PER_TASK = 20
   const val APPROVAL_TIMEOUT_MS = 90_000L
+  const val MAX_APPROVAL_PATH_CHARS = 512
+  const val MAX_APPROVAL_WORKSPACE_NAME_CHARS = 120
+
+  const val MAX_QUESTION_TEXT_CHARS = 1_000
+  const val MAX_QUESTION_OPTIONS = 4
+  const val MAX_QUESTION_OPTION_CHARS = 80
+  const val MAX_QUESTIONS_PER_TASK = 5
+  const val QUESTION_TIMEOUT_MS = 300_000L
 }
 
 /** Pure-Kotlin validation, outbound preview assembly, and fail-closed page attachment preparation. */
 object A2aTaskRules {
   private val CLIENT_TASK_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
+
+  private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
+  private const val REPLACEMENT = '\uFFFD'
+
+  /** True for exactly 32 lowercase hex characters (task / approval / question ids). */
+  fun isHex32(value: String): Boolean = HEX32_REGEX.matches(value)
+
+  /** Lowercase hex SHA-256 of [text] encoded as UTF-8 (the exact `diffText` received). */
+  fun sha256Hex(text: String): String = text.encodeUtf8().sha256().hex()
+
+  /**
+   * Replaces control characters (except `\n` and `\t`) and bidi / zero-width characters with a visible
+   * U+FFFD so remote text (file names, questions) cannot spoof other text on screen.
+   */
+  fun displaySafe(text: String): String {
+    if (text.none { isUnsafeDisplayChar(it) }) return text
+    return buildString(text.length) {
+      for (c in text) append(if (isUnsafeDisplayChar(c)) REPLACEMENT else c)
+    }
+  }
+
+  private fun isUnsafeDisplayChar(c: Char): Boolean = when {
+    c == '\n' || c == '\t' -> false
+    c.isISOControl() -> true
+    c in '\u200B'..'\u200F' -> true
+    c in '\u202A'..'\u202E' -> true
+    c in '\u2066'..'\u2069' -> true
+    c == '\uFEFF' -> true
+    else -> false
+  }
 
   /** Returns null when [input] satisfies all wire constraints, or a descriptive reason otherwise. */
   fun validateInput(input: A2aTaskStartInput): String? {
