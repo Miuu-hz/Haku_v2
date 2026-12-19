@@ -108,6 +108,8 @@ class MainActivity : FragmentActivity() {
     }
     val pageId = runCatching { intent.getStringExtra(EXTRA_PAGE_ID) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_PAGE_ID_CHARS }
     if (pageId != null) graph.openPageId.value = pageId
+    val chatSessionId = validChatSessionId(runCatching { intent.getLongExtra(EXTRA_CHAT_SESSION_ID, NO_CHAT_SESSION) }.getOrDefault(NO_CHAT_SESSION))
+    if (chatSessionId != null) graph.openChatSessionId.value = chatSessionId
   }
 
   /** P4.7 share sheet. Untrusted: text is capped, a picture is decoded here while its read grant lasts; the chat shows it after the app lock. */
@@ -158,7 +160,11 @@ class MainActivity : FragmentActivity() {
     private const val EXTRA_OPEN_A2A = "open_a2a"
     private const val EXTRA_PAGE_ID = "page_id"
     private const val MAX_PAGE_ID_CHARS = 64
+    private const val EXTRA_CHAT_SESSION_ID = "chat_session_id"
+    private const val NO_CHAT_SESSION = -1L
     private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
+
+    internal fun validChatSessionId(raw: Long): Long? = raw.takeIf { it > 0L }
 
     /** A notification's tap: the app as it is (a chat being answered goes on), on [tab]. */
     fun intent(context: Context, tab: Int): Intent = Intent(context, MainActivity::class.java)
@@ -177,6 +183,11 @@ class MainActivity : FragmentActivity() {
     fun pageIntent(context: Context, pageId: String): Intent = Intent(context, MainActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .putExtra(EXTRA_PAGE_ID, pageId)
+
+    /** Brief notification tap: brings up [MainActivity] and opens Chat directly to [sessionId] behind the app lock. */
+    fun chatIntent(context: Context, sessionId: Long): Intent = Intent(context, MainActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      .putExtra(EXTRA_CHAT_SESSION_ID, sessionId)
 
     /** PC-connect notification tap: brings up [MainActivity] and routes to Settings -> เชื่อมคอม. */
     fun pcConnectIntent(context: Context): Intent = Intent(context, MainActivity::class.java)

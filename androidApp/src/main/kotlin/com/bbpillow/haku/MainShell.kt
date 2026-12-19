@@ -79,7 +79,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import com.bbpillow.haku.platform.notify.BriefWorker
 import com.bbpillow.haku.platform.notify.NotifyAccess
+import com.bbpillow.haku.surface.settings.BriefKind
+import com.bbpillow.haku.thinking.prep.BriefMetric
 import com.bbpillow.haku.surface.chat.IntentCommand
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -254,6 +257,7 @@ fun MainShell(
   // the conversation lives as long as the shell, so opening/closing chat or switching tabs keeps it
   var chatTurns by remember { mutableStateOf(listOf<ChatTurn>()) }
   var chatSession by remember { mutableStateOf(ChatSessionState(System.currentTimeMillis())) }
+  var proactiveOpenVersion by remember { mutableIntStateOf(0) }
   // "ถามเกี่ยวกับหน้านี้": the page the sheet is pinned to (null = the ordinary chat)
   var askPage by remember { mutableStateOf<PageAsk?>(null) }
   fun resetChat() {
@@ -430,6 +434,31 @@ fun MainShell(
     chatOpen = false
     graph.pcConnect.refreshState()
     a2aOpen = true
+  }
+  val requestedChatSessionId by graph.openChatSessionId.collectAsState()
+  LaunchedEffect(requestedChatSessionId) {
+    val sessionId = requestedChatSessionId ?: return@LaunchedEffect
+    plusOpen = false
+    modelsOpen = false
+    closeSettings()
+    a2aOpen = false
+    editingTaskId = null
+    openPageId = null
+    openPageIsNew = false
+    openAttachment = null
+    meetingOpen = false
+    askPage = null
+    val answers = graph.safeIo {
+      agents.select(AgentStore.DIARY)
+      briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.OPENED)
+      chatHistory.answers(sessionId)
+    }.orEmpty()
+    chatTurns = answers.map { ChatTurn(it.question, it) }
+    chatSession = answers.toSession(sessionId).copy(lastAtMs = System.currentTimeMillis())
+    proactiveOpenVersion++
+    chatOpen = true
+    // cleared last: clearing the key before the safeIo suspension cancelled this effect and the chat never opened (Fold5 19 Dec)
+    graph.openChatSessionId.value = null
   }
   val meetingState by graph.meetingRecorder.state.collectAsState()
   val pcState by graph.pcConnect.state.collectAsState()
@@ -628,6 +657,7 @@ fun MainShell(
                   graph = graph,
                   isCapturing = CaptureController.isEnabled(activity),
                   tasksVersion = tasksVersion,
+                  onProfileChanged = onProfileChanged,
                   onOpenDay = openDay,
                   onOpenPlus = { plusOpen = true },
                   onOpenStats = { homeStatsOpen = true },
@@ -715,6 +745,7 @@ fun MainShell(
             onSelectMode = { if (it == ChatMode.A2A) a2aOpen = true else chatMode = it },
             contextLabel = askPage?.title?.ifBlank { "หน้าไม่มีชื่อ" } ?: NavItems[tab].label,
             pinnedPage = askPage,
+            proactiveOpenVersion = proactiveOpenVersion,
             onBack = { chatOpen = false },
           )
         }
@@ -853,9 +884,12 @@ private fun SettingsTab(
     }
   }
   val onPickBriefTime = { kind: com.bbpillow.haku.surface.settings.BriefKind ->
-    val current = com.bbpillow.haku.surface.settings.DailyBrief.parseMinute(
-      if (kind == com.bbpillow.haku.surface.settings.BriefKind.MORNING) s.morningBriefTime else s.eveningBriefTime,
-    ) ?: 0
+    val rawTime = when (kind) {
+      com.bbpillow.haku.surface.settings.BriefKind.MORNING -> s.morningBriefTime
+      com.bbpillow.haku.surface.settings.BriefKind.AFTERNOON -> s.afternoonBriefTime
+      com.bbpillow.haku.surface.settings.BriefKind.EVENING -> s.eveningBriefTime
+    }
+    val current = com.bbpillow.haku.surface.settings.DailyBrief.parseMinute(rawTime) ?: 0
     android.app.TimePickerDialog(activity, { _, h, m -> update(syncBriefs) { installed, nano -> setBriefTime(kind, h * 60 + m, installed, nano) } }, current / 60, current % 60, true).show()
   }
   val backToMain = { page = SettingsPage.MAIN }
@@ -1376,6 +1410,7 @@ private fun HomeTab(
   graph: AppGraph,
   isCapturing: Boolean,
   tasksVersion: Int,
+  onProfileChanged: (ProfileRecord) -> Unit,
   onOpenDay: (String) -> Unit,
   onOpenPlus: () -> Unit,
   onOpenStats: () -> Unit,
@@ -1384,9 +1419,29 @@ private fun HomeTab(
   onOpenCalendar: () -> Unit,
   onOpenTask: (String) -> Unit,
 ) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   var state by remember { mutableStateOf<HomeBriefUiState?>(null) }
+  var inviteVersion by remember { mutableIntStateOf(0) }
   val offersVersion by graph.offersVersion.collectAsState()
   val decisionsHandler = rememberOfferDecisionHandler(graph)
+  fun enableAfternoonBrief() {
+    scope.launch {
+      val installed = withContext(Dispatchers.IO) { graph.installedModels() }
+      val nanoStatus = activeNanoStatus(graph)
+      val rec = graph.safeIo {
+        modelManager.setBrief(BriefKind.AFTERNOON, true, installed, nanoStatus)
+        profile.load()
+      } ?: return@launch
+      BriefWorker.sync(context, rec)
+      onProfileChanged(rec)
+      inviteVersion++
+    }
+  }
+  val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    if (granted) enableAfternoonBrief()
+    else Toast.makeText(context, "ต้องอนุญาตการแจ้งเตือนก่อน เปิดได้ในการตั้งค่าเครื่อง", Toast.LENGTH_LONG).show()
+  }
   // back in the foreground: the greeting, the next appointment and the counts all follow the clock
   var resumes by remember { mutableIntStateOf(0) }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -1395,16 +1450,18 @@ private fun HomeTab(
     lifecycle.addObserver(observer)
     onDispose { lifecycle.removeObserver(observer) }
   }
-  // reload when the plan, offers, or tasks change (file read at start, a purchase, a restore)
+  // reload when the plan, offers, tasks, or invite choice change (file read at start, a purchase, a restore)
   val entitlements by graph.billing.entitlements.collectAsState()
-  LaunchedEffect(entitlements.plan, offersVersion, tasksVersion, resumes) {
+  LaunchedEffect(entitlements.plan, offersVersion, tasksVersion, resumes, inviteVersion) {
     val now = System.currentTimeMillis()
     state = graph.safeIo {
       syncCalendar(now)
       // the brief reads yesterday in the morning and today later on; write both before reading
       compose(graph.today(now - DAY_MS))
       compose(graph.today(now))
-      home.load(now, profile.load().style)
+      val p = profile.load()
+      val showInvite = p.onboarded && !p.afternoonBriefOn && !p.afternoonInviteDismissed
+      home.load(now, p.style, showAfternoonInvite = showInvite)
     }
   }
   val s = state ?: return
@@ -1422,6 +1479,22 @@ private fun HomeTab(
     onConfirmDecision = decisionsHandler.onConfirm,
     onDismissDecision = decisionsHandler.onDismiss,
     decisionMessage = decisionsHandler.message,
+    onEnableAfternoonInvite = {
+      if (NotifyAccess.granted(context)) enableAfternoonBrief()
+      else notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    },
+    onDismissAfternoonInvite = {
+      scope.launch {
+        val installed = withContext(Dispatchers.IO) { graph.installedModels() }
+        val nanoStatus = activeNanoStatus(graph)
+        val rec = graph.safeIo {
+          modelManager.dismissAfternoonInvite(installed, nanoStatus)
+          profile.load()
+        }
+        if (rec != null) onProfileChanged(rec)
+        inviteVersion++
+      }
+    },
   )
 }
 
@@ -1569,6 +1642,7 @@ private fun ChatTab(
   onSelectMode: (ChatMode) -> Unit,
   contextLabel: String,
   pinnedPage: PageAsk? = null,
+  proactiveOpenVersion: Int = 0,
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -1583,10 +1657,12 @@ private fun ChatTab(
   var folders by remember { mutableStateOf(emptyList<AgentFolder>()) }
   var folderId by remember { mutableStateOf(AgentStore.DIARY) }
   var foldersLoaded by remember { mutableStateOf(false) }
+  var replyingTo by remember { mutableStateOf<ChatTurn?>(null) }
   val folder = folders.firstOrNull { it.id == folderId }
   // fail closed: until the selected folder is known (or if reading it failed) no question may reach the diary
   val allowDiary = foldersLoaded && folder?.let(AgentTools::allowsDiary) == true
-  val startNewChat = { onTurns(emptyList()); onSession(ChatSessionState(System.currentTimeMillis())) }
+  val startNewChat = { replyingTo = null; onTurns(emptyList()); onSession(ChatSessionState(System.currentTimeMillis())) }
+  LaunchedEffect(session.id) { replyingTo = null }
   fun folderScope(f: AgentFolder?) = f?.let { AgentFormat.resolveCategories(it.agent.memory, categories).first }.orEmpty()
   // a category path the folder points at that no longer exists: say so once per folder per visit, then stay quiet
   val warnedFolders = remember { mutableSetOf<String>() }
@@ -1650,6 +1726,16 @@ private fun ChatTab(
   val latestSession by rememberUpdatedState(session)
   var savedChats by remember { mutableStateOf(emptyList<ChatSessionSummary>()) }
   var historyOpen by rememberSaveable { mutableStateOf(false) }
+  LaunchedEffect(proactiveOpenVersion) {
+    if (proactiveOpenVersion > 0) {
+      historyOpen = false
+      if (foldersLoaded) {
+        folderId = AgentStore.DIARY
+        askScope = folderScope(folders.firstOrNull { it.id == AgentStore.DIARY })
+        replyingTo = null
+      }
+    }
+  }
   // re-read after the real folder is loaded so DIARY never flashes before another selected folder loads
   LaunchedEffect(folderId, foldersLoaded, turns.isEmpty(), historyOpen) {
     if (!foldersLoaded) return@LaunchedEffect
@@ -1803,13 +1889,15 @@ private fun ChatTab(
       val chosen = askScope
       val activeFolder = folder
       val diaryAllowed = allowDiary
+      val replyTurnId = replyingTo?.answer?.takeIf { it.hasRefs }?.turnId
+      replyingTo = null
       submit(q) { fitted, progress, partial ->
         if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, projectId = activeFolder?.takeIf { folderScope(it) == chosen }?.id, onPartial = partial)
         // no chip: a question the notes clearly hold goes to all note pages, not to the diary or general knowledge (E2E 18 Dec)
-        else if (pinnedPage == null && folderScope(activeFolder).isEmpty() && graph.safeIo { categoryAsk.notesFirst(q) } == true) askCategories(graph, q, setOf(CategoryAsk.ALL_PAGES), contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, onPartial = partial)
+        else if (pinnedPage == null && folderScope(activeFolder).isEmpty() && replyTurnId == null && graph.safeIo { categoryAsk.notesFirst(q) } == true) askCategories(graph, q, setOf(CategoryAsk.ALL_PAGES), contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, onPartial = partial)
         else {
-          val first = askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage, instructions = if (pinnedPage == null) activeFolder?.agent?.instructions.orEmpty() else "", allowDiary = diaryAllowed, folder = if (pinnedPage == null) activeFolder else null)
-          if (pinnedPage == null && folderScope(activeFolder).isEmpty() && first != null && NotesFallback.shouldTry(q, first) && !chatStop.discarded) {
+          val first = askHaku(graph, q, activeMode, fitted, chatStop, onProgress = progress, onPartial = partial, pinned = pinnedPage, instructions = if (pinnedPage == null) activeFolder?.agent?.instructions.orEmpty() else "", allowDiary = diaryAllowed, folder = if (pinnedPage == null) activeFolder else null, replyToTurnId = replyTurnId)
+          if (pinnedPage == null && folderScope(activeFolder).isEmpty() && replyTurnId == null && first != null && NotesFallback.shouldTry(q, first) && !chatStop.discarded) {
             progress("กำลังค้นในโน้ต")
             val notes = askCategories(graph, q, setOf(CategoryAsk.ALL_PAGES), contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, onPartial = partial)
             NotesFallback.pick(first, notes)
@@ -1950,6 +2038,9 @@ private fun ChatTab(
       }
     },
     contentPadding = FullScreenPadding,
+    replyingToPreview = replyingTo?.answer?.takeIf { it.hasRefs }?.text?.lineSequence()?.firstOrNull { it.isNotBlank() }?.take(80),
+    onReplyToTurn = { turn -> val a = turn.answer; if (a?.turnId != null && a.hasRefs) replyingTo = turn },
+    onCancelReply = { replyingTo = null },
     onBack = onBack,
   )
 }
@@ -1984,6 +2075,7 @@ internal suspend fun askHaku(
   instructions: String = "",
   allowDiary: Boolean = true,
   folder: AgentFolder? = null,
+  replyToTurnId: Long? = null,
   onProgress: (String) -> Unit = {},
   onPartial: (String) -> Unit = {},
 ): ChatAnswerOutput? {
@@ -1993,7 +2085,7 @@ internal suspend fun askHaku(
   if (forcedRoute == null) {
     answerWithoutModel(graph, question, mention, allowDiary)?.let { graph.safeIo { routingStats.increment(RoutingLayer.RULE) }; return it }
   }
-  return graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, forcedRoute, onProgress, onPartial, instructions, allowDiary) }
+  return graph.warmth.use { askOnce(graph, question, skills, mention, mode, session, stop, forcedRoute, onProgress, onPartial, instructions, allowDiary, replyToTurnId) }
 }
 
 /** [askHaku] pinned to one page: only that page's text goes in the prompt, and only to the on-device model. */
@@ -2286,6 +2378,7 @@ private suspend fun askOnce(
   onPartial: (String) -> Unit,
   instructions: String = "",
   allowDiary: Boolean = true,
+  replyToTurnId: Long? = null,
 ): ChatAnswerOutput? {
   if (forcedRoute == null) {
     // "@ปฏิทิน …" / "@host …" (popup pick) = use exactly that, no picker; the gate card still asks before anything runs
@@ -2294,7 +2387,7 @@ private suspend fun askOnce(
       is Mention.Service -> return runSkill(graph, question, mention.rest.ifBlank { question }, mention.tools.take(MAX_SERVICE_TOOLS), chosen = true, onProgress = onProgress)
       is Mention.NotFound, null -> Unit
     }
-    if (ChatModes.picksToolsByItself(mode)) {
+    if (replyToTurnId == null && ChatModes.picksToolsByItself(mode)) {
       val pickable = skills.filter { it.source != SkillSource.BUILT_IN || it.name in BuiltInSkills.AUTO_PICKED }
       if (pickable.isNotEmpty()) {
         graph.pickSkill(question, pickable)?.let { graph.safeIo { routingStats.increment(RoutingLayer.EMBEDDING) }; if (BuildConfig.DEBUG) Log.d("HakuSkill", "picked ${it.name}"); return runSkill(graph, question, question, listOf(it), onProgress = onProgress) }
@@ -2302,12 +2395,12 @@ private suspend fun askOnce(
     }
   }
   val now = System.currentTimeMillis()
-  val embedRoute = if (allowDiary && forcedRoute == null && ChatPresenter.shouldRunEmbedRoute(question, now, graph.tzOffsetMinutes, session)) graph.routeQuestion(question) else null
+  val embedRoute = if (allowDiary && forcedRoute == null && replyToTurnId == null && ChatPresenter.shouldRunEmbedRoute(question, now, graph.tzOffsetMinutes, session)) graph.routeQuestion(question) else null
   val semantic = if (allowDiary) graph.questionSemantic(question) else null // words-only while the embedder is cold or absent
   val categories = if (allowDiary) graph.questionCategories(question) else null
   val (presenter, retrieval) = graph.safeIo {
     if (allowDiary) composeRecent(now)
-    chat to chat.retrieve(ChatQuestionInput(question, now, profile.load().style, session, instructions, allowDiary = allowDiary), semantic, categories, embedVerdict = embedRoute, forcedRoute = forcedRoute)
+    chat to chat.retrieve(ChatQuestionInput(question, now, profile.load().style, session, instructions, allowDiary = allowDiary, replyToTurnId = replyToTurnId), semantic, categories, embedVerdict = embedRoute, forcedRoute = forcedRoute)
   } ?: return null
   // numbers only, no question text: the evidence the router saw (tuning the retrieval gate on device)
   if (BuildConfig.DEBUG) Log.d("HakuRoute", "route=${retrieval.route} layer=${retrieval.routeLayer} margin=${retrieval.routeMargin?.let { "%.4f".format(it) } ?: "null"} wordHit=${retrieval.wordHit} topCos=${retrieval.context.topSemanticCosine} semantic=${semantic != null}")

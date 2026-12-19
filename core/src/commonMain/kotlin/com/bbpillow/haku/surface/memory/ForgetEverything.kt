@@ -20,6 +20,8 @@ import com.bbpillow.haku.surface.onboarding.ProfileRecord
 import com.bbpillow.haku.surface.onboarding.ProfileRepository
 import com.bbpillow.haku.surface.widget.WidgetConfigRepository
 import com.bbpillow.haku.task.TaskRepository
+import com.bbpillow.haku.thinking.prep.BriefMetricsRepository
+import com.bbpillow.haku.thinking.prep.NotificationCueRepository
 import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 import com.bbpillow.haku.capture.EventMarkRepository
 import com.bbpillow.haku.goal.GoalRepository
@@ -76,6 +78,10 @@ class ForgetEverything(
   private val recoveryCode: RecoveryCodeRepository? = null,
   /** Page and attachment chunks, FTS5 index, and chunk vectors; null only in older tests. */
   private val pageChunks: PageChunkRepository? = null,
+  /** Staged and surfaced notification work cues; null only in older tests. */
+  private val notificationCues: NotificationCueRepository? = null,
+  /** Daily brief metrics counters; null only in older tests. */
+  private val briefMetrics: BriefMetricsRepository? = null,
 ) {
   /** Returns how many capture events were erased. */
   fun run(): Int {
@@ -102,6 +108,8 @@ class ForgetEverything(
     pages?.clear()
     pageChunks?.clear()
     recoveryCode?.clear()
+    notificationCues?.clear()
+    briefMetrics?.clear()
     memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
     val cleared = p.copy(
@@ -110,6 +118,7 @@ class ForgetEverything(
       quietFromMinute = null,
       quietToMinute = null,
       mutedKinds = emptyList(),
+      afternoonInviteDismissed = false,
     )
     if (cleared != p) profile.save(cleared)
     return erased

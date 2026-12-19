@@ -165,6 +165,9 @@ fun ChatScreen(
   /** Folders the user added (built-ins cannot be deleted); the switcher offers "ลบแฟ้มนี้" on the current one. */
   deletableFolders: Set<String> = emptySet(),
   onDeleteFolder: (String) -> Unit = {},
+  replyingToPreview: String? = null,
+  onReplyToTurn: (ChatTurn) -> Unit = {},
+  onCancelReply: () -> Unit = {},
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
   onBack: () -> Unit,
@@ -267,25 +270,27 @@ fun ChatScreen(
         items(turns.size) { i ->
           val turn = turns[i]
           Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-              Text(
-                turn.question,
-                style = MaterialTheme.typography.bodyMedium,
-                color = HakuColors.Ink,
-                modifier = Modifier
-                  .widthIn(max = 300.dp)
-                  .clip(HakuRadius.Card)
-                  .background(HakuColors.SurfaceSubtle, HakuRadius.Card)
-                  .border(1.dp, HakuColors.Line, HakuRadius.Card)
-                  .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                    onLongClick = { clipboard.setText(AnnotatedString(turn.question)) },
-                    onLongClickLabel = "คัดลอก",
-                  )
-                  .padding(horizontal = 16.dp, vertical = 11.dp),
-              )
+            if (turn.question.isNotBlank()) {
+              Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                Text(
+                  turn.question,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = HakuColors.Ink,
+                  modifier = Modifier
+                    .widthIn(max = 300.dp)
+                    .clip(HakuRadius.Card)
+                    .background(HakuColors.SurfaceSubtle, HakuRadius.Card)
+                    .border(1.dp, HakuColors.Line, HakuRadius.Card)
+                    .combinedClickable(
+                      interactionSource = remember { MutableInteractionSource() },
+                      indication = null,
+                      onClick = {},
+                      onLongClick = { clipboard.setText(AnnotatedString(turn.question)) },
+                      onLongClickLabel = "คัดลอก",
+                    )
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                )
+              }
             }
             if (turn.answer == null && turn.progress.isNotBlank()) {
               Row(
@@ -303,9 +308,10 @@ fun ChatScreen(
               }
             }
             val appointment = turn.answer?.appointment
+            val replyAction: (() -> Unit)? = if (turn.answer?.turnId != null && turn.answer.hasRefs) { { onReplyToTurn(turn) } } else null
             if (appointment != null) {
               if (turn.answer?.text?.isNotBlank() == true) {
-                AnswerCard(turn.answer, "", onOpenDay, onOpenPage, onOpenAttachment)
+                AnswerCard(turn.answer, "", onOpenDay, onOpenPage, onOpenAttachment, onReply = replyAction)
               }
               AppointmentCard(
                 proposal = appointment,
@@ -313,7 +319,7 @@ fun ChatScreen(
                 onDismiss = { onDismissAppointment(i) },
               )
             } else {
-              AnswerCard(turn.answer, turn.partial, onOpenDay, onOpenPage, onOpenAttachment)
+              AnswerCard(turn.answer, turn.partial, onOpenDay, onOpenPage, onOpenAttachment, onReply = replyAction)
               turn.answer?.actionId?.let(actions::get)?.let { p ->
                 ActionCard(p, onConfirm = { onConfirmAction(p.id) }, onDismiss = { onDismissAction(p.id) })
               }
@@ -341,7 +347,14 @@ fun ChatScreen(
       }
     }
     if (scopeOptions.isNotEmpty()) ScopeRow(scopeOptions, scope, onToggleScope, Modifier.padding(top = 10.dp))
-    InputPill(draft, { draft = it }, send, busy, onStop, Modifier.padding(top = 12.dp))
+    if (replyingToPreview != null) {
+      ReplyQuoteBar(
+        preview = replyingToPreview,
+        onCancel = onCancelReply,
+        modifier = Modifier.padding(top = 10.dp),
+      )
+    }
+    InputPill(draft, { draft = it }, send, busy, onStop, Modifier.padding(top = if (replyingToPreview != null) 6.dp else 12.dp))
     ModeBar(
       mode = mode,
       options = modeOptions,
@@ -453,9 +466,11 @@ private fun AnswerCard(
   onOpenDay: (String) -> Unit,
   onOpenPage: (String) -> Unit,
   onOpenAttachment: ((PageCitationTarget.Attachment) -> Unit)? = null,
+  onReply: (() -> Unit)? = null,
 ) {
   val clipboard = LocalClipboardManager.current
   var copied by remember { mutableStateOf(false) }
+  var menuOpen by remember { mutableStateOf(false) }
   if (copied) {
     LaunchedEffect(copied) {
       delay(2000L)
@@ -491,19 +506,44 @@ private fun AnswerCard(
       }
       return@HakuCallout
     }
-    MarkdownText(
-      text = answer.text,
-      modifier = Modifier.combinedClickable(
-        interactionSource = remember { MutableInteractionSource() },
-        indication = null,
-        onClick = {},
-        onLongClick = {
-          clipboard.setText(AnnotatedString(answer.text.replace("**", "")))
-          copied = true
-        },
-        onLongClickLabel = "คัดลอก",
-      ),
-    )
+    Box {
+      MarkdownText(
+        text = answer.text,
+        modifier = Modifier.combinedClickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = {},
+          onLongClick = {
+            if (onReply != null) {
+              menuOpen = true
+            } else {
+              clipboard.setText(AnnotatedString(answer.text.replace("**", "")))
+              copied = true
+            }
+          },
+          onLongClickLabel = if (onReply != null) "ตัวเลือก" else "คัดลอก",
+        ),
+      )
+      if (onReply != null) {
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+          DropdownMenuItem(
+            text = { Text("คัดลอก") },
+            onClick = {
+              menuOpen = false
+              clipboard.setText(AnnotatedString(answer.text.replace("**", "")))
+              copied = true
+            },
+          )
+          DropdownMenuItem(
+            text = { Text("ตอบกลับ") },
+            onClick = {
+              menuOpen = false
+              onReply()
+            },
+          )
+        }
+      }
+    }
     if (answer.stopped) {
       Text(ChatPresenter.STOPPED_LABEL, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 8.dp))
     }
@@ -623,6 +663,42 @@ private fun buildSpansAnnotatedString(spans: List<MdSpan>, codeBg: Color): Annot
       }
     } else {
       append(span.text)
+    }
+  }
+}
+
+@Composable
+private fun ReplyQuoteBar(
+  preview: String,
+  onCancel: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier = modifier
+      .fillMaxWidth()
+      .clip(HakuRadius.Card)
+      .background(HakuColors.SurfaceSubtle, HakuRadius.Card)
+      .border(1.dp, HakuColors.Line, HakuRadius.Card)
+      .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(
+      text = "ตอบกลับ: $preview",
+      style = MaterialTheme.typography.bodySmall,
+      color = HakuColors.Body,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
+    Box(
+      modifier = Modifier
+        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+        .clip(HakuRadius.Button)
+        .clickable(role = Role.Button, onClickLabel = "ยกเลิกการตอบกลับ", onClick = onCancel),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text("✕", style = MaterialTheme.typography.labelLarge, color = HakuColors.Muted)
     }
   }
 }

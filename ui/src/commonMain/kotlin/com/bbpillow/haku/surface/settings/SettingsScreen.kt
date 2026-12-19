@@ -100,7 +100,7 @@ fun SettingsScreen(
     NavRow(HakuIcons.Spark, "ความพร้อม (Health Connect)", "ปิดไว้ทั้งหมดจนกว่าคุณจะเปิดทีละชนิด", onOpenHealth)
 
     SectionLabel("งานและการทัก", Modifier.padding(top = 4.dp))
-    NavRow(HakuIcons.Sun, "การทักและสรุป", "เช้า ${state.morningBriefTime} · เย็น ${state.eveningBriefTime}", onOpenBrief)
+    NavRow(HakuIcons.Sun, "การทักและสรุป", "เช้า ${state.morningBriefTime} · บ่าย ${state.afternoonBriefTime} · เย็น ${state.eveningBriefTime}", onOpenBrief)
 
     SectionLabel("Haku กับคุณ", Modifier.padding(top = 4.dp))
     NavRow(HakuIcons.Chat, "คำลงท้ายและชื่อเรียก", styleSummary(state), onOpenStyle)

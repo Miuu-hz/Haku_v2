@@ -132,5 +132,60 @@ class DailyBriefTest {
     assertTrue(ui.eveningBriefOn)
     assertEquals("20:15", ui.eveningBriefTime)
     assertFalse(ui.morningBriefOn)
+    assertFalse(ui.afternoonBriefOn)
+  }
+
+  @Test fun afternoonBriefDefaultsProfileRoundTripPresenterAndHomeFlag() {
+    assertEquals(14 * 60, DailyBrief.AFTERNOON_DEFAULT_MINUTE)
+    assertEquals("Haku เตรียมงานพรุ่งนี้ให้แล้ว", DailyBrief.AFTERNOON_PUBLIC_TEXT)
+    assertNull(DailyBrief.compose(BriefKind.AFTERNOON, home(listOf("08:30 ออกจากบ้าน")), DiaryStyle()))
+
+    val fs = FakeFileSystem()
+    val path = "/p/profile.txt".toPath()
+    fs.createDirectories(path.parent!!)
+    fs.write(path) { writeUtf8("onboarded=true\n") }
+    val store = ProfileStore(fs, path)
+    val legacy = store.load()
+    assertFalse(legacy.afternoonBriefOn)
+    assertEquals(DailyBrief.AFTERNOON_DEFAULT_MINUTE, legacy.afternoonBriefMinute)
+    assertFalse(legacy.afternoonInviteDismissed)
+    assertFalse(DailyBrief.isOn(legacy, BriefKind.AFTERNOON))
+    assertEquals(DailyBrief.AFTERNOON_DEFAULT_MINUTE, DailyBrief.minuteOf(legacy, BriefKind.AFTERNOON))
+
+    val saved = ProfileRecord(
+      onboarded = true,
+      afternoonBriefOn = true,
+      afternoonBriefMinute = 15 * 60 + 30,
+      afternoonInviteDismissed = true,
+    )
+    store.save(saved)
+    val reloaded = store.load()
+    assertEquals(saved, reloaded)
+    assertTrue(DailyBrief.isOn(reloaded, BriefKind.AFTERNOON))
+    assertEquals(15 * 60 + 30, DailyBrief.minuteOf(reloaded, BriefKind.AFTERNOON))
+
+    fs.write(path) { writeUtf8("brief_afternoon=true\nbrief_afternoon_at=99:99\n") }
+    val bad = store.load()
+    assertTrue(bad.afternoonBriefOn)
+    assertEquals(DailyBrief.AFTERNOON_DEFAULT_MINUTE, bad.afternoonBriefMinute)
+
+    val presenter = ModelManagerPresenter(store)
+    assertFalse(store.load().afternoonInviteDismissed)
+    presenter.setBrief(BriefKind.AFTERNOON, false, emptyList())
+    assertFalse(store.load().afternoonInviteDismissed)
+    presenter.setBrief(BriefKind.AFTERNOON, true, emptyList())
+    assertTrue(store.load().afternoonInviteDismissed)
+    val updated = presenter.setBriefTime(BriefKind.AFTERNOON, 16 * 60 + 5, emptyList())
+    assertTrue(updated.afternoonBriefOn)
+    assertEquals("16:05", updated.afternoonBriefTime)
+    presenter.setBrief(BriefKind.AFTERNOON, false, emptyList())
+    assertTrue(store.load().afternoonInviteDismissed)
+
+    store.save(store.load().copy(afternoonInviteDismissed = false))
+    presenter.dismissAfternoonInvite(emptyList())
+    assertTrue(store.load().afternoonInviteDismissed)
+
+    assertFalse(home(emptyList()).showAfternoonInvite)
+    assertTrue(home(emptyList()).copy(showAfternoonInvite = true).showAfternoonInvite)
   }
 }

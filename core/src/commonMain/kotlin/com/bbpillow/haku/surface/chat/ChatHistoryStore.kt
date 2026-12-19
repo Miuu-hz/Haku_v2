@@ -6,6 +6,7 @@ import androidx.sqlite.execSQL
 import com.bbpillow.haku.agent.AgentStore
 import com.bbpillow.haku.memory.MemoryLevel
 import com.bbpillow.haku.memory.MemoryRef
+import com.bbpillow.haku.thinking.prep.PrepSourceKind
 
 data class ChatSessionSummary(
   val id: Long,
@@ -18,6 +19,15 @@ data class ChatSessionSummary(
 
 /** One saved chat turn with its timestamp, for PDPA s.30 right-of-access export. */
 data class ChatTurnRecord(val atEpochMs: Long, val question: String, val answer: String)
+
+/** Source item referenced by a proactive turn, used to resolve replies back to live records. */
+data class TurnSourceRef(
+  val kind: PrepSourceKind,
+  val refId: String,
+  val label: String,
+  val summary: String,
+  val day: String? = null,
+)
 
 class ChatHistoryStore(private val db: SQLiteConnection) {
   init {
@@ -55,6 +65,17 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
     )
     db.execSQL("CREATE INDEX IF NOT EXISTS idx_chat_turns_session_id ON chat_turns(session_id)")
     db.execSQL("CREATE INDEX IF NOT EXISTS idx_chat_citations_turn_id ON chat_citations(turn_id)")
+    db.execSQL(
+      "CREATE TABLE IF NOT EXISTS chat_turn_refs(" +
+        "turn_id INTEGER NOT NULL, " +
+        "position INTEGER NOT NULL, " +
+        "kind TEXT NOT NULL, " +
+        "ref_id TEXT NOT NULL, " +
+        "label TEXT NOT NULL, " +
+        "summary TEXT NOT NULL, " +
+        "day TEXT)",
+    )
+    db.execSQL("CREATE INDEX IF NOT EXISTS idx_chat_turn_refs_turn_id ON chat_turn_refs(turn_id)")
   }
 
   private fun migrateColumns() {
@@ -82,22 +103,82 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
           exec("UPDATE chat_sessions SET last_at_ms = ? WHERE id = ?", listOf(newest, sessionId))
         }
 
-        exec(
-          "INSERT INTO chat_turns(session_id, at_ms, question, answer, source, stopped) VALUES(?, ?, ?, ?, ?, ?)",
-          listOf(sessionId, atMs, answer.question, answer.text, answer.source.name, if (answer.stopped) 1L else 0L),
-        )
-        val turnId = query("SELECT last_insert_rowid()", emptyList()) { it.getLong(0) }.single()
-
-        answer.citations.forEachIndexed { pos, c ->
-          exec(
-            "INSERT INTO chat_citations(turn_id, position, label, day, text, at_ms, level, grp, mem_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            listOf(turnId, pos.toLong(), c.label, c.day, c.text, c.atEpochMs, c.source.level.name, c.source.group, c.source.id),
-          )
-        }
+        insertTurn(sessionId, atMs, answer)
       }
     }
     purge(atMs)
   }
+
+  /**
+   * Appends a proactive brief turn on [PROACTIVE_PREP_SESSION_ID] (pinned so [purge] never removes it) along with its [TurnSourceRef]s.
+   * Executes [onWrittenInTx] inside the same transaction after inserting refs. Returns the created turn id, or `-1L` when blank.
+   */
+  fun appendProactive(
+    atMs: Long,
+    answer: ChatAnswerOutput,
+    refs: List<TurnSourceRef>,
+    onWrittenInTx: () -> Unit = {},
+  ): Long {
+    var turnId = -1L
+    if (answer.text.isNotBlank()) {
+      inTransaction {
+        val existingLast = query("SELECT last_at_ms FROM chat_sessions WHERE id = ?", listOf(PROACTIVE_PREP_SESSION_ID)) { it.getLong(0) }.firstOrNull()
+        if (existingLast == null) {
+          exec(
+            "INSERT INTO chat_sessions(id, title, last_at_ms, pinned, folder_id) VALUES(?, ?, ?, 1, ?)",
+            listOf(PROACTIVE_PREP_SESSION_ID, PROACTIVE_PREP_TITLE, atMs, AgentStore.DIARY),
+          )
+        } else {
+          val newest = maxOf(existingLast, atMs)
+          exec("UPDATE chat_sessions SET last_at_ms = ?, pinned = 1 WHERE id = ?", listOf(newest, PROACTIVE_PREP_SESSION_ID))
+        }
+        turnId = insertTurn(PROACTIVE_PREP_SESSION_ID, atMs, answer)
+        refs.forEachIndexed { pos, r ->
+          exec(
+            "INSERT INTO chat_turn_refs(turn_id, position, kind, ref_id, label, summary, day) VALUES(?, ?, ?, ?, ?, ?, ?)",
+            listOf(turnId, pos.toLong(), r.kind.name, r.refId, r.label, r.summary, r.day),
+          )
+        }
+        onWrittenInTx()
+      }
+    }
+    purge(atMs)
+    return turnId
+  }
+
+  fun hasProactiveTurnInWindow(fromUtcMs: Long, toUtcMs: Long): Boolean = query(
+    "SELECT 1 FROM chat_turns WHERE session_id = ? AND at_ms >= ? AND at_ms < ? LIMIT 1",
+    listOf(PROACTIVE_PREP_SESSION_ID, fromUtcMs, toUtcMs),
+  ) { 1L }.isNotEmpty()
+
+  private fun insertTurn(sessionId: Long, atMs: Long, answer: ChatAnswerOutput): Long {
+    exec(
+      "INSERT INTO chat_turns(session_id, at_ms, question, answer, source, stopped) VALUES(?, ?, ?, ?, ?, ?)",
+      listOf(sessionId, atMs, answer.question, answer.text, answer.source.name, if (answer.stopped) 1L else 0L),
+    )
+    val turnId = query("SELECT last_insert_rowid()", emptyList()) { it.getLong(0) }.single()
+    answer.citations.forEachIndexed { pos, c ->
+      exec(
+        "INSERT INTO chat_citations(turn_id, position, label, day, text, at_ms, level, grp, mem_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        listOf(turnId, pos.toLong(), c.label, c.day, c.text, c.atEpochMs, c.source.level.name, c.source.group, c.source.id),
+      )
+    }
+    return turnId
+  }
+
+  fun refsForTurn(turnId: Long): List<TurnSourceRef> = query(
+    "SELECT kind, ref_id, label, summary, day FROM chat_turn_refs WHERE turn_id = ? ORDER BY position ASC",
+    listOf(turnId),
+  ) { st ->
+    val kind = PrepSourceKind.entries.firstOrNull { it.name == st.getText(0) } ?: return@query null
+    TurnSourceRef(
+      kind = kind,
+      refId = st.getText(1),
+      label = st.getText(2),
+      summary = st.getText(3),
+      day = if (st.isNull(4)) null else st.getText(4),
+    )
+  }.filterNotNull()
 
   /** Newest activity first. Pass [folderId] = null to span every folder (e.g. PDPA export). */
   fun sessions(folderId: String? = null): List<ChatSessionSummary> {
@@ -156,6 +237,11 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
       )
     }.groupBy { it.turnId }
 
+    val turnsWithRefs = query(
+      "SELECT DISTINCT turn_id FROM chat_turn_refs WHERE turn_id IN (SELECT id FROM chat_turns WHERE session_id = ?)",
+      listOf(sessionId),
+    ) { it.getLong(0) }.toSet()
+
     return buildList {
       for (turn in turnRows) {
         val source = ChatAnswerSource.entries.firstOrNull { it.name == turn.sourceName } ?: continue
@@ -180,6 +266,8 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
             citations = citations,
             source = source,
             stopped = turn.stopped,
+            turnId = turn.id,
+            hasRefs = turn.id in turnsWithRefs,
           ),
         )
       }
@@ -222,12 +310,14 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
 
   /** Everything, for "forget everything". */
   fun clear() = inTransaction {
+    exec("DELETE FROM chat_turn_refs", emptyList())
     exec("DELETE FROM chat_citations", emptyList())
     exec("DELETE FROM chat_turns", emptyList())
     exec("DELETE FROM chat_sessions", emptyList())
   }
 
   private fun deleteInternal(sessionId: Long) {
+    exec("DELETE FROM chat_turn_refs WHERE turn_id IN (SELECT id FROM chat_turns WHERE session_id = ?)", listOf(sessionId))
     exec("DELETE FROM chat_citations WHERE turn_id IN (SELECT id FROM chat_turns WHERE session_id = ?)", listOf(sessionId))
     exec("DELETE FROM chat_turns WHERE session_id = ?", listOf(sessionId))
     exec("DELETE FROM chat_sessions WHERE id = ?", listOf(sessionId))
@@ -283,6 +373,8 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
   )
 
   companion object {
+    const val PROACTIVE_PREP_SESSION_ID = 1L
+    const val PROACTIVE_PREP_TITLE = "เตรียมงานกับ Haku"
     const val RETENTION_DAYS = 7L
     const val RETENTION_MS = RETENTION_DAYS * 86_400_000L
     const val TITLE_CHARS = 60

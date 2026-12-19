@@ -11,6 +11,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import com.bbpillow.haku.MainActivity
 import com.bbpillow.haku.R
+import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import com.bbpillow.haku.surface.settings.BriefKind
 import com.bbpillow.haku.surface.settings.BriefNoticeOutput
 import com.bbpillow.haku.surface.settings.DailyBrief
@@ -20,20 +21,39 @@ object BriefNotifier {
   private const val CHANNEL_ID = "daily-brief"
   private const val CHANNEL_NAME = "สรุปประจำวัน"
 
+  internal fun notificationId(kind: BriefKind): Int = when (kind) {
+    BriefKind.MORNING -> MORNING_NOTIFICATION_ID
+    BriefKind.EVENING -> EVENING_NOTIFICATION_ID
+    BriefKind.AFTERNOON -> AFTERNOON_NOTIFICATION_ID
+  }
+
+  internal fun publicText(kind: BriefKind): String =
+    if (kind == BriefKind.AFTERNOON) DailyBrief.AFTERNOON_PUBLIC_TEXT else DailyBrief.PUBLIC_TEXT
+
+  fun canPost(context: Context): Boolean {
+    ensureChannel(context)
+    return NotifyAccess.canPost(context, CHANNEL_ID)
+  }
+
+  fun cancelAll(context: Context) {
+    val nm = NotificationManagerCompat.from(context)
+    BriefKind.entries.forEach { nm.cancel(notificationId(it)) }
+  }
+
   @SuppressLint("MissingPermission") // checked by canPost
   fun post(context: Context, kind: BriefKind, notice: BriefNoticeOutput): Boolean {
-    ensureChannel(context)
-    if (!NotifyAccess.canPost(context, CHANNEL_ID)) return false
+    if (!canPost(context)) return false
+    val id = notificationId(kind)
     // the D11 lock applies as on any start
     val open = PendingIntent.getActivity(
       context,
-      NOTIFICATION_BASE_ID + kind.ordinal, // not a bare ordinal: the widget's own tap uses 0
+      id, // not a bare ordinal: the widget's own tap uses 0
       MainActivity.intent(context, TAB_TODAY),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
     val lockScreen = NotificationCompat.Builder(context, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_stat_haku)
-      .setContentTitle(DailyBrief.PUBLIC_TEXT)
+      .setContentTitle(publicText(kind))
       .build()
     val notification = NotificationCompat.Builder(context, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_stat_haku)
@@ -43,10 +63,46 @@ object BriefNotifier {
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setPublicVersion(lockScreen)
       .setContentIntent(open)
+      .setDeleteIntent(BriefDismissReceiver.pendingIntent(context, kind, id))
       .setAutoCancel(true)
-      .addAction(noteReply(context, NOTIFICATION_BASE_ID + kind.ordinal))
+      .addAction(noteReply(context, id))
       .build()
-    NotificationManagerCompat.from(context).notify(NOTIFICATION_BASE_ID + kind.ordinal, notification)
+    NotificationManagerCompat.from(context).notify(id, notification)
+    return true
+  }
+
+  /** Posts the afternoon prep brief that opens Chat directly to [ChatHistoryStore.PROACTIVE_PREP_SESSION_ID] after unlock. */
+  @SuppressLint("MissingPermission") // checked by canPost
+  fun postAfternoon(
+    context: Context,
+    title: String,
+    body: String,
+  ): Boolean {
+    if (!canPost(context)) return false
+    val id = notificationId(BriefKind.AFTERNOON)
+    val open = PendingIntent.getActivity(
+      context,
+      id,
+      MainActivity.chatIntent(context, ChatHistoryStore.PROACTIVE_PREP_SESSION_ID),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    val lockScreen = NotificationCompat.Builder(context, CHANNEL_ID)
+      .setSmallIcon(R.drawable.ic_stat_haku)
+      .setContentTitle(publicText(BriefKind.AFTERNOON))
+      .build()
+    val preview = body.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+    val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+      .setSmallIcon(R.drawable.ic_stat_haku)
+      .setContentTitle(title)
+      .setContentText(preview)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+      .setPublicVersion(lockScreen)
+      .setContentIntent(open)
+      .setDeleteIntent(BriefDismissReceiver.pendingIntent(context, BriefKind.AFTERNOON, id))
+      .setAutoCancel(true)
+      .build()
+    NotificationManagerCompat.from(context).notify(id, notification)
     return true
   }
 
@@ -64,5 +120,7 @@ object BriefNotifier {
     context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel) // no-op once it exists
   }
 
-  private const val NOTIFICATION_BASE_ID = 7300
+  private const val MORNING_NOTIFICATION_ID = 7300
+  private const val EVENING_NOTIFICATION_ID = 7301
+  private const val AFTERNOON_NOTIFICATION_ID = 7302
 }

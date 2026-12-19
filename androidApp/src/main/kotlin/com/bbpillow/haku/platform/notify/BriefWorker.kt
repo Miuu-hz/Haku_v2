@@ -1,6 +1,7 @@
 package com.bbpillow.haku.platform.notify
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -8,15 +9,28 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.bbpillow.haku.readinessOf
+import com.bbpillow.haku.AppGraph
 import com.bbpillow.haku.BuildConfig
 import com.bbpillow.haku.HakuApplication
+import com.bbpillow.haku.capture.CaptureIds
 import com.bbpillow.haku.platform.widget.HakuWidget
+import com.bbpillow.haku.readinessOf
+import com.bbpillow.haku.surface.chat.ChatAnswerOutput
+import com.bbpillow.haku.surface.chat.ChatAnswerSource
+import com.bbpillow.haku.surface.chat.TurnSourceRef
 import com.bbpillow.haku.surface.onboarding.ProfileRecord
 import com.bbpillow.haku.surface.settings.BriefKind
 import com.bbpillow.haku.surface.settings.DailyBrief
+import com.bbpillow.haku.thinking.prep.BriefMetric
+import com.bbpillow.haku.thinking.prep.CalendarRowInput
+import com.bbpillow.haku.thinking.prep.NudgeBudget
+import com.bbpillow.haku.thinking.prep.TomorrowPrepComposer
+import com.bbpillow.haku.thinking.prep.TomorrowPrepInput
+import com.bbpillow.haku.thinking.prep.TomorrowPrepSelector
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * P5.1/P5.2 one run per brief per day: a one-time work at the local time that posts the brief, then enqueues itself for
@@ -54,6 +68,10 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     private const val TAG = "HakuBrief"
     private const val KEY_KIND = "kind"
     private const val PREFS = "haku-brief"
+    private const val KEY_POSTED_COUNT_PREFIX = "posted-count-"
+    private const val DAY_MS = 86_400_000L
+    private const val LOOKAHEAD_DAYS = 15L
+    private val prefsLock = Any()
 
     private fun name(kind: BriefKind) = "haku-brief-${kind.name.lowercase()}"
 
@@ -78,27 +96,152 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
 
     /**
      * Builds and posts the brief. At most one per kind per local day (P5.5) unless [force] (debug trigger); nothing to say
-     * = no notification. Returns what happened, for the debug log.
+     * = no notification. Enforces [NudgeBudget] for non-forced [BriefKind.AFTERNOON] runs. Returns what happened, for the debug log.
      */
     suspend fun postOncePerDay(context: Context, kind: BriefKind, force: Boolean): String {
       val graph = (context.applicationContext as HakuApplication).graph
       val now = System.currentTimeMillis()
       val today = graph.today(now)
+      val loadedProfile = graph.io { profile.load() }
       // a 23:30 brief that Doze delays past midnight still counts for the day it was due, or the next one is skipped
-      val minute = graph.io { DailyBrief.minuteOf(profile.load(), kind) }
+      val minute = DailyBrief.minuteOf(loadedProfile, kind)
       val dueDay = graph.today(DailyBrief.lastFireUtc(now, graph.tzOffsetMinutes, minute))
       val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-      if (!force && prefs.getString(kind.name, null) == dueDay) return "already posted today".also(::log)
+      if (kind == BriefKind.AFTERNOON) {
+        return postAfternoonOnce(context, graph, loadedProfile, now, today, dueDay, prefs, force)
+      }
+      val postedDayInPrefs = synchronized(prefsLock) { prefs.getString(kind.name, null) }
+      if (!force && postedDayInPrefs == dueDay) return "already posted today".also(::log)
       graph.tidyHealth(now) // a withdrawn permission must not show in the notification
       val notice = graph.io {
+        if (kind == BriefKind.MORNING) syncCalendar(now)
         val style = profile.load().style
-        compose(graph.today(now - 86_400_000L)) // the diary exists even if nobody opened the app (as Home does)
+        compose(graph.today(now - DAY_MS)) // the diary exists even if nobody opened the app (as Home does)
         compose(today)
         DailyBrief.compose(kind, home.load(now, style), style, DailyBrief.readinessLine(readinessOf(graph, today), tasks.all(), now))
       } ?: return "nothing to say".also(::log)
+      graph.io { briefMetrics.increment(kind, BriefMetric.GENERATED) }
       if (!BriefNotifier.post(context, kind, notice)) return "notifications off".also(::log)
-      prefs.edit().putString(kind.name, dueDay).apply()
+      graph.io { briefMetrics.increment(kind, BriefMetric.POSTED) }
+      markPosted(prefs, kind, dueDay, today)
       return "posted".also { log("$kind $it") }
+    }
+
+    private suspend fun postAfternoonOnce(
+      context: Context,
+      graph: AppGraph,
+      loadedProfile: ProfileRecord,
+      now: Long,
+      today: String,
+      dueDay: String,
+      prefs: SharedPreferences,
+      force: Boolean,
+    ): String {
+      val todayStartUtc = graph.dayStartUtcMs(now)
+      val todayEndUtc = todayStartUtc + DAY_MS
+      val postedDayInPrefs = synchronized(prefsLock) { prefs.getString(BriefKind.AFTERNOON.name, null) }
+      val hasTurnToday = graph.io { chatHistory.hasProactiveTurnInWindow(todayStartUtc, todayEndUtc) }
+      if (shouldSkipAfternoon(postedDayInPrefs, dueDay, hasTurnToday, force)) {
+        return "already posted today".also(::log)
+      }
+      val postedTodayCount = synchronized(prefsLock) { postedCountForDay(prefs, today) }
+      if (!force && !NudgeBudget.canPost(loadedProfile, BriefKind.AFTERNOON, now, graph.tzOffsetMinutes, postedTodayCount)) {
+        graph.io { briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.SUPPRESSED) }
+        return "suppressed by budget".also(::log)
+      }
+      val (fromUtcMs, toUtcMs) = lookaheadWindowUtc(todayStartUtc)
+      val rawCalendar = withContext(Dispatchers.IO) { graph.readLookaheadCalendarChecked(fromUtcMs, toUtcMs) }
+      val calendarReadable = rawCalendar != null
+      val calendarRows = mapLookaheadCalendar(rawCalendar.orEmpty())
+      val plan = graph.io {
+        syncCalendar(now)
+        notificationCues.purgeExpired(now)
+        pendingOffers.deleteExpired(now)
+        TomorrowPrepSelector.select(
+          TomorrowPrepInput(
+            nowUtcMs = now,
+            tzOffsetMinutes = graph.tzOffsetMinutes,
+            calendar = calendarRows,
+            tasks = tasks.all(),
+            offers = pendingOffers.active(now),
+            intentions = intents.all().mapNotNull { it.second },
+            cues = notificationCues.recent(now),
+            calendarReadable = calendarReadable,
+          ),
+        )
+      }
+      if (plan.isEmpty) return "nothing to say".also(::log)
+      if (!BriefNotifier.canPost(context)) return "notifications off".also(::log)
+      val output = TomorrowPrepComposer.compose(plan, loadedProfile.style)
+      val refs = output.refs.map { TurnSourceRef(it.kind, it.refId, it.label, it.summary, it.day) }
+      val answer = ChatAnswerOutput(
+        question = "",
+        text = output.body,
+        citations = emptyList(),
+        source = ChatAnswerSource.RETRIEVAL,
+      )
+      graph.io {
+        chatHistory.appendProactive(
+          atMs = now,
+          answer = answer,
+          refs = refs,
+          onWrittenInTx = { notificationCues.deleteByIdsInCurrentTx(plan.surfacedCueIds) },
+        )
+        briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.GENERATED)
+      }
+      if (!BriefNotifier.postAfternoon(context, output.title, output.body)) {
+        return "notifications off".also(::log)
+      }
+      graph.io { briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.POSTED) }
+      markPosted(prefs, BriefKind.AFTERNOON, dueDay, today)
+      return "posted".also { log("${BriefKind.AFTERNOON} $it") }
+    }
+
+    internal fun shouldSkipAfternoon(
+      postedDayInPrefs: String?,
+      dueDay: String,
+      hasTurnToday: Boolean,
+      force: Boolean,
+    ): Boolean = !force && (postedDayInPrefs == dueDay || hasTurnToday)
+
+    internal fun lookaheadWindowUtc(todayStartUtcMs: Long): Pair<Long, Long> =
+      (todayStartUtcMs + DAY_MS) to (todayStartUtcMs + LOOKAHEAD_DAYS * DAY_MS)
+
+    internal fun mapLookaheadCalendar(rows: List<com.bbpillow.haku.capture.CalendarRowInput>): List<CalendarRowInput> =
+      rows.filter { !it.canceled && !it.declined && !it.title.isNullOrBlank() }
+        .map {
+          CalendarRowInput(
+            id = CaptureIds.calendar(it.eventId, it.beginUtcMs),
+            title = it.title!!.trim(),
+            startUtcMs = it.beginUtcMs,
+            endUtcMs = it.endUtcMs,
+            allDay = it.allDay,
+          )
+        }
+
+    fun clearPrefs(context: Context) {
+      synchronized(prefsLock) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+      }
+    }
+
+    private fun postedCountKey(today: String) = "$KEY_POSTED_COUNT_PREFIX$today"
+
+    private fun postedCountForDay(prefs: SharedPreferences, today: String): Int =
+      prefs.getInt(postedCountKey(today), 0)
+
+    private fun markPosted(prefs: SharedPreferences, kind: BriefKind, dueDay: String, today: String) {
+      synchronized(prefsLock) {
+        val prevCount = postedCountForDay(prefs, today)
+        val todayKey = postedCountKey(today)
+        val edit = prefs.edit()
+          .putString(kind.name, dueDay)
+          .putInt(todayKey, prevCount + 1)
+        prefs.all.keys
+          .filter { it.startsWith(KEY_POSTED_COUNT_PREFIX) && it != todayKey }
+          .forEach { edit.remove(it) }
+        edit.commit()
+      }
     }
 
     private fun log(msg: String) {

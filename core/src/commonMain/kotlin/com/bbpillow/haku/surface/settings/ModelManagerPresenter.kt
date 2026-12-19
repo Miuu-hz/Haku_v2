@@ -75,6 +75,8 @@ data class SettingsUiState(
   val morningBriefTime: String = DailyBrief.formatMinute(DailyBrief.MORNING_DEFAULT_MINUTE),
   val eveningBriefOn: Boolean = false,
   val eveningBriefTime: String = DailyBrief.formatMinute(DailyBrief.EVENING_DEFAULT_MINUTE),
+  val afternoonBriefOn: Boolean = false,
+  val afternoonBriefTime: String = DailyBrief.formatMinute(DailyBrief.AFTERNOON_DEFAULT_MINUTE),
 )
 
 /**
@@ -101,6 +103,8 @@ class ModelManagerPresenter(
       morningBriefTime = DailyBrief.formatMinute(saved.morningBriefMinute),
       eveningBriefOn = saved.eveningBriefOn,
       eveningBriefTime = DailyBrief.formatMinute(saved.eveningBriefMinute),
+      afternoonBriefOn = saved.afternoonBriefOn,
+      afternoonBriefTime = DailyBrief.formatMinute(saved.afternoonBriefMinute),
     )
   }
 
@@ -112,7 +116,15 @@ class ModelManagerPresenter(
     nanoStatus: GeminiNanoStatus = GeminiNanoStatus.UNAVAILABLE,
   ): SettingsUiState {
     val cur = profile.load()
-    profile.save(if (kind == BriefKind.MORNING) cur.copy(morningBriefOn = on) else cur.copy(eveningBriefOn = on))
+    val updated = when (kind) {
+      BriefKind.MORNING -> cur.copy(morningBriefOn = on)
+      BriefKind.AFTERNOON -> cur.copy(
+        afternoonBriefOn = on,
+        afternoonInviteDismissed = if (on) true else cur.afternoonInviteDismissed,
+      )
+      BriefKind.EVENING -> cur.copy(eveningBriefOn = on)
+    }
+    profile.save(updated)
     return loadSettings(installed, nanoStatus = nanoStatus)
   }
 
@@ -124,7 +136,23 @@ class ModelManagerPresenter(
   ): SettingsUiState {
     val m = minuteOfDay.coerceIn(0, 24 * 60 - 1)
     val cur = profile.load()
-    profile.save(if (kind == BriefKind.MORNING) cur.copy(morningBriefMinute = m) else cur.copy(eveningBriefMinute = m))
+    val updated = when (kind) {
+      BriefKind.MORNING -> cur.copy(morningBriefMinute = m)
+      BriefKind.AFTERNOON -> cur.copy(afternoonBriefMinute = m)
+      BriefKind.EVENING -> cur.copy(eveningBriefMinute = m)
+    }
+    profile.save(updated)
+    return loadSettings(installed, nanoStatus = nanoStatus)
+  }
+
+  fun dismissAfternoonInvite(
+    installed: List<InstalledModelRecord>,
+    nanoStatus: GeminiNanoStatus = GeminiNanoStatus.UNAVAILABLE,
+  ): SettingsUiState {
+    val cur = profile.load()
+    if (!cur.afternoonInviteDismissed) {
+      profile.save(cur.copy(afternoonInviteDismissed = true))
+    }
     return loadSettings(installed, nanoStatus = nanoStatus)
   }
 

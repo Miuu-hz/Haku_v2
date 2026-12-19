@@ -48,7 +48,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.surface.components.AccentRow
 import com.bbpillow.haku.surface.components.BarSegment
+import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.DecisionsSection
+import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.ImportanceFlag
 import com.bbpillow.haku.surface.components.StackedBar
@@ -86,6 +88,8 @@ fun HomeBriefScreen(
   onOpenTask: (String) -> Unit = {},
   onOpenBoard: () -> Unit = onOpenTasks,
   onOpenCalendar: () -> Unit = onOpenTasks,
+  onEnableAfternoonInvite: () -> Unit = {},
+  onDismissAfternoonInvite: () -> Unit = {},
 ) {
   LazyColumn(
     modifier = modifier.fillMaxWidth(),
@@ -98,6 +102,14 @@ fun HomeBriefScreen(
       return@LazyColumn
     }
     item { HomeHeader(state.todayLabel.ifEmpty { state.headline }, onOpenStats = onOpenStats, onOpenPlus = onOpenPlus) }
+    if (state.showAfternoonInvite) {
+      item {
+        AfternoonInviteCallout(
+          onEnable = onEnableAfternoonInvite,
+          onDismiss = onDismissAfternoonInvite,
+        )
+      }
+    }
     val apptCount = state.appointments?.let { it.rows.size + it.moreCount } ?: 0
     if (apptCount > 0 || state.waitingReplyCount > 0 || state.activeGoals.isNotEmpty()) {
       item { HomeProperties(state, apptCount, onOpenCalendar) }
@@ -561,5 +573,31 @@ private fun CaptureStatus(isCapturing: Boolean) {
       color = HakuColors.Body,
       modifier = Modifier.align(Alignment.CenterVertically),
     )
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AfternoonInviteCallout(
+  onEnable: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  HakuCallout(
+    modifier = Modifier.documentWidth().padding(top = 12.dp, bottom = 4.dp),
+    label = "Haku เสนอ",
+  ) {
+    Text(
+      text = "ให้ Haku ทักเตรียมงานพรุ่งนี้ตอน 14:00 ไหม",
+      style = MaterialTheme.typography.bodyMedium,
+      color = HakuColors.Ink,
+    )
+    FlowRow(
+      modifier = Modifier.padding(top = 8.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      CapsuleButton("เปิดใช้งาน", onEnable)
+      CapsuleButton("ไว้ทีหลัง", onDismiss, outline = true)
+    }
   }
 }

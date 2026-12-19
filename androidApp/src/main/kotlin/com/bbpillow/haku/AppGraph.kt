@@ -183,6 +183,9 @@ import com.bbpillow.haku.thinking.context.SemanticTier
 import com.bbpillow.haku.thinking.context.VectorIndexOutput
 import com.bbpillow.haku.thinking.context.VectorIndexer
 import com.bbpillow.haku.thinking.context.VectorSemanticTier
+import com.bbpillow.haku.thinking.prep.BriefMetricsStore
+import com.bbpillow.haku.thinking.prep.NotificationCueStore
+import com.bbpillow.haku.thinking.prep.ReplyContextResolver
 import com.bbpillow.haku.thinking.summary.EveningSummaryStore
 import java.io.File
 import java.util.TimeZone
@@ -235,6 +238,8 @@ class AppGraph(val app: Application) {
   val openA2aApproval = MutableStateFlow<A2aApprovalNavTarget?>(null)
   /** A2A question notification tap: opens [A2aTaskHost] (it loads the pending question itself). */
   val openA2aScreen = MutableStateFlow(false)
+  /** Brief notification tap: opens Chat directly to this saved session id once on screen (after the app lock). */
+  val openChatSessionId = MutableStateFlow<Long?>(null)
 
   /** On-device meeting recording & transcription controller (foreground service + pending PCM state). */
   val meetingRecorder by lazy { MeetingRecorderController(app) }
@@ -432,6 +437,10 @@ class AppGraph(val app: Application) {
     val toolMemory = ToolMemoryStore(db)
     /** Appointments found in notifications, waiting for a tap: title, times and app name only, gone once decided or over. */
     val pendingOffers = PendingOfferStore(db)
+    /** Staged and surfaced notification work cues (chat/mail), purged on expiry and cleared by forget-everything. */
+    val notificationCues = NotificationCueStore(db)
+    /** Aggregate counters per brief kind (no text, no timestamps), cleared by forget-everything. */
+    val briefMetrics = BriefMetricsStore(db)
     /** P3.7 the user's tasks: done ones go after 30 days, all of them with forget-everything. */
     val tasks = TaskStore(db)
     /** M2 page attachments: sealed files in app-private storage (never external), PDF text via PdfBox, DOCX/XLSX/TXT via core. */
@@ -504,9 +513,7 @@ class AppGraph(val app: Application) {
     val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks, goals)
     val notes = NotesPresenter(diary, tz, tasks, events)
     val workspace = WorkspacePresenter(pages, diary, tz, tasks, events, goals, newId = { UUID.randomUUID().toString() })
-    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz) { from, to ->
-      if (CaptureController.isEnabled(app)) runCatching { CalendarReader.read(app, from, to) }.getOrDefault(emptyList()) else emptyList()
-    }
+    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz, ::readLookaheadCalendar)
     val placeNames = PlacesPresenter(places, events, diary, tz)
     /** P5.3 standing intentions (INTENTIONS.md): chat adds them, capture and typed notes fire them. */
     val intents = IntentService(memory, places, pipeline)
@@ -524,7 +531,7 @@ class AppGraph(val app: Application) {
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
       memory,
-      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks),
+      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics),
       connections, tz,
       diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, System::currentTimeMillis,
     )
@@ -532,7 +539,8 @@ class AppGraph(val app: Application) {
     val modelManager = ModelManagerPresenter(profile)
     /** P3.3: retrieval runs here (DB thread); the model part of [ChatPresenter.answer] runs outside [io]. */
     val nowState = NowStateBuilder(events, places, tz, battery = { BatteryReader.read(app) })
-    val chat = ChatPresenter(memory, index, pipeline, tz, thaiSynonyms, nowState = nowState::build)
+    private val replyResolver = ReplyContextResolver(chatHistory, tz, tasks, intents, pendingOffers, events)
+    val chat = ChatPresenter(memory, index, pipeline, tz, thaiSynonyms, nowState = nowState::build, replyResolver = replyResolver::resolve)
 
     /** Today's and tomorrow's appointments as the phone calendar has them now; a failure leaves the last read in place. */
     fun syncCalendar(nowUtcMs: Long) {
@@ -768,6 +776,8 @@ class AppGraph(val app: Application) {
     actionGate.clear()
     lastContext.clear()
     clearRouteCache(all = false)
+    com.bbpillow.haku.platform.notify.BriefNotifier.cancelAll(app)
+    com.bbpillow.haku.platform.notify.BriefWorker.clearPrefs(app)
     NotificationManagerCompat.from(app).cancelAll() // includes the "task-reminders" channel
     TaskReminderWorker.sync(app) // tasks are gone: cancels the pending reminder run
     offersVersion.update { it + 1 }
@@ -844,6 +854,17 @@ class AppGraph(val app: Application) {
   fun dayStartUtcMs(nowUtcMs: Long): Long = nowUtcMs - Math.floorMod(nowUtcMs + tz * 60_000L, 86_400_000L)
 
   fun today(nowUtcMs: Long): String = MemoryFormat.dayOf(nowUtcMs + tz * 60_000L)
+
+  /**
+   * Reads device calendar rows in `[fromUtcMs, toUtcMs)` only when capture is enabled; returns null when disabled,
+   * permission is missing, or the provider read failed.
+   */
+  fun readLookaheadCalendarChecked(fromUtcMs: Long, toUtcMs: Long): List<com.bbpillow.haku.capture.CalendarRowInput>? =
+    if (CaptureController.isEnabled(app)) runCatching { CalendarReader.readChecked(app, fromUtcMs, toUtcMs) }.getOrNull() else null
+
+  /** Reads device calendar rows in `[fromUtcMs, toUtcMs)` only when capture is enabled (matching [planWeek]). */
+  fun readLookaheadCalendar(fromUtcMs: Long, toUtcMs: Long): List<com.bbpillow.haku.capture.CalendarRowInput> =
+    readLookaheadCalendarChecked(fromUtcMs, toUtcMs).orEmpty()
 
   /** Whole GB as sold (a "12 GB" phone reports a bit under 12e9 bytes). */
   fun ramGb(): Int {

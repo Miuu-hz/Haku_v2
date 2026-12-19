@@ -456,4 +456,28 @@ class TaskMessageMatcherTest {
     val out = TaskMessageMatcher.match(smsFrom("ใครก็ได้", "เลื่อนเป็นวันศุกร์ #H7K2"), listOf(answered))
     assertIs<TaskMatchOutput.ReplyMatched>(out)
   }
+
+  @Test fun mailPackagesAreIgnoredEvenWithMatchingCodeOrAssignee() {
+    val task = delegatedTask(
+      assignee = "น้องซี",
+      code = "H7K2",
+      sentChannel = "share",
+      sentAppPackage = "share",
+    )
+    val mailPackages = listOf(
+      "com.google.android.gm" to "Gmail",
+      "com.microsoft.office.outlook" to "Outlook",
+      "com.samsung.android.email.provider" to "Samsung Email",
+    )
+    for ((pkg, appName) in mailPackages) {
+      assertEquals(
+        TaskMatchOutput.Ignored,
+        TaskMessageMatcher.match(
+          TaskNotificationInput(pkg, appName, "น้องซี", "รับทราบค่ะ #H7K2", baseTime),
+          listOf(task),
+        ),
+        pkg,
+      )
+    }
+  }
 }
