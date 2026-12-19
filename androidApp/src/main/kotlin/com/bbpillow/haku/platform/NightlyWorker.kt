@@ -94,6 +94,7 @@ class NightlyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
       pendingOffers.deleteExpired(System.currentTimeMillis())
       tasks.deleteDoneBefore(System.currentTimeMillis() - TaskRules.KEEP_DONE_MS)
       eventMarks.deleteOlderThan(System.currentTimeMillis() - KEEP_EVENT_MARKS_MS)
+      notificationCues.purgeExpired(System.currentTimeMillis())
     }
     embed(graph) // before summarize: the embedder must open before (or after) the LLM, never while it is open
     if (config != null && plan.summarizeDays.isNotEmpty()) summarize(graph, config, plan.summarizeDays, facts)

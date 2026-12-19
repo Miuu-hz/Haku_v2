@@ -9,7 +9,7 @@ class NotificationAppsTest {
   private val line = "jp.naver.line.android"
 
   @Test fun everyAppHasItsOwnSwitchAndIsOffUntilTurnedOn() {
-    assertEquals(15, NotificationApps.ALL.map { it.packageName }.toSet().size)
+    assertEquals(18, NotificationApps.ALL.map { it.packageName }.toSet().size)
     NotificationApps.ALL.forEach { assertFalse(NotificationApps.mayRead(it.packageName, emptySet())) }
   }
 
@@ -23,7 +23,7 @@ class NotificationAppsTest {
   }
 
   @Test fun theRuleListsFollowThePickerList() {
-    assertEquals(NotificationApps.ALL.map { it.packageName }.toSet(), NotificationAppointmentRule.CHAT_APPS)
+    assertEquals(NotificationApps.ALL.filterNot { it.isMail }.map { it.packageName }.toSet(), NotificationAppointmentRule.CHAT_APPS)
     assertEquals(
       setOf("com.instagram.android", "com.twitter.android", "com.linkedin.android", "com.discord", "com.Slack", "com.microsoft.teams"),
       NotificationAppointmentRule.MESSAGE_ONLY_APPS,

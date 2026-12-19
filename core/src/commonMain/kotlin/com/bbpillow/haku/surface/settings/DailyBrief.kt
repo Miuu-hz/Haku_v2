@@ -9,8 +9,8 @@ import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRules
 import com.bbpillow.haku.thinking.summary.SummaryTemplate
 
-/** P5.2 the two opt-in daily notifications. */
-enum class BriefKind { MORNING, EVENING }
+/** P5.2 the opt-in daily notifications. */
+enum class BriefKind { MORNING, AFTERNOON, EVENING }
 
 /** What one notification says. Only built when there is something real to say (see [DailyBrief.compose]). */
 data class BriefNoticeOutput(val title: String, val text: String)
@@ -21,6 +21,7 @@ data class BriefNoticeOutput(val title: String, val text: String)
  */
 object DailyBrief {
   const val MORNING_DEFAULT_MINUTE = 7 * 60 + 30
+  const val AFTERNOON_DEFAULT_MINUTE = 14 * 60
   const val EVENING_DEFAULT_MINUTE = 21 * 60
 
   /** A run later than this after its time is dropped: a morning brief at 13:00 (phone was off) is noise, not help. */
@@ -28,6 +29,7 @@ object DailyBrief {
 
   /** Lock-screen text (VISIBILITY_PRIVATE public version): never any content. */
   const val PUBLIC_TEXT = "Haku มีสรุปให้คุณ"
+  const val AFTERNOON_PUBLIC_TEXT = "Haku เตรียมงานพรุ่งนี้ให้แล้ว"
   const val EVENING_INVITE = "อยากเล่าอะไรเพิ่มไหม แตะเพื่อเปิด Haku"
 
   private const val MIN_MS = 60_000L
@@ -36,11 +38,13 @@ object DailyBrief {
 
   fun isOn(profile: ProfileRecord, kind: BriefKind) = when (kind) {
     BriefKind.MORNING -> profile.morningBriefOn
+    BriefKind.AFTERNOON -> profile.afternoonBriefOn
     BriefKind.EVENING -> profile.eveningBriefOn
   }
 
   fun minuteOf(profile: ProfileRecord, kind: BriefKind) = when (kind) {
     BriefKind.MORNING -> profile.morningBriefMinute
+    BriefKind.AFTERNOON -> profile.afternoonBriefMinute
     BriefKind.EVENING -> profile.eveningBriefMinute
   }
 
@@ -68,6 +72,7 @@ object DailyBrief {
    * nothing to say: no diary line for the story day and (morning) no appointment and no [readinessLine] today. Never a zero or a made-up line.
    */
   fun compose(kind: BriefKind, home: HomeBriefUiState, style: DiaryStyle, readiness: String? = null): BriefNoticeOutput? {
+    if (kind == BriefKind.AFTERNOON) return null
     val story = when {
       home.storyLines.isEmpty() -> null
       else -> home.storySummary ?: SummaryTemplate.paragraph(home.storyDay, home.storyLines, style)
@@ -81,6 +86,7 @@ object DailyBrief {
     if (story == null && appointments == null && ready == null) return null
     val text = when (kind) {
       BriefKind.MORNING -> listOfNotNull(appointments, ready, story?.let { "${home.storyTitle}: $it" })
+      BriefKind.AFTERNOON -> emptyList()
       BriefKind.EVENING -> listOfNotNull(story, EVENING_INVITE)
     }.joinToString("\n")
     return BriefNoticeOutput(home.greeting, text)

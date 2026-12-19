@@ -224,6 +224,10 @@
     <receiver
       android:name=".platform.notify.NoteReplyReceiver"
       android:exported="false" />
+    <!-- Swipe/dismiss metric tracking on daily brief notifications, via our own PendingIntent only -->
+    <receiver
+      android:name=".platform.notify.BriefDismissReceiver"
+      android:exported="false" />
 
     <!-- P5.8 appointments from chat notifications. Notification access is granted by the user in system settings (starts OFF);
          exported=true is required by Android so the system can bind, the BIND permission keeps every other app out.

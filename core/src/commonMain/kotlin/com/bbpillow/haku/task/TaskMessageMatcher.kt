@@ -37,7 +37,8 @@ sealed interface TaskMatchOutput {
  * Holds personal data in inputs/outputs: never log values.
  */
 object TaskMessageMatcher {
-  private val KNOWN_PACKAGES: Set<String> = NotificationApps.ALL.mapTo(HashSet()) { it.packageName }
+  private val MAIL_PACKAGES: Set<String> = NotificationApps.ALL.filter { it.isMail }.mapTo(HashSet()) { it.packageName }
+  private val KNOWN_PACKAGES: Set<String> = NotificationApps.ALL.filterNot { it.isMail }.mapTo(HashSet()) { it.packageName }
   private val SMS_PACKAGES: Set<String> = setOf(
     "com.google.android.apps.messaging",
     "com.samsung.android.messaging",
@@ -48,6 +49,7 @@ object TaskMessageMatcher {
   private val GROUP_SUFFIX_DELIMITERS = charArrayOf(' ', '(', '[', '·', '-', ':', '/')
 
   fun match(input: TaskNotificationInput, allTasks: List<TaskRecord>): TaskMatchOutput {
+    if (input.packageName in MAIL_PACKAGES) return TaskMatchOutput.Ignored
     if (input.packageName !in KNOWN_PACKAGES) return TaskMatchOutput.Ignored
     if (NotificationAppointmentRule.LIVE_STREAM.containsMatchIn(input.body)) return TaskMatchOutput.Ignored
     val cleanedReply = TaskRules.cleanReply(input.body) ?: return TaskMatchOutput.Ignored

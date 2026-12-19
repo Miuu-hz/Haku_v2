@@ -3,6 +3,7 @@ package com.bbpillow.haku.platform.signals
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.provider.CalendarContract
 import com.bbpillow.haku.capture.CalendarRowInput
 import java.time.Instant
@@ -33,23 +34,32 @@ object CalendarReader {
   fun read(context: Context, fromUtcMs: Long, toUtcMs: Long): List<CalendarRowInput> {
     if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return emptyList()
     val cursor = CalendarContract.Instances.query(context.contentResolver, PROJECTION, fromUtcMs, toUtcMs) ?: return emptyList()
-    return cursor.use { c ->
-      buildList {
-        while (c.moveToNext()) {
-          add(
-            CalendarRowInput(
-              eventId = c.getLong(0),
-              beginUtcMs = c.getLong(1),
-              endUtcMs = c.getLong(2),
-              title = c.getString(3),
-              allDay = c.getInt(4) != 0,
-              canceled = c.getInt(5) == CalendarContract.Events.STATUS_CANCELED,
-              declined = c.getInt(6) == CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED,
-              location = c.getString(7),
-              colorArgb = if (c.isNull(8)) null else c.getInt(8),
-            ),
-          )
-        }
+    return mapCursor(cursor)
+  }
+
+  /** Returns null when READ_CALENDAR is missing or the provider returned a null cursor so callers can distinguish unreadable from empty. */
+  fun readChecked(context: Context, fromUtcMs: Long, toUtcMs: Long): List<CalendarRowInput>? {
+    if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return null
+    val cursor = CalendarContract.Instances.query(context.contentResolver, PROJECTION, fromUtcMs, toUtcMs) ?: return null
+    return mapCursor(cursor)
+  }
+
+  private fun mapCursor(cursor: Cursor): List<CalendarRowInput> = cursor.use { c ->
+    buildList {
+      while (c.moveToNext()) {
+        add(
+          CalendarRowInput(
+            eventId = c.getLong(0),
+            beginUtcMs = c.getLong(1),
+            endUtcMs = c.getLong(2),
+            title = c.getString(3),
+            allDay = c.getInt(4) != 0,
+            canceled = c.getInt(5) == CalendarContract.Events.STATUS_CANCELED,
+            declined = c.getInt(6) == CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED,
+            location = c.getString(7),
+            colorArgb = if (c.isNull(8)) null else c.getInt(8),
+          ),
+        )
       }
     }
   }

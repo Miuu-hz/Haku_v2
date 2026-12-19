@@ -1,6 +1,6 @@
 package com.bbpillow.haku.platform.notify
 
-import com.bbpillow.haku.TAB_FOLLOW
+import com.bbpillow.haku.TAB_TODAY
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -83,7 +83,7 @@ object AppointmentOfferNotifier {
     val open = PendingIntent.getActivity(
       context,
       NOTIFICATION_BASE_ID,
-      MainActivity.intent(context, TAB_FOLLOW),
+      MainActivity.intent(context, TAB_TODAY),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
     val lockScreen = NotificationCompat.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_stat_haku).setContentTitle(PUBLIC_TEXT).build()

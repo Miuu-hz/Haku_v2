@@ -18,6 +18,9 @@ import android.app.Application
 import com.bbpillow.haku.platform.AttachmentSharer
 import com.bbpillow.haku.platform.backup.BackupManager
 import com.bbpillow.haku.platform.capture.CaptureController
+import com.bbpillow.haku.platform.capture.WorkCueNotificationHooks
+import com.bbpillow.haku.thinking.prep.NotificationCueRecord
+import java.util.UUID
 
 class HakuApplication : Application() {
   /** The app's stores and presenters (manual DI). Cheap to build: nothing opens until first use. */
@@ -61,6 +64,26 @@ class HakuApplication : Application() {
         if (out != null && out !is TaskMatchOutput.Ignored) {
           graph.offersVersion.update { it + 1 }
           TaskReminderWorker.sync(this@HakuApplication)
+        }
+      }
+    }
+    // incoming chat/mail -> RAM-only work cue persisted into notificationCues (never log text/sender)
+    WorkCueNotificationHooks.onCue = { draft ->
+      graph.scope.launch {
+        graph.safeIo {
+          if (!profile.load().afternoonBriefOn) return@safeIo
+          notificationCues.put(
+            NotificationCueRecord(
+              id = UUID.randomUUID().toString(),
+              packageName = draft.packageName,
+              appName = draft.appName,
+              senderLabel = draft.senderLabel,
+              actionSummary = draft.actionSummary,
+              dueDay = draft.dueDay,
+              capturedUtcMs = draft.capturedUtcMs,
+              expiresUtcMs = draft.expiresUtcMs,
+            ),
+          )
         }
       }
     }

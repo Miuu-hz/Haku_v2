@@ -98,6 +98,7 @@ data class HomeBriefUiState(
   val yesterdayDay: String = "",
   val yesterdayLines: List<String> = emptyList(),
   val yesterdayLineCount: Int = 0,
+  val showAfternoonInvite: Boolean = false,
 )
 
 /**
@@ -118,7 +119,7 @@ class HomeBriefPresenter(
   /** Null only in tests that predate it. */
   private val goals: GoalRepository? = null,
 ) {
-  fun load(nowUtcMs: Long, style: DiaryStyle = DiaryStyle()): HomeBriefUiState {
+  fun load(nowUtcMs: Long, style: DiaryStyle = DiaryStyle(), showAfternoonInvite: Boolean = false): HomeBriefUiState {
     val localMs = nowUtcMs + tzOffsetMinutes * MIN_MS
     val today = MemoryFormat.dayOf(localMs)
     val yesterday = plusDays(today, -1)
@@ -202,6 +203,7 @@ class HomeBriefPresenter(
       yesterdayDay = yesterday,
       yesterdayLines = yesterdayRecords.take(STORY_LINES).map { it.text.trimEnd().removeSuffix("ค่ะ").trimEnd() },
       yesterdayLineCount = yesterdayRecords.size,
+      showAfternoonInvite = showAfternoonInvite,
     )
   }
 

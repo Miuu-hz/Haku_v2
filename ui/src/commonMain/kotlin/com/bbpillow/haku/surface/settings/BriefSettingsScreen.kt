@@ -47,6 +47,8 @@ fun BriefSettingsScreen(
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         BriefRow("สรุปเช้า", "เมื่อวานเป็นยังไง และนัดของวันนี้", state.morningBriefOn, state.morningBriefTime,
           { onToggleBrief(BriefKind.MORNING, it) }, { onPickBriefTime(BriefKind.MORNING) })
+        BriefRow("เตรียมงานพรุ่งนี้", "ทักตอนบ่ายสรุปนัด งาน และเรื่องที่ต้องเตรียมล่วงหน้า", state.afternoonBriefOn, state.afternoonBriefTime,
+          { onToggleBrief(BriefKind.AFTERNOON, it) }, { onPickBriefTime(BriefKind.AFTERNOON) })
         BriefRow("สรุปเย็น", "วันนี้เป็นยังไง ชวนเล่าเพิ่มถ้าอยาก", state.eveningBriefOn, state.eveningBriefTime,
           { onToggleBrief(BriefKind.EVENING, it) }, { onPickBriefTime(BriefKind.EVENING) })
         Text(

@@ -130,7 +130,8 @@ class NotificationAppointmentRule(private val nowUtcMs: () -> Long) {
     const val RECENT_OFFER_MAX = 20
 
     /** The only apps whose notifications could ever be read; each still needs the user's own switch ([NotificationAppsRepository]). */
-    val CHAT_APPS: Set<String> = NotificationApps.ALL.map { it.packageName }.toSet()
+    // ponytail: mail feeds work cues only; add mail here when appointment offers from email are wanted
+    val CHAT_APPS: Set<String> = NotificationApps.ALL.filterNot { it.isMail }.map { it.packageName }.toSet()
 
     /** Social apps that also post likes, follows and posts: only their real messages may become offers. */
     val MESSAGE_ONLY_APPS: Set<String> = NotificationApps.ALL.filter { it.messageOnly }.map { it.packageName }.toSet()

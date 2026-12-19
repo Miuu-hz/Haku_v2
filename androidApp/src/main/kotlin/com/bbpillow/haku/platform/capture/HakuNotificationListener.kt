@@ -11,7 +11,14 @@ import com.bbpillow.haku.platform.NotificationAppsPrefs
 import com.bbpillow.haku.platform.notify.AppointmentOfferHooks
 import com.bbpillow.haku.platform.notify.TaskNotificationHooks
 import com.bbpillow.haku.task.TaskNotificationInput
+import com.bbpillow.haku.thinking.prep.NotificationCueDraft
+import com.bbpillow.haku.thinking.prep.NotificationWorkRule
 import java.util.TimeZone
+
+/** Seam between the notification listener and the work-cue staging store; set in `HakuApplication.onCreate`. */
+object WorkCueNotificationHooks {
+  @Volatile var onCue: ((NotificationCueDraft) -> Unit)? = null
+}
 
 /**
  * P5.8: reads chat notifications only of the apps the user turned on one by one, looks for an appointment, and hands any
@@ -41,9 +48,22 @@ class HakuNotificationListener : NotificationListenerService() {
     val postedUtcMs = last?.timestamp?.takeIf { it > 0 } ?: n.`when`.takeIf { it > 0 } ?: sbn.postTime
     val event = NotificationTextEvent(sbn.packageName, postedUtcMs, "$title\n$body") // first line = sender, see the rule
     val tzOffsetMinutes = TimeZone.getDefault().getOffset(postedUtcMs) / 60_000
-    val appName = NotificationApps.ALL.firstOrNull { it.packageName == sbn.packageName }?.name
-    TaskNotificationHooks.onNotification?.invoke(TaskNotificationInput(sbn.packageName, appName ?: sbn.packageName, title, body, postedUtcMs))
-    rule.offer(event, tzOffsetMinutes)?.let { AppointmentOfferHooks.onOffer?.invoke(it, appName) }
+    val appMeta = NotificationApps.ALL.firstOrNull { it.packageName == sbn.packageName }
+    val appName = appMeta?.name
+    if (appMeta?.isMail != true) {
+      TaskNotificationHooks.onNotification?.invoke(TaskNotificationInput(sbn.packageName, appName ?: sbn.packageName, title, body, postedUtcMs))
+    }
+    NotificationWorkRule.extract(
+      packageName = sbn.packageName,
+      appName = appName ?: sbn.packageName,
+      sender = title,
+      body = body,
+      postedUtcMs = postedUtcMs,
+      tzOffsetMinutes = tzOffsetMinutes,
+    )?.let { draft -> WorkCueNotificationHooks.onCue?.invoke(draft) }
+    if (appMeta?.isMail != true) {
+      rule.offer(event, tzOffsetMinutes)?.let { AppointmentOfferHooks.onOffer?.invoke(it, appName) }
+    }
   }
 
   private companion object {

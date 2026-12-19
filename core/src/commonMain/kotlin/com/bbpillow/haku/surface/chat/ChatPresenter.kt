@@ -7,15 +7,18 @@ import com.bbpillow.haku.language.SynonymTable
 import com.bbpillow.haku.language.TextInput
 import com.bbpillow.haku.language.TextPipeline
 import com.bbpillow.haku.language.ThaiDateFormat
+import com.bbpillow.haku.language.TokenEstimator
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.memory.MemoryRef
 import com.bbpillow.haku.memory.MemoryRepository
+import com.bbpillow.haku.memory.Provenance
 import com.bbpillow.haku.memory.index.SearchRepository
 import com.bbpillow.haku.thinking.ChatExchange
 import com.bbpillow.haku.thinking.GenerateEvent
 import com.bbpillow.haku.thinking.GenerateInput
 import com.bbpillow.haku.thinking.GenerateOutput
 import com.bbpillow.haku.thinking.LocalModelClient
+import com.bbpillow.haku.thinking.prep.ReplyContextItem
 import com.bbpillow.haku.thinking.context.AssembleInput
 import com.bbpillow.haku.thinking.context.AssembledContext
 import com.bbpillow.haku.thinking.context.CategoryTier
@@ -41,6 +44,7 @@ data class ChatQuestionInput(
   val session: ChatSessionState? = null,
   val instructions: String = "",
   val allowDiary: Boolean = true,
+  val replyToTurnId: Long? = null,
 )
 
 /** One source line behind an answer. [day] = local yyyy-MM-dd for a diary line (link to that timeline day), null for a core fact. */
@@ -75,6 +79,8 @@ data class ChatAnswerOutput(
   val alternateRoute: ChatRoute? = null,
   /** M4: an overview was asked but the big-AI category/project summaries are not written yet; the UI may offer to get them (not wired). */
   val needsBigSummary: Boolean = false,
+  val turnId: Long? = null,
+  val hasRefs: Boolean = false,
 )
 
 /** What [ChatPresenter.retrieve] found: the model context, its citations and the no-model answer. */
@@ -90,6 +96,7 @@ data class ChatRetrievalOutput(
   val wordHit: Boolean = false,
   val routeLayer: RouteDecisionLayer = RouteDecisionLayer.RULE,
   val routeMargin: Float? = null,
+  val hasReplyContext: Boolean = false,
 )
 
 /**
@@ -111,6 +118,7 @@ class ChatPresenter(
   /** P1.9 "ตอนนี้" for a question asked at the given UTC ms (NowStateBuilder::build); null = no current-state line. */
   private val nowState: ((Long) -> NowStateInput?)? = null,
   private val generalTimeoutMillis: Long = DEFAULT_GENERAL_TIMEOUT_MS,
+  private val replyResolver: ((Long, Long) -> List<ReplyContextItem>)? = null,
 ) {
   private val assembler = ContextAssembler(memory, search, pipeline, synonyms)
 
@@ -123,6 +131,8 @@ class ChatPresenter(
     forcedRoute: ChatRoute? = null,
   ): ChatRetrievalOutput {
     val question = input.question.trim()
+    val replyItems = input.replyToTurnId?.let { replyResolver?.invoke(it, input.nowEpochMs) }.orEmpty()
+    val useReplyContext = replyItems.isNotEmpty() && forcedRoute != ChatRoute.GENERAL
     if (!input.allowDiary) {
       // Fail-closed: folders without diary:read must never invoke nowState or touch memory/index.
       val context = AssembledContext(question, budgetTokens, emptyList(), emptyList(), listOf("diary:read gated"))
@@ -130,7 +140,8 @@ class ChatPresenter(
       val ownTime = TimeWords.find(Normalizer.normalize(TextInput(question, "th")).normalized, input.nowEpochMs, tzOffsetMinutes) != null
       // ponytail: a time word counts with a question word and no request ("ช่วยสรุปภายในวันนี้" is work); "วันนี้มีข่าวอะไร" still gets the notice, add a topic check if testers hit it
       val asks = QUESTION_CUES.any { it in question } && !THAI_REQUEST_PATTERN.containsMatchIn(question)
-      if (ChatRouter.asksAboutOwnPast(question, ownTime && asks)) {
+      // a reply to a turn with diary/prep refs points at personal records, so a gated folder gets the notice too
+      if (replyItems.isNotEmpty() || ChatRouter.asksAboutOwnPast(question, ownTime && asks)) {
         val notice = ChatAnswerOutput(question, input.style.particle.appendTo(DIARY_GATED), emptyList(), ChatAnswerSource.RETRIEVAL)
         return ChatRetrievalOutput(input, context, emptyList(), notice, ChatRoute.DIARY, followsUp = null, wordHit = false, routeLayer = RouteDecisionLayer.RULE)
       }
@@ -143,15 +154,28 @@ class ChatPresenter(
       session.lastDiaryQuestion
     } else null
     val assembleQuestion = if (topic != null) "$topic $question" else question
-    val context = assembler.assemble(AssembleInput(assembleQuestion, budgetTokens, input.nowEpochMs, tzOffsetMinutes, now = now), semantic, categoryTier)
+    val assembled = assembler.assemble(AssembleInput(assembleQuestion, budgetTokens, input.nowEpochMs, tzOffsetMinutes, now = now), semantic, categoryTier)
+    val context = if (useReplyContext) injectReplyContext(assembled, replyItems, input.replyToTurnId!!) else assembled
     val askedWords = assembler.contentWords(assembleQuestion).filter { it !in QUESTION_CUES && it !in FILLER_WORDS }
-    val citations = citations(context.items)
+    val replyCitations = if (useReplyContext) {
+      replyItems.map { item -> ChatCitation(item.ref.label, item.ref.day, item.text, item.atEpochMs, item.memoryRef) }
+    } else {
+      emptyList()
+    }
+    val baseCitations = citations(assembled.items)
+    // a reply is about the items of that Haku message: unrelated note hits on its words ("prepare") only added noise (Fold5 19 Dec)
+    val citations = if (replyCitations.isNotEmpty()) {
+      replyCitations
+    } else {
+      baseCitations
+    }
     val found = context.items.count { it.section in RECORD_SECTIONS } // all retrieved lines, not just the cited few
     val records = citations.filter { it.label != ContextAssembler.NOW_LABEL }
     val aboutTheChat = session != null && session.general.isNotEmpty() && !ownTime && ChatRouter.refersToChat(question)
     val wordHit = context.items.any { it.section in RECORD_SECTIONS && RetrievalTier.WORDS in it.tiers && answersWords(it, askedWords) }
     val decision = when {
       forcedRoute != null -> RouteDecisionOutput(forcedRoute, RouteDecisionLayer.FORCED, margin = null, greyZone = false)
+      useReplyContext -> RouteDecisionOutput(ChatRoute.DIARY, RouteDecisionLayer.RULE, margin = null, greyZone = false)
       aboutTheChat -> RouteDecisionOutput(ChatRoute.GENERAL, RouteDecisionLayer.RULE, margin = null, greyZone = false)
       else -> ChatRouter.decide(
         question,
@@ -168,7 +192,7 @@ class ChatPresenter(
     if (decision.route == ChatRoute.GENERAL) {
       return generalRetrievalOutput(input, question, context, wordHit, decision.layer, decision.margin, alternateRoute)
     }
-    val fallback = if (isQuestion(question) || topic != null) {
+    val fallback = if (isQuestion(question) || topic != null || useReplyContext) {
       ChatAnswerOutput(question, retrievalText(records, found, input.style), citations, ChatAnswerSource.RETRIEVAL, alternateRoute = alternateRoute)
     } else {
       ChatAnswerOutput(question, withParticle(ACKNOWLEDGEMENT, input.style.particle.text), emptyList(), ChatAnswerSource.RETRIEVAL, alternateRoute = alternateRoute)
@@ -183,6 +207,7 @@ class ChatPresenter(
       wordHit = wordHit,
       routeLayer = decision.layer,
       routeMargin = decision.margin,
+      hasReplyContext = useReplyContext,
     )
   }
 
@@ -225,9 +250,44 @@ class ChatPresenter(
     return words.count { line.contains(it, ignoreCase = true) } * 2 > words.size
   }
 
+  private fun injectReplyContext(assembled: AssembledContext, replyItems: List<ReplyContextItem>, turnId: Long): AssembledContext {
+    val injected = replyItems.map { item ->
+      val line = "- [${item.ref.label}] ${item.text}"
+      ContextItem(
+        section = ContextSection.RECALL,
+        text = line,
+        tokens = TokenEstimator.estimate("$line\n"),
+        source = item.memoryRef,
+        provenance = Provenance.INFERRED_FROM_USER_DATA,
+        atEpochMs = item.atEpochMs,
+        tiers = listOf(RetrievalTier.ALWAYS),
+        reason = "reply-to turn $turnId",
+        value = REPLY_CONTEXT_VALUE,
+      )
+    }
+    val existing = assembled.items.filterNot { item -> injected.any { it.source == item.source } }
+    val kept = (injected + existing).toMutableList()
+    val dropped = assembled.dropped.toMutableList()
+    var total = kept.sumOf { it.tokens }
+    while (total > assembled.budgetTokens && kept.size > injected.size) {
+      val worst = kept.filter { it !in injected }.minByOrNull { it.value } ?: break
+      kept.remove(worst)
+      dropped += worst
+      total -= worst.tokens
+    }
+    val ordered = kept.sortedWith(compareBy<ContextItem> { it.section.ordinal }.thenBy { it.atEpochMs })
+    return assembled.copy(
+      items = ordered,
+      dropped = dropped,
+      trace = assembled.trace + "reply-to turn $turnId: injected ${injected.size} referenced records",
+    )
+  }
+
   /** True when [answer]'s prompt holds every item of [ChatRetrievalOutput.context]; otherwise it holds none (E5 inspector). */
   fun sendsRecords(retrieval: ChatRetrievalOutput): Boolean =
-    retrieval.route == ChatRoute.DIARY && (isQuestion(retrieval.input.question) || retrieval.followsUp != null) && retrieval.citations.isNotEmpty()
+    retrieval.route == ChatRoute.DIARY &&
+      (isQuestion(retrieval.input.question) || retrieval.followsUp != null || retrieval.hasReplyContext) &&
+      retrieval.citations.isNotEmpty()
 
   /**
    * [client] = an already loaded model, or null (no model file): then the retrieval answer is returned as is.
@@ -238,7 +298,9 @@ class ChatPresenter(
     val fallback = retrieval.fallback
     if (client == null || (!retrieval.input.allowDiary && retrieval.route == ChatRoute.DIARY)) return fallback
     val general = retrieval.route == ChatRoute.GENERAL
-    val isQ = isQuestion(retrieval.input.question) || retrieval.followsUp != null
+    val isQ = isQuestion(retrieval.input.question) ||
+      retrieval.followsUp != null ||
+      (retrieval.hasReplyContext && retrieval.citations.isNotEmpty())
     val generateInput = if (general) {
       if (retrieval.input.session != null) {
         GenerateInput(prompt = retrieval.input.question, thread = retrieval.input.session.thread(generalSystem(retrieval.input)))
@@ -475,6 +537,7 @@ class ChatPresenter(
     const val FROM_DIARY = "จากบันทึกของคุณ"
     const val NOT_FOUND = "ยังไม่พบเรื่องนี้ในบันทึกของคุณ ลองถามด้วยชื่อสถานที่หรือวันที่"
     const val MAX_CITATIONS = 5
+    private const val REPLY_CONTEXT_VALUE = 500.0
     private val RECORD_SECTIONS = setOf(ContextSection.CORE, ContextSection.RECALL)
     const val MAX_CHAT_CHARS = 600
     const val DEFAULT_BUDGET_TOKENS = 900
