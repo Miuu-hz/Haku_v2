@@ -61,4 +61,8 @@ object PcLinkConstants {
   const val DIR_M2P = "m2p"
   const val MAX_SEQ = 2_000_000_000L
   const val DEFAULT_RELAY_BASE_URL = "https://relay.phopy.net"
+
+  /** The AI-chat MCP gateway: phones talk to it directly, the relay is not used for AI chats. */
+  const val AI_CHAT_BASE_URL = "https://hakurelay.phopy.net"
+  const val AI_CHAT_MCP_URL = "$AI_CHAT_BASE_URL/mcp"
 }

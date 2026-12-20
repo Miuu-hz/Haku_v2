@@ -14,6 +14,26 @@ data class ExternalProjectRecord(
   companion object {
     /** Sentinel category slug meaning all non-locked memory: all CORE categories, DAILY diary, and unlocked PAGEs. */
     const val ALL_UNLOCKED = "*"
+
+    /**
+     * Scope tokens the gateway adds for the AI-chat link while its personal-memory switches are off. The sources read
+     * them from the scope they are given, so one place decides for every tool: search, list, read, attachments, RAG.
+     */
+    const val HIDE_CORE = "!core"
+    const val HIDE_DAILY = "!daily"
+  }
+}
+
+/** What the AI chat link may see of the user's personal memory, on top of unlocked pages. Both off unless the user turns them on. */
+data class CloudMemoryOptions(val core: Boolean = false, val daily: Boolean = false) {
+  /** The scope tokens that hide what is off. */
+  fun hiddenTokens(): Set<String> = buildSet {
+    if (!core) add(ExternalProjectRecord.HIDE_CORE)
+    if (!daily) add(ExternalProjectRecord.HIDE_DAILY)
+  }
+
+  companion object {
+    val OFF = CloudMemoryOptions()
   }
 }
 
@@ -474,6 +494,10 @@ interface ExternalMemoryRepository {
 
   /** Deletes active grants and pending consent requests for [connectionId] while preserving connection & pairing. */
   fun clearGrants(connectionId: String) {}
+
+  /** The AI-chat personal-memory switches. A store that cannot read them must throw: the gateway then treats both as off. */
+  fun cloudMemory(): CloudMemoryOptions = CloudMemoryOptions.OFF
+  fun putCloudMemory(options: CloudMemoryOptions) {}
 
   fun pcLink(slot: PcLinkSlot = PcLinkSlot.DESKTOP): PcLinkRecord? = null
   fun putPcLink(record: PcLinkRecord, slot: PcLinkSlot = PcLinkSlot.DESKTOP) {}

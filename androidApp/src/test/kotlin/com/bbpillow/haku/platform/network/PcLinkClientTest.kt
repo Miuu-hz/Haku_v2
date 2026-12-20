@@ -8,6 +8,7 @@ import com.bbpillow.haku.network.external.PcLinkCrypto
 import com.bbpillow.haku.network.external.PcLinkEnvelope
 import com.bbpillow.haku.network.external.PcLinkRecord
 import com.bbpillow.haku.network.external.PcLinkReplayWindow
+import com.bbpillow.haku.network.external.PcLinkSlot
 import com.bbpillow.haku.network.external.SessionKeys
 import com.bbpillow.haku.surface.settings.PcLinkConnStatus
 import java.io.IOException
@@ -79,6 +80,69 @@ class PcLinkClientTest {
     assertEquals(TEST_MAILBOX, record.mailbox)
     assertEquals(PcLinkCrypto.encodeBase64Url(server.secrets!!.rootKey), record.rootKeyBase64Url)
     assertEquals(1_797_120_000_000L, record.createdEpochMs)
+  }
+
+  private fun aiChatClient(server: FakePcServerTransport) =
+    PcLinkClient(transport = server, clock = { NOW_MS }, relayBaseUrl = PcLinkSlot.AI_CHAT.baseUrl)
+
+  @Test
+  fun enrollPairsByItselfOnTheGatewayWithAGenericLabelAndNoCode() {
+    val server = FakePcServerTransport()
+    val record = aiChatClient(server).enroll("phone-test-01", "Android")
+    assertEquals(TEST_MAILBOX, record.mailbox)
+    assertEquals(server.pairId, record.pairId)
+    assertEquals(PcLinkCrypto.encodeBase64Url(server.secrets!!.rootKey), record.rootKeyBase64Url)
+    assertEquals("Android", server.lastPhoneLabel)
+    assertTrue(server.codeLookups.isEmpty(), "no pairing code is looked up")
+    assertTrue(server.requestedUrls.all { it.startsWith("https://hakurelay.phopy.net/") }, "AI chat talks to the gateway only")
+    assertEquals("https://hakurelay.phopy.net/enroll", server.requestedUrls.first())
+  }
+
+  @Test
+  fun eachSlotUsesItsOwnBaseUrl() {
+    assertEquals("https://relay.phopy.net", PcLinkSlot.DESKTOP.baseUrl)
+    assertEquals("https://hakurelay.phopy.net", PcLinkSlot.AI_CHAT.baseUrl)
+    val server = FakePcServerTransport()
+    PcLinkClient(transport = server, clock = { NOW_MS }, relayBaseUrl = PcLinkSlot.DESKTOP.baseUrl).startPairing(TEST_CODE, "phone-test-01", "Pixel")
+    assertTrue(server.requestedUrls.first().startsWith("https://relay.phopy.net/code/"))
+  }
+
+  @Test
+  fun enrollFailuresAreTyped() {
+    val busy = FakePcServerTransport().apply {
+      enrollStatus = 429
+      enrollBody = """{"error":{"code":"busy","message":"x"}}""".toByteArray()
+    }
+    val e1 = assertFailsWith<PcLinkApiException> { aiChatClient(busy).enroll("phone-test-01", "Android") }
+    assertEquals(429, e1.httpStatus)
+    assertEquals("busy", e1.code)
+
+    val full = FakePcServerTransport().apply {
+      enrollStatus = 503
+      enrollBody = """{"error":{"code":"full","message":"x"}}""".toByteArray()
+    }
+    assertEquals("full", assertFailsWith<PcLinkApiException> { aiChatClient(full).enroll("phone-test-01", "Android") }.code)
+
+    for (body in listOf(
+      """{"v":1,"mailbox":"short","expiresAtMs":1}""",
+      """{"v":1,"mailbox":"$TEST_MAILBOX"}""",
+      """{"v":2,"mailbox":"$TEST_MAILBOX","expiresAtMs":1}""",
+      """{"v":1,"mailbox":5,"expiresAtMs":1}""",
+      "not json",
+    )) {
+      val bad = FakePcServerTransport().apply { enrollBody = body.toByteArray() }
+      assertFailsWith<PcLinkException>(body) { aiChatClient(bad).enroll("phone-test-01", "Android") }
+    }
+
+    val tampered = FakePcServerTransport(tamperServerMac = true)
+    assertEquals("server_mac_mismatch", assertFailsWith<PcLinkException> { aiChatClient(tampered).enroll("phone-test-01", "Android") }.code)
+    assertEquals(listOf(tampered.pairId), tampered.cancelledPairIds.toList(), "a failed enrollment closes its window")
+
+    val down = object : PcLinkHttpTransport {
+      override fun request(method: String, url: String, headers: Map<String, String>, body: ByteArray?, connectTimeoutMs: Int, readTimeoutMs: Int): PcLinkHttpResponse =
+        throw IOException("offline")
+    }
+    assertFailsWith<IOException> { PcLinkClient(transport = down, relayBaseUrl = PcLinkSlot.AI_CHAT.baseUrl).enroll("phone-test-01", "Android") }
   }
 
   @Test
@@ -2481,6 +2545,9 @@ class PcLinkClientTest {
     var onSessionOpened: ((String) -> Unit)? = null
     val requestedUrls = CopyOnWriteArrayList<String>()
     val codeLookups = CopyOnWriteArrayList<String>()
+    var enrollStatus: Int = 200
+    var enrollBody: ByteArray? = null
+    var lastPhoneLabel: String? = null
     var codeStatus: Int = 200
     var codeBody: ByteArray? = null
     var codeMailbox: String = TEST_MAILBOX
@@ -2529,6 +2596,14 @@ class PcLinkClientTest {
       requestedUrls.add(url)
       val rawPath = url.substringAfter("://").substringAfter('/', "").let { "/$it" }
       if (method == "GET" && rawPath.startsWith("/code/")) return handleCodeLookup(rawPath.removePrefix("/code/"))
+      if (method == "POST" && rawPath == "/enroll") {
+        assertEquals("""{"v":1}""", String(body!!, Charsets.UTF_8))
+        if (enrollStatus != 200) return PcLinkHttpResponse(enrollStatus, enrollBody ?: ByteArray(0))
+        return PcLinkHttpResponse(
+          200,
+          enrollBody ?: """{"v":1,"mailbox":"$TEST_MAILBOX","expiresAtMs":${NOW_MS + 300_000}}""".toByteArray(),
+        )
+      }
       assertTrue(rawPath.startsWith("/m/$TEST_MAILBOX/"), "phone endpoints must be addressed through the relay mailbox")
       val path = rawPath.removePrefix("/m/$TEST_MAILBOX")
       return when {
@@ -2559,6 +2634,7 @@ class PcLinkClientTest {
     private fun handleHello(body: ByteArray): PcLinkHttpResponse {
       val obj = json.parseToJsonElement(String(body, Charsets.UTF_8)).jsonObject
       phoneId = obj["phoneId"]!!.jsonPrimitive.content
+      lastPhoneLabel = obj["phoneLabel"]!!.jsonPrimitive.content
       commitBytes = PcLinkCrypto.decodeBase64Url(obj["commit"]!!.jsonPrimitive.content)
       val pcPubOut = if (badPcPub) PcLinkCrypto.encodeBase64Url(ByteArray(91)) else pcKp.publicSpkiB64Url
       val resp = buildJsonObject {

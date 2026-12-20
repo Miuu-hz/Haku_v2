@@ -1,7 +1,9 @@
 package com.bbpillow.haku
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -17,12 +19,21 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.bbpillow.haku.network.external.AiChatClient
+import com.bbpillow.haku.network.external.AiChatService
+import com.bbpillow.haku.network.external.AiChatSetupStage
+import com.bbpillow.haku.network.external.CloudMemoryOptions
+import com.bbpillow.haku.network.external.ConnectCodeView
 import com.bbpillow.haku.network.external.ExternalAccessLogRecord
 import com.bbpillow.haku.network.external.ExternalConsentRequestRecord
 import com.bbpillow.haku.network.external.ExternalConnectionRecord
 import com.bbpillow.haku.network.external.ExternalProposalAcceptOutput
 import com.bbpillow.haku.network.external.PcLinkSlot
 import com.bbpillow.haku.surface.settings.AiChatClientUi
+import com.bbpillow.haku.surface.settings.AiChatSetupActions
+import com.bbpillow.haku.surface.settings.PcLinkConnStatus
+import com.bbpillow.haku.platform.network.SETUP_FAILED
+import com.bbpillow.haku.platform.network.SetupResult
 import com.bbpillow.haku.network.external.ExternalProposalViewOutput
 import com.bbpillow.haku.platform.notify.ExternalConsentNotifier
 import com.bbpillow.haku.platform.notify.NotifyAccess
@@ -31,13 +42,25 @@ import com.bbpillow.haku.surface.settings.PcConnectUiState
 import com.bbpillow.haku.surface.settings.PcLinkActions
 import com.bbpillow.haku.platform.network.PcConnectController
 import com.bbpillow.haku.platform.network.PcConnectServerState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val CONSENT_HOUR_MS = 3_600_000L
 private const val ACCESS_LOG_LIMIT = 20
 private const val ACCESS_LOG_STATS_LIMIT = 1_000
 private const val SHORT_ID_CHARS = 8
+private const val CLIENT_POLL_MS = 3_000L
+private const val CONNECT_TIMEOUT_MS = 20_000L
+
+/** One save at a time, so quick taps on the two switches cannot overwrite each other. */
+private val memoryOptionsLock = Mutex()
 
 /**
  * Host for [PcConnectScreen]: binds [AppGraph.pcConnect] state to the UI, refreshes pairing state,
@@ -55,10 +78,12 @@ internal fun PcConnectHost(
   val aiChatServerState by graph.aiChatConnect.state.collectAsState()
   val dataVersion by graph.externalDataVersion.collectAsState()
   var resumeTick by remember { mutableIntStateOf(0) }
+  var foreground by remember { mutableStateOf(true) }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   DisposableEffect(lifecycle) {
     val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+      if (event == Lifecycle.Event.ON_RESUME) { resumeTick++; foreground = true }
+      if (event == Lifecycle.Event.ON_PAUSE) foreground = false
     }
     lifecycle.addObserver(observer)
     onDispose { lifecycle.removeObserver(observer) }
@@ -71,10 +96,37 @@ internal fun PcConnectHost(
   var sourceLabels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
   var hakuId by remember { mutableStateOf("") }
   var busyProposalIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+  var serverClients by remember { mutableStateOf<List<AiChatClient>>(emptyList()) }
+  var memoryOptions by remember { mutableStateOf(CloudMemoryOptions.OFF) }
+  val setup = graph.aiChatConnect.setup
+  val setupStage by setup.stage.collectAsState()
+  // the code lives in the controller (memory); rotation keeps it, leaving the screen for good drops it
+  DisposableEffect(Unit) {
+    onDispose { if (!activity.isChangingConfigurations) setup.close() }
+  }
+  LaunchedEffect(dataVersion, resumeTick, aiChatServerState.status) {
+    if (aiChatServerState.status == PcLinkConnStatus.CONNECTED) {
+      (setup.clients() as? SetupResult.Ok)?.let { serverClients = it.value }
+    }
+  }
+  // while the code is on screen and the app is in front: look every 3 s for a chat that was not there before
+  LaunchedEffect(setupStage, foreground) {
+    val showing = setupStage as? AiChatSetupStage.Showing ?: return@LaunchedEffect
+    if (!foreground) return@LaunchedEffect
+    while (!showing.view.isExpired(System.currentTimeMillis())) {
+      delay(CLIENT_POLL_MS)
+      val joined = (setup.clients() as? SetupResult.Ok)?.let { showing.view.newClient(it.value) }
+      if (joined != null) {
+        if (setup.joined(showing, joined.label)) graph.externalDataVersion.update { it + 1 }
+        break
+      }
+    }
+  }
   LaunchedEffect(dataVersion, resumeTick) {
     graph.pcConnect.refreshState()
     graph.aiChatConnect.refreshState()
     hakuId = graph.pcConnect.hakuId()
+    memoryOptions = graph.safeIo { externalMemory.cloudMemory() } ?: CloudMemoryOptions.OFF
     graph.safeIo {
       Quad(
         externalMemory.consentRequests(),
@@ -100,6 +152,14 @@ internal fun PcConnectHost(
     }
   }
 
+  // chats the server lists but that never asked have no local row yet: show them too, joined by id
+  val mergedClients = remember(aiChatClients, serverClients) {
+    val local = aiChatClients.map { it.connectionId }.toSet()
+    aiChatClients + serverClients.map { c ->
+      AiChatClientUi(PcLinkSlot.clientConnectionId(c.id), c.label, c.id.take(SHORT_ID_CHARS), null, 0, false)
+    }.filter { it.connectionId !in local }
+  }
+
   val desktop = linkActions(graph.pcConnect, graph, activity)
   PcConnectScreen(
     state = serverState.toUi().copy(
@@ -110,8 +170,34 @@ internal fun PcConnectHost(
       busyProposalIds = busyProposalIds,
       accessLogs = accessLogs,
     ),
-    aiChatState = aiChatServerState.toUi().copy(aiChatClients = aiChatClients),
-    onRevokeClient = { id -> scope.launch { graph.aiChatConnect.revokeClient(id) } },
+    aiChatState = aiChatServerState.toUi().copy(aiChatClients = mergedClients, aiChatSetup = setupStage, aiChatMemory = memoryOptions),
+    aiChatSetupActions = AiChatSetupActions(
+      onAdd = { startSetup(graph, activity) },
+      onSubmit = { service, name -> submitSetup(graph, activity, service, name) },
+      onClose = setup::close,
+      onCopy = { text, sensitive -> copyText(activity, text, sensitive) },
+      nowMs = System::currentTimeMillis,
+      onMemoryOptions = { next ->
+        memoryOptions = next
+        // the gateway reads this at every call, so turning one off also stops a paged read at once
+        graph.scope.launch {
+          memoryOptionsLock.withLock {
+            val wanted = memoryOptions
+            val saved = graph.safeIo { externalMemory.putCloudMemory(wanted); true } ?: false
+            if (!saved) {
+              // never show "off" while chats can still see it: go back to what is really stored
+              memoryOptions = graph.safeIo { externalMemory.cloudMemory() } ?: CloudMemoryOptions.OFF
+              withContext(Dispatchers.Main) { Toast.makeText(activity, "บันทึกการตั้งค่าไม่สำเร็จ กรุณาลองใหม่", Toast.LENGTH_LONG).show() }
+            }
+          }
+        }
+      },
+    ),
+    onRevokeClient = { id ->
+      val label = mergedClients.firstOrNull { it.connectionId == id }?.label
+      serverClients = serverClients.filterNot { PcLinkSlot.clientConnectionId(it.id) == id }
+      graph.scope.launch { graph.aiChatConnect.revokeClient(id, label) }
+    },
     onCopyHakuId = {
       val clipboard = activity.getSystemService(ClipboardManager::class.java)
       clipboard?.setPrimaryClip(ClipData.newPlainText("Haku ID", hakuId))
@@ -214,3 +300,49 @@ private fun List<ExternalConnectionRecord>.toClientUi(logs: List<com.bbpillow.ha
       revoked = c.revoked,
     )
   }
+
+/** "เพิ่มแชท AI": make sure the link is up (switch on, at most 20 s), then show the choice. */
+private fun startSetup(graph: AppGraph, activity: FragmentActivity) {
+  val ctl = graph.aiChatConnect
+  ctl.setup.run(graph.scope) {
+    if (ctl.state.value.status != PcLinkConnStatus.CONNECTED) {
+      ctl.setError(null)
+      linkActions(ctl, graph, activity).onToggle(true)
+      val up = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
+        ctl.state.first { it.status == PcLinkConnStatus.CONNECTED || (it.error != null && !it.pairingInProgress) }
+      }
+      if (up?.status != PcLinkConnStatus.CONNECTED) {
+        return@run AiChatSetupStage.Failed(up?.error ?: "เชื่อมต่อเซิร์ฟเวอร์ Haku MCP ไม่ทัน กรุณาลองใหม่")
+      }
+    }
+    AiChatSetupStage.Choosing
+  }
+}
+
+/** Unlock the phone, ask the server for a code, show it. Same path for "ขอรหัสใหม่". */
+private fun submitSetup(graph: AppGraph, activity: FragmentActivity, service: AiChatService, name: String) {
+  val label = service.label(name) ?: return
+  val setup = graph.aiChatConnect.setup
+  setup.run(graph.scope) {
+    // no screen lock: askBackupBiometric tells the user to set one and refuses, as for backups
+    if (!askBackupBiometric(activity, "ปลดล็อกเพื่อขอรหัสเชื่อมแชท AI")) {
+      return@run AiChatSetupStage.Choosing
+    }
+    val known = (setup.clients() as? SetupResult.Ok)?.value?.map { it.id }?.toSet()
+    val code = (setup.connectCode(label) as? SetupResult.Ok)?.value
+    if (known == null || code == null) {
+      AiChatSetupStage.Failed(SETUP_FAILED)
+    } else {
+      AiChatSetupStage.Showing(ConnectCodeView(code, known), service, label)
+    }
+  }
+}
+
+/** Sensitive entries are hidden from clipboard previews (API 33+). */
+private fun copyText(activity: FragmentActivity, text: String, sensitive: Boolean) {
+  val clip = ClipData.newPlainText("Haku", text).apply {
+    if (sensitive) description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+  }
+  activity.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+  Toast.makeText(activity, if (sensitive) "คัดลอกรหัสแล้ว" else "คัดลอกที่อยู่แล้ว", Toast.LENGTH_SHORT).show()
+}

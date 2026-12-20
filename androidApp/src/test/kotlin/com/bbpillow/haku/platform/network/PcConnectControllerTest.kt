@@ -565,6 +565,125 @@ class PcConnectControllerTest {
     assertFalse(PcConnectController.NOT_PAIRED_ERROR_AI_CHAT.contains("คอม"))
   }
 
+  private fun enrollHarness(enroll: suspend () -> PcLinkRecord): TestHarness {
+    lateinit var h: TestHarness
+    h = TestHarness(
+      initialEnabled = false,
+      readLink = { LinkReadResult.Ok(h.repo.pcLink(PcLinkSlot.AI_CHAT)) },
+      slot = PcLinkSlot.AI_CHAT,
+      enroll = enroll,
+    )
+    return h
+  }
+
+  @Test
+  fun turningOnWithoutAPairingEnrollsByItselfThenStartsTheService() = runBlocking {
+    val h = enrollHarness { sampleLink }
+    h.coordinator.start()
+    assertEquals(sampleLink, h.repo.pcLink(PcLinkSlot.AI_CHAT))
+    assertTrue(h.enabledPref)
+    assertTrue(h.acceptingCalls)
+    assertEquals(1, h.startServiceCalls)
+    assertFalse(h.state.value.pairingInProgress)
+    assertNull(h.state.value.error)
+  }
+
+  @Test
+  fun aFailedEnrollmentIsRetryableAndLeavesNothingBehind() = runBlocking {
+    var fail = true
+    val h = enrollHarness { if (fail) throw java.io.IOException("offline") else sampleLink }
+    h.coordinator.start()
+    assertEquals("enroll failed", h.state.value.error)
+    assertFalse(h.state.value.enabled)
+    assertFalse(h.state.value.pairingInProgress)
+    assertFalse(h.enabledPref)
+    assertNull(h.repo.pcLink(PcLinkSlot.AI_CHAT))
+    assertEquals(0, h.startServiceCalls)
+    fail = false
+    h.coordinator.start()
+    assertNull(h.state.value.error)
+    assertEquals(1, h.startServiceCalls)
+  }
+
+  @Test
+  fun stopOrUnpairWhileEnrollingNeverRevivesTheLink() = runBlocking {
+    for (unpair in listOf(false, true)) {
+      val entered = CompletableDeferred<Unit>()
+      val release = CompletableDeferred<Unit>()
+      val h = enrollHarness {
+        entered.complete(Unit)
+        release.await()
+        sampleLink
+      }
+      val job = launch(Dispatchers.Default) { h.coordinator.start() }
+      entered.await()
+      // the screen refreshing meanwhile must not flip the switch off
+      h.coordinator.refreshState()
+      assertTrue(h.state.value.enabled)
+      assertTrue(h.state.value.pairingInProgress)
+      if (unpair) h.coordinator.beginUnpair() else h.coordinator.beginStop()
+      release.complete(Unit)
+      job.join()
+      assertNull(h.repo.pcLink(PcLinkSlot.AI_CHAT), "unpair=$unpair")
+      assertEquals(listOf(sampleLink), h.abandoned, "the server is told to forget it")
+      assertEquals(0, h.startServiceCalls, "unpair=$unpair")
+      assertFalse(h.enabledPref)
+      assertFalse(h.state.value.enabled)
+      assertFalse(h.state.value.pairingInProgress)
+    }
+  }
+
+  @Test
+  fun offThenOnWhileEnrollingKeepsTheSwitchOnAndOnlyTheSecondPairing() = runBlocking {
+    val second = sampleLink.copy(mailbox = "BBBBBBBBBBBBBBBBBBBBBB")
+    val entered = List(2) { CompletableDeferred<Unit>() }
+    val release = List(2) { CompletableDeferred<Unit>() }
+    val calls = java.util.concurrent.atomic.AtomicInteger()
+    val h = enrollHarness {
+      val i = calls.getAndIncrement()
+      entered[i].complete(Unit)
+      release[i].await()
+      if (i == 0) sampleLink else second
+    }
+    val a = launch(Dispatchers.Default) { h.coordinator.start() }
+    entered[0].await()
+    h.coordinator.beginStop()
+    val b = launch(Dispatchers.Default) { h.coordinator.start() }
+    entered[1].await()
+    release[0].complete(Unit)
+    a.join()
+    h.coordinator.refreshState() // the first one ending must not let a refresh flip the switch off
+    assertTrue(h.state.value.enabled)
+    assertEquals(listOf(sampleLink), h.abandoned)
+    release[1].complete(Unit)
+    b.join()
+    assertEquals(second, h.repo.pcLink(PcLinkSlot.AI_CHAT))
+    assertEquals(1, h.abandoned.size)
+    assertTrue(h.state.value.enabled)
+  }
+
+  @Test
+  fun anUnpairedRecordIsCleanedAndTheSwitchEnrollsAgain() = runBlocking {
+    var n = 0
+    val h = enrollHarness { n++; sampleLink }
+    h.coordinator.start()
+    val gen = h.coordinator.beginUnpair()
+    h.coordinator.finishUnpair(gen)
+    assertNull(h.repo.pcLink(PcLinkSlot.AI_CHAT))
+    assertEquals(1, h.deletePairingCalls)
+    h.coordinator.start()
+    assertEquals(2, n)
+    assertEquals(sampleLink, h.repo.pcLink(PcLinkSlot.AI_CHAT))
+  }
+
+  @Test
+  fun theDesktopSlotNeverEnrollsAndStillWantsAManualPairing() = runBlocking {
+    val h = TestHarness(initialEnabled = false, readLink = { LinkReadResult.Ok(null) })
+    h.coordinator.start()
+    assertEquals(PcConnectController.NOT_PAIRED_ERROR, h.state.value.error)
+    assertEquals(0, h.startServiceCalls)
+  }
+
   private fun twoSlotHarness(slot: PcLinkSlot, repo: FakeRepo): TestHarness {
     lateinit var h: TestHarness
     h = TestHarness(
@@ -587,7 +706,9 @@ class PcConnectControllerTest {
     private val onDeletePairing: () -> Unit = {},
     val slot: PcLinkSlot = PcLinkSlot.DESKTOP,
     sharedRepo: FakeRepo? = null,
+    enroll: (suspend () -> PcLinkRecord)? = null,
   ) {
+    val abandoned = mutableListOf<PcLinkRecord>()
     val repo = sharedRepo ?: FakeRepo()
     val prefsMap = mutableMapOf<String, Any?>("enabled" to initialEnabled)
     var enabledPref: Boolean
@@ -609,6 +730,7 @@ class PcConnectControllerTest {
     val state = MutableStateFlow(initialState)
 
     val coordinator = PcConnectTransitionCoordinator(
+      abandonEnrolled = { abandoned += it },
       readLink = readLink,
       getEnabledPref = { enabledPref },
       setEnabledPref = { enabledPref = it },
@@ -652,6 +774,8 @@ class PcConnectControllerTest {
       notifyExternalDataChanged = { notifyDataCalls++ },
       updateState = { transform -> state.update(transform) },
       nowMs = { 5_000L },
+      enroll = enroll,
+      enrollError = { "enroll failed" },
     )
   }
 

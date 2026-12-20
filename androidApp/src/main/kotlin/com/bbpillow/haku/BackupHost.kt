@@ -34,8 +34,10 @@ import com.bbpillow.haku.surface.settings.BackupScreen
 import com.bbpillow.haku.surface.settings.BackupScreenState
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun BackupHost(
@@ -259,12 +261,13 @@ internal fun BackupHost(
   )
 }
 
-private suspend fun askBackupBiometric(activity: FragmentActivity, title: String): Boolean {
+/** Safe from any dispatcher: the system prompt only works from the main thread. */
+internal suspend fun askBackupBiometric(activity: FragmentActivity, title: String): Boolean = withContext(Dispatchers.Main.immediate) {
   if (!BiometricLock.available(activity)) {
     Toast.makeText(activity, "ตั้งล็อกหน้าจอหรือสแกนนิ้วในการตั้งค่าเครื่องก่อน", Toast.LENGTH_LONG).show()
-    return false
+    return@withContext false
   }
-  return suspendCancellableCoroutine { done ->
+  suspendCancellableCoroutine { done ->
     BiometricLock.prompt(activity, title) { ok -> if (done.isActive) done.resume(ok) }
   }
 }

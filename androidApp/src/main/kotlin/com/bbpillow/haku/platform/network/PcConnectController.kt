@@ -81,7 +81,15 @@ internal class PcConnectTransitionCoordinator(
   private val updateState: ((PcConnectServerState) -> PcConnectServerState) -> Unit,
   private val nowMs: () -> Long = System::currentTimeMillis,
   private val notPairedError: String = PcConnectController.NOT_PAIRED_ERROR,
+  /** AI-chat slot only: pairs by itself when the switch is turned on without a pairing. Null = needs a manual pairing. */
+  private val enroll: (suspend () -> PcLinkRecord)? = null,
+  private val enrollError: (Exception) -> String = { PcConnectController.ENROLL_FAILED_ERROR },
+  /** Tells the server to forget an enrollment that was dropped before it was saved. */
+  private val abandonEnrolled: suspend (PcLinkRecord) -> Unit = {},
 ) {
+  /** Generation that is enrolling now, or [PcConnectController.NOT_ENROLLING]. A stopped enrollment must not clear the mark of a newer one. */
+  private val enrollingGen = AtomicLong(PcConnectController.NOT_ENROLLING)
+
   fun currentGen(): Long = transitionGen.get()
 
   fun bumpGen(): Long = transitionGen.incrementAndGet()
@@ -132,6 +140,7 @@ internal class PcConnectTransitionCoordinator(
   }
 
   suspend fun refreshState() {
+    if (enrollingGen.get() != PcConnectController.NOT_ENROLLING) return
     val gen = transitionGen.get()
     transitionMutex.withLock {
       if (transitionGen.get() != gen) return@withLock
@@ -169,6 +178,7 @@ internal class PcConnectTransitionCoordinator(
   }
 
   suspend fun start(gen: Long = bumpGen()) {
+    var needEnroll = false
     transitionMutex.withLock {
       if (transitionGen.get() != gen) return@withLock
       val read = readLink()
@@ -180,7 +190,13 @@ internal class PcConnectTransitionCoordinator(
         }
         is LinkReadResult.Ok -> {
           val link = read.link
-          if (link == null) {
+          if (link == null && enroll != null) {
+            enrollingGen.set(gen)
+            needEnroll = true
+            updateState {
+              it.copy(enabled = true, status = PcLinkConnStatus.CONNECTING, pairingInProgress = true, error = null)
+            }
+          } else if (link == null) {
             setEnabledPref(false)
             setAcceptingCalls(false)
             updateState {
@@ -208,6 +224,30 @@ internal class PcConnectTransitionCoordinator(
           }
         }
       }
+    }
+    if (needEnroll) enrollAndActivate(gen)
+  }
+
+  /** Enrolls outside the mutex (a slow network must not block stop/unpair); a stale [gen] drops the result. */
+  private suspend fun enrollAndActivate(gen: Long) {
+    try {
+      val record = enroll!!.invoke()
+      if (!activateConfirmedPairing(gen, record)) {
+        if (transitionGen.get() == gen) updateState { it.copy(enabled = false, status = PcLinkConnStatus.OFF) }
+        // stopped meanwhile: do not leave a paired phone on the server that nobody uses
+        val kept = readLink()
+        if (kept is LinkReadResult.Ok && kept.link?.mailbox != record.mailbox) abandonEnrolled(record)
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      if (transitionGen.get() == gen) {
+        updateState {
+          it.copy(enabled = false, status = PcLinkConnStatus.OFF, pairingInProgress = false, error = enrollError(e))
+        }
+      }
+    } finally {
+      enrollingGen.compareAndSet(gen, PcConnectController.NOT_ENROLLING)
     }
   }
 
@@ -336,7 +376,7 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
   private val graph: AppGraph get() = (app as HakuApplication).graph
   private val prefsName = prefsNameFor(slot)
   private val prefs by lazy { app.getSharedPreferences(prefsName, Context.MODE_PRIVATE) }
-  private val linkClient = PcLinkClient(log = { msg -> Log.i(TAG, msg) })
+  private val linkClient = PcLinkClient(relayBaseUrl = slot.baseUrl, log = { msg -> Log.i(TAG, msg) })
 
   private val _state = MutableStateFlow(
     PcConnectServerState(
@@ -403,6 +443,24 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
     notifyExternalDataChanged = { graph.externalDataVersion.update { it + 1 } },
     updateState = { transform -> _state.update(transform) },
     notPairedError = if (slot.cloud) NOT_PAIRED_ERROR_AI_CHAT else NOT_PAIRED_ERROR,
+    // AI chats pair by themselves: a generic label, never the device model
+    enroll = if (slot.cloud) {
+      { withContext(Dispatchers.IO) { linkClient.enroll(getOrCreatePhoneId(), AI_CHAT_PHONE_LABEL) } }
+    } else {
+      null
+    },
+    enrollError = ::mapEnrollError,
+    abandonEnrolled = { withContext(Dispatchers.IO) { linkClient.notifyUnpaired(it) } },
+  )
+
+  /** The three AI-chat ops and the "เพิ่มแชท AI" sheet state. Only meaningful on the AI-chat slot. */
+  internal val setup = AiChatSetup(
+    send = ::sendSetupRpc,
+    pending = PendingRevokes(
+      load = { prefs.getStringSet(KEY_PENDING_REVOKES, null)?.toSet().orEmpty() },
+      save = { ids -> prefs.edit().putStringSet(KEY_PENDING_REVOKES, ids).apply() },
+    ),
+    onError = { logFailure(TAG, "ai chat setup failed", it) },
   )
 
   fun autoConnectIfEnabled() {
@@ -417,6 +475,7 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
   }
 
   fun start() {
+    if (slot.cloud && _state.value.pairingInProgress) return // already enrolling
     val gen = coordinator.bumpGen()
     graph.scope.launch {
       coordinator.start(gen)
@@ -445,6 +504,7 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
     val stalePending = activePendingPairing
     activePendingPairing = null
     pairingOpSeq.incrementAndGet()
+    setup.close()
     val gen = coordinator.beginUnpair()
     notifyUnpairedListeners()
     graph.scope.launch {
@@ -473,6 +533,7 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
     stalePending?.secrets?.rootKey?.fill(0)
     stalePending?.secrets?.authKey?.fill(0)
     pairingOpSeq.incrementAndGet()
+    setup.close()
     coordinator.forgetAll { oldLink ->
       if (oldLink != null) {
         graph.scope.launch(Dispatchers.IO) { linkClient.notifyUnpaired(oldLink) }
@@ -499,8 +560,18 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
     }
   }
 
+  /** The AI-chat ops (code, list, revoke) go over the same encrypted channel; A2A stays refused by [sendTaskRpc]. */
+  private suspend fun sendSetupRpc(payloadUtf8: ByteArray): PcLinkTaskRpcResult {
+    val client = activeLinkClient.get()
+    if (!slot.cloud || !serviceRunning || !acceptingCalls || client == null || !client.running) {
+      return PcLinkTaskRpcResult.NotConnected
+    }
+    return withContext(Dispatchers.IO) { client.sendTaskRpc(payloadUtf8) }
+  }
+
   private fun cancelPendingPairingOnStop() {
     pairingOpSeq.incrementAndGet()
+    setup.close()
     val stale = activePendingPairing
     activePendingPairing = null
     if (stale != null) {
@@ -691,6 +762,10 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
     val isEnabled = prefs.getBoolean(KEY_ENABLED, false)
     if (!isEnabled && status != PcLinkConnStatus.OFF) return
     _state.update { it.copy(status = status, enabled = isEnabled) }
+    // a revoke that could not reach the server goes out as soon as the link is up
+    if (slot.cloud && status == PcLinkConnStatus.CONNECTED && setup.pendingIds().isNotEmpty()) {
+      graph.scope.launch { setup.flushPending() }
+    }
   }
 
   internal fun setError(message: String?) {
@@ -746,15 +821,23 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
   }
 
   /** Revokes one AI chat client. It stays revoked for its uuid; its grants and pending requests go away. */
-  suspend fun revokeClient(connectionId: String) {
+  suspend fun revokeClient(connectionId: String, label: String? = null) {
     if (!slot.cloud || !connectionId.startsWith(PcLinkSlot.AI_CHAT_CLIENT_PREFIX)) return
     val pendingIds = graph.safeIo { externalMemory.consentRequests().filter { it.connectionId == connectionId }.map { it.id } }.orEmpty()
     graph.safeIo {
+      // a chat the server lists but that never asked has no local row yet: make one, already revoked
+      if (externalMemory.connection(connectionId) == null) {
+        externalMemory.putConnection(
+          ExternalConnectionRecord(connectionId, label ?: slot.connectionLabel, setOf(PcConnectConfig.PROJECT_ID), System.currentTimeMillis(), revoked = true),
+        )
+      }
       externalMemory.revokeConnection(connectionId)
       externalGateway.clearContinuations(connectionId)
     }
     pendingIds.forEach { ExternalConsentNotifier.cancel(app, it) }
     graph.externalDataVersion.update { it + 1 }
+    // local first (works offline), then the server; kept pending until the server has it
+    setup.revoke(connectionId.removePrefix(PcLinkSlot.AI_CHAT_CLIENT_PREFIX))
   }
 
   private fun phoneLabel(): String =
@@ -777,6 +860,13 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
         }
       }
     }
+  }
+
+  private fun mapEnrollError(e: Exception): String = when {
+    e is PcLinkApiException && e.httpStatus == 429 -> "ลองบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่"
+    e is PcLinkApiException && e.httpStatus == 503 -> "เซิร์ฟเวอร์ Haku MCP เต็มชั่วคราว กรุณาลองใหม่ภายหลัง"
+    e is IOException -> "เชื่อมต่อเซิร์ฟเวอร์ Haku MCP ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่"
+    else -> ENROLL_FAILED_ERROR
   }
 
   private fun peerWord() = if (slot.cloud) "แชท AI" else "คอม"
@@ -813,6 +903,7 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
 
   internal companion object {
     private const val TAG = "HakuPcConnect"
+    internal const val NOT_ENROLLING = -1L
     private const val PREFS_NAME = "pc_connect"
     private const val AI_CHAT_PREFS_NAME = "pc_connect_ai_chat"
 
@@ -826,6 +917,9 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
     private const val KEY_PHONE_ID = "phone_id"
     internal const val NOT_PAIRED_ERROR = "กรุณาจับคู่กับคอมพิวเตอร์ก่อน"
     internal const val NOT_PAIRED_ERROR_AI_CHAT = "กรุณาจับคู่กับแชท AI ก่อน"
+    internal const val ENROLL_FAILED_ERROR = "เปิดการเชื่อมแชท AI ไม่สำเร็จ กรุณาลองใหม่"
+    private const val AI_CHAT_PHONE_LABEL = "Android"
+    private const val KEY_PENDING_REVOKES = "pending_revokes"
     internal const val READ_FAILED_ERROR = "อ่านข้อมูลการจับคู่ไม่สำเร็จ กรุณาลองใหม่"
     private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
 

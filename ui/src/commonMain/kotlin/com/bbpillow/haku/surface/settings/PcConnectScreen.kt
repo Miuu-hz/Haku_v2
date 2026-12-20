@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.network.external.AiChatService
+import com.bbpillow.haku.network.external.AiChatSetupStage
+import com.bbpillow.haku.network.external.CloudMemoryOptions
 import com.bbpillow.haku.network.external.ExternalAccessLogRecord
 import com.bbpillow.haku.network.external.ExternalConsentRequestRecord
 import com.bbpillow.haku.network.external.ExternalOutcome
@@ -86,6 +89,10 @@ data class PcConnectUiState(
   val hakuId: String = "",
   /** Connection id -> label, so a log row or proposal names its client; unknown ids show "ไม่ทราบที่มา". */
   val sourceLabels: Map<String, String> = emptyMap(),
+  /** The "เพิ่มแชท AI" sheet (AI-chat state only). Holds the connect code, in memory. */
+  val aiChatSetup: AiChatSetupStage = AiChatSetupStage.Closed,
+  /** Personal memory the AI chat may see once the user allows a request. Off unless the user turns it on. */
+  val aiChatMemory: CloudMemoryOptions = CloudMemoryOptions.OFF,
 )
 
 data class AiChatClientUi(
@@ -106,6 +113,17 @@ data class PcLinkActions(
   val onUnpair: () -> Unit,
 )
 
+/** What the "เพิ่มแชท AI" button and its sheet can do. */
+data class AiChatSetupActions(
+  val onAdd: () -> Unit,
+  val onSubmit: (AiChatService, name: String) -> Unit,
+  val onClose: () -> Unit,
+  /** [sensitive] marks the clipboard entry so keyboards and previews hide it. */
+  val onCopy: (text: String, sensitive: Boolean) -> Unit,
+  val nowMs: () -> Long,
+  val onMemoryOptions: (CloudMemoryOptions) -> Unit,
+)
+
 /** The wording of one link's cards, so the same composables serve Haku Desktop and the AI chat. */
 private data class PcLinkTexts(
   val switchTitle: String,
@@ -115,6 +133,12 @@ private data class PcLinkTexts(
   val pairTitle: String,
   val pairHint: String,
   val sasHint: String,
+  /** AI chat: the switch pairs by itself, so there is no code field and no digits. */
+  val selfEnroll: Boolean = false,
+  val pairedTitle: String? = null,
+  /** Asked before unpairing; null = no question. */
+  val unpairWarning: String? = null,
+  val unpairText: String = "ยกเลิกการจับคู่",
 )
 
 private val DESKTOP_TEXTS = PcLinkTexts(
@@ -131,11 +155,15 @@ private val DESKTOP_TEXTS = PcLinkTexts(
 private val AI_CHAT_TEXTS = PcLinkTexts(
   switchTitle = "เปิดให้แชท AI เชื่อม",
   switchBody = "ปิดเป็นค่าเริ่มต้น · ข้อมูลที่คุณอนุญาตจะผ่านเซิร์ฟเวอร์ของ Haku และส่งให้ผู้ให้บริการ AI เราไม่เก็บเนื้อหา · หน้าที่ล็อกไม่ถูกส่ง · AI แก้หน้าบันทึกไม่ได้ เสนอโน้ตได้เท่านั้น",
-  switchNote = "ทุกคำขอต้องให้คุณกดอนุญาตก่อน และปลดล็อกมือถือเมื่อกดอนุญาตจากการแจ้งเตือน · ปิดหรือยกเลิกการจับคู่ได้ทุกเมื่อ",
+  switchNote = "ทุกคำขอต้องให้คุณกดอนุญาตก่อน และปลดล็อกมือถือเมื่อกดอนุญาตจากการแจ้งเตือน · ปิดสวิตช์แล้วแชทที่เชื่อมไว้ยังอยู่ แต่ขอข้อมูลไม่ได้จนกว่าจะเปิดใหม่",
   offlineChip = "Haku MCP ยังไม่พร้อม · กำลังลองใหม่",
-  pairTitle = "จับคู่กับแชท AI",
-  pairHint = "ขอรหัสจับคู่ 8 ตัวจากเซิร์ฟเวอร์ Haku MCP แล้วพิมพ์ที่นี่",
-  sasHint = "ตรวจสอบว่ารหัส 6 หลักตรงกับที่เซิร์ฟเวอร์ Haku MCP แสดง แล้วกดยืนยันบนมือถือภายใน 5 นาที",
+  pairTitle = "",
+  pairHint = "",
+  sasHint = "",
+  selfEnroll = true,
+  pairedTitle = "เชื่อมกับเซิร์ฟเวอร์ Haku MCP แล้ว",
+  unpairWarning = "แชท AI ทุกตัวที่เชื่อมไว้จะถูกตัดการเชื่อมทั้งหมด และต้องเพิ่มใหม่ถ้าจะใช้อีก",
+  unpairText = "ยกเลิกการเชื่อม",
 )
 
 /**
@@ -161,6 +189,7 @@ fun PcConnectScreen(
   aiChatActions: PcLinkActions? = null,
   onRevokeClient: (connectionId: String) -> Unit = {},
   onCopyHakuId: () -> Unit = {},
+  aiChatSetupActions: AiChatSetupActions? = null,
   tzOffsetMinutes: Int = DEFAULT_TZ_OFFSET_MINUTES,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
@@ -188,7 +217,11 @@ fun PcConnectScreen(
 
     if (aiChatState != null && aiChatActions != null) {
       SectionLabel("แชท AI (ทดลอง)", Modifier.padding(top = 4.dp))
-      PcLinkSection(state = aiChatState, actions = aiChatActions, texts = AI_CHAT_TEXTS)
+      PcLinkSection(state = aiChatState, actions = aiChatActions, texts = AI_CHAT_TEXTS, onAddAiChat = aiChatSetupActions?.onAdd)
+      aiChatSetupActions?.let {
+        AiChatSeeCard(aiChatState.aiChatMemory, it.onMemoryOptions)
+        AiChatSetupDialog(aiChatState.aiChatSetup, it)
+      }
       AiChatClientsCard(aiChatState.aiChatClients, tzOffsetMinutes, onRevokeClient)
     }
 
@@ -260,6 +293,38 @@ private fun HakuIdCard(hakuId: String, onCopy: () -> Unit) {
   }
 }
 
+/** What the AI chat may see. Unlocked notes follow each request's consent; the two personal kinds are off until turned on. */
+@Composable
+private fun AiChatSeeCard(options: CloudMemoryOptions, onChange: (CloudMemoryOptions) -> Unit) {
+  SurfaceCard(Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Text("แชท AI เห็นอะไรได้บ้าง", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+      Text("บันทึกที่ไม่ได้ล็อก: เห็นได้เมื่อคุณอนุญาต", style = MaterialTheme.typography.bodySmall, color = HakuColors.Ink)
+      SeeRow(
+        "ความจำเกี่ยวกับตัวคุณ",
+        "สิ่งที่ Haku จดจำเกี่ยวกับคุณ เช่น ความสนใจและโครงการ เมื่ออนุญาต เนื้อหาจะถูกส่งให้บริษัทเจ้าของแชทนั้น",
+        options.core,
+      ) { onChange(options.copy(core = it)) }
+      SeeRow(
+        "ไดอารีรายวัน",
+        "สิ่งที่ Haku จดให้เองในแต่ละวัน เมื่ออนุญาต เนื้อหาจะถูกส่งให้บริษัทเจ้าของแชทนั้น · หน้าบันทึกประจำวันที่คุณเขียนเองเป็นไปตามการล็อกของหน้านั้น",
+        options.daily,
+      ) { onChange(options.copy(daily = it)) }
+    }
+  }
+}
+
+@Composable
+private fun SeeRow(title: String, line: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(title, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
+      Text(line, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+    }
+    HakuSwitch(checked = checked, onCheckedChange = onChange)
+  }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AiChatClientsCard(clients: List<AiChatClientUi>, tzOffsetMinutes: Int, onRevoke: (String) -> Unit) {
@@ -268,7 +333,7 @@ private fun AiChatClientsCard(clients: List<AiChatClientUi>, tzOffsetMinutes: In
   if (clients.isEmpty()) {
     SurfaceCard(Modifier.fillMaxWidth()) {
       Text(
-        "ยังไม่มีแชท AI ที่เคยขอข้อมูล เมื่อมีแชทขอครั้งแรก จะแสดงที่นี่พร้อมชื่อที่แชทแจ้งมา",
+        "ยังไม่มีแชท AI ที่เชื่อมไว้ กดเพิ่มแชท AI ด้านบนเพื่อเริ่ม",
         style = MaterialTheme.typography.bodySmall,
         color = HakuColors.Muted,
       )
@@ -306,12 +371,17 @@ private fun AiChatClientsCard(clients: List<AiChatClientUi>, tzOffsetMinutes: In
 
 /** Switch card, error, and the pairing / SAS / paired card of one link. */
 @Composable
-private fun PcLinkSection(state: PcConnectUiState, actions: PcLinkActions, texts: PcLinkTexts) {
+private fun PcLinkSection(
+  state: PcConnectUiState,
+  actions: PcLinkActions,
+  texts: PcLinkTexts,
+  onAddAiChat: (() -> Unit)? = null,
+) {
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     PcConnectSwitchCard(
       enabled = state.enabled,
       status = state.status,
-      canToggle = state.pairedDesktopName != null || state.enabled,
+      canToggle = texts.selfEnroll || state.pairedDesktopName != null || state.enabled,
       onToggle = actions.onToggle,
       texts = texts,
     )
@@ -322,9 +392,15 @@ private fun PcLinkSection(state: PcConnectUiState, actions: PcLinkActions, texts
       }
     }
 
+    if (texts.selfEnroll && onAddAiChat != null) {
+      CapsuleButton(text = "เพิ่มแชท AI", onClick = onAddAiChat, modifier = Modifier.fillMaxWidth())
+    }
+
     val pending = state.pendingPairing
     val pairedName = state.pairedDesktopName
     when {
+      texts.selfEnroll && pairedName == null -> Unit
+      texts.selfEnroll -> PairedDesktopCard(texts.pairedTitle.orEmpty(), texts.unpairText, texts.unpairWarning, actions.onUnpair)
       pending != null -> PendingSasCard(
         pending = pending,
         inProgress = state.pairingInProgress,
@@ -332,7 +408,7 @@ private fun PcLinkSection(state: PcConnectUiState, actions: PcLinkActions, texts
         onCancel = actions.onCancelPairing,
         hint = texts.sasHint,
       )
-      pairedName != null -> PairedDesktopCard(desktopName = pairedName, onUnpair = actions.onUnpair)
+      pairedName != null -> PairedDesktopCard("จับคู่แล้ว: $pairedName", texts.unpairText, texts.unpairWarning, actions.onUnpair)
       else -> PairingStartCard(
         inProgress = state.pairingInProgress,
         onStartPairing = actions.onStartPairing,
@@ -517,23 +593,35 @@ private fun PendingSasCard(
 
 @Composable
 private fun PairedDesktopCard(
-  desktopName: String,
+  title: String,
+  unpairText: String,
+  warning: String?,
   onUnpair: () -> Unit,
 ) {
+  var asking by rememberSaveable { mutableStateOf(false) }
   SurfaceCard(Modifier.fillMaxWidth()) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Text(
-        "จับคู่แล้ว: $desktopName",
+        title,
         style = MaterialTheme.typography.bodyMedium,
         color = HakuColors.Ink,
       )
       CapsuleButton(
-        text = "ยกเลิกการจับคู่",
-        onClick = onUnpair,
+        text = unpairText,
+        onClick = { if (warning == null) onUnpair() else asking = true },
         outline = true,
         modifier = Modifier.fillMaxWidth(),
       )
     }
+  }
+  if (asking && warning != null) {
+    ConfirmDialog(
+      title = "$unpairText?",
+      message = warning,
+      confirmText = unpairText,
+      onConfirm = { asking = false; onUnpair() },
+      onDismiss = { asking = false },
+    )
   }
 }
 

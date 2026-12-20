@@ -70,7 +70,7 @@ open class PcConnectService : Service() {
     },
   )
   private val lifecycleMutex = Mutex()
-  private val linkClient = PcLinkClient(log = { msg -> Log.i(TAG, msg) })
+  private val linkClient = PcLinkClient(relayBaseUrl = slot.baseUrl, log = { msg -> Log.i(TAG, msg) })
 
   @Volatile private var stopped = false
   @Volatile private var lastNetworkAvailable: Boolean? = null

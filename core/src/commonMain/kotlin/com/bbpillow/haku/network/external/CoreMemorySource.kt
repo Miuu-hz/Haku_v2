@@ -33,7 +33,11 @@ class CoreMemorySource(
   override fun search(categories: Set<String>, query: String, limit: Int): List<ExternalItemOutput> {
     if (categories.isEmpty() || limit <= 0 || query.isBlank()) return emptyList()
     val allUnlocked = ExternalProjectRecord.ALL_UNLOCKED in categories
-    val levels = if (allUnlocked) ALL_UNLOCKED_LEVELS else CORE_ONLY_LEVELS
+    val hideCore = hidesCore(categories)
+    val hideDaily = hidesDaily(categories)
+    val levels = (if (allUnlocked) ALL_UNLOCKED_LEVELS else CORE_ONLY_LEVELS)
+      .filterTo(HashSet()) { !(hideCore && it == MemoryLevel.CORE) && !(hideDaily && it == MemoryLevel.DAILY) }
+    if (levels.isEmpty()) return emptyList()
     val hits = search.search(
       SearchQueryInput(
         text = query,
@@ -50,11 +54,12 @@ class CoreMemorySource(
       if (m.provenance !in ALLOWED) continue
       if (!allUnlocked) {
         if (m.ref.level != MemoryLevel.CORE || m.ref.group !in categories) continue
+        if (hideCore) continue
         out += ExternalItemOutput(m.ref.key, m.ref.group, h.text, m.atEpochMs, kind = MemoryLevel.CORE.name, title = previewTitle(h.text))
       } else {
         when (m.ref.level) {
-          MemoryLevel.CORE -> out += ExternalItemOutput(m.ref.key, m.ref.group, h.text, m.atEpochMs, kind = MemoryLevel.CORE.name, title = previewTitle(h.text))
-          MemoryLevel.DAILY -> out += ExternalItemOutput(m.ref.key, DAILY_CATEGORY, h.text, m.atEpochMs, kind = MemoryLevel.DAILY.name, title = previewTitle(h.text))
+          MemoryLevel.CORE -> if (!hideCore) out += ExternalItemOutput(m.ref.key, m.ref.group, h.text, m.atEpochMs, kind = MemoryLevel.CORE.name, title = previewTitle(h.text))
+          MemoryLevel.DAILY -> if (!hideDaily) out += ExternalItemOutput(m.ref.key, DAILY_CATEGORY, h.text, m.atEpochMs, kind = MemoryLevel.DAILY.name, title = previewTitle(h.text))
           MemoryLevel.PAGE -> {
             if (pages == null || pageCtx == null || !m.aiExternal) continue
             val pageId = m.ref.group
@@ -78,8 +83,8 @@ class CoreMemorySource(
     val parts = itemId.split('|', limit = 3)
     if (parts.size != 3 || parts.any { it.isBlank() }) return null
     return when (parts[0]) {
-      MemoryLevel.CORE.name -> readCore(categories, allUnlocked, itemId, parts[1], parts[2])
-      MemoryLevel.DAILY.name -> if (allUnlocked) readDaily(parts[1], parts[2]) else null
+      MemoryLevel.CORE.name -> if (hidesCore(categories)) null else readCore(categories, allUnlocked, itemId, parts[1], parts[2])
+      MemoryLevel.DAILY.name -> if (allUnlocked && !hidesDaily(categories)) readDaily(parts[1], parts[2]) else null
       MemoryLevel.PAGE.name -> if (allUnlocked && pages != null) readPage(itemId, parts[1]) else null
       else -> null
     }
@@ -149,7 +154,7 @@ class CoreMemorySource(
         }
       }
 
-      for (c in memory.listCategories()) {
+      for (c in if (hidesCore(categories)) emptyList() else memory.listCategories()) {
         val count = readCategorySafe(c.slug).count { it.provenance in ALLOWED }
         all += ExternalCategoryOutput(
           key = "core:${c.slug}",
@@ -161,7 +166,7 @@ class CoreMemorySource(
         )
       }
 
-      val dayCounts = memory.listDays().asReversed().mapNotNull { day ->
+      val dayCounts = (if (hidesDaily(categories)) emptyList() else memory.listDays()).asReversed().mapNotNull { day ->
         val c = readDaySafe(day).count { it.provenance in ALLOWED }
         if (c > 0) day to c else null
       }
@@ -186,7 +191,7 @@ class CoreMemorySource(
         }
       }
     } else {
-      for (c in memory.listCategories()) {
+      for (c in if (hidesCore(categories)) emptyList() else memory.listCategories()) {
         if (c.slug !in categories) continue
         val count = readCategorySafe(c.slug).count { it.provenance in ALLOWED }
         all += ExternalCategoryOutput(
@@ -214,6 +219,7 @@ class CoreMemorySource(
 
     return when {
       category.startsWith("core:") -> {
+        if (hidesCore(categories)) return null
         val slug = category.removePrefix("core:")
         if (!SLUG_RULE.matches(slug)) return null
         if (!allUnlocked && slug !in categories) return null
@@ -235,7 +241,7 @@ class CoreMemorySource(
         paginateItems(items, lockedCount = 0, cursor = cursor, limit = limit)
       }
       category == KEY_DAILY -> {
-        if (!allUnlocked) return null
+        if (!allUnlocked || hidesDaily(categories)) return null
         val items = memory.listDays()
           .flatMap { day -> readDaySafe(day).asSequence().filter { it.provenance in ALLOWED }.map { day to it }.toList() }
           .sortedWith(compareByDescending<Pair<String, MemoryRecord>> { it.second.atEpochMs }.thenBy { it.second.id })
@@ -252,7 +258,7 @@ class CoreMemorySource(
         paginateItems(items, lockedCount = 0, cursor = cursor, limit = limit)
       }
       category.startsWith("daily:") -> {
-        if (!allUnlocked) return null
+        if (!allUnlocked || hidesDaily(categories)) return null
         val day = category.removePrefix("daily:")
         if (!DAY_RULE.matches(day)) return null
         if (day !in memory.listDays()) return null
@@ -347,6 +353,10 @@ class CoreMemorySource(
     resolveUnlockedPage(categories, itemId)
       ?.takeIf { it.kind != PageKind.SUMMARY }
       ?.let { ExternalTargetPageOutput(it.id, pageTitle(it)) }
+
+  private fun hidesCore(categories: Set<String>) = ExternalProjectRecord.HIDE_CORE in categories
+
+  private fun hidesDaily(categories: Set<String>) = ExternalProjectRecord.HIDE_DAILY in categories
 
   private fun pageContext(): PageContextSource? = pages?.let(::PageContextSource)
 

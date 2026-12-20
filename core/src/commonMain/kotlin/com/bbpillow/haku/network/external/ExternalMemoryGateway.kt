@@ -60,11 +60,13 @@ class ExternalMemoryGateway(
       if (tool == ExternalTool.LIST_PROJECTS) return@run listProjects(conn)
       val pid = args.project?.trim().orEmpty()
       if (pid.isEmpty()) return@run bad("Missing required argument: project.")
-      val project = repo.project(pid)
-      if (project == null || pid !in conn.projectIds) {
+      val stored = repo.project(pid)
+      if (stored == null || pid !in conn.projectIds) {
         readContinuations.remove(connectionId to pid)
         return@run denied("Project not available.")
       }
+      // the one place that narrows the scope for the AI chat: every tool below reads `project.categories`
+      val project = scopedFor(conn, stored)
       projectId = pid
       if (tool == ExternalTool.PROPOSE_NOTE && project.access != ExternalAccess.READ_PROPOSE) {
         return@run denied("This project does not allow proposing notes.")
@@ -231,6 +233,20 @@ class ExternalMemoryGateway(
       )
     }
     return out
+  }
+
+  /**
+   * The AI chat link sees personal memory (CORE facts, DAILY diary) only while its switch is on, read at every call.
+   * If the switches cannot be read, both count as off. The desktop link keeps its full scope.
+   */
+  private fun scopedFor(conn: ExternalConnectionRecord, project: ExternalProjectRecord): ExternalProjectRecord {
+    if (PcLinkSlot.byConnectionId(conn.id)?.cloud != true) return project
+    val options = try {
+      repo.cloudMemory()
+    } catch (e: Exception) {
+      CloudMemoryOptions.OFF
+    }
+    return project.copy(categories = project.categories + options.hiddenTokens())
   }
 
   private fun resolveClient(callerId: String, args: ExternalToolArgs, now: Long): Pair<String, ExternalToolOutput?> {

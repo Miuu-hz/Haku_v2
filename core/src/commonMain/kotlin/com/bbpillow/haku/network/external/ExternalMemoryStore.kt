@@ -41,6 +41,7 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     if ("target_page_id" !in noteCols) {
       db.execSQL("ALTER TABLE ext_notes ADD COLUMN target_page_id TEXT")
     }
+    db.execSQL("CREATE TABLE IF NOT EXISTS ext_settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
     db.execSQL(createPcLinkSql("ext_chat_link"))
     db.execSQL(CREATE_EXT_PC_LINK_SQL)
     val pcLinkCols = query("PRAGMA table_info(ext_pc_link)", emptyList()) { it.getText(1) }
@@ -159,6 +160,17 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     ),
   )
 
+  override fun cloudMemory(): CloudMemoryOptions {
+    val on = query("SELECT key FROM ext_settings WHERE value = 1", emptyList()) { it.getText(0) }.toSet()
+    return CloudMemoryOptions(core = KEY_CLOUD_CORE in on, daily = KEY_CLOUD_DAILY in on)
+  }
+
+  override fun putCloudMemory(options: CloudMemoryOptions) = inTransaction {
+    for ((key, on) in listOf(KEY_CLOUD_CORE to options.core, KEY_CLOUD_DAILY to options.daily)) {
+      exec("INSERT OR REPLACE INTO ext_settings(key, value) VALUES(?, ?)", listOf(key, on))
+    }
+  }
+
   override fun deletePcLink(slot: PcLinkSlot) = exec("DELETE FROM ${linkTable(slot)} WHERE id = 1", emptyList())
 
   private fun linkTable(slot: PcLinkSlot) = if (slot == PcLinkSlot.AI_CHAT) "ext_chat_link" else "ext_pc_link"
@@ -271,6 +283,8 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
 
   companion object {
     const val MAX_LOG_ROWS = 1_000
+    private const val KEY_CLOUD_CORE = "cloud_core"
+    private const val KEY_CLOUD_DAILY = "cloud_daily"
     private const val CREATE_EXT_GRANTS_SQL =
       "CREATE TABLE IF NOT EXISTS ext_grants(connection_id TEXT NOT NULL, project_id TEXT NOT NULL, " +
         "scope TEXT NOT NULL DEFAULT 'read', allowed_tool TEXT, until_ms INTEGER NOT NULL, once INTEGER NOT NULL, " +
@@ -281,7 +295,7 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
         "root_key_b64 TEXT NOT NULL, created_ms INTEGER NOT NULL)"
     private val CREATE_EXT_PC_LINK_SQL = createPcLinkSql("ext_pc_link")
     private val TABLES = listOf(
-      "ext_projects", "ext_connections", "ext_grants", "ext_consent_requests", "ext_access_log", "ext_notes", "ext_pc_link", "ext_chat_link",
+      "ext_projects", "ext_connections", "ext_grants", "ext_consent_requests", "ext_access_log", "ext_notes", "ext_pc_link", "ext_chat_link", "ext_settings",
     )
   }
 }

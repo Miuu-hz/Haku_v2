@@ -17,6 +17,9 @@ enum class PcLinkSlot(val connectionId: String, val connectionLabel: String, val
   AI_CHAT("ai-chat", "แชท AI", true),
   ;
 
+  /** Server of this slot: Haku Desktop goes through the relay, AI chats straight to the gateway. */
+  val baseUrl: String get() = if (cloud) PcLinkConstants.AI_CHAT_BASE_URL else PcLinkConstants.DEFAULT_RELAY_BASE_URL
+
   companion object {
     /** Per-client AI-chat connections are `ai-chat:<uuid>`. */
     const val AI_CHAT_CLIENT_PREFIX = "ai-chat:"

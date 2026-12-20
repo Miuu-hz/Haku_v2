@@ -222,9 +222,46 @@ internal class PcLinkClient(
     val code = normalizePairingCode(pairingCode)
     val cleanPhoneId = phoneId.trim()
     require(ID_REGEX.matches(cleanPhoneId)) { "Invalid phoneId" }
-    val cleanPhoneLabel = phoneLabel.trim().take(64).ifEmpty { "Android" }
-    val mailbox = lookupMailbox(code)
+    return pairOnMailbox(lookupMailbox(code), cleanPhoneId, phoneLabel)
+  }
 
+  /**
+   * AI-chat slot: opens a pairing window on the gateway and pairs on it, no code and no digits. The phone and the
+   * server share one HTTPS origin, so TLS to that one host is the trust anchor and the phone confirms by itself.
+   * Never log the returned record: it holds the mailbox and the root key.
+   */
+  fun enroll(phoneId: String, phoneLabel: String): PcLinkRecord {
+    val cleanPhoneId = phoneId.trim()
+    require(ID_REGEX.matches(cleanPhoneId)) { "Invalid phoneId" }
+    val resp = transport.request(
+      method = "POST",
+      url = "$relayBase/enroll",
+      headers = mapOf("Content-Type" to "application/json; charset=utf-8"),
+      body = ENROLL_BODY_BYTES,
+      connectTimeoutMs = CONNECT_TIMEOUT_MS,
+      readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
+    )
+    if (resp.status != 200) throw apiException(resp, "Enroll failed")
+    val obj = parseJsonObject(resp.body) ?: throw PcLinkException("invalid_response", "Invalid enroll response")
+    if (obj.optStrictInt("v") != 1 || obj.optStrictLong("expiresAtMs") == null) {
+      throw PcLinkException("invalid_response", "Invalid enroll response")
+    }
+    val mailbox = validateMailbox(obj.optNonEmptyString("mailbox") ?: throw PcLinkException("invalid_mailbox", "Invalid mailbox"))
+    val pending = pairOnMailbox(mailbox, cleanPhoneId, phoneLabel)
+    try {
+      return confirmPairing(pending)
+    } catch (e: Exception) {
+      cancelPairing(pending)
+      throw e
+    } finally {
+      pending.secrets.rootKey.fill(0)
+      pending.secrets.authKey.fill(0)
+    }
+  }
+
+  /** Hello + reveal on [mailbox]; shared by the desktop code flow and [enroll]. */
+  private fun pairOnMailbox(mailbox: String, cleanPhoneId: String, phoneLabel: String): PendingPairing {
+    val cleanPhoneLabel = phoneLabel.trim().take(64).ifEmpty { "Android" }
     val kp = PcLinkCrypto.generateP256KeyPair()
     val saltPhone = PcLinkCrypto.randomBytes(16)
     val saltPhoneB64 = PcLinkCrypto.encodeBase64Url(saltPhone)
@@ -1221,6 +1258,7 @@ internal class PcLinkClient(
     private const val MAX_DISPATCH_QUEUE = 16
     private const val NETWORK_WAIT_SLICE_MS = 5_000L
     private val UNPAIR_BODY_BYTES = """{"v":1}""".toByteArray(Charsets.UTF_8)
+    private val ENROLL_BODY_BYTES = UNPAIR_BODY_BYTES
     private val BACKOFF_MS = longArrayOf(1_000L, 2_000L, 5_000L, 15_000L)
     private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
     private val ID_REGEX = Regex("^[a-zA-Z0-9._-]{1,64}$")
