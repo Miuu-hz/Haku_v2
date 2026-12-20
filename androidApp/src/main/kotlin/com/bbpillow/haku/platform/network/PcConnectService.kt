@@ -30,7 +30,7 @@ import com.bbpillow.haku.network.external.ExternalOutcome
 import com.bbpillow.haku.network.external.ExternalTool
 import com.bbpillow.haku.network.external.ExternalToolArgs
 import com.bbpillow.haku.network.external.ExternalToolOutput
-import com.bbpillow.haku.network.external.PcConnectConfig
+import com.bbpillow.haku.network.external.PcLinkSlot
 import com.bbpillow.haku.platform.notify.A2aApprovalNotifier
 import com.bbpillow.haku.platform.notify.A2aQuestionNotifier
 import com.bbpillow.haku.surface.settings.PcLinkConnStatus
@@ -59,7 +59,10 @@ import kotlinx.coroutines.sync.withLock
  * 4G, 5G) without an idle kill, and pauses/resumes automatically across network drops/changes via
  * [ConnectivityManager.NetworkCallback].
  */
-class PcConnectService : Service() {
+open class PcConnectService : Service() {
+  /** Which pairing this service instance runs. The cloud AI-chat subclass overrides it. */
+  protected open val slot: PcLinkSlot get() = PcLinkSlot.DESKTOP
+
   private val serviceScope = CoroutineScope(
     SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e ->
       Log.e(TAG, "serviceScope uncaught: ${e::class.simpleName}")
@@ -75,7 +78,7 @@ class PcConnectService : Service() {
   private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
   private val graph: AppGraph get() = (application as HakuApplication).graph
-  private val controller: PcConnectController get() = graph.pcConnect
+  private val controller: PcConnectController get() = graph.pcLinkController(slot)
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -134,7 +137,7 @@ class PcConnectService : Service() {
   }
 
   private fun startForegroundConnectedDevice(notification: Notification, startId: Int): Boolean = try {
-    ServiceCompat.startForeground(this, FG_NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+    ServiceCompat.startForeground(this, ui(slot).fgNotifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
     true
   } catch (_: ForegroundServiceStartNotAllowedException) {
     controller.setError("ไม่สามารถเริ่มทำงานในพื้นหลังได้ กรุณาเปิดแอปแล้วลองอีกครั้ง")
@@ -142,7 +145,7 @@ class PcConnectService : Service() {
     stopSelf(startId)
     false
   } catch (_: SecurityException) {
-    controller.setError("ไม่สามารถเริ่มบริการเชื่อมคอมได้")
+    controller.setError("ไม่สามารถเริ่มบริการเชื่อม${if (slot.cloud) "แชท AI" else "คอม"}ได้")
     controller.onLinkStatusChanged(PcLinkConnStatus.OFF)
     stopSelf(startId)
     false
@@ -161,14 +164,14 @@ class PcConnectService : Service() {
   private suspend fun startLinkClient(gen: Long) {
     try {
       if (staleOrStop(gen)) return
-      val link = graph.io { externalMemory.pcLink() }
+      val link = graph.io { externalMemory.pcLink(slot) }
       if (staleOrStop(gen)) return
       if (link == null) {
         shutdownAndStop()
         return
       }
       val now = System.currentTimeMillis()
-      graph.io { PcConnectController.ensureExternalRecords(externalMemory, now) }
+      graph.io { PcConnectController.ensureExternalRecords(externalMemory, now, slot) }
       if (staleOrStop(gen)) return
 
       registerNetworkCallback()
@@ -194,6 +197,8 @@ class PcConnectService : Service() {
           dispatchPcLinkJsonRpc(
             body = reqBytes,
             versionName = BuildConfig.VERSION_NAME,
+            allowA2aNotify = !slot.cloud,
+            requireClient = slot.cloud,
             callTool = ::handleToolCall,
             onToolCallLogged = { tool, outcome, chars ->
               Log.i(TAG, "tools/call tool=$tool outcome=$outcome chars=$chars ms=${System.currentTimeMillis() - t0}")
@@ -290,6 +295,8 @@ class PcConnectService : Service() {
 
   private fun handleToolCall(tool: String, args: ExternalToolArgs): ExternalToolOutput {
     var gatewayCalled = false
+    // the gateway turns ("ai-chat", client) into "ai-chat:<uuid>"; the embed pre-check must look at the same grants
+    val grantConnectionId = if (slot.cloud && args.client != null) PcLinkSlot.clientConnectionId(args.client!!.id) else slot.connectionId
     val output = runBlocking {
       executeExternalToolCall(
         isAccepting = { !stopped && controller.acceptingCalls },
@@ -299,7 +306,7 @@ class PcConnectService : Service() {
           graph.io {
             hasEligibleReadGrant(
               externalMemory,
-              PcConnectConfig.CONNECTION_ID,
+              grantConnectionId,
               projectId,
               System.currentTimeMillis(),
               toolName,
@@ -316,7 +323,7 @@ class PcConnectService : Service() {
             } else {
               gatewayCalled = true
               externalGateway.call(
-                PcConnectConfig.CONNECTION_ID,
+                slot.connectionId,
                 tool,
                 args,
                 queryVector = queryVector,
@@ -349,32 +356,33 @@ class PcConnectService : Service() {
   private fun ensureChannel() {
     val nm = getSystemService(NotificationManager::class.java)
     nm.createNotificationChannel(
-      NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW).apply {
+      NotificationChannel(ui(slot).channelId, ui(slot).channelName, NotificationManager.IMPORTANCE_LOW).apply {
         lockscreenVisibility = Notification.VISIBILITY_PRIVATE
       },
     )
   }
 
   private fun buildOngoingNotification(): Notification {
+    val ui = ui(slot)
     val open = PendingIntent.getActivity(
       this,
-      FG_NOTIF_ID,
+      ui.fgNotifId,
       MainActivity.pcConnectIntent(this),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
     val stop = PendingIntent.getService(
       this,
-      STOP_REQUEST_CODE,
-      notificationStopIntent(this),
+      ui.stopRequestCode,
+      notificationStopIntent(this, slot),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
-    val lockScreen = NotificationCompat.Builder(this, CHANNEL_ID)
+    val lockScreen = NotificationCompat.Builder(this, ui.channelId)
       .setSmallIcon(R.drawable.ic_stat_haku)
-      .setContentTitle(NOTIF_TITLE)
+      .setContentTitle(ui.title)
       .build()
-    return NotificationCompat.Builder(this, CHANNEL_ID)
+    return NotificationCompat.Builder(this, ui.channelId)
       .setSmallIcon(R.drawable.ic_stat_haku)
-      .setContentTitle(NOTIF_TITLE)
+      .setContentTitle(ui.title)
       .setContentText(NOTIF_TEXT)
       .setOngoing(true)
       .setOnlyAlertOnce(true)
@@ -384,33 +392,52 @@ class PcConnectService : Service() {
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setPublicVersion(lockScreen)
       .setContentIntent(open)
-      .addAction(0, "ปิดเชื่อมคอม", stop)
+      .addAction(0, ui.stopText, stop)
       .build()
   }
 
+  /** The per-slot texts and ids of the foreground notification. Desktop values are unchanged from before. */
+  internal class SlotUi(
+    val channelId: String,
+    val channelName: String,
+    val fgNotifId: Int,
+    val stopRequestCode: Int,
+    val title: String,
+    val stopText: String,
+  )
+
   companion object {
     private const val TAG = "HakuPcConnect"
-    private const val CHANNEL_ID = "pc_connect"
-    private const val CHANNEL_NAME = "เชื่อมคอม"
-    private const val FG_NOTIF_ID = 7950
-    private const val STOP_REQUEST_CODE = 7951
-    private const val NOTIF_TITLE = "Haku เชื่อมต่อกับ Haku Desktop อยู่"
     private const val NOTIF_TEXT = "แตะเพื่อดูสถานะหรือคำขออนุญาต"
+
+    private val DESKTOP_UI = SlotUi("pc_connect", "เชื่อมคอม", 7950, 7951, "Haku เชื่อมต่อกับ Haku Desktop อยู่", "ปิดเชื่อมคอม")
+    private val AI_CHAT_UI = SlotUi("pc_connect_ai_chat", "เชื่อมแชท AI", 7952, 7953, "Haku เชื่อมต่อกับแชท AI อยู่", "ปิดเชื่อมแชท AI")
+
+    internal fun ui(slot: PcLinkSlot): SlotUi = if (slot.cloud) AI_CHAT_UI else DESKTOP_UI
 
     const val ACTION_START = "com.bbpillow.haku.pcconnect.START"
     const val ACTION_STOP = "com.bbpillow.haku.pcconnect.STOP"
     const val ACTION_STOP_FROM_NOTIFICATION = "com.bbpillow.haku.pcconnect.STOP_FROM_NOTIFICATION"
     private const val EXTRA_GEN = "gen"
 
-    fun startIntent(context: Context, gen: Long = -1L): Intent =
-      Intent(context, PcConnectService::class.java).setAction(ACTION_START).putExtra(EXTRA_GEN, gen)
+    /** The Service class of [slot]. Intents target the class, so one slot's stop button can never reach the other. */
+    fun serviceClass(slot: PcLinkSlot): Class<out PcConnectService> =
+      if (slot.cloud) AiChatConnectService::class.java else PcConnectService::class.java
 
-    fun stopIntent(context: Context, gen: Long = -1L): Intent =
-      Intent(context, PcConnectService::class.java).setAction(ACTION_STOP).putExtra(EXTRA_GEN, gen)
+    fun startIntent(context: Context, gen: Long = -1L, slot: PcLinkSlot = PcLinkSlot.DESKTOP): Intent =
+      Intent(context, serviceClass(slot)).setAction(ACTION_START).putExtra(EXTRA_GEN, gen)
 
-    fun notificationStopIntent(context: Context): Intent =
-      Intent(context, PcConnectService::class.java).setAction(ACTION_STOP_FROM_NOTIFICATION)
+    fun stopIntent(context: Context, gen: Long = -1L, slot: PcLinkSlot = PcLinkSlot.DESKTOP): Intent =
+      Intent(context, serviceClass(slot)).setAction(ACTION_STOP).putExtra(EXTRA_GEN, gen)
+
+    fun notificationStopIntent(context: Context, slot: PcLinkSlot = PcLinkSlot.DESKTOP): Intent =
+      Intent(context, serviceClass(slot)).setAction(ACTION_STOP_FROM_NOTIFICATION)
   }
+}
+
+/** Second foreground service: the cloud AI-chat link. Same code, own notification, prefs and connection id. */
+class AiChatConnectService : PcConnectService() {
+  override val slot: PcLinkSlot get() = PcLinkSlot.AI_CHAT
 }
 
 private const val PC_CONNECT_REVOKED_MESSAGE = "the user turned off the PC connection"
@@ -483,6 +510,10 @@ private val serviceJson = Json { ignoreUnknownKeys = true }
 internal fun dispatchPcLinkJsonRpc(
   body: ByteArray,
   versionName: String,
+  /** True on the cloud AI-chat link: tools/call must carry the client identity. */
+  requireClient: Boolean = false,
+  /** False on the cloud AI-chat link: the A2A notify methods are refused as unknown methods. */
+  allowA2aNotify: Boolean = true,
   callTool: (String, ExternalToolArgs) -> ExternalToolOutput,
   onToolCallLogged: (tool: String, outcome: ExternalOutcome, chars: Int) -> Unit = { _, _, _ -> },
   onApprovalNotify: (
@@ -498,6 +529,7 @@ internal fun dispatchPcLinkJsonRpc(
       versionName = versionName,
       callTool = callTool,
       onToolCallLogged = onToolCallLogged,
+      requireClient = requireClient,
     )
   },
 ): McpHttpResponse {
@@ -508,6 +540,10 @@ internal fun dispatchPcLinkJsonRpc(
   }
   val obj = element as? JsonObject ?: return handleMcp(body)
   val method = (obj["method"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return handleMcp(body)
+  if (!allowA2aNotify && (method == METHOD_A2A_APPROVAL_NOTIFY || method == METHOD_A2A_QUESTION_NOTIFY)) {
+    if ("id" !in obj) return McpHttpResponse(202)
+    return serviceJsonRpcError(obj["id"] ?: JsonNull, -32601, "method not found")
+  }
   if (method == METHOD_A2A_QUESTION_NOTIFY) return handleQuestionNotify(obj, onQuestionNotify)
   if (method != METHOD_A2A_APPROVAL_NOTIFY) return handleMcp(body)
 

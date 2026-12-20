@@ -77,8 +77,8 @@ fun SettingsScreen(
     NavRow(HakuIcons.Spark, "AI ภายนอก (กุญแจของคุณเอง)", "ส่งเฉพาะข้อความที่คุณกดยืนยันทีละครั้ง", onOpenExternalAi)
     NavRow(
       HakuIcons.Route,
-      "เชื่อมคอม",
-      if (pcConnectOn) "เปิดอยู่ · เชื่อมต่อ Haku Desktop แบบเข้ารหัส" else "ปิดอยู่ · ค้นและอ่านความจำจาก Haku Desktop",
+      "เชื่อมคอมและแชท AI",
+      if (pcConnectOn) "เปิดอยู่ · จัดการ Haku Desktop และแชท AI" else "ปิดอยู่ · ค้นและอ่านความจำจาก Haku Desktop หรือแชท AI",
       onOpenPcConnect,
     )
     NavRow(HakuIcons.Grid, "ประวัติการทำงาน", "ทุกคำสั่งที่ Haku ทำแทนคุณ และปุ่มหยุดทั้งหมด", onOpenAudit)

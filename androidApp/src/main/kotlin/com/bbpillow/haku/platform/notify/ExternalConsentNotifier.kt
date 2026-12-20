@@ -51,24 +51,32 @@ class ExternalConsentNotifier(private val context: Context) {
       .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
       // own group: otherwise the system bundles it under the "connected" notice and the buttons need a second tap
       .setGroup("consent:${prompt.requestId}")
-      .addAction(0, "อนุญาตครั้งเดียว", actionIntent(ACTION_ALLOW_ONCE, prompt.requestId))
-      .addAction(0, "อนุญาต 1 ชม.", actionIntent(ACTION_ALLOW_HOUR, prompt.requestId))
+      .addAction(allowAction("อนุญาตครั้งเดียว", ACTION_ALLOW_ONCE, prompt))
+      .addAction(allowAction("อนุญาต 1 ชม.", ACTION_ALLOW_HOUR, prompt))
       .addAction(0, "ไม่อนุญาต", actionIntent(ACTION_DENY, prompt.requestId))
       .build()
     NotificationManagerCompat.from(context).notify(prompt.requestId, NOTIFICATION_ID, notification)
   }
 
-  /** Generic lock-screen-safe notice for new PC-proposed notes; zero note content. */
+  /** An ALLOW button. For the cloud AI chat the phone must be unlocked first, so a lock-screen tap cannot share data. */
+  private fun allowAction(title: String, action: String, prompt: ExternalConsentPromptOutput): NotificationCompat.Action =
+    NotificationCompat.Action.Builder(0, title, actionIntent(action, prompt.requestId))
+      .setAuthenticationRequired(prompt.cloud)
+      .build()
+
+  /** Generic lock-screen-safe notice for new proposed notes; zero note content. */
   @SuppressLint("MissingPermission") // checked in canPost
-  fun showProposalNotice() {
+  fun showProposalNotice(fromAiChat: Boolean = false) {
+    val source = if (fromAiChat) PROPOSAL_SOURCE_AI_CHAT else PROPOSAL_SOURCE_DESKTOP
+    val tag = if (fromAiChat) PROPOSAL_TAG_AI_CHAT else PROPOSAL_TAG
     if (!canPost(context)) {
       Log.w("ExternalConsent", "proposal notification not shown: notifications not permitted or channel muted")
       return
     }
     val lockScreen = NotificationCompat.Builder(context, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_stat_haku)
-      .setContentTitle(PROPOSAL_TITLE)
-      .setContentText(PROPOSAL_BODY)
+      .setContentTitle(source)
+      .setContentText("มีข้อเสนอใหม่จาก $source รอคุณกดรับ")
       .build()
     val open = PendingIntent.getActivity(
       context,
@@ -78,17 +86,17 @@ class ExternalConsentNotifier(private val context: Context) {
     )
     val notification = NotificationCompat.Builder(context, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_stat_haku)
-      .setContentTitle(PROPOSAL_TITLE)
-      .setContentText(PROPOSAL_BODY)
+      .setContentTitle(source)
+      .setContentText("มีข้อเสนอใหม่จาก $source รอคุณกดรับ")
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setPublicVersion(lockScreen)
       .setContentIntent(open)
       .setAutoCancel(true)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
-      .setGroup(PROPOSAL_TAG)
+      .setGroup(tag)
       .build()
-    NotificationManagerCompat.from(context).notify(PROPOSAL_TAG, PROPOSAL_NOTIFICATION_ID, notification)
+    NotificationManagerCompat.from(context).notify(tag, PROPOSAL_NOTIFICATION_ID, notification)
   }
 
   /** Explicit to our own non-exported receiver; the data URI and request code keep one PendingIntent per (request, button). */
@@ -108,8 +116,9 @@ class ExternalConsentNotifier(private val context: Context) {
     private const val NOTIFICATION_BASE_ID = 7900
     private const val PROPOSAL_NOTIFICATION_ID = 7901
     private const val PROPOSAL_TAG = "proposal"
-    private const val PROPOSAL_TITLE = "Haku Desktop"
-    private const val PROPOSAL_BODY = "มีข้อเสนอใหม่จาก Haku Desktop รอคุณกดรับ"
+    private const val PROPOSAL_TAG_AI_CHAT = "proposal-ai-chat"
+    private const val PROPOSAL_SOURCE_DESKTOP = "Haku Desktop"
+    private const val PROPOSAL_SOURCE_AI_CHAT = "แชท AI"
 
     internal const val ACTION_ALLOW_ONCE = "com.bbpillow.haku.external.ALLOW_ONCE"
     internal const val ACTION_ALLOW_HOUR = "com.bbpillow.haku.external.ALLOW_HOUR"
@@ -121,8 +130,10 @@ class ExternalConsentNotifier(private val context: Context) {
 
     fun cancel(context: Context, requestId: String) = NotificationManagerCompat.from(context).cancel(requestId, NOTIFICATION_ID)
 
-    fun cancelProposalNotice(context: Context) =
+    fun cancelProposalNotice(context: Context) {
       NotificationManagerCompat.from(context).cancel(PROPOSAL_TAG, PROPOSAL_NOTIFICATION_ID)
+      NotificationManagerCompat.from(context).cancel(PROPOSAL_TAG_AI_CHAT, PROPOSAL_NOTIFICATION_ID)
+    }
 
     private fun canPost(context: Context): Boolean {
       val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH).apply {

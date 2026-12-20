@@ -41,6 +41,7 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     if ("target_page_id" !in noteCols) {
       db.execSQL("ALTER TABLE ext_notes ADD COLUMN target_page_id TEXT")
     }
+    db.execSQL(createPcLinkSql("ext_chat_link"))
     db.execSQL(CREATE_EXT_PC_LINK_SQL)
     val pcLinkCols = query("PRAGMA table_info(ext_pc_link)", emptyList()) { it.getText(1) }
     if ("mailbox" !in pcLinkCols) {
@@ -92,6 +93,15 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     exec("DELETE FROM ext_consent_requests WHERE connection_id = ?", listOf(id))
   }
 
+  override fun deleteRevokedConnections(prefix: String) = inTransaction {
+    val ids = connections().filter { it.revoked && it.id.startsWith(prefix) }.map { it.id }
+    for (id in ids) {
+      exec("DELETE FROM ext_grants WHERE connection_id = ?", listOf(id))
+      exec("DELETE FROM ext_consent_requests WHERE connection_id = ?", listOf(id))
+      exec("DELETE FROM ext_connections WHERE id = ?", listOf(id))
+    }
+  }
+
   override fun putGrant(record: ExternalGrantRecord) = exec(
     "INSERT OR REPLACE INTO ext_grants(connection_id, project_id, scope, allowed_tool, until_ms, once) VALUES(?, ?, ?, ?, ?, ?)",
     listOf(record.connectionId, record.projectId, record.scope, record.allowedTool, record.untilEpochMs, record.once),
@@ -122,8 +132,8 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     exec("DELETE FROM ext_consent_requests WHERE connection_id = ?", listOf(connectionId))
   }
 
-  override fun pcLink(): PcLinkRecord? = query(
-    "SELECT pair_id, desktop_id, desktop_name, mailbox, root_key_b64, created_ms FROM ext_pc_link WHERE id = 1",
+  override fun pcLink(slot: PcLinkSlot): PcLinkRecord? = query(
+    "SELECT pair_id, desktop_id, desktop_name, mailbox, root_key_b64, created_ms FROM ${linkTable(slot)} WHERE id = 1",
     emptyList(),
   ) { st ->
     PcLinkRecord(
@@ -136,8 +146,8 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     )
   }.firstOrNull()
 
-  override fun putPcLink(record: PcLinkRecord) = exec(
-    "INSERT OR REPLACE INTO ext_pc_link(id, pair_id, desktop_id, desktop_name, mailbox, root_key_b64, created_ms) " +
+  override fun putPcLink(record: PcLinkRecord, slot: PcLinkSlot) = exec(
+    "INSERT OR REPLACE INTO ${linkTable(slot)}(id, pair_id, desktop_id, desktop_name, mailbox, root_key_b64, created_ms) " +
       "VALUES(1, ?, ?, ?, ?, ?, ?)",
     listOf(
       record.pairId,
@@ -149,7 +159,9 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     ),
   )
 
-  override fun deletePcLink() = exec("DELETE FROM ext_pc_link WHERE id = 1", emptyList())
+  override fun deletePcLink(slot: PcLinkSlot) = exec("DELETE FROM ${linkTable(slot)} WHERE id = 1", emptyList())
+
+  private fun linkTable(slot: PcLinkSlot) = if (slot == PcLinkSlot.AI_CHAT) "ext_chat_link" else "ext_pc_link"
 
   override fun addConsentRequest(record: ExternalConsentRequestRecord) = exec(
     "INSERT OR REPLACE INTO ext_consent_requests(id, connection_id, project_id, tool, summary, at_ms) VALUES(?, ?, ?, ?, ?, ?)",
@@ -263,12 +275,13 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
       "CREATE TABLE IF NOT EXISTS ext_grants(connection_id TEXT NOT NULL, project_id TEXT NOT NULL, " +
         "scope TEXT NOT NULL DEFAULT 'read', allowed_tool TEXT, until_ms INTEGER NOT NULL, once INTEGER NOT NULL, " +
         "PRIMARY KEY(connection_id, project_id, scope))"
-    private const val CREATE_EXT_PC_LINK_SQL =
-      "CREATE TABLE IF NOT EXISTS ext_pc_link(id INTEGER PRIMARY KEY CHECK(id = 1), pair_id TEXT NOT NULL, " +
+    private fun createPcLinkSql(table: String) =
+      "CREATE TABLE IF NOT EXISTS $table(id INTEGER PRIMARY KEY CHECK(id = 1), pair_id TEXT NOT NULL, " +
         "desktop_id TEXT NOT NULL, desktop_name TEXT NOT NULL, mailbox TEXT NOT NULL, " +
         "root_key_b64 TEXT NOT NULL, created_ms INTEGER NOT NULL)"
+    private val CREATE_EXT_PC_LINK_SQL = createPcLinkSql("ext_pc_link")
     private val TABLES = listOf(
-      "ext_projects", "ext_connections", "ext_grants", "ext_consent_requests", "ext_access_log", "ext_notes", "ext_pc_link",
+      "ext_projects", "ext_connections", "ext_grants", "ext_consent_requests", "ext_access_log", "ext_notes", "ext_pc_link", "ext_chat_link",
     )
   }
 }

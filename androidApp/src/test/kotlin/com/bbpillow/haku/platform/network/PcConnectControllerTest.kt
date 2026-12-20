@@ -10,6 +10,7 @@ import com.bbpillow.haku.network.external.ExternalNoteRecord
 import com.bbpillow.haku.network.external.ExternalProjectRecord
 import com.bbpillow.haku.network.external.PcConnectConfig
 import com.bbpillow.haku.network.external.PcLinkRecord
+import com.bbpillow.haku.network.external.PcLinkSlot
 import com.bbpillow.haku.surface.settings.PcLinkConnStatus
 import com.bbpillow.haku.surface.settings.PendingPairingUi
 import kotlin.test.Test
@@ -513,6 +514,68 @@ class PcConnectControllerTest {
     assertEquals(2, harness.notifyDataCalls)
   }
 
+  @Test
+  fun twoSlotsAreIndependentOnUnpairStopAndForget() = runBlocking {
+    val repo = FakeRepo()
+    val desktop = twoSlotHarness(PcLinkSlot.DESKTOP, repo)
+    val chat = twoSlotHarness(PcLinkSlot.AI_CHAT, repo)
+    val chatLink = sampleLink.copy(pairId = "ffffffffffffffffffffffffffffffff", desktopName = "AI Chat")
+    assertTrue(desktop.coordinator.activateConfirmedPairing(desktop.coordinator.currentGen(), sampleLink))
+    assertTrue(chat.coordinator.activateConfirmedPairing(chat.coordinator.currentGen(), chatLink))
+    assertEquals(sampleLink, repo.pcLink(PcLinkSlot.DESKTOP))
+    assertEquals(chatLink, repo.pcLink(PcLinkSlot.AI_CHAT))
+    repo.putGrant(sampleGrant)
+    repo.putGrant(sampleGrant.copy(connectionId = PcLinkSlot.AI_CHAT.connectionId))
+
+    // stop of the AI chat: its grants go, desktop keeps pairing, grants and enabled flag
+    chat.coordinator.finishStop(chat.coordinator.beginStop(stopServiceNow = true))
+    assertEquals(listOf(PcConnectConfig.CONNECTION_ID), repo.grants().map { it.connectionId })
+    assertTrue(desktop.enabledPref)
+    assertEquals(0, desktop.stopServiceCalls)
+    assertEquals(chatLink, repo.pcLink(PcLinkSlot.AI_CHAT), "stop keeps the pairing")
+
+    // unpair of the AI chat: only its link is deleted and its connection revoked
+    chat.coordinator.finishUnpair(chat.coordinator.beginUnpair())
+    assertNull(repo.pcLink(PcLinkSlot.AI_CHAT))
+    assertTrue(repo.connection(PcLinkSlot.AI_CHAT.connectionId)!!.revoked)
+    assertEquals(sampleLink, repo.pcLink(PcLinkSlot.DESKTOP))
+    assertFalse(repo.connection(PcConnectConfig.CONNECTION_ID)!!.revoked)
+    assertEquals(1, repo.grants().size)
+    assertTrue(desktop.enabledPref)
+    assertEquals(0, desktop.deletePairingCalls)
+
+    // forget on the desktop leaves a re-paired AI chat alone
+    assertTrue(chat.coordinator.activateConfirmedPairing(chat.coordinator.currentGen(), chatLink))
+    desktop.coordinator.forgetAll()
+    assertNull(repo.pcLink(PcLinkSlot.DESKTOP))
+    assertEquals(chatLink, repo.pcLink(PcLinkSlot.AI_CHAT))
+    assertFalse(repo.connection(PcLinkSlot.AI_CHAT.connectionId)!!.revoked)
+    assertTrue(chat.enabledPref)
+  }
+
+  @Test
+  fun aiChatSlotUsesItsOwnConnectionPrefsAndAsksForItsOwnPairing() {
+    assertEquals("ai-chat", PcLinkSlot.AI_CHAT.connectionId)
+    assertEquals("pc_connect", PcConnectController.prefsNameFor(PcLinkSlot.DESKTOP))
+    assertEquals("pc_connect_ai_chat", PcConnectController.prefsNameFor(PcLinkSlot.AI_CHAT))
+    val repo = FakeRepo()
+    PcConnectController.ensureExternalRecords(repo, 1L, PcLinkSlot.AI_CHAT)
+    assertEquals("แชท AI", repo.connection("ai-chat")!!.label)
+    assertNull(repo.connection(PcConnectConfig.CONNECTION_ID), "desktop connection is not created for the AI chat slot")
+    assertFalse(PcConnectController.NOT_PAIRED_ERROR_AI_CHAT.contains("คอม"))
+  }
+
+  private fun twoSlotHarness(slot: PcLinkSlot, repo: FakeRepo): TestHarness {
+    lateinit var h: TestHarness
+    h = TestHarness(
+      initialEnabled = false,
+      readLink = { LinkReadResult.Ok(h.repo.pcLink(slot)) },
+      slot = slot,
+      sharedRepo = repo,
+    )
+    return h
+  }
+
   private class TestHarness(
     initialEnabled: Boolean,
     var serviceRunning: Boolean = false,
@@ -522,8 +585,10 @@ class PcConnectControllerTest {
     var saveResult: Boolean = true,
     private val onBeforeSave: (PcLinkRecord) -> Unit = {},
     private val onDeletePairing: () -> Unit = {},
+    val slot: PcLinkSlot = PcLinkSlot.DESKTOP,
+    sharedRepo: FakeRepo? = null,
   ) {
-    val repo = FakeRepo()
+    val repo = sharedRepo ?: FakeRepo()
     val prefsMap = mutableMapOf<String, Any?>("enabled" to initialEnabled)
     var enabledPref: Boolean
       get() = prefsMap["enabled"] as? Boolean ?: false
@@ -556,20 +621,20 @@ class PcConnectControllerTest {
         savePairingCalls++
         onBeforeSave(record)
         if (saveResult) {
-          repo.putPcLink(record)
-          PcConnectController.ensureExternalRecords(repo, now)
+          repo.putPcLink(record, slot)
+          PcConnectController.ensureExternalRecords(repo, now, slot)
         }
         saveResult
       },
       deletePairingAndRevoke = {
         deletePairingCalls++
-        repo.deletePcLink()
-        repo.revokeConnection(PcConnectConfig.CONNECTION_ID)
+        repo.deletePcLink(slot)
+        repo.revokeConnection(slot.connectionId)
         onDeletePairing()
       },
       clearGrantsAndContinuations = {
         clearGrantsCalls++
-        repo.clearGrants()
+        repo.dropGrants(slot.connectionId)
       },
       cancelPendingOnStop = { cancelPendingOnStopCalls++ },
       removeAllPrefs = {
@@ -591,14 +656,14 @@ class PcConnectControllerTest {
   }
 
   private class FakeRepo : ExternalMemoryRepository {
+    private val links = HashMap<PcLinkSlot, PcLinkRecord>()
     private val projectsMap = LinkedHashMap<String, ExternalProjectRecord>()
     private val connectionsMap = LinkedHashMap<String, ExternalConnectionRecord>()
     private val grantsList = mutableListOf<ExternalGrantRecord>()
-    private var linkRecord: PcLinkRecord? = null
 
     fun grants(): List<ExternalGrantRecord> = grantsList.toList()
-    fun clearGrants() {
-      grantsList.clear()
+    fun dropGrants(connectionId: String? = null) {
+      grantsList.removeAll { connectionId == null || it.connectionId == connectionId }
     }
 
     override fun putProject(record: ExternalProjectRecord) {
@@ -639,13 +704,13 @@ class PcConnectControllerTest {
       }
     }
 
-    override fun pcLink(): PcLinkRecord? = linkRecord
-    override fun putPcLink(record: PcLinkRecord) {
-      linkRecord = record
+    override fun pcLink(slot: PcLinkSlot): PcLinkRecord? = links[slot]
+    override fun putPcLink(record: PcLinkRecord, slot: PcLinkSlot) {
+      links[slot] = record
     }
 
-    override fun deletePcLink() {
-      linkRecord = null
+    override fun deletePcLink(slot: PcLinkSlot) {
+      links.remove(slot)
     }
 
     override fun addConsentRequest(record: ExternalConsentRequestRecord) = Unit
@@ -660,7 +725,7 @@ class PcConnectControllerTest {
       projectsMap.clear()
       connectionsMap.clear()
       grantsList.clear()
-      linkRecord = null
+      links.clear()
     }
   }
 }

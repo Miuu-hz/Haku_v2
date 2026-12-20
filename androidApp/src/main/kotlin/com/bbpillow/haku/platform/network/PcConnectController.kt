@@ -18,6 +18,9 @@ import com.bbpillow.haku.network.external.ExternalProjectRecord
 import com.bbpillow.haku.network.external.PcConnectConfig
 import com.bbpillow.haku.network.external.PcLinkCrypto
 import com.bbpillow.haku.network.external.PcLinkRecord
+import com.bbpillow.haku.network.external.PcLinkSlot
+import com.bbpillow.haku.network.external.hex32AsUuid
+import com.bbpillow.haku.platform.notify.ExternalConsentNotifier
 import com.bbpillow.haku.safeIo
 import com.bbpillow.haku.surface.settings.PcLinkConnStatus
 import com.bbpillow.haku.surface.settings.PendingPairingUi
@@ -27,6 +30,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,6 +80,7 @@ internal class PcConnectTransitionCoordinator(
   private val notifyExternalDataChanged: () -> Unit = {},
   private val updateState: ((PcConnectServerState) -> PcConnectServerState) -> Unit,
   private val nowMs: () -> Long = System::currentTimeMillis,
+  private val notPairedError: String = PcConnectController.NOT_PAIRED_ERROR,
 ) {
   fun currentGen(): Long = transitionGen.get()
 
@@ -183,7 +188,7 @@ internal class PcConnectTransitionCoordinator(
                 enabled = false,
                 status = PcLinkConnStatus.OFF,
                 pairedDesktopName = null,
-                error = PcConnectController.NOT_PAIRED_ERROR,
+                error = notPairedError,
               )
             }
           } else {
@@ -327,14 +332,15 @@ internal class PcConnectTransitionCoordinator(
 /**
  * Coordinates Phone Link v1 pairing, persistent enable flag, and [PcConnectService] lifecycle.
  */
-class PcConnectController(private val app: Application) {
+class PcConnectController(private val app: Application, val slot: PcLinkSlot = PcLinkSlot.DESKTOP) {
   private val graph: AppGraph get() = (app as HakuApplication).graph
-  private val prefs by lazy { app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+  private val prefsName = prefsNameFor(slot)
+  private val prefs by lazy { app.getSharedPreferences(prefsName, Context.MODE_PRIVATE) }
   private val linkClient = PcLinkClient(log = { msg -> Log.i(TAG, msg) })
 
   private val _state = MutableStateFlow(
     PcConnectServerState(
-      enabled = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false),
+      enabled = app.getSharedPreferences(prefsName, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false),
     ),
   )
   val state: StateFlow<PcConnectServerState> = _state.asStateFlow()
@@ -362,12 +368,14 @@ class PcConnectController(private val app: Application) {
     setAcceptingCalls = { accepting -> acceptingCalls = accepting },
     isServiceRunning = { serviceRunning },
     isNetworkReady = { hasValidatedInternet() },
-    ensureRecords = { now -> graph.safeIo { ensureExternalRecords(externalMemory, now) } },
+    ensureRecords = { now -> graph.safeIo { ensureExternalRecords(externalMemory, now, slot) } },
     saveAndEnsurePairing = { record, now ->
       try {
         graph.io {
-          externalMemory.putPcLink(record)
-          ensureExternalRecords(externalMemory, now)
+          // a fresh pairing is a new trust decision: clients revoked by an earlier unpair may connect again
+          if (slot.cloud) externalMemory.deleteRevokedConnections(PcLinkSlot.AI_CHAT_CLIENT_PREFIX)
+          externalMemory.putPcLink(record, slot)
+          ensureExternalRecords(externalMemory, now, slot)
           true
         }
       } catch (e: CancellationException) {
@@ -379,20 +387,22 @@ class PcConnectController(private val app: Application) {
     },
     deletePairingAndRevoke = {
       graph.safeIo {
-        externalMemory.deletePcLink()
-        externalMemory.revokeConnection(PcConnectConfig.CONNECTION_ID)
-        externalGateway.clearContinuations(PcConnectConfig.CONNECTION_ID)
+        externalMemory.deletePcLink(slot)
+        externalGateway.revokeSlot(slot)
       }
     },
-    clearGrantsAndContinuations = {
-      graph.safeIo { externalGateway.clearGrantsAndContinuations(PcConnectConfig.CONNECTION_ID) }
-    },
+    clearGrantsAndContinuations = { clearSlotGrants() },
     cancelPendingOnStop = ::cancelPendingPairingOnStop,
-    removeAllPrefs = { prefs.edit().remove(KEY_PHONE_ID).remove(KEY_ENABLED).apply() },
-    startService = { silent, gen -> startServiceSafely(PcConnectService.startIntent(app, gen), silent = silent) },
+    removeAllPrefs = {
+      prefs.edit().remove(KEY_ENABLED).apply()
+      // one Haku ID per phone, kept in the desktop prefs file; "forget everything" (desktop slot) replaces it
+      if (!slot.cloud) prefs.edit().remove(KEY_PHONE_ID).apply()
+    },
+    startService = { silent, gen -> startServiceSafely(PcConnectService.startIntent(app, gen, slot), silent = silent) },
     stopService = ::stopServiceUnconditionally,
     notifyExternalDataChanged = { graph.externalDataVersion.update { it + 1 } },
     updateState = { transform -> _state.update(transform) },
+    notPairedError = if (slot.cloud) NOT_PAIRED_ERROR_AI_CHAT else NOT_PAIRED_ERROR,
   )
 
   fun autoConnectIfEnabled() {
@@ -480,7 +490,8 @@ class PcConnectController(private val app: Application) {
 
   suspend fun sendTaskRpc(payloadUtf8: ByteArray): PcLinkTaskRpcResult {
     val client = activeLinkClient.get()
-    if (!serviceRunning || !acceptingCalls || client == null || !client.running) {
+    // A2A task RPC is Haku Desktop only; the cloud AI-chat link never carries it.
+    if (slot.cloud || !serviceRunning || !acceptingCalls || client == null || !client.running) {
       return PcLinkTaskRpcResult.NotConnected
     }
     return withContext(Dispatchers.IO) {
@@ -551,6 +562,7 @@ class PcConnectController(private val app: Application) {
             error = null,
           )
         }
+        expirePendingPairing(pending)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -571,6 +583,19 @@ class PcConnectController(private val app: Application) {
           _state.update { it.copy(pairingInProgress = false) }
         }
       }
+    }
+  }
+
+  /**
+   * Takes the 6 digits off the screen once the other side has closed its pairing window, so it does not look stuck.
+   * ponytail: counted from here, as the relay does not send its expiry; confirming in the gap gets the "expired" error.
+   */
+  private fun expirePendingPairing(pending: PendingPairing) {
+    graph.scope.launch {
+      delay(PAIRING_WINDOW_MS)
+      if (activePendingPairing !== pending) return@launch
+      cancelPairing()
+      _state.update { it.copy(error = mapPairingError(PcLinkApiException(410, "pairing_expired", "pairing window closed"))) }
     }
   }
 
@@ -682,7 +707,7 @@ class PcConnectController(private val app: Application) {
   }
 
   private suspend fun readPcLink(): LinkReadResult = try {
-    LinkReadResult.Ok(graph.io { externalMemory.pcLink() })
+    LinkReadResult.Ok(graph.io { externalMemory.pcLink(slot) })
   } catch (e: CancellationException) {
     throw e
   } catch (e: Exception) {
@@ -691,16 +716,45 @@ class PcConnectController(private val app: Application) {
   }
 
   private fun stopServiceUnconditionally(gen: Long) {
-    val sent = runCatching { app.startService(PcConnectService.stopIntent(app, gen)) }.isSuccess
-    if (!sent) runCatching { app.stopService(Intent(app, PcConnectService::class.java)) }
+    val sent = runCatching { app.startService(PcConnectService.stopIntent(app, gen, slot)) }.isSuccess
+    if (!sent) runCatching { app.stopService(Intent(app, PcConnectService.serviceClass(slot))) }
   }
 
+  private val idPrefs by lazy { app.getSharedPreferences(phoneIdPrefsName(), Context.MODE_PRIVATE) }
+
+  /** The one random phone id, shared by both links. It lives in the desktop prefs file so existing pairings keep working. */
   private fun getOrCreatePhoneId(): String {
-    val existing = prefs.getString(KEY_PHONE_ID, null)
+    val existing = idPrefs.getString(KEY_PHONE_ID, null)
     if (existing != null && HEX32_REGEX.matches(existing)) return existing
     val created = PcLinkCrypto.randomHex(16)
-    prefs.edit().putString(KEY_PHONE_ID, created).apply()
+    idPrefs.edit().putString(KEY_PHONE_ID, created).apply()
     return created
+  }
+
+  /** "Haku ID ของเครื่องนี้": the phone id written as a UUID. Not a secret, but never logged. */
+  fun hakuId(): String = hex32AsUuid(getOrCreatePhoneId()).orEmpty()
+
+  /** Clears grants, pending requests and paged reads of every connection of this slot, and its pending notifications. */
+  private suspend fun clearSlotGrants() {
+    val pendingIds = if (slot.cloud) {
+      graph.safeIo { externalMemory.consentRequests().filter { PcLinkSlot.byConnectionId(it.connectionId) == slot }.map { it.id } }.orEmpty()
+    } else {
+      emptyList()
+    }
+    graph.safeIo { externalGateway.clearSlotGrants(slot) }
+    pendingIds.forEach { ExternalConsentNotifier.cancel(app, it) }
+  }
+
+  /** Revokes one AI chat client. It stays revoked for its uuid; its grants and pending requests go away. */
+  suspend fun revokeClient(connectionId: String) {
+    if (!slot.cloud || !connectionId.startsWith(PcLinkSlot.AI_CHAT_CLIENT_PREFIX)) return
+    val pendingIds = graph.safeIo { externalMemory.consentRequests().filter { it.connectionId == connectionId }.map { it.id } }.orEmpty()
+    graph.safeIo {
+      externalMemory.revokeConnection(connectionId)
+      externalGateway.clearContinuations(connectionId)
+    }
+    pendingIds.forEach { ExternalConsentNotifier.cancel(app, it) }
+    graph.externalDataVersion.update { it + 1 }
   }
 
   private fun phoneLabel(): String =
@@ -711,7 +765,7 @@ class PcConnectController(private val app: Application) {
       ContextCompat.startForegroundService(app, intent)
     } catch (_: SecurityException) {
       if (!silent) {
-        _state.update { it.copy(status = PcLinkConnStatus.OFF, error = "ไม่สามารถเริ่มบริการเชื่อมคอมได้") }
+        _state.update { it.copy(status = PcLinkConnStatus.OFF, error = "ไม่สามารถเริ่มบริการเชื่อม${peerWord()}ได้") }
       }
     } catch (_: RuntimeException) {
       if (!silent) {
@@ -725,38 +779,57 @@ class PcConnectController(private val app: Application) {
     }
   }
 
-  private fun mapPairingError(e: Exception): String = when (e) {
-    is PcLinkApiException -> when {
-      e.httpStatus == 404 && e.code == "invalid_code" -> "ไม่พบรหัสจับคู่หรือรหัสหมดอายุแล้ว กรุณากดเริ่มจับคู่ใหม่บนคอม"
-      e.httpStatus == 429 -> "ลองบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่"
-      e.httpStatus == 503 -> "คอมพิวเตอร์ออฟไลน์อยู่ กรุณาเปิด Haku Desktop บนคอมแล้วลองใหม่"
-      e.httpStatus == 504 -> "คอมพิวเตอร์ไม่ตอบสนองทันเวลา กรุณาลองใหม่"
-      e.code == "pairing_busy" || e.httpStatus == 409 -> "คอมพิวเตอร์กำลังจับคู่กับเครื่องอื่นอยู่ กรุณาลองใหม่"
-      e.code == "pairing_locked" || e.httpStatus == 403 -> "ลองผิดเกินกำหนด กรุณากดเริ่มจับคู่ใหม่บนคอมพิวเตอร์"
-      e.httpStatus == 410 -> "หน้าต่างจับคู่หมดอายุแล้ว กรุณากดเริ่มจับคู่ใหม่บนคอมพิวเตอร์"
-      e.code == "commit_mismatch" -> "รหัสจับคู่ไม่ตรง กรุณาลองใหม่"
-      else -> "จับคู่ไม่สำเร็จ (${e.httpStatus})"
-    }
-    is PcLinkException -> when (e.code) {
-      "invalid_code" -> "กรุณาใส่รหัสจับคู่ 8 ตัวอักษรจากหน้าจอคอมให้ถูกต้อง"
-      "server_mac_mismatch", "invalid_pc_pub" -> "การยืนยันจากคอมไม่ถูกต้อง กรุณาลองใหม่"
+  private fun peerWord() = if (slot.cloud) "แชท AI" else "คอม"
+
+  private fun mapPairingError(e: Exception): String {
+    val cloud = slot.cloud
+    return when (e) {
+      is PcLinkApiException -> when {
+        e.httpStatus == 404 && e.code == "invalid_code" ->
+          if (cloud) "ไม่พบรหัสจับคู่หรือรหัสหมดอายุแล้ว กรุณาขอรหัสจับคู่ใหม่จากเซิร์ฟเวอร์ Haku MCP" else "ไม่พบรหัสจับคู่หรือรหัสหมดอายุแล้ว กรุณากดเริ่มจับคู่ใหม่บนคอม"
+        e.httpStatus == 429 -> "ลองบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่"
+        e.httpStatus == 503 -> if (cloud) "เซิร์ฟเวอร์ Haku MCP ยังไม่พร้อมจับคู่ กรุณาลองใหม่" else "คอมพิวเตอร์ออฟไลน์อยู่ กรุณาเปิด Haku Desktop บนคอมแล้วลองใหม่"
+        e.httpStatus == 504 -> if (cloud) "เซิร์ฟเวอร์ Haku MCP ไม่ตอบสนองทันเวลา กรุณาลองใหม่" else "คอมพิวเตอร์ไม่ตอบสนองทันเวลา กรุณาลองใหม่"
+        e.code == "pairing_busy" || e.httpStatus == 409 ->
+          if (cloud) "เซิร์ฟเวอร์ Haku MCP กำลังจับคู่กับเครื่องอื่นอยู่ กรุณาลองใหม่" else "คอมพิวเตอร์กำลังจับคู่กับเครื่องอื่นอยู่ กรุณาลองใหม่"
+        e.code == "pairing_locked" || e.httpStatus == 403 ->
+          if (cloud) "ลองผิดเกินกำหนด กรุณาขอรหัสจับคู่ใหม่จากเซิร์ฟเวอร์ Haku MCP" else "ลองผิดเกินกำหนด กรุณากดเริ่มจับคู่ใหม่บนคอมพิวเตอร์"
+        e.httpStatus == 410 ->
+          if (cloud) "หน้าต่างจับคู่หมดอายุแล้ว กรุณาขอรหัสจับคู่ใหม่จากเซิร์ฟเวอร์ Haku MCP" else "หน้าต่างจับคู่หมดอายุแล้ว กรุณากดเริ่มจับคู่ใหม่บนคอมพิวเตอร์"
+        e.code == "commit_mismatch" -> "รหัสจับคู่ไม่ตรง กรุณาลองใหม่"
+        else -> "จับคู่ไม่สำเร็จ (${e.httpStatus})"
+      }
+      is PcLinkException -> when (e.code) {
+        "invalid_code" -> if (cloud) "กรุณาใส่รหัสจับคู่ 8 ตัวอักษรจากเซิร์ฟเวอร์ Haku MCP ให้ถูกต้อง" else "กรุณาใส่รหัสจับคู่ 8 ตัวอักษรจากหน้าจอคอมให้ถูกต้อง"
+        "server_mac_mismatch", "invalid_pc_pub" ->
+          if (cloud) "การยืนยันจากเซิร์ฟเวอร์ Haku MCP ไม่ถูกต้อง กรุณาลองใหม่" else "การยืนยันจากคอมไม่ถูกต้อง กรุณาลองใหม่"
+        else -> "จับคู่ไม่สำเร็จ กรุณาลองใหม่"
+      }
+      is IOException -> "ไม่สามารถเชื่อมต่อ relay.phopy.net ได้ กรุณาตรวจสอบอินเทอร์เน็ต"
+      is IllegalArgumentException -> "จับคู่ไม่สำเร็จ กรุณาลองใหม่"
       else -> "จับคู่ไม่สำเร็จ กรุณาลองใหม่"
     }
-    is IOException -> "ไม่สามารถเชื่อมต่อ relay.phopy.net ได้ กรุณาตรวจสอบอินเทอร์เน็ต"
-    is IllegalArgumentException -> "จับคู่ไม่สำเร็จ กรุณาลองใหม่"
-    else -> "จับคู่ไม่สำเร็จ กรุณาลองใหม่"
   }
 
   internal companion object {
     private const val TAG = "HakuPcConnect"
     private const val PREFS_NAME = "pc_connect"
+    private const val AI_CHAT_PREFS_NAME = "pc_connect_ai_chat"
+
+    /** The one Haku ID lives in the desktop prefs file for both slots, so an existing desktop pairing keeps its phone_id. */
+    internal fun phoneIdPrefsName() = PREFS_NAME
+
+    /** Desktop keeps its original prefs file so an update does not lose the enabled flag. */
+    internal fun prefsNameFor(slot: PcLinkSlot) = if (slot.cloud) AI_CHAT_PREFS_NAME else PREFS_NAME
     private const val KEY_ENABLED = "enabled"
+    private const val PAIRING_WINDOW_MS = 5 * 60_000L
     private const val KEY_PHONE_ID = "phone_id"
     internal const val NOT_PAIRED_ERROR = "กรุณาจับคู่กับคอมพิวเตอร์ก่อน"
+    internal const val NOT_PAIRED_ERROR_AI_CHAT = "กรุณาจับคู่กับแชท AI ก่อน"
     internal const val READ_FAILED_ERROR = "อ่านข้อมูลการจับคู่ไม่สำเร็จ กรุณาลองใหม่"
     private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
 
-    internal fun ensureExternalRecords(repo: ExternalMemoryRepository, nowMs: Long) {
+    internal fun ensureExternalRecords(repo: ExternalMemoryRepository, nowMs: Long, slot: PcLinkSlot = PcLinkSlot.DESKTOP) {
       if (repo.project(PcConnectConfig.PROJECT_ID) == null) {
         repo.putProject(
           ExternalProjectRecord(
@@ -768,12 +841,12 @@ class PcConnectController(private val app: Application) {
           ),
         )
       }
-      val conn = repo.connection(PcConnectConfig.CONNECTION_ID)
+      val conn = repo.connection(slot.connectionId)
       if (conn == null || conn.revoked || PcConnectConfig.PROJECT_ID !in conn.projectIds) {
         repo.putConnection(
           ExternalConnectionRecord(
-            id = PcConnectConfig.CONNECTION_ID,
-            label = PcConnectConfig.CONNECTION_LABEL,
+            id = slot.connectionId,
+            label = slot.connectionLabel,
             projectIds = setOf(PcConnectConfig.PROJECT_ID),
             createdEpochMs = if (conn != null && !conn.revoked) conn.createdEpochMs else nowMs,
             revoked = false,

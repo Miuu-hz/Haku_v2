@@ -1,6 +1,7 @@
 package com.bbpillow.haku.platform.network
 
 import com.bbpillow.haku.network.external.ExternalBlockEditOp
+import com.bbpillow.haku.network.external.ExternalClientIdentity
 import com.bbpillow.haku.network.external.ExternalOutcome
 import com.bbpillow.haku.network.external.ExternalTool
 import com.bbpillow.haku.network.external.ExternalToolArgs
@@ -33,6 +34,7 @@ internal sealed interface ToolArgsParseResult {
 internal object ExternalMcpProtocol {
   private val PROTOCOLS = listOf("2025-06-18", "2025-03-26", "2024-11-05")
   private const val MAX_NAME = 64
+  private const val MAX_RAW_LABEL = 400
   private val STRICT_INT_REGEX = Regex("^-?\\d+$")
   private val json = Json { ignoreUnknownKeys = true }
 
@@ -72,6 +74,8 @@ internal object ExternalMcpProtocol {
     callTool: (String, ExternalToolArgs) -> ExternalToolOutput,
     newSessionId: () -> String = { UUID.randomUUID().toString() },
     onToolCallLogged: (tool: String, outcome: ExternalOutcome, chars: Int) -> Unit = { _, _, _ -> },
+    /** True on the AI chat link only: every tools/call must name its client in `_meta["haku/client"]`. The desktop link ignores it. */
+    requireClient: Boolean = false,
   ): McpHttpResponse {
     val element = try {
       json.parseToJsonElement(String(body, Charsets.UTF_8))
@@ -136,19 +140,34 @@ internal object ExternalMcpProtocol {
         val waiting = (metaObj?.get("haku/waiting") as? JsonPrimitive)
           ?.takeIf { !it.isString }
           ?.booleanOrNull == true
+        val client = if (requireClient) parseClient(metaObj) else null
+        if (requireClient && client == null) {
+          val errText = "${ExternalOutcome.BAD_REQUEST.name}: missing or malformed client identity"
+          onToolCallLogged(name, ExternalOutcome.BAD_REQUEST, 0)
+          return rpcResult(id, toolCallResult(errText, isError = true))
+        }
         val parsed = parseToolArgs(argsObj, waiting = waiting)
         if (parsed is ToolArgsParseResult.Invalid) {
           val errText = "${ExternalOutcome.BAD_REQUEST.name}: ${parsed.message}"
           onToolCallLogged(name, ExternalOutcome.BAD_REQUEST, 0)
           return rpcResult(id, toolCallResult(errText, isError = true))
         }
-        val out = callTool(name, (parsed as ToolArgsParseResult.Ok).args)
+        val out = callTool(name, (parsed as ToolArgsParseResult.Ok).args.copy(client = client))
         val text = if (out.outcome == ExternalOutcome.OK) out.text else "${out.outcome.name}: ${out.text}"
         onToolCallLogged(name, out.outcome, out.text.length)
         rpcResult(id, toolCallResult(text, isError = out.outcome != ExternalOutcome.OK))
       }
       else -> rpcError(id, -32601, "method not found")
     }
+  }
+
+  /** `{"id": "<canonical lowercase uuid>", "label": "..."}`; the label is outside text and is sanitised by the gateway. */
+  private fun parseClient(meta: JsonObject?): ExternalClientIdentity? {
+    val obj = meta?.get("haku/client") as? JsonObject ?: return null
+    val id = (obj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+    if (!ExternalClientIdentity.isCanonicalUuid(id)) return null
+    val label = (obj["label"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+    return ExternalClientIdentity(id, label.take(MAX_RAW_LABEL))
   }
 
   private fun describe(tool: ExternalTool): JsonObject = buildJsonObject {

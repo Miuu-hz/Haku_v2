@@ -1,5 +1,7 @@
 package com.bbpillow.haku
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -17,17 +19,25 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.bbpillow.haku.network.external.ExternalAccessLogRecord
 import com.bbpillow.haku.network.external.ExternalConsentRequestRecord
+import com.bbpillow.haku.network.external.ExternalConnectionRecord
 import com.bbpillow.haku.network.external.ExternalProposalAcceptOutput
+import com.bbpillow.haku.network.external.PcLinkSlot
+import com.bbpillow.haku.surface.settings.AiChatClientUi
 import com.bbpillow.haku.network.external.ExternalProposalViewOutput
 import com.bbpillow.haku.platform.notify.ExternalConsentNotifier
 import com.bbpillow.haku.platform.notify.NotifyAccess
 import com.bbpillow.haku.surface.settings.PcConnectScreen
 import com.bbpillow.haku.surface.settings.PcConnectUiState
+import com.bbpillow.haku.surface.settings.PcLinkActions
+import com.bbpillow.haku.platform.network.PcConnectController
+import com.bbpillow.haku.platform.network.PcConnectServerState
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private const val CONSENT_HOUR_MS = 3_600_000L
 private const val ACCESS_LOG_LIMIT = 20
+private const val ACCESS_LOG_STATS_LIMIT = 1_000
+private const val SHORT_ID_CHARS = 8
 
 /**
  * Host for [PcConnectScreen]: binds [AppGraph.pcConnect] state to the UI, refreshes pairing state,
@@ -42,6 +52,7 @@ internal fun PcConnectHost(
 ) {
   val scope = rememberCoroutineScope()
   val serverState by graph.pcConnect.state.collectAsState()
+  val aiChatServerState by graph.aiChatConnect.state.collectAsState()
   val dataVersion by graph.externalDataVersion.collectAsState()
   var resumeTick by remember { mutableIntStateOf(0) }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -56,19 +67,27 @@ internal fun PcConnectHost(
   var pendingRequests by remember { mutableStateOf<List<ExternalConsentRequestRecord>>(emptyList()) }
   var pendingProposals by remember { mutableStateOf<List<ExternalProposalViewOutput>>(emptyList()) }
   var accessLogs by remember { mutableStateOf<List<ExternalAccessLogRecord>>(emptyList()) }
+  var aiChatClients by remember { mutableStateOf<List<AiChatClientUi>>(emptyList()) }
+  var sourceLabels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+  var hakuId by remember { mutableStateOf("") }
   var busyProposalIds by remember { mutableStateOf<Set<String>>(emptySet()) }
   LaunchedEffect(dataVersion, resumeTick) {
     graph.pcConnect.refreshState()
+    graph.aiChatConnect.refreshState()
+    hakuId = graph.pcConnect.hakuId()
     graph.safeIo {
-      Triple(
+      Quad(
         externalMemory.consentRequests(),
         externalNoteAcceptor.listPending(),
-        externalMemory.log(ACCESS_LOG_LIMIT),
+        externalMemory.log(ACCESS_LOG_STATS_LIMIT),
+        externalMemory.connections(),
       )
-    }?.let { (requests, proposals, logs) ->
+    }?.let { (requests, proposals, allLogs, connections) ->
       pendingRequests = requests
       pendingProposals = proposals
-      accessLogs = logs
+      accessLogs = allLogs.take(ACCESS_LOG_LIMIT)
+      sourceLabels = connections.associate { it.id to it.label }
+      aiChatClients = connections.toClientUi(allLogs)
       if (proposals.isEmpty()) ExternalConsentNotifier.cancelProposalNotice(activity)
     }
   }
@@ -81,41 +100,29 @@ internal fun PcConnectHost(
     }
   }
 
+  val desktop = linkActions(graph.pcConnect, graph, activity)
   PcConnectScreen(
-    state = PcConnectUiState(
-      enabled = serverState.enabled,
-      status = serverState.status,
-      pairedDesktopName = serverState.pairedDesktopName,
-      pendingPairing = serverState.pendingPairing,
-      pairingInProgress = serverState.pairingInProgress,
-      error = serverState.error,
+    state = serverState.toUi().copy(
+      hakuId = hakuId,
+      sourceLabels = sourceLabels,
       pendingRequests = pendingRequests,
       pendingProposals = pendingProposals,
       busyProposalIds = busyProposalIds,
       accessLogs = accessLogs,
     ),
-    onToggle = { on ->
-      if (on) {
-        if (!NotifyAccess.granted(activity)) graph.needNotifications.value = true
-        graph.pcConnect.start()
-      } else {
-        graph.pcConnect.stop()
-      }
+    aiChatState = aiChatServerState.toUi().copy(aiChatClients = aiChatClients),
+    onRevokeClient = { id -> scope.launch { graph.aiChatConnect.revokeClient(id) } },
+    onCopyHakuId = {
+      val clipboard = activity.getSystemService(ClipboardManager::class.java)
+      clipboard?.setPrimaryClip(ClipData.newPlainText("Haku ID", hakuId))
+      Toast.makeText(activity, "คัดลอก Haku ID แล้ว", Toast.LENGTH_SHORT).show()
     },
-    onStartPairing = { code ->
-      graph.pcConnect.startPairing(code)
-    },
-    onConfirmPairing = {
-      if (!NotifyAccess.granted(activity)) graph.needNotifications.value = true
-      graph.pcConnect.confirmPairing()
-    },
-    onCancelPairing = {
-      graph.pcConnect.cancelPairing()
-    },
-    onUnpair = {
-      graph.pcConnect.unpair()
-      Toast.makeText(activity, "ยกเลิกการจับคู่แล้ว", Toast.LENGTH_SHORT).show()
-    },
+    aiChatActions = linkActions(graph.aiChatConnect, graph, activity),
+    onToggle = desktop.onToggle,
+    onStartPairing = desktop.onStartPairing,
+    onConfirmPairing = desktop.onConfirmPairing,
+    onCancelPairing = desktop.onCancelPairing,
+    onUnpair = desktop.onUnpair,
     onAllowOnce = { id -> decideConsent(id) { externalGateway.allowOnce(id) } },
     onAllowHour = { id -> decideConsent(id) { externalGateway.allowFor(id, CONSENT_HOUR_MS) } },
     onDeny = { id -> decideConsent(id) { externalGateway.deny(id) } },
@@ -160,3 +167,50 @@ internal fun PcConnectHost(
     contentPadding = FullScreenPadding,
   )
 }
+
+private fun PcConnectServerState.toUi() = PcConnectUiState(
+  enabled = enabled,
+  status = status,
+  pairedDesktopName = pairedDesktopName,
+  pendingPairing = pendingPairing,
+  pairingInProgress = pairingInProgress,
+  error = error,
+)
+
+/** The same five actions for either link, so one slot's switch or unpair never reaches the other. */
+private fun linkActions(controller: PcConnectController, graph: AppGraph, activity: FragmentActivity) = PcLinkActions(
+  onToggle = { on ->
+    if (on) {
+      if (!NotifyAccess.granted(activity)) graph.needNotifications.value = true
+      controller.start()
+    } else {
+      controller.stop()
+    }
+  },
+  onStartPairing = controller::startPairing,
+  onConfirmPairing = {
+    if (!NotifyAccess.granted(activity)) graph.needNotifications.value = true
+    controller.confirmPairing()
+  },
+  onCancelPairing = controller::cancelPairing,
+  onUnpair = {
+    controller.unpair()
+    Toast.makeText(activity, "ยกเลิกการจับคู่แล้ว", Toast.LENGTH_SHORT).show()
+  },
+)
+
+private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+/** One row per stored AI chat client: label, short id, last request and request count from the access log. */
+private fun List<ExternalConnectionRecord>.toClientUi(logs: List<com.bbpillow.haku.network.external.ExternalAccessLogRecord>): List<AiChatClientUi> =
+  filter { it.id.startsWith(PcLinkSlot.AI_CHAT_CLIENT_PREFIX) }.map { c ->
+    val mine = logs.filter { it.connectionId == c.id }
+    AiChatClientUi(
+      connectionId = c.id,
+      label = c.label,
+      shortId = c.id.removePrefix(PcLinkSlot.AI_CHAT_CLIENT_PREFIX).take(SHORT_ID_CHARS),
+      lastRequestEpochMs = mine.maxOfOrNull { it.atEpochMs },
+      requestCount = mine.size,
+      revoked = c.revoked,
+    )
+  }

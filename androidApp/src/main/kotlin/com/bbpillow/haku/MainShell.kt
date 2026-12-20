@@ -467,6 +467,8 @@ fun MainShell(
   LaunchedEffect(Unit) {
     graph.pcConnect.refreshState()
     graph.pcConnect.autoConnectIfEnabled()
+    graph.aiChatConnect.refreshState()
+    graph.aiChatConnect.autoConnectIfEnabled()
   }
   LaunchedEffect(a2aOpen) {
     if (a2aOpen) graph.pcConnect.refreshState()
@@ -913,7 +915,8 @@ private fun SettingsTab(
     onOpenAudit = { page = SettingsPage.AUDIT },
     onOpenInspector = { page = SettingsPage.INSPECTOR },
     onOpenExternalAi = { page = SettingsPage.EXTERNAL_AI },
-    pcConnectOn = graph.pcConnect.state.collectAsState().value.enabled,
+    pcConnectOn = graph.pcConnect.state.collectAsState().value.enabled ||
+      graph.aiChatConnect.state.collectAsState().value.enabled,
     onOpenPcConnect = { page = SettingsPage.PC_CONNECT },
     onOpenHealth = { page = SettingsPage.HEALTH },
     onOpenPrivacyNotice = { page = SettingsPage.PRIVACY },

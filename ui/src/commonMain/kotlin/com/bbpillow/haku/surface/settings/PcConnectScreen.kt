@@ -41,8 +41,11 @@ import com.bbpillow.haku.network.external.ExternalConsentRequestRecord
 import com.bbpillow.haku.network.external.ExternalOutcome
 import com.bbpillow.haku.network.external.ExternalProposalViewOutput
 import com.bbpillow.haku.network.external.ExternalTool
+import com.bbpillow.haku.network.external.PcLinkSlot
+import com.bbpillow.haku.network.external.externalSourceLabel
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.components.ConfirmDialog
 import com.bbpillow.haku.surface.components.HakuSwitch
 import com.bbpillow.haku.surface.components.SectionLabel
 import com.bbpillow.haku.surface.components.StatusChip
@@ -77,10 +80,66 @@ data class PcConnectUiState(
   val pendingProposals: List<ExternalProposalViewOutput> = emptyList(),
   val busyProposalIds: Set<String> = emptySet(),
   val accessLogs: List<ExternalAccessLogRecord> = emptyList(),
+  /** AI chat clients (one connection each). Revoked ones stay in the list, marked "ถอนสิทธิ์แล้ว". */
+  val aiChatClients: List<AiChatClientUi> = emptyList(),
+  /** This phone's Haku ID (a UUID); empty when unknown. */
+  val hakuId: String = "",
+  /** Connection id -> label, so a log row or proposal names its client; unknown ids show "ไม่ทราบที่มา". */
+  val sourceLabels: Map<String, String> = emptyMap(),
+)
+
+data class AiChatClientUi(
+  val connectionId: String,
+  val label: String,
+  val shortId: String,
+  val lastRequestEpochMs: Long?,
+  val requestCount: Int,
+  val revoked: Boolean,
+)
+
+/** The five user actions of one Phone Link (Haku Desktop or the AI chat). */
+data class PcLinkActions(
+  val onToggle: (Boolean) -> Unit,
+  val onStartPairing: (pairingCode: String) -> Unit,
+  val onConfirmPairing: () -> Unit,
+  val onCancelPairing: () -> Unit,
+  val onUnpair: () -> Unit,
+)
+
+/** The wording of one link's cards, so the same composables serve Haku Desktop and the AI chat. */
+private data class PcLinkTexts(
+  val switchTitle: String,
+  val switchBody: String,
+  val switchNote: String,
+  val offlineChip: String,
+  val pairTitle: String,
+  val pairHint: String,
+  val sasHint: String,
+)
+
+private val DESKTOP_TEXTS = PcLinkTexts(
+  switchTitle = "เปิดให้คอมเชื่อม",
+  switchBody = "ค้นและอ่านทุกความจำที่ไม่ได้ล็อก (รวมบันทึกรายวัน) · เสนอโน้ตและแก้หน้าโน้ตกับประชุมได้เมื่อคุณอนุญาต · ไม่เห็นหน้าที่ล็อกและไฟล์เสียง",
+  switchNote = "เชื่อมต่อผ่าน relay.phopy.net แบบเข้ารหัสสองทาง · ค้างไว้จนกว่าจะไม่มีเน็ตหรือปิดเอง",
+  offlineChip = "คอมออฟไลน์ · กำลังลองใหม่",
+  pairTitle = "จับคู่กับคอมพิวเตอร์",
+  pairHint = "เปิด Haku Desktop → ตั้งค่า → เริ่มจับคู่มือถือ แล้วพิมพ์รหัส 8 ตัวที่นี่",
+  sasHint = "ตรวจสอบว่ารหัส 6 หลักตรงกับหน้าจอคอม แล้วกดยืนยันบนมือถือภายใน 5 นาที",
+)
+
+// No end-to-end claim here: the AI chat passes through Haku's server and the AI provider.
+private val AI_CHAT_TEXTS = PcLinkTexts(
+  switchTitle = "เปิดให้แชท AI เชื่อม",
+  switchBody = "ปิดเป็นค่าเริ่มต้น · ข้อมูลที่คุณอนุญาตจะผ่านเซิร์ฟเวอร์ของ Haku และส่งให้ผู้ให้บริการ AI เราไม่เก็บเนื้อหา · หน้าที่ล็อกไม่ถูกส่ง · AI แก้หน้าบันทึกไม่ได้ เสนอโน้ตได้เท่านั้น",
+  switchNote = "ทุกคำขอต้องให้คุณกดอนุญาตก่อน และปลดล็อกมือถือเมื่อกดอนุญาตจากการแจ้งเตือน · ปิดหรือยกเลิกการจับคู่ได้ทุกเมื่อ",
+  offlineChip = "Haku MCP ยังไม่พร้อม · กำลังลองใหม่",
+  pairTitle = "จับคู่กับแชท AI",
+  pairHint = "ขอรหัสจับคู่ 8 ตัวจากเซิร์ฟเวอร์ Haku MCP แล้วพิมพ์ที่นี่",
+  sasHint = "ตรวจสอบว่ารหัส 6 หลักตรงกับที่เซิร์ฟเวอร์ Haku MCP แสดง แล้วกดยืนยันบนมือถือภายใน 5 นาที",
 )
 
 /**
- * Settings screen ("เชื่อมคอม") for pairing Haku Desktop over the encrypted HTTPS relay (Phone Link v1),
+ * Settings screen ("เชื่อมคอมและแชท AI") for pairing Haku Desktop over the encrypted HTTPS relay (Phone Link v1),
  * approving pending memory access requests, and inspecting the recent access log.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -98,6 +157,10 @@ fun PcConnectScreen(
   onAcceptProposal: (String) -> Unit = {},
   onRejectProposal: (String) -> Unit = {},
   onBack: () -> Unit,
+  aiChatState: PcConnectUiState? = null,
+  aiChatActions: PcLinkActions? = null,
+  onRevokeClient: (connectionId: String) -> Unit = {},
+  onCopyHakuId: () -> Unit = {},
   tzOffsetMinutes: Int = DEFAULT_TZ_OFFSET_MINUTES,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
@@ -109,44 +172,24 @@ fun PcConnectScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackTitle("เชื่อมคอม", onBack, eyebrow = "เชื่อมต่อ Haku Desktop ผ่านอินเทอร์เน็ตแบบเข้ารหัส")
-
-    PcConnectSwitchCard(
-      enabled = state.enabled,
-      status = state.status,
-      canToggle = state.pairedDesktopName != null || state.enabled,
-      onToggle = onToggle,
+    BackTitle(
+      "เชื่อมคอมและแชท AI",
+      onBack,
+      eyebrow = "Haku Desktop เข้ารหัสสองทาง · แชท AI (ทดลอง) ผ่านเซิร์ฟเวอร์ Haku MCP",
     )
 
-    state.error?.let { err ->
-      SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Red) {
-        Text(err, style = MaterialTheme.typography.bodySmall, color = HakuColors.RedInk)
-      }
-    }
+    if (state.hakuId.isNotEmpty()) HakuIdCard(state.hakuId, onCopyHakuId)
 
-    val pending = state.pendingPairing
-    val pairedName = state.pairedDesktopName
-    when {
-      pending != null -> {
-        PendingSasCard(
-          pending = pending,
-          inProgress = state.pairingInProgress,
-          onConfirm = onConfirmPairing,
-          onCancel = onCancelPairing,
-        )
-      }
-      pairedName != null -> {
-        PairedDesktopCard(
-          desktopName = pairedName,
-          onUnpair = onUnpair,
-        )
-      }
-      else -> {
-        PairingStartCard(
-          inProgress = state.pairingInProgress,
-          onStartPairing = onStartPairing,
-        )
-      }
+    PcLinkSection(
+      state = state,
+      actions = PcLinkActions(onToggle, onStartPairing, onConfirmPairing, onCancelPairing, onUnpair),
+      texts = DESKTOP_TEXTS,
+    )
+
+    if (aiChatState != null && aiChatActions != null) {
+      SectionLabel("แชท AI (ทดลอง)", Modifier.padding(top = 4.dp))
+      PcLinkSection(state = aiChatState, actions = aiChatActions, texts = AI_CHAT_TEXTS)
+      AiChatClientsCard(aiChatState.aiChatClients, tzOffsetMinutes, onRevokeClient)
     }
 
     SectionLabel("คำขอที่รออนุญาต", Modifier.padding(top = 4.dp))
@@ -183,6 +226,7 @@ fun PcConnectScreen(
       state.pendingProposals.forEach { proposal ->
         PendingProposalCard(
           proposal = proposal,
+          source = sourceLabel(proposal.note.connectionId, state.sourceLabels),
           busy = proposal.note.id in state.busyProposalIds,
           tzOffsetMinutes = tzOffsetMinutes,
           onAccept = { onAcceptProposal(proposal.note.id) },
@@ -192,7 +236,110 @@ fun PcConnectScreen(
     }
 
     SectionLabel("ประวัติการเข้าถึงล่าสุด", Modifier.padding(top = 4.dp))
-    AccessLogCard(logs = state.accessLogs, tzOffsetMinutes = tzOffsetMinutes)
+    AccessLogCard(logs = state.accessLogs, tzOffsetMinutes = tzOffsetMinutes, labels = state.sourceLabels)
+  }
+}
+
+@Composable
+private fun HakuIdCard(hakuId: String, onCopy: () -> Unit) {
+  SurfaceCard(Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text("Haku ID ของเครื่องนี้", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+      Text(
+        hakuId,
+        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+        color = HakuColors.Ink,
+      )
+      Text(
+        "ใช้บอกว่าเป็นเครื่องของคุณ ไม่ใช่รหัสผ่าน และไม่ถูกส่งให้ผู้ให้บริการ AI",
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Muted,
+      )
+      CapsuleButton(text = "คัดลอก", onClick = onCopy, outline = true, modifier = Modifier.fillMaxWidth())
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiChatClientsCard(clients: List<AiChatClientUi>, tzOffsetMinutes: Int, onRevoke: (String) -> Unit) {
+  var revoking by rememberSaveable { mutableStateOf<String?>(null) }
+  SectionLabel("แชท AI ที่เคยขอข้อมูล", Modifier.padding(top = 4.dp))
+  if (clients.isEmpty()) {
+    SurfaceCard(Modifier.fillMaxWidth()) {
+      Text(
+        "ยังไม่มีแชท AI ที่เคยขอข้อมูล เมื่อมีแชทขอครั้งแรก จะแสดงที่นี่พร้อมชื่อที่แชทแจ้งมา",
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Muted,
+      )
+    }
+  }
+  clients.forEach { c ->
+    SurfaceCard(Modifier.fillMaxWidth()) {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(c.label, style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+          if (c.revoked) StatusChip(text = "ถอนสิทธิ์แล้ว", tone = SemanticTone.RED)
+        }
+        val last = c.lastRequestEpochMs?.let { "ขอล่าสุด ${formatLocalTimestamp(it, tzOffsetMinutes)}" } ?: "ยังไม่มีคำขอ"
+        Text(
+          "รหัส ${c.shortId} · $last · ${c.requestCount} ครั้งในประวัติล่าสุด",
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.Muted,
+        )
+        if (!c.revoked) {
+          CapsuleButton(text = "ถอนสิทธิ์", onClick = { revoking = c.connectionId }, outline = true, modifier = Modifier.fillMaxWidth())
+        }
+      }
+    }
+  }
+  clients.firstOrNull { it.connectionId == revoking }?.let { c ->
+    ConfirmDialog(
+      title = "ถอนสิทธิ์ ${c.label}?",
+      message = "แชทนี้จะขอข้อมูลจาก Haku ไม่ได้อีก คำขอที่รออยู่และการอนุญาตที่ให้ไว้จะหายทันที",
+      confirmText = "ถอนสิทธิ์",
+      onConfirm = { onRevoke(c.connectionId); revoking = null },
+      onDismiss = { revoking = null },
+    )
+  }
+}
+
+/** Switch card, error, and the pairing / SAS / paired card of one link. */
+@Composable
+private fun PcLinkSection(state: PcConnectUiState, actions: PcLinkActions, texts: PcLinkTexts) {
+  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    PcConnectSwitchCard(
+      enabled = state.enabled,
+      status = state.status,
+      canToggle = state.pairedDesktopName != null || state.enabled,
+      onToggle = actions.onToggle,
+      texts = texts,
+    )
+
+    state.error?.let { err ->
+      SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Red) {
+        Text(err, style = MaterialTheme.typography.bodySmall, color = HakuColors.RedInk)
+      }
+    }
+
+    val pending = state.pendingPairing
+    val pairedName = state.pairedDesktopName
+    when {
+      pending != null -> PendingSasCard(
+        pending = pending,
+        inProgress = state.pairingInProgress,
+        onConfirm = actions.onConfirmPairing,
+        onCancel = actions.onCancelPairing,
+        hint = texts.sasHint,
+      )
+      pairedName != null -> PairedDesktopCard(desktopName = pairedName, onUnpair = actions.onUnpair)
+      else -> PairingStartCard(
+        inProgress = state.pairingInProgress,
+        onStartPairing = actions.onStartPairing,
+        title = texts.pairTitle,
+        hint = texts.pairHint,
+      )
+    }
   }
 }
 
@@ -203,13 +350,14 @@ private fun PcConnectSwitchCard(
   status: PcLinkConnStatus,
   canToggle: Boolean,
   onToggle: (Boolean) -> Unit,
+  texts: PcLinkTexts,
 ) {
   val (chipText, chipTone, showCheck) = when (status) {
     PcLinkConnStatus.CONNECTED -> Triple("เชื่อมอยู่", SemanticTone.GREEN, true)
     PcLinkConnStatus.CONNECTING -> Triple("กำลังเชื่อมต่อ…", SemanticTone.ORANGE, false)
     PcLinkConnStatus.WAITING_NETWORK -> Triple("รออินเทอร์เน็ต", SemanticTone.GREY, false)
-    PcLinkConnStatus.PC_OFFLINE -> Triple("คอมออฟไลน์ · กำลังลองใหม่", SemanticTone.ORANGE, false)
-    PcLinkConnStatus.OFF -> Triple("ปิดอยู่", SemanticTone.GREY, false)
+    PcLinkConnStatus.PC_OFFLINE -> Triple(texts.offlineChip, SemanticTone.ORANGE, false)
+    PcLinkConnStatus.OFF -> Triple(if (canToggle) "ปิดอยู่" else "ยังไม่ได้จับคู่", SemanticTone.GREY, false)
   }
 
   SurfaceCard(Modifier.fillMaxWidth()) {
@@ -225,7 +373,7 @@ private fun PcConnectSwitchCard(
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             Text(
-              "เปิดให้คอมเชื่อม",
+              texts.switchTitle,
               style = MaterialTheme.typography.titleSmall,
               color = HakuColors.Ink,
             )
@@ -238,13 +386,20 @@ private fun PcConnectSwitchCard(
         }
         HakuSwitch(checked = enabled, enabled = canToggle, onCheckedChange = onToggle)
       }
+      if (!canToggle) {
+        Text(
+          "ต้องจับคู่ในการ์ดด้านล่างให้เสร็จก่อน จึงจะเปิดสวิตช์นี้ได้",
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.Ink,
+        )
+      }
       Text(
-        "ค้นและอ่านทุกความจำที่ไม่ได้ล็อก (รวมบันทึกรายวัน) · เสนอโน้ตและแก้หน้าโน้ตกับประชุมได้เมื่อคุณอนุญาต · ไม่เห็นหน้าที่ล็อกและไฟล์เสียง",
+        texts.switchBody,
         style = MaterialTheme.typography.bodySmall,
         color = HakuColors.Ink,
       )
       Text(
-        "เชื่อมต่อผ่าน relay.phopy.net แบบเข้ารหัสสองทาง · ค้างไว้จนกว่าจะไม่มีเน็ตหรือปิดเอง",
+        texts.switchNote,
         style = MaterialTheme.typography.bodySmall,
         color = HakuColors.Muted,
       )
@@ -256,13 +411,15 @@ private fun PcConnectSwitchCard(
 private fun PairingStartCard(
   inProgress: Boolean,
   onStartPairing: (pairingCode: String) -> Unit,
+  title: String,
+  hint: String,
 ) {
   var codeInput by rememberSaveable { mutableStateOf("") }
 
   SurfaceCard(Modifier.fillMaxWidth()) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Text(
-        "จับคู่กับคอมพิวเตอร์",
+        title,
         style = MaterialTheme.typography.titleSmall,
         color = HakuColors.Ink,
       )
@@ -272,7 +429,7 @@ private fun PairingStartCard(
         modifier = Modifier.fillMaxWidth(),
         label = { Text("รหัสจับคู่") },
         placeholder = { Text("XXXX-XXXX") },
-        supportingText = { Text("เปิด Haku Desktop → ตั้งค่า → เริ่มจับคู่มือถือ แล้วพิมพ์รหัส 8 ตัวที่นี่") },
+        supportingText = { Text(hint) },
         singleLine = true,
         enabled = !inProgress,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
@@ -296,6 +453,7 @@ private fun PendingSasCard(
   inProgress: Boolean,
   onConfirm: () -> Unit,
   onCancel: () -> Unit,
+  hint: String,
 ) {
   val formattedSas = if (pending.sas6.length == 6) {
     "${pending.sas6.substring(0, 3)} ${pending.sas6.substring(3, 6)}"
@@ -331,7 +489,7 @@ private fun PendingSasCard(
         )
       }
       Text(
-        "ตรวจสอบว่ารหัส 6 หลักตรงกับหน้าจอคอม แล้วกดยืนยันบนมือถือ",
+        hint,
         style = MaterialTheme.typography.bodySmall,
         color = HakuColors.Muted,
       )
@@ -415,6 +573,7 @@ private fun PendingRequestCard(
 @Composable
 private fun PendingProposalCard(
   proposal: ExternalProposalViewOutput,
+  source: String,
   busy: Boolean,
   tzOffsetMinutes: Int,
   onAccept: () -> Unit,
@@ -438,7 +597,7 @@ private fun PendingProposalCard(
         ) {
           StatusChip(text = "AI เขียน · รอรับ", tone = SemanticTone.VIOLET)
           Text(
-            text = formatLocalTimestamp(proposal.note.atEpochMs, tzOffsetMinutes),
+            text = "$source · ${formatLocalTimestamp(proposal.note.atEpochMs, tzOffsetMinutes)}",
             style = MaterialTheme.typography.bodySmall,
             color = HakuColors.Muted,
           )
@@ -505,7 +664,7 @@ private fun PendingProposalCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AccessLogCard(logs: List<ExternalAccessLogRecord>, tzOffsetMinutes: Int) {
+private fun AccessLogCard(logs: List<ExternalAccessLogRecord>, tzOffsetMinutes: Int, labels: Map<String, String>) {
   SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 2.dp)) {
     if (logs.isEmpty()) {
       Text(
@@ -536,6 +695,7 @@ private fun AccessLogCard(logs: List<ExternalAccessLogRecord>, tzOffsetMinutes: 
           }
           val metaParts = buildList {
             add(formatLocalTimestamp(row.atEpochMs, tzOffsetMinutes))
+            add(sourceLabel(row.connectionId, labels))
             row.projectId?.takeIf { it.isNotBlank() }?.let(::add)
             if (row.outcome == ExternalOutcome.OK) {
               add("${row.charsSent} ตัวอักษร")
@@ -553,6 +713,8 @@ private fun AccessLogCard(logs: List<ExternalAccessLogRecord>, tzOffsetMinutes: 
     }
   }
 }
+
+private fun sourceLabel(connectionId: String, labels: Map<String, String>): String = externalSourceLabel(connectionId, labels)
 
 private fun formatLocalTimestamp(atEpochMs: Long, tzOffsetMinutes: Int): String {
   val localIso = MemoryFormat.formatUtc(atEpochMs + tzOffsetMinutes * 60_000L)

@@ -60,7 +60,7 @@ fun A2aIntroScreen(
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("ทำได้ยังไง", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
         Text("1. เปิด Haku Desktop บนคอมของคุณ", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
-        Text("2. กรอกรหัสจับคู่ 8 หลักในหน้า เชื่อมคอม แล้วเทียบเลข 6 หลัก", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
+        Text("2. กรอกรหัสจับคู่ 8 หลักในหน้า เชื่อมคอมและแชท AI แล้วเทียบเลข 6 หลัก", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
         Text("3. ส่งงานจากแชท แล้วดูความคืบหน้าบนมือถือ", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
       }
     }

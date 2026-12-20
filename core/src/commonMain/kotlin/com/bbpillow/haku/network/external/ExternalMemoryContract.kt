@@ -260,6 +260,8 @@ data class ExternalToolArgs(
   val expectedRevision: Long? = null,
   val title: String? = null,
   val editOps: List<ExternalBlockEditOp>? = null,
+  /** Who is asking, on the AI chat link only (from `_meta["haku/client"]`). The desktop link never sets it. */
+  val client: ExternalClientIdentity? = null,
 )
 
 data class ExternalToolOutput(val outcome: ExternalOutcome, val text: String)
@@ -402,6 +404,11 @@ enum class ExternalTool(
 
   companion object {
     fun byName(name: String): ExternalTool? = entries.firstOrNull { it.toolName == name }
+
+    /** The only tools the cloud AI-chat connection may use. An allowlist, so a tool added later is denied there by default. */
+    val CLOUD_ALLOWED: Set<ExternalTool> = setOf(
+      LIST_PROJECTS, LIST_ITEMS, SEARCH, READ_ITEM, PROPOSE_NOTE, LIST_ATTACHMENTS, READ_ATTACHMENT_TEXT, RETRIEVE_CONTEXT,
+    )
   }
 }
 
@@ -468,9 +475,12 @@ interface ExternalMemoryRepository {
   /** Deletes active grants and pending consent requests for [connectionId] while preserving connection & pairing. */
   fun clearGrants(connectionId: String) {}
 
-  fun pcLink(): PcLinkRecord? = null
-  fun putPcLink(record: PcLinkRecord) {}
-  fun deletePcLink() {}
+  fun pcLink(slot: PcLinkSlot = PcLinkSlot.DESKTOP): PcLinkRecord? = null
+  fun putPcLink(record: PcLinkRecord, slot: PcLinkSlot = PcLinkSlot.DESKTOP) {}
+  fun deletePcLink(slot: PcLinkSlot = PcLinkSlot.DESKTOP) {}
+
+  /** Deletes revoked connections whose id starts with [prefix] (and any grants or requests left on them). */
+  fun deleteRevokedConnections(prefix: String) {}
 
   fun addConsentRequest(record: ExternalConsentRequestRecord)
   fun consentRequests(): List<ExternalConsentRequestRecord>

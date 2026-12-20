@@ -245,6 +245,11 @@ class AppGraph(val app: Application) {
   val meetingRecorder by lazy { MeetingRecorderController(app) }
   /** E2E-encrypted Phone Link controller for pairing with Haku Desktop. */
   val pcConnect by lazy { PcConnectController(app) }
+  /** Second, independent Phone Link: the cloud AI chat (off by default). */
+  val aiChatConnect by lazy { PcConnectController(app, com.bbpillow.haku.network.external.PcLinkSlot.AI_CHAT) }
+
+  fun pcLinkController(slot: com.bbpillow.haku.network.external.PcLinkSlot): PcConnectController =
+    if (slot.cloud) aiChatConnect else pcConnect
   /** Phone-to-PC A2A task RPC controller (RAM-only). */
   val a2aTasks by lazy {
     A2aTaskController(
@@ -487,9 +492,11 @@ class AppGraph(val app: Application) {
         externalDataVersion.update { it + 1 }
         com.bbpillow.haku.platform.notify.ExternalConsentNotifier(app).show(p)
       },
-      onProposalSaved = {
+      onProposalSaved = { note ->
         externalDataVersion.update { it + 1 }
-        com.bbpillow.haku.platform.notify.ExternalConsentNotifier(app).showProposalNotice()
+        com.bbpillow.haku.platform.notify.ExternalConsentNotifier(app).showProposalNotice(
+          fromAiChat = com.bbpillow.haku.network.external.PcLinkSlot.byConnectionId(note.connectionId)?.cloud == true,
+        )
       },
       pageEditor = com.bbpillow.haku.network.external.ExternalPageEditor(pages, pageIndexer) { UUID.randomUUID().toString() },
       onPageEdited = { id -> externalPageEdits.tryEmit(id) },
@@ -767,6 +774,7 @@ class AppGraph(val app: Application) {
     deletedPages.clear() // an undo must not bring a page back after "forget everything"
     meetingRecorder.purgeAllForForget()
     pcConnect.forgetAll()
+    aiChatConnect.forgetAll()
     openA2aApproval.value = null
     openA2aScreen.value = false
     a2aTasks.clear()

@@ -289,6 +289,11 @@
       android:name=".platform.network.PcConnectService"
       android:exported="false"
       android:foregroundServiceType="connectedDevice" />
+    <!-- Second Phone Link relay service: the cloud AI chat (off by default) -->
+    <service
+      android:name=".platform.network.AiChatConnectService"
+      android:exported="false"
+      android:foregroundServiceType="connectedDevice" />
     <!-- Read-only temporary URI grants limited to cacheDir/shared_attachments/ for original attachment sharing -->
     <provider
       android:name="androidx.core.content.FileProvider"

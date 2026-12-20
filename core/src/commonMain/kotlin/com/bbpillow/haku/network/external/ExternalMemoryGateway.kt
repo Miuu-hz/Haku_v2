@@ -25,8 +25,13 @@ class ExternalMemoryGateway(
   private var noteSeq = 0
   private val readContinuations = HashMap<Pair<String, String>, ReadContinuation>()
 
+  /**
+   * [callerId] is the link's connection id. On the AI chat link ("ai-chat") the call must carry [ExternalToolArgs.client]:
+   * each client is then its own connection `ai-chat:<uuid>`, created on its first call, so grants, requests, logs and
+   * proposals are per client. The desktop link ignores [ExternalToolArgs.client].
+   */
   fun call(
-    connectionId: String,
+    callerId: String,
     toolName: String,
     args: ExternalToolArgs,
     queryVector: FloatArray? = null,
@@ -34,7 +39,11 @@ class ExternalMemoryGateway(
   ): ExternalToolOutput {
     val now = clock()
     var projectId: String? = null
+    var connectionId = callerId
     val out = run {
+      val (resolvedId, clientError) = resolveClient(callerId, args, now)
+      connectionId = resolvedId
+      if (clientError != null) return@run clientError
       val conn = repo.connection(connectionId)
       if (conn == null) {
         readContinuations.keys.removeAll { it.first == connectionId }
@@ -45,6 +54,9 @@ class ExternalMemoryGateway(
         return@run ExternalToolOutput(ExternalOutcome.REVOKED, "This connection was revoked by the user.")
       }
       val tool = ExternalTool.byName(toolName) ?: return@run bad("Unknown tool \"${toolName.take(MAX_ID_CHARS)}\".")
+      if (PcLinkSlot.byConnectionId(conn.id)?.cloud == true && tool !in ExternalTool.CLOUD_ALLOWED) {
+        return@run denied("This tool is not available to the AI chat connection.")
+      }
       if (tool == ExternalTool.LIST_PROJECTS) return@run listProjects(conn)
       val pid = args.project?.trim().orEmpty()
       if (pid.isEmpty()) return@run bad("Missing required argument: project.")
@@ -219,6 +231,38 @@ class ExternalMemoryGateway(
       )
     }
     return out
+  }
+
+  private fun resolveClient(callerId: String, args: ExternalToolArgs, now: Long): Pair<String, ExternalToolOutput?> {
+    if (callerId != PcLinkSlot.AI_CHAT.connectionId) return callerId to null
+    val client = args.client
+    if (client == null || !ExternalClientIdentity.isCanonicalUuid(client.id)) {
+      return callerId to bad("Missing or malformed client identity.")
+    }
+    val base = repo.connection(callerId) ?: return callerId to denied("Unknown connection.")
+    if (base.revoked) return callerId to ExternalToolOutput(ExternalOutcome.REVOKED, "This connection was revoked by the user.")
+    val id = PcLinkSlot.clientConnectionId(client.id)
+    // an existing record (even a revoked one) is never rewritten here, so a revoked client stays revoked
+    if (repo.connection(id) == null) {
+      // revoked clients count too: revoking must not free a place for a server that keeps inventing new ids
+      val known = repo.connections().count { it.id.startsWith(PcLinkSlot.AI_CHAT_CLIENT_PREFIX) }
+      if (known >= ExternalClientIdentity.MAX_CLIENTS_PER_PAIRING) return id to denied("Too many AI chat clients are connected.")
+      repo.putConnection(ExternalConnectionRecord(id, ExternalClientIdentity.connectionLabel(client.label), base.projectIds, now))
+    }
+    return id to null
+  }
+
+  /** Clears grants, pending requests and paged reads of every connection of [slot] (the AI chat has one per client). */
+  fun clearSlotGrants(slot: PcLinkSlot) {
+    for (id in repo.slotConnectionIds(slot)) clearGrantsAndContinuations(id)
+  }
+
+  /** Revokes every connection of [slot] (grants and requests go with it); desktop records are not touched by the AI chat slot. */
+  fun revokeSlot(slot: PcLinkSlot) {
+    for (id in repo.slotConnectionIds(slot)) {
+      repo.revokeConnection(id)
+      clearContinuations(id)
+    }
   }
 
   private fun updateReadState(
@@ -536,8 +580,14 @@ class ExternalMemoryGateway(
     now: Long,
   ): ExternalToolOutput {
     val requestId = "${conn.id}:${project.id}:${tool.toolName}"
-    val pending = repo.consentRequests().firstOrNull {
+    val requests = repo.consentRequests()
+    val pending = requests.firstOrNull {
       it.connectionId == conn.id && it.projectId == project.id && it.tool == tool.toolName
+    }
+    val cloud = PcLinkSlot.byConnectionId(conn.id)?.cloud == true
+    // all AI chats together: a compromised server must not bury the phone in consent notifications
+    if (cloud && pending == null && requests.count { PcLinkSlot.byConnectionId(it.connectionId)?.cloud == true } >= MAX_PENDING_CLOUD_REQUESTS) {
+      return denied("Too many requests are already waiting. Ask the user to answer the pending requests in Haku on their phone first.")
     }
     // a new request, or one left unanswered (its notification may have been swiped away): store it fresh and prompt again
     if (pending == null || now - pending.atEpochMs >= REMIND_AFTER_MS) {
@@ -552,7 +602,9 @@ class ExternalMemoryGateway(
           ExternalConsentText.summaryLine(conn.label, project.name, tool, query), now,
         ),
       )
-      onConsentRequested(ExternalConsentText.prompt(requestId, conn.label, project.name, tool, query))
+      onConsentRequested(
+        ExternalConsentText.prompt(requestId, conn.label, project.name, tool, query, cloud),
+      )
     }
     return ExternalToolOutput(
       ExternalOutcome.NEEDS_CONSENT,
@@ -606,6 +658,8 @@ class ExternalMemoryGateway(
 
     /** A still-pending request prompts again when the outside AI asks after this long, not on every retry. */
     const val REMIND_AFTER_MS = 2 * 60 * 1000L
+    /** One chat asking with every allowed tool needs 7. */
+    const val MAX_PENDING_CLOUD_REQUESTS = 8
 
     /** Separate character ceiling for `retrieve_context` JSON responses (~16k Thai tokens). */
     const val MAX_RAG_RESULT_CHARS = 48_000
