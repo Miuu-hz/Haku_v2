@@ -149,13 +149,16 @@ internal fun PlanCalendarWeekSection(
   onSnoozeSuggestion: (PlanCalendarItem) -> Unit = {},
   onAcceptOffer: (String) -> Unit = {},
   onDeclineOffer: (String) -> Unit = {},
+  onToggleHabit: (habitId: String, day: String) -> Unit = { _, _ -> },
+  onEditHabits: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var detail by remember { mutableStateOf<Pair<PlanDayUi, PlanCalendarItem>?>(null) }
+  val todayDay = weekState.days.firstOrNull { it.isToday }?.day
   val onItemClick: (PlanDayUi, PlanCalendarItem) -> Unit = { day, item ->
     when (item.kind) {
       PlanItemKind.TASK -> onOpenTask(item.id)
-      PlanItemKind.APPOINTMENT, PlanItemKind.OFFER, PlanItemKind.SUGGESTION -> detail = day to item
+      PlanItemKind.APPOINTMENT, PlanItemKind.OFFER, PlanItemKind.SUGGESTION, PlanItemKind.HABIT -> detail = day to item
     }
   }
 
@@ -208,6 +211,9 @@ internal fun PlanCalendarWeekSection(
       onSnoozeSuggestion = onSnoozeSuggestion,
       onAcceptOffer = onAcceptOffer,
       onDeclineOffer = onDeclineOffer,
+      canToggleHabit = weekState.weekOffset == 0 && todayDay != null && day.day <= todayDay,
+      onToggleHabit = onToggleHabit,
+      onEditHabits = onEditHabits,
       onDismiss = { detail = null },
     )
   }
@@ -452,15 +458,50 @@ private fun WeekGridBlock(
 
   Box(modifier = baseModifier) {
     if (showTitle) {
+      WeekGridBlockLabel(
+        item = item,
+        color = if (isOffer) HakuColors.VioletInk else colors.ink,
+        maxLines = maxLines,
+      )
+    }
+  }
+}
+
+@Composable
+private fun WeekGridBlockLabel(
+  item: PlanCalendarItem,
+  color: Color,
+  maxLines: Int,
+) {
+  if (item.kind == PlanItemKind.HABIT && item.habitDone) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+      Icon(
+        imageVector = HakuIcons.Check,
+        contentDescription = null,
+        tint = color,
+        modifier = Modifier.size(12.dp),
+      )
       Text(
         text = item.title,
         style = calendarMicroTextStyle(),
         fontWeight = FontWeight.Medium,
-        color = if (isOffer) HakuColors.VioletInk else colors.ink,
+        color = color,
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
       )
     }
+  } else {
+    Text(
+      text = item.title,
+      style = calendarMicroTextStyle(),
+      fontWeight = FontWeight.Medium,
+      color = color,
+      maxLines = maxLines,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 
@@ -694,6 +735,31 @@ private fun PlanCalendarItemBlock(
         Text(item.title, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
       }
     }
+    PlanItemKind.HABIT -> {
+      val colors = itemColors(item, SemanticTone.GREEN)
+      LeftBarBlock(
+        bg = colors.soft,
+        bar = colors.strong,
+        modifier = Modifier
+          .defaultMinSize(minHeight = 44.dp)
+          .clickable(role = Role.Button, onClickLabel = "ดูรายละเอียด", onClick = onClick),
+      ) {
+        item.timeText?.let {
+          Text(it, style = HakuText.micro, color = colors.ink)
+        }
+        if (item.habitDone) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Icon(HakuIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(14.dp))
+            Text(item.title, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
+          }
+        } else {
+          Text(item.title, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
+        }
+      }
+    }
   }
 }
 
@@ -820,6 +886,10 @@ internal data class ItemColors(val strong: Color, val soft: Color, val ink: Colo
 @Composable
 @ReadOnlyComposable
 internal fun itemColors(item: PlanCalendarItem, tone: SemanticTone): ItemColors {
+  if (item.kind == PlanItemKind.HABIT) {
+    val habitTone = if (item.habitDone) SemanticTone.GREY else SemanticTone.GREEN
+    return ItemColors(habitTone.strong, habitTone.soft, habitTone.ink)
+  }
   val argb = item.colorArgb
   if (item.kind != PlanItemKind.APPOINTMENT || argb == null) return ItemColors(tone.strong, tone.soft, tone.ink)
   val strong = Color(argb).copy(alpha = 1f)

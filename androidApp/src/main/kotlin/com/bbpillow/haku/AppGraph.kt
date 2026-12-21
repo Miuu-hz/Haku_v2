@@ -411,6 +411,7 @@ class AppGraph(val app: Application) {
     private val db = CaptureController.connection(app)
     init {
       DataKeys.sealLegacyFiles(app) // D11: any pre-D11 plaintext files, once, before the stores below read them
+      com.bbpillow.haku.platform.notify.HabitReminderWorker.sync(app, androidx.work.ExistingWorkPolicy.KEEP)
     }
 
     val profile = ProfileStore(DataKeys.files, app.filesDir.resolve("profile.txt").path.toPath())
@@ -523,7 +524,7 @@ class AppGraph(val app: Application) {
     val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks, goals)
     val notes = NotesPresenter(diary, tz, tasks, events)
     val workspace = WorkspacePresenter(pages, diary, tz, tasks, events, goals, newId = { UUID.randomUUID().toString() })
-    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz, suggestionSnoozes, ::readLookaheadCalendar)
+    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz, suggestionSnoozes, goals, ::readLookaheadCalendar)
     val placeNames = PlacesPresenter(places, events, diary, tz)
     /** P5.3 standing intentions (INTENTIONS.md): chat adds them, capture and typed notes fire them. */
     val intents = IntentService(memory, places, pipeline)
@@ -796,6 +797,7 @@ class AppGraph(val app: Application) {
     com.bbpillow.haku.platform.notify.BriefWorker.clearPrefs(app)
     NotificationManagerCompat.from(app).cancelAll() // includes the "task-reminders" channel
     TaskReminderWorker.sync(app) // tasks are gone: cancels the pending reminder run
+    com.bbpillow.haku.platform.notify.HabitReminderWorker.clearAndCancel(app)
     offersVersion.update { it + 1 }
     externalDataVersion.update { it + 1 }
     HakuWidget.refresh(app)

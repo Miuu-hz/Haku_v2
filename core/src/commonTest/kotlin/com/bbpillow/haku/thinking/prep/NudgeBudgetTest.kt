@@ -44,4 +44,20 @@ class NudgeBudgetTest {
     assertFalse(NudgeBudget.canPost(daytimeQuiet, BriefKind.AFTERNOON, afternoon, tz, 0))
     assertTrue(NudgeBudget.canPost(daytimeQuiet, BriefKind.AFTERNOON, bangkokUtc("2026-10-28", "15:00"), tz, 0))
   }
+
+  @Test fun enforcesStringKindForHabits() {
+    val base = ProfileRecord(
+      briefMaxPerDay = 2,
+      quietFromMinute = 22 * 60,
+      quietToMinute = 7 * 60,
+      mutedKinds = emptyList(),
+    )
+    val afternoon = bangkokUtc("2026-10-28", "14:00")
+
+    assertTrue(NudgeBudget.canPost(base, "HABIT", afternoon, tz, postedTodayCount = 0))
+    assertTrue(NudgeBudget.canPost(base, "HABIT", afternoon, tz, postedTodayCount = 1))
+    assertFalse(NudgeBudget.canPost(base, "HABIT", afternoon, tz, postedTodayCount = 2))
+    assertFalse(NudgeBudget.canPost(base.copy(mutedKinds = listOf("habit")), "HABIT", afternoon, tz, postedTodayCount = 0))
+    assertFalse(NudgeBudget.canPost(base, "HABIT", bangkokUtc("2026-10-28", "23:00"), tz, postedTodayCount = 0))
+  }
 }

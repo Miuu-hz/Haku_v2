@@ -228,6 +228,10 @@
     <receiver
       android:name=".platform.notify.BriefDismissReceiver"
       android:exported="false" />
+    <!-- P5.15 "ทำแล้ว" / "ไว้พรุ่งนี้" actions on small-habit reminders, via our own PendingIntent only -->
+    <receiver
+      android:name=".platform.notify.HabitActionReceiver"
+      android:exported="false" />
 
     <!-- P5.8 appointments from chat notifications. Notification access is granted by the user in system settings (starts OFF);
          exported=true is required by Android so the system can bind, the BIND permission keeps every other app out.

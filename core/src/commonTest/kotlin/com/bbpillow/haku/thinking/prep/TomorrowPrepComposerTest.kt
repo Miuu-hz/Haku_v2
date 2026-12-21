@@ -2,6 +2,9 @@ package com.bbpillow.haku.thinking.prep
 
 import com.bbpillow.haku.capture.diary.DiaryStyle
 import com.bbpillow.haku.capture.diary.EndingParticle
+import com.bbpillow.haku.goal.HabitCue
+import com.bbpillow.haku.goal.HabitOfDay
+import com.bbpillow.haku.goal.StreakUnit
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRules
@@ -102,5 +105,32 @@ class TomorrowPrepComposerTest {
     assertTrue(TomorrowPrepComposer.UNREADABLE_CALENDAR_NOTE in outTask.body)
     assertTrue("ส่งใบเสนอราคา" in outTask.body)
     assertFalse("ไม่มีนัด" in outTask.body)
+  }
+
+  @Test fun habitOnlyMessageAndFridayWeeklyLinesComposeWithoutEmptyOrClearNote() {
+    val friNow = bangkokUtc("2026-10-30", "14:00")
+    val habits = listOf(
+      HabitOfDay("h1", "สุขภาพ", "ยืดไหล่ 2 นาที", "ยืดเส้น", "ตื่นนอน", HabitCue.TIME, "07:05", 7 * 60 + 5, false, 4, 7, 4, StreakUnit.DAYS, 0),
+      HabitOfDay("h2", "สุขภาพ", "เดินเล่น", "เดิน 15 นาที", null, HabitCue.PLACE, "สวน", null, false, 2, 3, 1, StreakUnit.WEEKS, 0),
+    )
+
+    val tomorrowOnlyPlan = TomorrowPrepSelector.select(
+      TomorrowPrepInput(nowUtcMs = now, tzOffsetMinutes = tz, tomorrowHabits = habits),
+    )
+    val tomorrowOnlyOut = TomorrowPrepComposer.compose(tomorrowOnlyPlan)
+    assertTrue("นิสัยพรุ่งนี้: ยืดไหล่ 2 นาที · 07:05" in tomorrowOnlyOut.body)
+    assertFalse(TomorrowPrepComposer.EMPTY_BODY_TEXT in tomorrowOnlyOut.body)
+    assertFalse(TomorrowPrepComposer.TOMORROW_CLEAR_NOTE in tomorrowOnlyOut.body)
+    assertFalse("สัปดาห์นี้ 4 จาก 7" in tomorrowOnlyOut.body)
+
+    val friPlan = TomorrowPrepSelector.select(
+      TomorrowPrepInput(nowUtcMs = friNow, tzOffsetMinutes = tz, todayHabits = habits, tomorrowHabits = habits),
+    )
+    val friOut = TomorrowPrepComposer.compose(friPlan)
+    assertTrue("นิสัยพรุ่งนี้: ยืดไหล่ 2 นาที · 07:05" in friOut.body)
+    assertTrue("ยืดไหล่ 2 นาที สัปดาห์นี้ 4 จาก 7" in friOut.body)
+    assertTrue("เดินเล่น สัปดาห์นี้ 2 จาก 3" in friOut.body)
+    assertFalse(TomorrowPrepComposer.EMPTY_BODY_TEXT in friOut.body)
+    assertFalse(TomorrowPrepComposer.TOMORROW_CLEAR_NOTE in friOut.body)
   }
 }

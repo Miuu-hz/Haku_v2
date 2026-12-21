@@ -54,6 +54,9 @@ internal fun PlanItemDetailDialog(
   onSnoozeSuggestion: (PlanCalendarItem) -> Unit = {},
   onAcceptOffer: (String) -> Unit = {},
   onDeclineOffer: (String) -> Unit = {},
+  canToggleHabit: Boolean = false,
+  onToggleHabit: (habitId: String, day: String) -> Unit = { _, _ -> },
+  onEditHabits: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   when (item.kind) {
@@ -94,7 +97,79 @@ internal fun PlanItemDetailDialog(
       onDismiss = onDismiss,
     )
     PlanItemKind.TASK -> TaskDetailDialog(day = day, item = item, onDismiss = onDismiss)
+    PlanItemKind.HABIT -> HabitDetailDialog(
+      day = day,
+      item = item,
+      canToggle = canToggleHabit,
+      onToggle = {
+        item.habitId?.let { onToggleHabit(it, day.day) }
+        onDismiss()
+      },
+      onEdit = {
+        onDismiss()
+        onEditHabits()
+      },
+      onDismiss = onDismiss,
+    )
   }
+}
+
+@Composable
+private fun HabitDetailDialog(
+  day: PlanDayUi,
+  item: PlanCalendarItem,
+  canToggle: Boolean,
+  onToggle: () -> Unit,
+  onEdit: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val showTick = canToggle && item.habitId != null
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(text = item.title, style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink)
+        StatusChip(
+          text = "นิสัยเล็ก",
+          tone = if (item.habitDone) SemanticTone.GREY else SemanticTone.GREEN,
+        )
+      }
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        item.habitSub?.takeIf { it.isNotBlank() }?.let { sub ->
+          Text(text = sub, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body)
+        }
+        Text(text = habitWhenText(day, item), style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
+        item.habitStreakText?.takeIf { it.isNotBlank() }?.let { streak ->
+          Text(text = streak, style = MaterialTheme.typography.bodySmall, color = HakuColors.GreenInk)
+        }
+      }
+    },
+    dismissButton = {
+      CapsuleButton(text = "แก้นิสัย", onClick = onEdit, outline = true)
+    },
+    confirmButton = {
+      if (showTick) {
+        CapsuleButton(text = if (item.habitDone) "ยกเลิกทำแล้ว" else "ทำแล้ว", onClick = onToggle)
+      } else {
+        TextButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
+          Text(text = "ปิด", style = MaterialTheme.typography.labelLarge, color = HakuColors.Ink)
+        }
+      }
+    },
+    containerColor = HakuColors.Surface,
+    shape = HakuRadius.Card,
+  )
+}
+
+private fun habitWhenText(day: PlanDayUi, item: PlanCalendarItem): String {
+  val raw = item.timeText.orEmpty().trim()
+  if (item.allDay || raw.isEmpty() || raw == "ทั้งวัน") return "ทั้งวัน"
+  if (raw == "หลังนัดสุดท้าย") return "หลังนัดสุดท้าย"
+  val dayLabel = if (day.isToday) "วันนี้" else runCatching { ThaiDateFormat.weekdayShortDate(day.day) }
+    .getOrElse { "${day.weekday} ${day.dayOfMonth}" }
+  return "$dayLabel $raw"
 }
 
 @Composable

@@ -10,6 +10,11 @@ import com.bbpillow.haku.capture.CaptureQueryInput
 import com.bbpillow.haku.capture.CaptureSource
 import com.bbpillow.haku.capture.CaptureTypes
 import com.bbpillow.haku.capture.appointmentTitle
+import com.bbpillow.haku.goal.GoalRepository
+import com.bbpillow.haku.goal.HabitCue
+import com.bbpillow.haku.goal.HabitDay
+import com.bbpillow.haku.goal.HabitOfDay
+import com.bbpillow.haku.goal.StreakUnit
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.surface.chat.AppointmentCommand
@@ -23,7 +28,7 @@ import com.bbpillow.haku.thinking.prep.FreeTimeSuggester
 import com.bbpillow.haku.thinking.prep.SuggestionSnoozeRepository
 import com.bbpillow.haku.thinking.prep.SuggestionSnoozeStore
 
-enum class PlanItemKind { APPOINTMENT, TASK, OFFER, SUGGESTION }
+enum class PlanItemKind { APPOINTMENT, TASK, OFFER, SUGGESTION, HABIT }
 
 enum class PlanItemTone { URGENT, IMPORTANT, NORMAL, OFFERED }
 
@@ -46,6 +51,10 @@ data class PlanCalendarItem(
   val allDay: Boolean = false,
   val suggestionKey: String? = null,
   val reason: String? = null,
+  val habitId: String? = null,
+  val habitDone: Boolean = false,
+  val habitSub: String? = null,
+  val habitStreakText: String? = null,
 )
 
 data class PlanDayUi(
@@ -108,6 +117,7 @@ class PlanWeekPresenter(
   private val offers: PendingOfferRepository,
   private val tzOffsetMinutes: Int,
   private val snoozes: SuggestionSnoozeRepository? = null,
+  private val goals: GoalRepository? = null,
   /** The phone calendar between two UTC times; empty when the user has not allowed it or turned capture off. */
   private val calendar: (fromUtcMs: Long, toUtcMs: Long) -> List<CalendarRowInput> = { _, _ -> emptyList() },
 ) {
@@ -119,7 +129,7 @@ class PlanWeekPresenter(
       MemoryFormat.dayOf((mondayEpoch + i) * DAY_MS)
     }
 
-    val itemsByDay = loadItemsByDay(nowUtcMs, today, weekDays, includeSuggestions = true)
+    val itemsByDay = loadItemsByDay(nowUtcMs, today, weekDays, includeSuggestions = true, includeHabits = true)
     val days = weekDays.map { day ->
       PlanDayUi(
         day = day,
@@ -169,7 +179,7 @@ class PlanWeekPresenter(
       MemoryFormat.dayOf((firstEpochDay - leadingDays + i) * DAY_MS)
     }
 
-    val itemsByDay = loadItemsByDay(nowUtcMs, today, gridDays, includeSuggestions = false)
+    val itemsByDay = loadItemsByDay(nowUtcMs, today, gridDays, includeSuggestions = false, includeHabits = false)
     val monthPrefix = firstDay.substring(0, 8)
     val cells = gridDays.map { day ->
       PlanMonthCellUi(
@@ -237,6 +247,7 @@ class PlanWeekPresenter(
     today: String,
     rangeDays: List<String>,
     includeSuggestions: Boolean,
+    includeHabits: Boolean,
   ): Map<String, List<PlanCalendarItem>> {
     if (rangeDays.isEmpty()) return emptyMap()
 
@@ -380,7 +391,17 @@ class PlanWeekPresenter(
         }
       }
 
-      appointmentItems + taskItems + offerItems + suggestionsByDay[day].orEmpty()
+      val habitItems = if (includeHabits && goals != null) {
+        val lastApptEndMin = appointmentItems
+          .filter { !it.allDay }
+          .mapNotNull { it.endMinuteOfDay }
+          .maxOrNull()
+        habitItemsForDay(goals, day, today, lastApptEndMin)
+      } else {
+        emptyList()
+      }
+
+      appointmentItems + taskItems + offerItems + suggestionsByDay[day].orEmpty() + habitItems
     }
   }
 
@@ -449,12 +470,90 @@ class PlanWeekPresenter(
     reason = s.reason,
   )
 
-  private fun countsOf(items: List<PlanCalendarItem>): PlanWeekCounts = PlanWeekCounts(
-    urgent = items.count { it.tone == PlanItemTone.URGENT },
-    important = items.count { it.tone == PlanItemTone.IMPORTANT },
-    normal = items.count { it.tone == PlanItemTone.NORMAL },
-    offered = items.count { it.tone == PlanItemTone.OFFERED },
-  )
+  private fun habitItemsForDay(
+    repo: GoalRepository,
+    day: String,
+    today: String,
+    lastApptEndMin: Int?,
+  ): List<PlanCalendarItem> =
+    HabitDay.habitsOf(repo, day)
+      .filter { it.show && (day >= today || it.doneToday) }
+      .map { toHabitItem(day, it, lastApptEndMin) }
+
+  private fun toHabitItem(
+    day: String,
+    habit: HabitOfDay,
+    lastApptEndMin: Int?,
+  ): PlanCalendarItem {
+    val startMin: Int?
+    val endMin: Int?
+    val allDay: Boolean
+    val timeText: String
+    when {
+      habit.cue == HabitCue.TIME && habit.startMinuteOfDay != null -> {
+        startMin = habit.startMinuteOfDay
+        endMin = (startMin + HABIT_DURATION_MIN).coerceAtMost(1440)
+        allDay = false
+        timeText = formatMinuteOfDay(startMin)
+      }
+      habit.cue == HabitCue.AFTER_APPOINTMENT && lastApptEndMin != null && lastApptEndMin < 1440 -> {
+        startMin = lastApptEndMin
+        endMin = (startMin + HABIT_DURATION_MIN).coerceAtMost(1440)
+        allDay = false
+        timeText = AFTER_APPOINTMENT_LABEL
+      }
+      else -> {
+        startMin = null
+        endMin = null
+        allDay = true
+        timeText = ALL_DAY
+      }
+    }
+    return PlanCalendarItem(
+      id = "habit-${habit.minimumId}-$day",
+      kind = PlanItemKind.HABIT,
+      title = habit.title,
+      timeText = timeText,
+      tone = PlanItemTone.NORMAL,
+      startMinuteOfDay = startMin,
+      endMinuteOfDay = endMin,
+      allDay = allDay,
+      habitId = habit.minimumId,
+      habitDone = habit.doneToday,
+      habitSub = habitSubLine(habit),
+      habitStreakText = habitStreakLine(habit),
+    )
+  }
+
+  private fun habitSubLine(habit: HabitOfDay): String {
+    val parts = buildList {
+      habit.areaName.trim().takeIf { it.isNotEmpty() }?.let(::add)
+      habit.anchor?.trim()?.takeIf { it.isNotEmpty() }?.let { anchor ->
+        add(if (anchor.startsWith("หลัง")) anchor else "หลัง$anchor")
+      }
+      add("สัปดาห์นี้ ${habit.weekHits} จาก ${habit.perWeek}")
+    }
+    return parts.joinToString(" · ")
+  }
+
+  private fun habitStreakLine(habit: HabitOfDay): String? = when {
+    habit.streak <= 0 -> null
+    habit.streakUnit == StreakUnit.DAYS -> "ติดกัน ${habit.streak} วัน"
+    else -> "ครบ ${habit.streak} สัปดาห์"
+  }
+
+  private fun formatMinuteOfDay(minute: Int): String =
+    "${(minute / 60).toString().padStart(2, '0')}:${(minute % 60).toString().padStart(2, '0')}"
+
+  private fun countsOf(items: List<PlanCalendarItem>): PlanWeekCounts {
+    val counted = items.filter { it.kind != PlanItemKind.HABIT }
+    return PlanWeekCounts(
+      urgent = counted.count { it.tone == PlanItemTone.URGENT },
+      important = counted.count { it.tone == PlanItemTone.IMPORTANT },
+      normal = counted.count { it.tone == PlanItemTone.NORMAL },
+      offered = counted.count { it.tone == PlanItemTone.OFFERED },
+    )
+  }
 
   private fun appointment(
     id: String,
@@ -511,6 +610,8 @@ class PlanWeekPresenter(
     private const val DAYS_IN_WEEK = 7
     private const val MAX_ALL_DAY_DAYS = 366L
     private const val ALL_DAY = "ทั้งวัน"
+    private const val AFTER_APPOINTMENT_LABEL = "หลังนัดสุดท้าย"
+    private const val HABIT_DURATION_MIN = 30
     private const val MIN_MS = 60_000L
     private const val DAY_MS = 86_400_000L
 

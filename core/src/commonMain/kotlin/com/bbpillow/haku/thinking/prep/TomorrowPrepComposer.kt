@@ -30,12 +30,14 @@ object TomorrowPrepComposer {
       )
     }
 
+    val hasOtherItems = plan.scheduleItems.isNotEmpty() || plan.priorityItems.isNotEmpty() ||
+      plan.upcomingItems.isNotEmpty() || plan.nextWeekItems.isNotEmpty() || plan.freeSuggestions.isNotEmpty()
     val opener = style.particle.appendTo("เตรียมงานสำหรับ$header")
     val body = buildString {
       append(opener)
       if (!plan.calendarReadable) {
         append("\n\n").append(UNREADABLE_CALENDAR_NOTE)
-      } else if (plan.scheduleItems.isEmpty() && plan.priorityItems.isEmpty() && plan.freeSuggestions.isEmpty()) {
+      } else if (hasOtherItems && plan.scheduleItems.isEmpty() && plan.priorityItems.isEmpty() && plan.freeSuggestions.isEmpty()) {
         append("\n\n").append(TOMORROW_CLEAR_NOTE)
       }
 
@@ -81,6 +83,18 @@ object TomorrowPrepComposer {
         append("\n\nช่วงว่าง:")
         for (item in plan.freeSuggestions) {
           append("\n- ").append(formatFreeSuggestionLine(item, plan.tomorrow))
+        }
+      }
+
+      plan.tomorrowHabit?.let { habit ->
+        append("\n\nนิสัยพรุ่งนี้: ").append(habit.title).append(" · ").append(habit.whenText)
+      }
+
+      if (plan.fridayHabitLines.isNotEmpty()) {
+        append(if (plan.tomorrowHabit != null) "\n" else "\n\n")
+        plan.fridayHabitLines.forEachIndexed { idx, h ->
+          if (idx > 0) append('\n')
+          append("${h.title} สัปดาห์นี้ ${h.weekHits} จาก ${h.perWeek}")
         }
       }
     }

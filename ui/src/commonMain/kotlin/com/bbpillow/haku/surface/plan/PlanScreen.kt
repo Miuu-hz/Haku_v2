@@ -45,12 +45,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.goal.HabitOfDay
 import com.bbpillow.haku.surface.components.AccentRow
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.ScreenTitle
 import com.bbpillow.haku.surface.components.SurfaceCard
+import com.bbpillow.haku.surface.habit.TodayHabitsSection
 import com.bbpillow.haku.surface.tasks.FlatTaskRow
 import com.bbpillow.haku.surface.tasks.TaskBoardContent
 import com.bbpillow.haku.surface.tasks.TaskCheckbox
@@ -97,6 +99,10 @@ fun PlanScreen(
   onSnoozeSuggestion: (PlanCalendarItem) -> Unit = {},
   onAcceptOffer: (String) -> Unit = {},
   onDeclineOffer: (String) -> Unit = {},
+  todayHabits: List<HabitOfDay> = emptyList(),
+  onToggleTodayHabit: (String) -> Unit = {},
+  onToggleCalendarHabit: (habitId: String, day: String) -> Unit = { _, _ -> },
+  onOpenHabitSetup: () -> Unit = {},
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
   var viewName by rememberSaveable { mutableStateOf(initialView.name) }
@@ -171,16 +177,30 @@ fun PlanScreen(
       }
 
       when (view) {
-        PlanView.TABLE -> PlanTableContent(
-          flatRows = tasksState.flatRows,
-          onToggleDone = onToggleDone,
-          onOpenTask = onOpenTask,
-        )
-        PlanView.BOARD -> TaskBoardContent(
-          state = tasksState,
-          onToggleDone = onToggleDone,
-          onOpenTask = onOpenTask,
-        )
+        PlanView.TABLE -> {
+          TodayHabitsCard(
+            habits = todayHabits,
+            onToggle = onToggleTodayHabit,
+            onOpenSetup = onOpenHabitSetup,
+          )
+          PlanTableContent(
+            flatRows = tasksState.flatRows,
+            onToggleDone = onToggleDone,
+            onOpenTask = onOpenTask,
+          )
+        }
+        PlanView.BOARD -> {
+          TodayHabitsCard(
+            habits = todayHabits,
+            onToggle = onToggleTodayHabit,
+            onOpenSetup = onOpenHabitSetup,
+          )
+          TaskBoardContent(
+            state = tasksState,
+            onToggleDone = onToggleDone,
+            onOpenTask = onOpenTask,
+          )
+        }
         PlanView.CALENDAR -> PlanCalendarContent(
           weekState = weekState,
           monthState = monthState,
@@ -200,6 +220,8 @@ fun PlanScreen(
           onSnoozeSuggestion = onSnoozeSuggestion,
           onAcceptOffer = onAcceptOffer,
           onDeclineOffer = onDeclineOffer,
+          onToggleCalendarHabit = onToggleCalendarHabit,
+          onOpenHabitSetup = onOpenHabitSetup,
         )
       }
     }
@@ -254,6 +276,18 @@ private fun PlanViewTabBar(
       }
     }
     HorizontalDivider(color = HakuColors.Line)
+  }
+}
+
+@Composable
+private fun TodayHabitsCard(
+  habits: List<HabitOfDay>,
+  onToggle: (String) -> Unit,
+  onOpenSetup: () -> Unit,
+) {
+  if (habits.none { it.show }) return
+  SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+    TodayHabitsSection(habits = habits, onToggle = onToggle, onOpenSetup = onOpenSetup)
   }
 }
 
@@ -457,6 +491,8 @@ private fun ColumnScope.PlanCalendarContent(
   onSnoozeSuggestion: (PlanCalendarItem) -> Unit,
   onAcceptOffer: (String) -> Unit,
   onDeclineOffer: (String) -> Unit,
+  onToggleCalendarHabit: (habitId: String, day: String) -> Unit,
+  onOpenHabitSetup: () -> Unit,
 ) {
   val showTodayButton = (calendarMode == PlanCalendarMode.WEEK && weekState.weekOffset != 0) ||
     (calendarMode == PlanCalendarMode.MONTH && monthState.monthOffset != 0)
@@ -570,6 +606,8 @@ private fun ColumnScope.PlanCalendarContent(
       onSnoozeSuggestion = onSnoozeSuggestion,
       onAcceptOffer = onAcceptOffer,
       onDeclineOffer = onDeclineOffer,
+      onToggleHabit = onToggleCalendarHabit,
+      onEditHabits = onOpenHabitSetup,
       modifier = Modifier.weight(1f).fillMaxWidth(),
     )
     PlanCalendarMode.MONTH -> {

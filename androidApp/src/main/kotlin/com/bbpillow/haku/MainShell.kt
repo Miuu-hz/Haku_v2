@@ -253,7 +253,13 @@ fun MainShell(
   var a2aOpen by rememberSaveable { mutableStateOf(false) }
   // the chat's model chip lands on the LLM page: back from there returns to the chat, not to the settings list
   var llmFromChat by rememberSaveable { mutableStateOf(false) }
-  val closeSettings = { settingsOpen = false; llmFromChat = false; settingsPage.value = SettingsPage.MAIN }
+  var habitsFromPlan by rememberSaveable { mutableStateOf(false) }
+  val closeSettings = {
+    settingsOpen = false
+    llmFromChat = false
+    habitsFromPlan = false
+    settingsPage.value = SettingsPage.MAIN
+  }
   // the conversation lives as long as the shell, so opening/closing chat or switching tabs keeps it
   var chatTurns by remember { mutableStateOf(listOf<ChatTurn>()) }
   var chatSession by remember { mutableStateOf(ChatSessionState(System.currentTimeMillis())) }
@@ -518,6 +524,7 @@ fun MainShell(
           { modelsOpen = true },
           onProfileChanged,
           onLlmBack = { if (llmFromChat) closeSettings() else settingsPage.value = SettingsPage.MAIN },
+          onHabitsBack = { if (habitsFromPlan) closeSettings() else settingsPage.value = SettingsPage.MAIN },
           onClose = closeSettings,
           onOpenMyData = { closeSettings(); switchTab(TAB_NOTES); notesSub = NotesSub.MEMORY },
           onOpenPlus = { plusOpen = true },
@@ -682,6 +689,11 @@ fun MainShell(
                 },
                 onAddTask = { editingTaskId = NEW_TASK },
                 onTasksChanged = { tasksVersion++ },
+                onOpenHabitSetup = {
+                  habitsFromPlan = true
+                  settingsPage.value = SettingsPage.HABITS
+                  settingsOpen = true
+                },
                 contentPadding = TabPadding,
               )
               else -> FollowTab(
@@ -778,6 +790,7 @@ private fun SettingsTab(
   onOpenModels: () -> Unit,
   onProfileChanged: (ProfileRecord) -> Unit,
   onLlmBack: () -> Unit,
+  onHabitsBack: () -> Unit,
   onClose: () -> Unit,
   onOpenMyData: () -> Unit,
   onOpenPlus: () -> Unit,
@@ -843,7 +856,13 @@ private fun SettingsTab(
   }
   val capturePermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { startCapture() }
   var page by pageState
-  BackHandler(enabled = page != SettingsPage.MAIN) { if (page == SettingsPage.LLM) onLlmBack() else page = SettingsPage.MAIN }
+  BackHandler(enabled = page != SettingsPage.MAIN) {
+    when (page) {
+      SettingsPage.LLM -> onLlmBack()
+      SettingsPage.HABITS -> onHabitsBack()
+      else -> page = SettingsPage.MAIN
+    }
+  }
   when (page) {
     SettingsPage.EXTENSIONS -> return ExtensionsTab(graph) { page = SettingsPage.MAIN }
     SettingsPage.LLM -> return LlmSettingsHost(graph, onOpenModels, onLlmBack)
@@ -862,7 +881,7 @@ private fun SettingsTab(
     )
     SettingsPage.NOTIFICATION_APPS -> return NotificationAppsHost(graph, activity, notifOn) { page = SettingsPage.MAIN }
     SettingsPage.BACKUP -> return BackupHost(graph, activity) { page = SettingsPage.MAIN }
-    SettingsPage.HABITS -> return HabitHost(graph) { page = SettingsPage.MAIN }
+    SettingsPage.HABITS -> return HabitHost(graph, onHabitsBack)
     SettingsPage.MAIN, SettingsPage.STYLE, SettingsPage.BRIEF -> Unit
   }
 
