@@ -49,6 +49,7 @@ internal fun PlanItemDetailDialog(
   item: PlanCalendarItem,
   tzOffsetMinutes: Int = 0,
   loadDetail: suspend (Long) -> CalendarEventDetail? = { null },
+  openEvent: (Long, Long?, Long?) -> Unit = { _, _, _ -> },
   onAcceptSuggestion: (PlanCalendarItem) -> Unit = {},
   onSnoozeSuggestion: (PlanCalendarItem) -> Unit = {},
   onAcceptOffer: (String) -> Unit = {},
@@ -61,6 +62,7 @@ internal fun PlanItemDetailDialog(
       item = item,
       tzOffsetMinutes = tzOffsetMinutes,
       loadDetail = loadDetail,
+      openEvent = openEvent,
       onDismiss = onDismiss,
     )
     PlanItemKind.SUGGESTION -> SuggestionDetailDialog(
@@ -217,6 +219,7 @@ private fun AppointmentDetailDialog(
   item: PlanCalendarItem,
   tzOffsetMinutes: Int,
   loadDetail: suspend (Long) -> CalendarEventDetail?,
+  openEvent: (Long, Long?, Long?) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val uriHandler = LocalUriHandler.current
@@ -277,7 +280,7 @@ private fun AppointmentDetailDialog(
     dismissButton = if (eventId != null) {
       {
         TextButton(
-          onClick = { runCatching { uriHandler.openUri("content://com.android.calendar/events/$eventId") } },
+          onClick = { openEvent(eventId, item.beginUtcMs, item.endUtcMs) },
         ) {
           Text(
             text = "เปิดในปฏิทินเครื่อง",

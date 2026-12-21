@@ -117,6 +117,16 @@ internal fun PlanTab(
       calendarModeName = PlanCalendarMode.WEEK.name
     },
     loadDetail = { eventId -> withContext(Dispatchers.IO) { CalendarReader.readDetail(appContext, eventId) } },
+    openEvent = { eventId, beginUtcMs, endUtcMs ->
+      // Samsung Calendar ignores a bare events/<id> view and lands on the month: the begin/end extras make it open the event.
+      val intent = android.content.Intent(
+        android.content.Intent.ACTION_VIEW,
+        android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, eventId),
+      ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+      beginUtcMs?.let { intent.putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, it) }
+      endUtcMs?.let { intent.putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, it) }
+      runCatching { appContext.startActivity(intent) }
+    },
     onAcceptSuggestion = { item ->
       scope.launch {
         val scheduled = graph.safeIo {

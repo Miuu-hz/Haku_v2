@@ -191,10 +191,10 @@ class CalendarEventDetailTest {
     assertEquals(tz, state.tzOffsetMinutes)
 
     val pastItem = state.days.single { it.day == "2026-11-17" }.items.single()
-    assertNull(pastItem.eventId)
+    assertEquals(10L, pastItem.eventId) // a past diary line still opens its device event
     assertEquals(pastStart, pastItem.beginUtcMs)
     assertEquals(pastEnd, pastItem.endUtcMs)
-    assertNull(pastItem.location)
+    assertEquals("ห้องเก่า", pastItem.location)
     assertFalse(pastItem.allDay)
 
     val todayItem = state.days.single { it.day == "2026-11-18" }.items.single()

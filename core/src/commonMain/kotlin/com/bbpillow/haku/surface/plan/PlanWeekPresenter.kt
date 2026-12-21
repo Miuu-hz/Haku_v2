@@ -284,22 +284,21 @@ class PlanWeekPresenter(
           location = cleanLocation(it.location),
         )
       }
-      val liveByKey = liveTimed.associateBy { it.startUtcMs to it.title }
-      // colour only: past days still take the colour the device calendar shows for the same event
-      val liveColorByKey = rowsByDay[day].orEmpty().filter { !it.allDay }
-        .associate { (it.beginUtcMs to it.title!!.trim()) to it.colorArgb }
+      // past days still match the device calendar for colour and for the event id the detail view reads;
+      // the diary decides which lines exist, the calendar only adds what it knows about them
+      val deviceByKey = rowsByDay[day].orEmpty().filter { !it.allDay }
+        .associateBy { it.beginUtcMs to it.title!!.trim() }
       val storedTimed = storedByDay[day].orEmpty().map { event ->
         val title = event.appointmentTitle()
-        val liveMatch = liveByKey[event.timeUtcMs to title]
-        val endMs = event.endUtcMs ?: liveMatch?.endUtcMs
+        val match = deviceByKey[event.timeUtcMs to title]
         TimedEntry(
           id = event.id,
           startUtcMs = event.timeUtcMs,
-          endUtcMs = endMs,
+          endUtcMs = event.endUtcMs ?: match?.endUtcMs,
           title = title,
-          colorArgb = liveColorByKey[event.timeUtcMs to title],
-          eventId = liveMatch?.eventId,
-          location = liveMatch?.location,
+          colorArgb = match?.colorArgb,
+          eventId = match?.eventId,
+          location = match?.location?.let(::cleanLocation),
         )
       }
       val timed = (storedTimed + liveTimed)
