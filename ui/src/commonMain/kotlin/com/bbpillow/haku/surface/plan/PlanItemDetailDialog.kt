@@ -49,25 +49,142 @@ internal fun PlanItemDetailDialog(
   item: PlanCalendarItem,
   tzOffsetMinutes: Int = 0,
   loadDetail: suspend (Long) -> CalendarEventDetail? = { null },
+  onAcceptSuggestion: (PlanCalendarItem) -> Unit = {},
+  onSnoozeSuggestion: (PlanCalendarItem) -> Unit = {},
+  onAcceptOffer: (String) -> Unit = {},
+  onDeclineOffer: (String) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
-  if (item.kind == PlanItemKind.APPOINTMENT) {
-    AppointmentDetailDialog(
+  when (item.kind) {
+    PlanItemKind.APPOINTMENT -> AppointmentDetailDialog(
       day = day,
       item = item,
       tzOffsetMinutes = tzOffsetMinutes,
       loadDetail = loadDetail,
       onDismiss = onDismiss,
     )
-    return
+    PlanItemKind.SUGGESTION -> SuggestionDetailDialog(
+      day = day,
+      item = item,
+      tzOffsetMinutes = tzOffsetMinutes,
+      onAccept = {
+        onAcceptSuggestion(item)
+        onDismiss()
+      },
+      onSnooze = {
+        onSnoozeSuggestion(item)
+        onDismiss()
+      },
+      onDismiss = onDismiss,
+    )
+    PlanItemKind.OFFER -> OfferDetailDialog(
+      day = day,
+      item = item,
+      tzOffsetMinutes = tzOffsetMinutes,
+      onAccept = {
+        onAcceptOffer(item.id)
+        onDismiss()
+      },
+      onDecline = {
+        onDeclineOffer(item.id)
+        onDismiss()
+      },
+      onDismiss = onDismiss,
+    )
+    PlanItemKind.TASK -> TaskDetailDialog(day = day, item = item, onDismiss = onDismiss)
   }
+}
 
+@Composable
+private fun SuggestionDetailDialog(
+  day: PlanDayUi,
+  item: PlanCalendarItem,
+  tzOffsetMinutes: Int,
+  onAccept: () -> Unit,
+  onSnooze: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = {
+      Text(
+        text = item.title,
+        style = MaterialTheme.typography.titleMedium,
+        color = HakuColors.Ink,
+      )
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(text = formatDateLabel(day), style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
+        Text(text = timeRangeText(item, tzOffsetMinutes), style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body)
+        item.reason?.takeIf { it.isNotBlank() }?.let { reason ->
+          Text(
+            text = reason,
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.VioletInk,
+          )
+        }
+      }
+    },
+    dismissButton = {
+      CapsuleButton(text = "ไม่ใช่ตอนนี้", onClick = onSnooze, outline = true)
+    },
+    confirmButton = {
+      CapsuleButton(text = "ใส่ตาราง", onClick = onAccept)
+    },
+    containerColor = HakuColors.Surface,
+    shape = HakuRadius.Card,
+  )
+}
+
+@Composable
+private fun OfferDetailDialog(
+  day: PlanDayUi,
+  item: PlanCalendarItem,
+  tzOffsetMinutes: Int,
+  onAccept: () -> Unit,
+  onDecline: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = {
+      Text(
+        text = item.title,
+        style = MaterialTheme.typography.titleMedium,
+        color = HakuColors.Ink,
+      )
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(text = formatDateLabel(day), style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
+        Text(text = timeRangeText(item, tzOffsetMinutes), style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body)
+        Text(
+          text = "Haku เสนอ",
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.VioletInk,
+        )
+      }
+    },
+    dismissButton = {
+      CapsuleButton(text = "ไม่ใช่", onClick = onDecline, outline = true)
+    },
+    confirmButton = {
+      CapsuleButton(text = "เพิ่ม", onClick = onAccept)
+    },
+    containerColor = HakuColors.Surface,
+    shape = HakuRadius.Card,
+  )
+}
+
+@Composable
+private fun TaskDetailDialog(
+  day: PlanDayUi,
+  item: PlanCalendarItem,
+  onDismiss: () -> Unit,
+) {
   val dateLabel = formatDateLabel(day)
-  val timeLabel = when (item.kind) {
-    PlanItemKind.OFFER -> timeRangeText(item, tzOffsetMinutes)
-    else -> if (item.startMinuteOfDay == null) "ทั้งวัน" else item.timeText.orEmpty().ifBlank { "ทั้งวัน" }
-  }
-
+  val timeLabel = if (item.startMinuteOfDay == null) "ทั้งวัน" else item.timeText.orEmpty().ifBlank { "ทั้งวัน" }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = {
@@ -81,19 +198,7 @@ internal fun PlanItemDetailDialog(
       Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(text = dateLabel, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
         Text(text = timeLabel, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body)
-        when (item.kind) {
-          PlanItemKind.OFFER -> Text(
-            text = "Haku เสนอ · ยืนยันหรือปฏิเสธได้ที่หน้า วันนี้ หรือ ตามงาน",
-            style = MaterialTheme.typography.bodySmall,
-            color = HakuColors.VioletInk,
-          )
-          PlanItemKind.TASK -> Text(
-            text = "งาน",
-            style = MaterialTheme.typography.bodySmall,
-            color = HakuColors.Muted,
-          )
-          PlanItemKind.APPOINTMENT -> Unit
-        }
+        Text(text = "งาน", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
       }
     },
     confirmButton = {

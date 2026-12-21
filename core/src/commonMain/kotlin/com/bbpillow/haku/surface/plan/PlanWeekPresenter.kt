@@ -1,7 +1,10 @@
 package com.bbpillow.haku.surface.plan
 
+import com.bbpillow.haku.action.ActionOrigin
+import com.bbpillow.haku.action.PendingOfferRecord
 import com.bbpillow.haku.action.PendingOfferRepository
 import com.bbpillow.haku.capture.CalendarRowInput
+import com.bbpillow.haku.capture.CaptureEvent
 import com.bbpillow.haku.capture.CaptureEventRepository
 import com.bbpillow.haku.capture.CaptureQueryInput
 import com.bbpillow.haku.capture.CaptureSource
@@ -9,12 +12,18 @@ import com.bbpillow.haku.capture.CaptureTypes
 import com.bbpillow.haku.capture.appointmentTitle
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.surface.chat.AppointmentCommand
 import com.bbpillow.haku.task.TaskQuadrant
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.task.TaskRules
+import com.bbpillow.haku.thinking.prep.FreeSlotFinder
+import com.bbpillow.haku.thinking.prep.FreeTimeSuggestion
+import com.bbpillow.haku.thinking.prep.FreeTimeSuggester
+import com.bbpillow.haku.thinking.prep.SuggestionSnoozeRepository
+import com.bbpillow.haku.thinking.prep.SuggestionSnoozeStore
 
-enum class PlanItemKind { APPOINTMENT, TASK, OFFER }
+enum class PlanItemKind { APPOINTMENT, TASK, OFFER, SUGGESTION }
 
 enum class PlanItemTone { URGENT, IMPORTANT, NORMAL, OFFERED }
 
@@ -35,6 +44,8 @@ data class PlanCalendarItem(
   val endUtcMs: Long? = null,
   val location: String? = null,
   val allDay: Boolean = false,
+  val suggestionKey: String? = null,
+  val reason: String? = null,
 )
 
 data class PlanDayUi(
@@ -96,6 +107,7 @@ class PlanWeekPresenter(
   private val tasks: TaskRepository,
   private val offers: PendingOfferRepository,
   private val tzOffsetMinutes: Int,
+  private val snoozes: SuggestionSnoozeRepository? = null,
   /** The phone calendar between two UTC times; empty when the user has not allowed it or turned capture off. */
   private val calendar: (fromUtcMs: Long, toUtcMs: Long) -> List<CalendarRowInput> = { _, _ -> emptyList() },
 ) {
@@ -107,7 +119,7 @@ class PlanWeekPresenter(
       MemoryFormat.dayOf((mondayEpoch + i) * DAY_MS)
     }
 
-    val itemsByDay = loadItemsByDay(nowUtcMs, today, weekDays)
+    val itemsByDay = loadItemsByDay(nowUtcMs, today, weekDays, includeSuggestions = true)
     val days = weekDays.map { day ->
       PlanDayUi(
         day = day,
@@ -157,7 +169,7 @@ class PlanWeekPresenter(
       MemoryFormat.dayOf((firstEpochDay - leadingDays + i) * DAY_MS)
     }
 
-    val itemsByDay = loadItemsByDay(nowUtcMs, today, gridDays)
+    val itemsByDay = loadItemsByDay(nowUtcMs, today, gridDays, includeSuggestions = false)
     val monthPrefix = firstDay.substring(0, 8)
     val cells = gridDays.map { day ->
       PlanMonthCellUi(
@@ -186,32 +198,77 @@ class PlanWeekPresenter(
   fun monthOffsetForDay(nowUtcMs: Long, day: String): Int =
     Companion.monthOffsetForDay(nowUtcMs, tzOffsetMinutes, day)
 
+  fun snoozeSuggestion(item: PlanCalendarItem, nowUtcMs: Long): Boolean {
+    val key = item.suggestionKey ?: return false
+    val store = snoozes ?: return false
+    store.snooze(key, nowUtcMs + SuggestionSnoozeStore.DEFAULT_SNOOZE_MS)
+    return true
+  }
+
+  fun scheduleSuggestion(item: PlanCalendarItem, nowUtcMs: Long, id: String): PendingOfferRecord? {
+    if (item.kind != PlanItemKind.SUGGESTION) return null
+    val start = item.beginUtcMs ?: return null
+    val end = item.endUtcMs?.takeIf { it > start } ?: return null
+    val (dayLabel, timeLabel) = AppointmentCommand.formatLabels(
+      startLocalMs = start + tzOffsetMinutes * MIN_MS,
+      endLocalMs = end + tzOffsetMinutes * MIN_MS,
+      allDay = false,
+    )
+    val record = PendingOfferRecord(
+      id = id,
+      dedupeKey = "${SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX}${item.suggestionKey ?: item.id}",
+      title = item.title,
+      detail = "$dayLabel · $timeLabel",
+      startUtcMs = start,
+      endUtcMs = end,
+      allDay = false,
+      origin = ActionOrigin.CHAT_RULE,
+      appName = "Haku",
+      warning = null,
+      createdUtcMs = nowUtcMs,
+      expiresUtcMs = end,
+    )
+    offers.put(record)
+    return record
+  }
+
   private fun loadItemsByDay(
     nowUtcMs: Long,
     today: String,
     rangeDays: List<String>,
+    includeSuggestions: Boolean,
   ): Map<String, List<PlanCalendarItem>> {
     if (rangeDays.isEmpty()) return emptyMap()
 
-    val openDueTasksByDay = tasks.all()
-      .filter { it.doneUtcMs == null && it.dueUtcMs != null }
+    val openTasks = tasks.all().filter { it.doneUtcMs == null }
+    val openDueTasksByDay = openTasks
+      .filter { it.dueUtcMs != null }
       .sortedWith(compareBy<TaskRecord>({ it.dueUtcMs!! }, { it.createdUtcMs }))
       .groupBy { TaskRules.dayOf(it.dueUtcMs!!, tzOffsetMinutes) }
 
-    val activeOffersByDay = offers.active(nowUtcMs)
+    val activeOffers = offers.active(nowUtcMs)
+    val activeOffersByDay = activeOffers
       .groupBy { MemoryFormat.dayOf(it.startUtcMs + tzOffsetMinutes * MIN_MS) }
 
     val rangeStartUtc = dayStartUtc(rangeDays.first())
     val rangeEndUtc = dayStartUtc(rangeDays.last()) + DAY_MS
 
-    val storedByDay = events.query(CaptureQueryInput(rangeStartUtc, rangeEndUtc, setOf(CaptureTypes.CALENDAR)))
+    val storedEvents = events.query(CaptureQueryInput(rangeStartUtc, rangeEndUtc, setOf(CaptureTypes.CALENDAR)))
       .filter { it.source is CaptureSource.CalendarEntry }
+    val storedByDay = storedEvents
       .groupBy { MemoryFormat.dayOf(it.timeUtcMs + tzOffsetMinutes * MIN_MS) }
 
-    val rowsByDay = calendar(rangeStartUtc, rangeEndUtc)
+    val rawCalendarRows = calendar(rangeStartUtc, rangeEndUtc)
+    val rowsByDay = rawCalendarRows
       .filter { !it.canceled && !it.declined && !it.title.isNullOrBlank() }
       .flatMap { row -> daysOf(row).map { it to row } }
       .groupBy({ it.first }, { it.second })
+
+    val suggestionsByDay = if (includeSuggestions) {
+      buildSuggestionsByDay(nowUtcMs, today, rangeDays, openTasks, activeOffers, rawCalendarRows, storedEvents)
+    } else {
+      emptyMap()
+    }
 
     return rangeDays.associateWith { day ->
       // past days are what the diary kept: a line the user deleted there does not come back from the calendar
@@ -324,9 +381,74 @@ class PlanWeekPresenter(
         }
       }
 
-      appointmentItems + taskItems + offerItems
+      appointmentItems + taskItems + offerItems + suggestionsByDay[day].orEmpty()
     }
   }
+
+  private fun buildSuggestionsByDay(
+    nowUtcMs: Long,
+    today: String,
+    rangeDays: List<String>,
+    openTasks: List<TaskRecord>,
+    activeOffers: List<PendingOfferRecord>,
+    rawCalendarRows: List<CalendarRowInput>,
+    storedEvents: List<CaptureEvent>,
+  ): Map<String, List<PlanCalendarItem>> {
+    if (openTasks.isEmpty()) return emptyMap()
+    val liveKeys = rawCalendarRows
+      .filter { !it.canceled && !it.declined && !it.allDay && !it.title.isNullOrBlank() }
+      .map { it.beginUtcMs to it.title!!.trim() }
+      .toSet()
+    val extraStoredBusy = storedEvents
+      .filter { (it.timeUtcMs to it.appointmentTitle()) !in liveKeys }
+      .map { e -> e.timeUtcMs to (e.endUtcMs?.takeIf { it > e.timeUtcMs } ?: (e.timeUtcMs + 60 * MIN_MS)) }
+    val busy = FreeSlotFinder.busyFromCalendar(rawCalendarRows, activeOffers) + extraStoredBusy
+
+    val offeredSuggestionKeys = activeOffers
+      .mapNotNull { offer ->
+        offer.dedupeKey.takeIf { it.startsWith(SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX) }
+          ?.removePrefix(SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX)
+      }
+    val usedKeys = (snoozes?.activeKeys(nowUtcMs).orEmpty() + offeredSuggestionKeys).toMutableSet()
+
+    return buildMap {
+      for (day in rangeDays) {
+        if (day < today) continue
+        val freeDay = FreeSlotFinder.find(
+          day = day,
+          busy = busy,
+          tzOffsetMinutes = tzOffsetMinutes,
+          nowUtcMs = nowUtcMs,
+        )
+        val picked = FreeTimeSuggester.suggest(
+          freeDay = freeDay,
+          tasks = openTasks,
+          nowUtcMs = nowUtcMs,
+          tzOffsetMinutes = tzOffsetMinutes,
+          snoozedKeys = usedKeys,
+          max = FreeTimeSuggester.DEFAULT_MAX_SUGGESTIONS,
+        )
+        if (picked.isEmpty()) continue
+        picked.forEach { usedKeys.add(it.key) }
+        put(day, picked.map { toSuggestionItem(day, it) })
+      }
+    }
+  }
+
+  private fun toSuggestionItem(day: String, s: FreeTimeSuggestion) = PlanCalendarItem(
+    id = "sug-${s.key}-$day-${s.slot.startMinute}",
+    kind = PlanItemKind.SUGGESTION,
+    title = s.title,
+    timeText = hhmm(s.startUtcMs),
+    tone = PlanItemTone.OFFERED,
+    startMinuteOfDay = s.slot.startMinute,
+    endMinuteOfDay = s.slot.endMinute,
+    beginUtcMs = s.startUtcMs,
+    endUtcMs = s.endUtcMs,
+    allDay = false,
+    suggestionKey = s.key,
+    reason = s.reason,
+  )
 
   private fun countsOf(items: List<PlanCalendarItem>): PlanWeekCounts = PlanWeekCounts(
     urgent = items.count { it.tone == PlanItemTone.URGENT },

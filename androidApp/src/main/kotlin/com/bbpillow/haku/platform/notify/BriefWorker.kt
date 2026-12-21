@@ -167,6 +167,7 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             intentions = intents.all().mapNotNull { it.second },
             cues = notificationCues.recent(now),
             calendarReadable = calendarReadable,
+            snoozedSuggestionKeys = suggestionSnoozes.activeKeys(now),
           ),
         )
       }

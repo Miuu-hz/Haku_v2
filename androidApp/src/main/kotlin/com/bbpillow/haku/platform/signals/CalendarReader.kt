@@ -10,6 +10,7 @@ import com.bbpillow.haku.capture.CalendarRowInput
 import com.bbpillow.haku.surface.plan.CalendarEventDetail
 import com.bbpillow.haku.surface.plan.SelfStatus
 import com.bbpillow.haku.surface.plan.findMeetingUrl
+import com.bbpillow.haku.surface.plan.plainDescription
 import java.time.Instant
 import java.time.ZoneId
 
@@ -84,7 +85,7 @@ object CalendarReader {
       val (attendeeCount, attendeeSelfStatus) = readAttendees(context, eventId, row.accountName)
       val selfStatus = attendeeSelfStatus?.takeIf { it != SelfStatus.NONE } ?: mapSelfStatus(row.eventSelfStatus)
       CalendarEventDetail(
-        description = row.description,
+        description = plainDescription(row.description),
         calendarName = row.calendarName,
         accountName = row.accountName,
         organizer = row.organizer,

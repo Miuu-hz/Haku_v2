@@ -252,7 +252,7 @@ class PlanWeekPresenterTest {
     ).load(wednesdayNoon)
 
     assertEquals(
-      PlanWeekCounts(urgent = 2, important = 1, normal = 2, offered = 1),
+      PlanWeekCounts(urgent = 2, important = 1, normal = 2, offered = 6),
       state.counts,
     )
   }
@@ -279,11 +279,11 @@ class PlanWeekPresenterTest {
       ),
     ).load(wednesdayNoon)
 
-    val wedItem = state.days[2].items.single()
+    val wedItem = state.days[2].items.single { it.kind == PlanItemKind.TASK }
     assertEquals(PlanItemTone.URGENT, wedItem.tone)
     assertTrue(wedItem.isImportant)
 
-    val thuItem = state.days[3].items.single()
+    val thuItem = state.days[3].items.single { it.kind == PlanItemKind.TASK }
     assertEquals(PlanItemTone.URGENT, thuItem.tone)
     assertFalse(thuItem.isImportant)
   }
@@ -336,7 +336,7 @@ class PlanWeekPresenterTest {
 
     val state = p.load(wednesdayNoon)
 
-    val wedItems = state.days[2].items
+    val wedItems = state.days[2].items.filter { it.kind == PlanItemKind.APPOINTMENT }
     assertEquals(listOf("stored-no-end", "stored-enriched"), wedItems.map { it.id })
     assertEquals(540 to 600, wedItems[0].startMinuteOfDay to wedItems[0].endMinuteOfDay)
     assertEquals(840 to 945, wedItems[1].startMinuteOfDay to wedItems[1].endMinuteOfDay)

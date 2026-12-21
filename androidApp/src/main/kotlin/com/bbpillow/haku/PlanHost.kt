@@ -1,5 +1,6 @@
 package com.bbpillow.haku
 
+import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
@@ -24,7 +25,9 @@ import com.bbpillow.haku.surface.plan.PlanView
 import com.bbpillow.haku.surface.plan.PlanWeekPresenter
 import com.bbpillow.haku.surface.plan.PlanWeekUiState
 import com.bbpillow.haku.surface.tasks.TasksUiState
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -47,6 +50,8 @@ internal fun PlanTab(
   var weekState by remember { mutableStateOf<PlanWeekUiState?>(null) }
   var monthState by remember { mutableStateOf<PlanMonthUiState?>(null) }
   val offersVersion by graph.offersVersion.collectAsState()
+  val decisionsHandler = rememberOfferDecisionHandler(graph)
+  var snoozeVersion by remember { mutableIntStateOf(0) }
   var resumes by remember { mutableIntStateOf(0) }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   DisposableEffect(lifecycle) {
@@ -58,7 +63,11 @@ internal fun PlanTab(
   val context = LocalContext.current
   val appContext = context.applicationContext
 
-  LaunchedEffect(tasksVersion, weekOffset, monthOffset, calendarMode, offersVersion, resumes) {
+  LaunchedEffect(decisionsHandler.message) {
+    decisionsHandler.message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+  }
+
+  LaunchedEffect(tasksVersion, weekOffset, monthOffset, calendarMode, offersVersion, snoozeVersion, resumes) {
     val now = System.currentTimeMillis()
     val loaded = graph.safeIo {
       syncCalendar(now)
@@ -108,6 +117,25 @@ internal fun PlanTab(
       calendarModeName = PlanCalendarMode.WEEK.name
     },
     loadDetail = { eventId -> withContext(Dispatchers.IO) { CalendarReader.readDetail(appContext, eventId) } },
+    onAcceptSuggestion = { item ->
+      scope.launch {
+        val scheduled = graph.safeIo {
+          planWeek.scheduleSuggestion(item, System.currentTimeMillis(), UUID.randomUUID().toString())
+        }
+        if (scheduled != null) graph.offersVersion.update { it + 1 } else context.toastNotSaved()
+      }
+    },
+    onSnoozeSuggestion = { item ->
+      scope.launch {
+        if (graph.safeIo { planWeek.snoozeSuggestion(item, System.currentTimeMillis()) } == true) {
+          snoozeVersion++
+        } else {
+          context.toastNotSaved()
+        }
+      }
+    },
+    onAcceptOffer = decisionsHandler.onConfirm,
+    onDeclineOffer = decisionsHandler.onDismiss,
     contentPadding = contentPadding,
   )
 }

@@ -186,6 +186,7 @@ import com.bbpillow.haku.thinking.context.VectorSemanticTier
 import com.bbpillow.haku.thinking.prep.BriefMetricsStore
 import com.bbpillow.haku.thinking.prep.NotificationCueStore
 import com.bbpillow.haku.thinking.prep.ReplyContextResolver
+import com.bbpillow.haku.thinking.prep.SuggestionSnoozeStore
 import com.bbpillow.haku.thinking.summary.EveningSummaryStore
 import java.io.File
 import java.util.TimeZone
@@ -446,6 +447,8 @@ class AppGraph(val app: Application) {
     val notificationCues = NotificationCueStore(db)
     /** Aggregate counters per brief kind (no text, no timestamps), cleared by forget-everything. */
     val briefMetrics = BriefMetricsStore(db)
+    /** Snoozed free-time task suggestions, cleared by forget-everything. */
+    val suggestionSnoozes = SuggestionSnoozeStore(db)
     /** P3.7 the user's tasks: done ones go after 30 days, all of them with forget-everything. */
     val tasks = TaskStore(db)
     /** M2 page attachments: sealed files in app-private storage (never external), PDF text via PdfBox, DOCX/XLSX/TXT via core. */
@@ -520,7 +523,7 @@ class AppGraph(val app: Application) {
     val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks, goals)
     val notes = NotesPresenter(diary, tz, tasks, events)
     val workspace = WorkspacePresenter(pages, diary, tz, tasks, events, goals, newId = { UUID.randomUUID().toString() })
-    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz, ::readLookaheadCalendar)
+    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz, suggestionSnoozes, ::readLookaheadCalendar)
     val placeNames = PlacesPresenter(places, events, diary, tz)
     /** P5.3 standing intentions (INTENTIONS.md): chat adds them, capture and typed notes fire them. */
     val intents = IntentService(memory, places, pipeline)
@@ -538,7 +541,7 @@ class AppGraph(val app: Application) {
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
       memory,
-      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics),
+      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics, suggestionSnoozes = suggestionSnoozes),
       connections, tz,
       diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, System::currentTimeMillis,
     )
@@ -703,7 +706,12 @@ class AppGraph(val app: Application) {
     } else {
       known
     }
-    if (record?.status == ActionStatus.DONE) forgetOffer(id)
+    if (record?.status == ActionStatus.DONE) {
+      offer?.dedupeKey?.takeIf { it.startsWith(SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX) }
+        ?.removePrefix(SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX)
+        ?.let { key -> safeIo { suggestionSnoozes.snooze(key, offer.endUtcMs) } }
+      forgetOffer(id)
+    }
     record
   }
 
@@ -796,6 +804,13 @@ class AppGraph(val app: Application) {
 
   /** The user's tap on [ไม่ใช่], from Home or the heads-up. */
   suspend fun dismissOffer(id: String) = offerLock.withLock {
+    val offer = safeIo { pendingOffers.find(id) }
+    offer?.dedupeKey?.takeIf { it.startsWith(SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX) }
+      ?.removePrefix(SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX)
+      ?.let { key ->
+        val until = System.currentTimeMillis() + SuggestionSnoozeStore.DEFAULT_SNOOZE_MS
+        safeIo { suggestionSnoozes.snooze(key, until) }
+      }
     actionGate.dismiss(id)
     forgetOffer(id)
   }

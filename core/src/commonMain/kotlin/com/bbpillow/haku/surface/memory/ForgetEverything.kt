@@ -22,6 +22,7 @@ import com.bbpillow.haku.surface.widget.WidgetConfigRepository
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.thinking.prep.BriefMetricsRepository
 import com.bbpillow.haku.thinking.prep.NotificationCueRepository
+import com.bbpillow.haku.thinking.prep.SuggestionSnoozeRepository
 import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 import com.bbpillow.haku.capture.EventMarkRepository
 import com.bbpillow.haku.goal.GoalRepository
@@ -82,6 +83,8 @@ class ForgetEverything(
   private val notificationCues: NotificationCueRepository? = null,
   /** Daily brief metrics counters; null only in older tests. */
   private val briefMetrics: BriefMetricsRepository? = null,
+  /** Snoozed free-time suggestions; null only in older tests. */
+  private val suggestionSnoozes: SuggestionSnoozeRepository? = null,
 ) {
   /** Returns how many capture events were erased. */
   fun run(): Int {
@@ -110,6 +113,7 @@ class ForgetEverything(
     recoveryCode?.clear()
     notificationCues?.clear()
     briefMetrics?.clear()
+    suggestionSnoozes?.clear()
     memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
     val cleared = p.copy(

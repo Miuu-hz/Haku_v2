@@ -38,6 +38,13 @@ data class PrepItem(
   val ref: PrepSourceRef,
 )
 
+data class PrepFreeSuggestion(
+  val day: String,
+  val freeStartMinute: Int,
+  val freeEndMinute: Int,
+  val suggestion: FreeTimeSuggestion,
+)
+
 data class TomorrowPrepInput(
   val nowUtcMs: Long,
   val tzOffsetMinutes: Int,
@@ -47,6 +54,7 @@ data class TomorrowPrepInput(
   val intentions: List<Intention> = emptyList(),
   val cues: List<NotificationCueRecord> = emptyList(),
   val calendarReadable: Boolean = true,
+  val snoozedSuggestionKeys: Set<String> = emptySet(),
 )
 
 data class TomorrowPrepPlan(
@@ -59,12 +67,13 @@ data class TomorrowPrepPlan(
   val nextWeekItems: List<PrepItem>,
   val surfacedCueIds: List<String>,
   val calendarReadable: Boolean = true,
+  val freeSuggestions: List<PrepFreeSuggestion> = emptyList(),
 ) {
   val allRefs: List<PrepSourceRef>
     get() = (scheduleItems + priorityItems + upcomingItems + nextWeekItems).map { it.ref }
 
   val isEmpty: Boolean
-    get() = scheduleItems.isEmpty() && priorityItems.isEmpty() && upcomingItems.isEmpty() && nextWeekItems.isEmpty()
+    get() = scheduleItems.isEmpty() && priorityItems.isEmpty() && upcomingItems.isEmpty() && nextWeekItems.isEmpty() && freeSuggestions.isEmpty()
 }
 
 /**
@@ -83,6 +92,7 @@ object TomorrowPrepSelector {
   const val MAX_NEXT_WEEK_SUNDAY = 3
   const val MAX_NEXT_WEEK_OTHER = 2
   const val MAX_OVERDUE_ITEMS = 1
+  const val MAX_FREE_SUGGESTIONS = 2
   const val MAX_OVERDUE_MS = 14L * 86_400_000L
   const val MAX_ALL_DAY_DAYS = 366
   const val STALE_DELEGATED_MS = 24L * 3_600_000L
@@ -261,6 +271,13 @@ object TomorrowPrepSelector {
       .map { it.ref.refId }
       .distinct()
 
+    val freeSuggestions = selectFreeSuggestions(
+      input = input,
+      today = today,
+      openTasks = openTasks,
+      activeOffers = activeOffers,
+    )
+
     return TomorrowPrepPlan(
       today = today,
       tomorrow = tomorrow,
@@ -271,7 +288,48 @@ object TomorrowPrepSelector {
       nextWeekItems = nextWeekItems,
       surfacedCueIds = surfacedCueIds,
       calendarReadable = input.calendarReadable,
+      freeSuggestions = freeSuggestions,
     )
+  }
+
+  private fun selectFreeSuggestions(
+    input: TomorrowPrepInput,
+    today: String,
+    openTasks: List<TaskRecord>,
+    activeOffers: List<PendingOfferRecord>,
+  ): List<PrepFreeSuggestion> {
+    if (!input.calendarReadable || openTasks.isEmpty()) return emptyList()
+    val calBusy = input.calendar
+      .filter { !it.allDay }
+      .map { row -> row.startUtcMs to (row.endUtcMs?.takeIf { it > row.startUtcMs } ?: (row.startUtcMs + 60 * MIN_MS)) }
+    val busy = calBusy + FreeSlotFinder.busyFromCalendar(emptyList(), activeOffers)
+    val offeredKeys = activeOffers.mapNotNull { offer ->
+      offer.dedupeKey.takeIf { it.startsWith(SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX) }
+        ?.removePrefix(SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX)
+    }
+    val usedKeys = (input.snoozedSuggestionKeys + offeredKeys).toMutableSet()
+    val out = mutableListOf<PrepFreeSuggestion>()
+    for (day in (1..8).map { plusDays(today, it) }) {
+      if (out.size >= MAX_FREE_SUGGESTIONS) break
+      val freeDay = FreeSlotFinder.find(day = day, busy = busy, tzOffsetMinutes = input.tzOffsetMinutes)
+      if (freeDay.slots.isEmpty()) continue
+      val picked = FreeTimeSuggester.suggest(
+        freeDay = freeDay,
+        tasks = openTasks,
+        nowUtcMs = input.nowUtcMs,
+        tzOffsetMinutes = input.tzOffsetMinutes,
+        snoozedKeys = usedKeys,
+        max = MAX_FREE_SUGGESTIONS - out.size,
+      )
+      for (suggestion in picked) {
+        val parent = freeDay.slots.firstOrNull {
+          it.startMinute <= suggestion.slot.startMinute && suggestion.slot.endMinute <= it.endMinute
+        } ?: suggestion.slot
+        out += PrepFreeSuggestion(day, parent.startMinute, parent.endMinute, suggestion)
+        usedKeys.add(suggestion.key)
+      }
+    }
+    return out
   }
 
   fun calendarDaysOf(row: CalendarRowInput, tzOffsetMinutes: Int): List<String> {

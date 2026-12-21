@@ -35,7 +35,7 @@ object TomorrowPrepComposer {
       append(opener)
       if (!plan.calendarReadable) {
         append("\n\n").append(UNREADABLE_CALENDAR_NOTE)
-      } else if (plan.scheduleItems.isEmpty() && plan.priorityItems.isEmpty()) {
+      } else if (plan.scheduleItems.isEmpty() && plan.priorityItems.isEmpty() && plan.freeSuggestions.isEmpty()) {
         append("\n\n").append(TOMORROW_CLEAR_NOTE)
       }
 
@@ -76,6 +76,13 @@ object TomorrowPrepComposer {
           append("\n- ").append(dayPrefix).append(item.title).append(" [").append(item.ref.label).append(']')
         }
       }
+
+      if (plan.freeSuggestions.isNotEmpty()) {
+        append("\n\nช่วงว่าง:")
+        for (item in plan.freeSuggestions) {
+          append("\n- ").append(formatFreeSuggestionLine(item, plan.tomorrow))
+        }
+      }
     }
 
     return TomorrowPrepOutput(
@@ -84,5 +91,22 @@ object TomorrowPrepComposer {
       refs = plan.allRefs,
       surfacedCueIds = plan.surfacedCueIds,
     )
+  }
+
+  private fun formatFreeSuggestionLine(item: PrepFreeSuggestion, tomorrow: String): String {
+    val dayPrefix = if (item.day == tomorrow) {
+      "พรุ่งนี้"
+    } else {
+      "${ThaiDateFormat.shortWeekday(item.day)} ${ThaiDateFormat.shortDate(item.day)} "
+    }
+    val freeSpan = "${formatMinute(item.freeStartMinute)}–${formatMinute(item.freeEndMinute)}"
+    val blockSpan = "${formatMinute(item.suggestion.slot.startMinute)}–${formatMinute(item.suggestion.slot.endMinute)}"
+    return "${dayPrefix}ว่าง $freeSpan · เสนอ ${item.suggestion.title} $blockSpan"
+  }
+
+  private fun formatMinute(minute: Int): String {
+    val h = (minute / 60).toString().padStart(2, '0')
+    val m = (minute % 60).toString().padStart(2, '0')
+    return "$h:$m"
   }
 }

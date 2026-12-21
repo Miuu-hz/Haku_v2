@@ -144,13 +144,17 @@ internal fun PlanCalendarWeekSection(
   bottomScrollPadding: Dp = 0.dp,
   showHeader: Boolean = true,
   loadDetail: suspend (Long) -> CalendarEventDetail? = { null },
+  onAcceptSuggestion: (PlanCalendarItem) -> Unit = {},
+  onSnoozeSuggestion: (PlanCalendarItem) -> Unit = {},
+  onAcceptOffer: (String) -> Unit = {},
+  onDeclineOffer: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var detail by remember { mutableStateOf<Pair<PlanDayUi, PlanCalendarItem>?>(null) }
   val onItemClick: (PlanDayUi, PlanCalendarItem) -> Unit = { day, item ->
     when (item.kind) {
       PlanItemKind.TASK -> onOpenTask(item.id)
-      PlanItemKind.APPOINTMENT, PlanItemKind.OFFER -> detail = day to item
+      PlanItemKind.APPOINTMENT, PlanItemKind.OFFER, PlanItemKind.SUGGESTION -> detail = day to item
     }
   }
 
@@ -198,6 +202,10 @@ internal fun PlanCalendarWeekSection(
       item = item,
       tzOffsetMinutes = weekState.tzOffsetMinutes,
       loadDetail = loadDetail,
+      onAcceptSuggestion = onAcceptSuggestion,
+      onSnoozeSuggestion = onSnoozeSuggestion,
+      onAcceptOffer = onAcceptOffer,
+      onDeclineOffer = onDeclineOffer,
       onDismiss = { detail = null },
     )
   }
@@ -405,7 +413,9 @@ private fun WeekGridBlock(
   modifier: Modifier = Modifier,
   showTitle: Boolean = true,
 ) {
-  val isOffer = item.kind == PlanItemKind.OFFER || item.tone == PlanItemTone.OFFERED
+  val isOffer = item.kind == PlanItemKind.OFFER ||
+    item.kind == PlanItemKind.SUGGESTION ||
+    item.tone == PlanItemTone.OFFERED
   val isTask = item.kind == PlanItemKind.TASK
   val tone = toneOf(item.tone)
   val colors = itemColors(item, tone)
@@ -667,7 +677,7 @@ private fun PlanCalendarItemBlock(
         }
       }
     }
-    PlanItemKind.OFFER -> {
+    PlanItemKind.OFFER, PlanItemKind.SUGGESTION -> {
       HakuCallout(
         modifier = Modifier
           .fillMaxWidth()
@@ -732,7 +742,7 @@ internal fun PlanCalendarLegendItems(
 @Composable
 internal fun PlanCalendarOfferHint(modifier: Modifier = Modifier) {
   Text(
-    text = "ข้อเสนอของ Haku ยืนยันหรือปฏิเสธได้ที่หน้า วันนี้ หรือ ตามงาน",
+    text = "แตะข้อเสนอของ Haku เพื่อจัดการได้ทันที",
     style = MaterialTheme.typography.bodySmall,
     color = HakuColors.Muted,
     modifier = modifier.padding(horizontal = 4.dp),
