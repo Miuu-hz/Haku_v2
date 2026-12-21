@@ -12,7 +12,7 @@ class ExternalConsentReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val id = intent.getStringExtra(ExternalConsentNotifier.EXTRA_REQUEST_ID) ?: return
     val action = intent.action ?: return
-    if (action != ExternalConsentNotifier.ACTION_ALLOW_ONCE && action != ExternalConsentNotifier.ACTION_ALLOW_HOUR && action != ExternalConsentNotifier.ACTION_DENY) return
+    if (action !in ACTIONS) return
     val app = context.applicationContext
     val pending = goAsync()
     (app as HakuApplication).graph.scope.launch {
@@ -22,6 +22,7 @@ class ExternalConsentReceiver : BroadcastReceiver() {
           when (action) {
             ExternalConsentNotifier.ACTION_ALLOW_ONCE -> externalGateway.allowOnce(id)
             ExternalConsentNotifier.ACTION_ALLOW_HOUR -> externalGateway.allowFor(id, HOUR_MS)
+            ExternalConsentNotifier.ACTION_ALLOW_TODAY -> externalGateway.allowToday(id)
             else -> externalGateway.deny(id)
           }
         }
@@ -35,5 +36,11 @@ class ExternalConsentReceiver : BroadcastReceiver() {
 
   private companion object {
     const val HOUR_MS = 60 * 60 * 1000L
+    val ACTIONS = setOf(
+      ExternalConsentNotifier.ACTION_ALLOW_ONCE,
+      ExternalConsentNotifier.ACTION_ALLOW_HOUR,
+      ExternalConsentNotifier.ACTION_ALLOW_TODAY,
+      ExternalConsentNotifier.ACTION_DENY,
+    )
   }
 }

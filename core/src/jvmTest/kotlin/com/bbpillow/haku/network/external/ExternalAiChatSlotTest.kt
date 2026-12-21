@@ -169,7 +169,7 @@ class ExternalAiChatSlotTest {
     val a = ExternalClientIdentity(uuidA, "Claude")
     val b = ExternalClientIdentity(uuidB, "ChatGPT")
     assertEquals(ExternalOutcome.NEEDS_CONSENT, callChat(g, "list_items", args, a).outcome)
-    assertTrue(g.allowFor("$chatA:all:list_items", hour))
+    assertTrue(g.allowFor("$chatA:all:read", hour))
     assertEquals(ExternalOutcome.OK, callChat(g, "list_items", args, a).outcome)
     assertEquals(ExternalOutcome.NEEDS_CONSENT, callChat(g, "list_items", args, b).outcome)
     assertEquals("แชท AI · Claude", store.connection(chatA)!!.label)
@@ -207,7 +207,7 @@ class ExternalAiChatSlotTest {
     val g = setupBoth()
     val args = ExternalToolArgs(project = "all")
     callChat(g, "list_items", args)
-    g.allowFor("$chatA:all:list_items", hour)
+    g.allowFor("$chatA:all:read", hour)
     callChat(g, "propose_note", ExternalToolArgs(project = "all", text = "ก"))
     assertEquals(1, store.consentRequests().size)
     store.revokeConnection(chatA)
@@ -277,7 +277,7 @@ class ExternalAiChatSlotTest {
     callChat(g, "list_items", args, ExternalClientIdentity(uuidA, "A"))
     callChat(g, "list_items", args, ExternalClientIdentity(uuidB, "B"))
     g.call(desktop, "list_items", args)
-    g.allowFor("$chatA:all:list_items", hour)
+    g.allowFor("$chatA:all:read", hour)
     g.allowFor("$desktop:all:list_items", hour)
     g.clearSlotGrants(PcLinkSlot.AI_CHAT)
     assertTrue(store.consentRequests().none { PcLinkSlot.byConnectionId(it.connectionId) == PcLinkSlot.AI_CHAT })
@@ -319,5 +319,54 @@ class ExternalAiChatSlotTest {
     assertEquals("แชท AI · Claude", externalSourceLabel(chatA, labels))
     assertEquals("ไม่ทราบที่มา", externalSourceLabel(chatB, labels))
     assertEquals("ไม่ทราบที่มา", externalSourceLabel("whatever", emptyMap()))
+  }
+
+  // --- one read consent per chat ---
+
+  @Test fun chatReadToolsShareOneRequestAndOneGrant() {
+    val prompts = mutableListOf<ExternalConsentPromptOutput>()
+    val g = setupBoth { prompts += it }
+    val all = ExternalToolArgs(project = "all")
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, callChat(g, "list_items", all).outcome)
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, callChat(g, "search", all.copy(query = "ก")).outcome)
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, callChat(g, "retrieve_context", all.copy(question = "ก")).outcome)
+    assertEquals(1, prompts.size, "one question asks once")
+    assertTrue(prompts.single().chatRead)
+    assertEquals("$chatA:all:read", store.consentRequests().single().id)
+    assertTrue(store.consentRequests().single().summary.contains(ExternalConsentText.CHAT_READ_PHRASE))
+    assertTrue(g.allowFor("$chatA:all:read", hour))
+    assertEquals(ExternalOutcome.OK, callChat(g, "list_items", all).outcome)
+    assertEquals(ExternalOutcome.OK, callChat(g, "list_items", all).outcome)
+    assertEquals(ExternalOutcome.OK, callChat(g, "search", all.copy(query = "ก")).outcome)
+    // proposing is still its own question
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, callChat(g, "propose_note", all.copy(text = "ก")).outcome)
+    assertFalse(prompts.last().chatRead)
+  }
+
+  @Test fun allowOnceOnAChatReadDoesNotStopAfterOneCall() {
+    val g = setupBoth()
+    val all = ExternalToolArgs(project = "all")
+    callChat(g, "list_items", all)
+    assertTrue(g.allowOnce("$chatA:all:read"))
+    repeat(3) { assertEquals(ExternalOutcome.OK, callChat(g, "list_items", all).outcome) }
+    rig.now += ExternalMemoryGateway.ONCE_WINDOW_MS
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, callChat(g, "list_items", all).outcome)
+  }
+
+  @Test fun desktopStillAsksPerTool() {
+    val g = setupBoth()
+    val all = ExternalToolArgs(project = "all")
+    g.call(desktop, "list_items", all)
+    g.call(desktop, "search", all.copy(query = "ก"))
+    assertEquals(setOf("$desktop:all:list_items", "$desktop:all:search"), store.consentRequests().map { it.id }.toSet())
+  }
+
+  @Test fun allowTodayLastsUntilLocalMidnight() {
+    val day = 86_400_000L
+    assertEquals(day, ExternalMemoryGateway.msUntilLocalDayEnd(0L, 0))
+    assertEquals(day - 1, ExternalMemoryGateway.msUntilLocalDayEnd(1L, 0))
+    // 17:00 UTC is 00:00 in UTC+7
+    assertEquals(day, ExternalMemoryGateway.msUntilLocalDayEnd(17 * 3_600_000L, 7 * 60))
+    assertEquals(3_600_000L, ExternalMemoryGateway.msUntilLocalDayEnd(16 * 3_600_000L, 7 * 60))
   }
 }

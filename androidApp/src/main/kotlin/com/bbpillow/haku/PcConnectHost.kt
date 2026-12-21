@@ -212,6 +212,7 @@ internal fun PcConnectHost(
     onAllowOnce = { id -> decideConsent(id) { externalGateway.allowOnce(id) } },
     onAllowHour = { id -> decideConsent(id) { externalGateway.allowFor(id, CONSENT_HOUR_MS) } },
     onDeny = { id -> decideConsent(id) { externalGateway.deny(id) } },
+    onAllowToday = { id -> decideConsent(id) { externalGateway.allowToday(id) } },
     onAcceptProposal = { noteId ->
       if (noteId !in busyProposalIds) {
         busyProposalIds = busyProposalIds + noteId

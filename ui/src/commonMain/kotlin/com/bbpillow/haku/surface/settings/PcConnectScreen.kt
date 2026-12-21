@@ -39,6 +39,7 @@ import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.network.external.AiChatService
 import com.bbpillow.haku.network.external.AiChatSetupStage
 import com.bbpillow.haku.network.external.CloudMemoryOptions
+import com.bbpillow.haku.network.external.ExternalMemoryGateway
 import com.bbpillow.haku.network.external.ExternalAccessLogRecord
 import com.bbpillow.haku.network.external.ExternalConsentRequestRecord
 import com.bbpillow.haku.network.external.ExternalOutcome
@@ -182,6 +183,7 @@ fun PcConnectScreen(
   onAllowOnce: (String) -> Unit,
   onAllowHour: (String) -> Unit,
   onDeny: (String) -> Unit,
+  onAllowToday: (String) -> Unit = {},
   onAcceptProposal: (String) -> Unit = {},
   onRejectProposal: (String) -> Unit = {},
   onBack: () -> Unit,
@@ -220,7 +222,7 @@ fun PcConnectScreen(
       PcLinkSection(state = aiChatState, actions = aiChatActions, texts = AI_CHAT_TEXTS, onAddAiChat = aiChatSetupActions?.onAdd)
       aiChatSetupActions?.let {
         AiChatSeeCard(aiChatState.aiChatMemory, it.onMemoryOptions)
-        AiChatSetupDialog(aiChatState.aiChatSetup, it)
+        AiChatSetupDialog(aiChatState.aiChatSetup, it, aiChatState.aiChatMemory)
       }
       AiChatClientsCard(aiChatState.aiChatClients, tzOffsetMinutes, onRevokeClient)
     }
@@ -241,6 +243,7 @@ fun PcConnectScreen(
           tzOffsetMinutes = tzOffsetMinutes,
           onAllowOnce = { onAllowOnce(req.id) },
           onAllowHour = { onAllowHour(req.id) },
+          onAllowToday = { onAllowToday(req.id) },
           onDeny = { onDeny(req.id) },
         )
       }
@@ -315,7 +318,7 @@ private fun AiChatSeeCard(options: CloudMemoryOptions, onChange: (CloudMemoryOpt
 }
 
 @Composable
-private fun SeeRow(title: String, line: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SeeRow(title: String, line: String, checked: Boolean, onChange: (Boolean) -> Unit) {
   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Text(title, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
@@ -632,8 +635,10 @@ private fun PendingRequestCard(
   tzOffsetMinutes: Int,
   onAllowOnce: () -> Unit,
   onAllowHour: () -> Unit,
+  onAllowToday: () -> Unit,
   onDeny: () -> Unit,
 ) {
+  val chatRead = ExternalMemoryGateway.isChatRead(req.connectionId, req.tool)
   SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Orange) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -649,8 +654,13 @@ private fun PendingRequestCard(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        CapsuleButton(text = "อนุญาตครั้งเดียว", onClick = onAllowOnce)
-        CapsuleButton(text = "อนุญาต 1 ชม.", onClick = onAllowHour)
+        if (chatRead) {
+          CapsuleButton(text = "อนุญาต 1 ชม.", onClick = onAllowHour)
+          CapsuleButton(text = "อนุญาตวันนี้", onClick = onAllowToday)
+        } else {
+          CapsuleButton(text = "อนุญาตครั้งเดียว", onClick = onAllowOnce)
+          CapsuleButton(text = "อนุญาต 1 ชม.", onClick = onAllowHour)
+        }
         CapsuleButton(text = "ไม่อนุญาต", onClick = onDeny, outline = true)
       }
     }

@@ -11,7 +11,10 @@ data class ExternalConsentPromptOutput(
   val publicBody: String,
   /** True when the answer goes to an AI service on the internet: the notification needs an unlocked phone to allow. */
   val cloud: Boolean = false,
-)
+) {
+  /** The AI chat's single read consent: answered with "1 hour" or "today", never "once". */
+  val chatRead: Boolean get() = cloud && ExternalTool.byName(tool)?.grantScope() == ExternalGrantRecord.SCOPE_READ
+}
 
 /** The Thai texts of the consent notification and pending-request summary (pure, so tested). */
 object ExternalConsentText {
@@ -19,8 +22,12 @@ object ExternalConsentText {
   const val MAX_QUERY_CHARS = 80
   private val LINE_BREAKS = Regex("[\\r\\n]+")
 
-  fun summaryLine(connectionLabel: String, projectName: String, tool: ExternalTool, query: String = ""): String =
-    "$connectionLabel ${actionPhrase(projectName, tool, query)}"
+  fun summaryLine(connectionLabel: String, projectName: String, tool: ExternalTool, query: String = "", cloud: Boolean = false): String =
+    if (cloud && tool.grantScope() == ExternalGrantRecord.SCOPE_READ) "$connectionLabel $CHAT_READ_PHRASE"
+    else "$connectionLabel ${actionPhrase(projectName, tool, query)}"
+
+  /** An AI chat asks once for all reads: one answer lets it list, search and read every unlocked note. */
+  const val CHAT_READ_PHRASE = "ขออ่านบันทึกและความจำของคุณใน Haku (ไม่รวมหน้าที่ล็อก)"
 
   const val CLOUD_NOTICE = "ข้อมูลที่อนุญาตจะถูกส่งให้ AI บนอินเทอร์เน็ต\nถ้าอนุญาตภายในประมาณ 1 นาที แชทจะทำต่อเอง ถ้าไม่ทัน ให้ถามใหม่"
 
@@ -32,7 +39,8 @@ object ExternalConsentText {
     query: String,
     cloud: Boolean = false,
   ): ExternalConsentPromptOutput {
-    val what = actionPhrase(projectName, tool, query)
+    val first = actionPhrase(projectName, tool, query)
+    val what = if (cloud && tool.grantScope() == ExternalGrantRecord.SCOPE_READ) "$CHAT_READ_PHRASE\nคำขอแรก: $first" else first
     return ExternalConsentPromptOutput(
       requestId, connectionLabel, projectName, tool.toolName,
       title = "$connectionLabel ขอเข้าถึงข้อมูลของคุณ",

@@ -35,6 +35,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.bbpillow.haku.network.external.AI_CHAT_LABEL_MAX
 import com.bbpillow.haku.network.external.AiChatService
 import com.bbpillow.haku.network.external.AiChatSetupStage
+import com.bbpillow.haku.network.external.CloudMemoryOptions
 import com.bbpillow.haku.network.external.ConnectCodeView
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.theme.HakuColors
@@ -45,7 +46,7 @@ private const val TICK_MS = 1_000L
 
 /** The "เพิ่มแชท AI" sheet. Secure window: no screenshots or recents while a connect code may be on screen. */
 @Composable
-internal fun AiChatSetupDialog(stage: AiChatSetupStage, actions: AiChatSetupActions) {
+internal fun AiChatSetupDialog(stage: AiChatSetupStage, actions: AiChatSetupActions, memory: CloudMemoryOptions) {
   if (stage is AiChatSetupStage.Closed) return
   Dialog(
     onDismissRequest = actions.onClose,
@@ -63,7 +64,7 @@ internal fun AiChatSetupDialog(stage: AiChatSetupStage, actions: AiChatSetupActi
         Text("เพิ่มแชท AI", style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink)
         when (stage) {
           AiChatSetupStage.Closed -> Unit
-          AiChatSetupStage.Choosing -> ChoosePart(actions)
+          AiChatSetupStage.Choosing -> ChoosePart(actions, memory)
           AiChatSetupStage.Working -> WorkingPart(actions.onClose)
           is AiChatSetupStage.Showing -> ResultPart(stage, actions)
           is AiChatSetupStage.Joined -> {
@@ -88,7 +89,7 @@ private fun AiChatService.title() = when (this) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChoosePart(actions: AiChatSetupActions) {
+private fun ChoosePart(actions: AiChatSetupActions, memory: CloudMemoryOptions) {
   var picked by rememberSaveable { mutableStateOf(AiChatService.CLAUDE) }
   var name by rememberSaveable { mutableStateOf("") }
   Text("เลือกแชท AI ที่จะเชื่อมกับ Haku", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
@@ -106,6 +107,13 @@ private fun ChoosePart(actions: AiChatSetupActions) {
       singleLine = true,
       textStyle = MaterialTheme.typography.bodyMedium,
     )
+  }
+  Text("ให้แชท AI เห็นอะไรเพิ่ม (ใช้กับแชท AI ทุกตัว เนื้อหาที่เปิดจะถูกส่งให้บริษัทเจ้าของแชท เปลี่ยนได้ภายหลัง)", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+  SeeRow("ความจำเกี่ยวกับตัวคุณ", "สิ่งที่ Haku จดจำเกี่ยวกับคุณ เช่น ความสนใจและโครงการ", memory.core) {
+    actions.onMemoryOptions(memory.copy(core = it))
+  }
+  SeeRow("ไดอารีรายวัน", "สิ่งที่ Haku จดให้เองในแต่ละวัน", memory.daily) {
+    actions.onMemoryOptions(memory.copy(daily = it))
   }
   Text(
     "ต่อไปมือถือจะให้ปลดล็อกเครื่องก่อน แล้วจึงขอรหัสเชื่อมต่อ",

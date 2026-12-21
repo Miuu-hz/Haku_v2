@@ -189,8 +189,9 @@ class ExternalMemoryGateway(
         if (!args.waiting) {
           return@run needConsent(conn, project, tool, args, now)
         }
+        val key = consentKey(conn.id, tool.toolName)
         val pending = repo.consentRequests().firstOrNull {
-          it.connectionId == conn.id && it.projectId == project.id && it.tool == tool.toolName
+          it.connectionId == conn.id && it.projectId == project.id && consentKey(it.connectionId, it.tool) == key
         }
         if (pending != null) {
           return@run ExternalToolOutput(
@@ -334,14 +335,16 @@ class ExternalMemoryGateway(
   fun allow(requestId: String, once: Boolean, durationMs: Long): Boolean {
     val req = repo.consentRequests().firstOrNull { it.id == requestId } ?: return false
     val tool = ExternalTool.byName(req.tool) ?: return false
+    // an AI chat's read consent covers every read tool, so "once" would only let one of its calls through
+    val oneCall = once && consentKey(req.connectionId, req.tool) != CHAT_READ_KEY
     repo.putGrant(
       ExternalGrantRecord(
         connectionId = req.connectionId,
         projectId = req.projectId,
         untilEpochMs = clock() + durationMs,
-        once = once,
+        once = oneCall,
         scope = tool.grantScope(),
-        allowedTool = if (once) req.tool else null,
+        allowedTool = if (oneCall) req.tool else null,
       ),
     )
     repo.removeConsentRequest(requestId)
@@ -353,6 +356,9 @@ class ExternalMemoryGateway(
 
   /** "Allow for a while": any number of calls until [durationMs] has passed. */
   fun allowFor(requestId: String, durationMs: Long): Boolean = allow(requestId, once = false, durationMs = durationMs)
+
+  /** "Allow for today": until the end of the user's local day. */
+  fun allowToday(requestId: String): Boolean = allowFor(requestId, msUntilLocalDayEnd(clock(), tzOffsetMinutes))
 
   /** False = unknown or already answered. */
   fun deny(requestId: String): Boolean {
@@ -380,7 +386,9 @@ class ExternalMemoryGateway(
     val mine = repo.projects().filter { it.id in conn.projectIds }
     if (mine.isEmpty()) return ok("No projects are shared with you yet.")
     val body = mine.joinToString("\n") { "[${it.id}] ${it.name} · access: ${it.access.name}" }
-    return ok(cut("Projects the user shared with you:\n$body"))
+    // ponytail: a hint in the result, since only the gateway server sets MCP instructions
+    val hint = if (PcLinkSlot.byConnectionId(conn.id)?.cloud == true) "\nFor a question about the user or what Haku remembers, call retrieve_context first." else ""
+    return ok(cut("Projects the user shared with you:\n$body$hint"))
   }
 
   private fun listItems(
@@ -595,10 +603,11 @@ class ExternalMemoryGateway(
     args: ExternalToolArgs,
     now: Long,
   ): ExternalToolOutput {
-    val requestId = "${conn.id}:${project.id}:${tool.toolName}"
+    val key = consentKey(conn.id, tool.toolName)
+    val requestId = "${conn.id}:${project.id}:$key"
     val requests = repo.consentRequests()
     val pending = requests.firstOrNull {
-      it.connectionId == conn.id && it.projectId == project.id && it.tool == tool.toolName
+      it.connectionId == conn.id && it.projectId == project.id && consentKey(it.connectionId, it.tool) == key
     }
     val cloud = PcLinkSlot.byConnectionId(conn.id)?.cloud == true
     // all AI chats together: a compromised server must not bury the phone in consent notifications
@@ -615,7 +624,7 @@ class ExternalMemoryGateway(
       repo.addConsentRequest(
         ExternalConsentRequestRecord(
           requestId, conn.id, project.id, tool.toolName,
-          ExternalConsentText.summaryLine(conn.label, project.name, tool, query), now,
+          ExternalConsentText.summaryLine(conn.label, project.name, tool, query, cloud), now,
         ),
       )
       onConsentRequested(
@@ -666,6 +675,23 @@ class ExternalMemoryGateway(
   )
 
   companion object {
+    /** One consent request (and grant) of an AI chat covers all its read tools, so one question asks once. */
+    const val CHAT_READ_KEY = "read"
+    private const val DAY_MS = 24 * 60 * 60 * 1000L
+
+    /** True when [toolName] from connection [connectionId] is asked through the AI chat's single read consent. */
+    fun isChatRead(connectionId: String, toolName: String): Boolean =
+      PcLinkSlot.byConnectionId(connectionId)?.cloud == true &&
+        ExternalTool.byName(toolName)?.grantScope() == ExternalGrantRecord.SCOPE_READ
+
+    /** The key that groups consent requests: the AI chat's reads share [CHAT_READ_KEY], everything else asks per tool. */
+    fun consentKey(connectionId: String, toolName: String): String = if (isChatRead(connectionId, toolName)) CHAT_READ_KEY else toolName
+
+    fun msUntilLocalDayEnd(nowMs: Long, tzOffsetMinutes: Int): Long {
+      val local = nowMs + tzOffsetMinutes * 60_000L
+      return DAY_MS - local.mod(DAY_MS)
+    }
+
     /** How long an "allow once" stays usable if the outside AI does not come back. */
     const val ONCE_WINDOW_MS = 10 * 60 * 1000L
 

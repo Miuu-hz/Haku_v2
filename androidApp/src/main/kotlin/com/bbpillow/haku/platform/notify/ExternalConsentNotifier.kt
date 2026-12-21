@@ -16,7 +16,8 @@ import com.bbpillow.haku.R
 import com.bbpillow.haku.network.external.ExternalConsentPromptOutput
 
 /**
- * X1b: heads-up "AI ภายนอกขอเข้าถึงข้อมูล" with [อนุญาตครั้งเดียว] [อนุญาต 1 ชม.] [ไม่อนุญาต].
+ * X1b: heads-up "AI ภายนอกขอเข้าถึงข้อมูล" with [อนุญาตครั้งเดียว] [อนุญาต 1 ชม.] [ไม่อนุญาต]; an AI chat's read request
+ * offers [อนุญาต 1 ชม.] [อนุญาตวันนี้] [ไม่อนุญาต] instead.
  * Private on the lock screen (the public version has no content). The buttons carry only the request id; no query text is logged.
  */
 class ExternalConsentNotifier(private val context: Context) {
@@ -51,8 +52,15 @@ class ExternalConsentNotifier(private val context: Context) {
       .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
       // own group: otherwise the system bundles it under the "connected" notice and the buttons need a second tap
       .setGroup("consent:${prompt.requestId}")
-      .addAction(allowAction("อนุญาตครั้งเดียว", ACTION_ALLOW_ONCE, prompt))
-      .addAction(allowAction("อนุญาต 1 ชม.", ACTION_ALLOW_HOUR, prompt))
+      .apply {
+        if (prompt.chatRead) {
+          addAction(allowAction("อนุญาต 1 ชม.", ACTION_ALLOW_HOUR, prompt))
+          addAction(allowAction("อนุญาตวันนี้", ACTION_ALLOW_TODAY, prompt))
+        } else {
+          addAction(allowAction("อนุญาตครั้งเดียว", ACTION_ALLOW_ONCE, prompt))
+          addAction(allowAction("อนุญาต 1 ชม.", ACTION_ALLOW_HOUR, prompt))
+        }
+      }
       .addAction(0, "ไม่อนุญาต", actionIntent(ACTION_DENY, prompt.requestId))
       .build()
     NotificationManagerCompat.from(context).notify(prompt.requestId, NOTIFICATION_ID, notification)
@@ -122,6 +130,7 @@ class ExternalConsentNotifier(private val context: Context) {
 
     internal const val ACTION_ALLOW_ONCE = "com.bbpillow.haku.external.ALLOW_ONCE"
     internal const val ACTION_ALLOW_HOUR = "com.bbpillow.haku.external.ALLOW_HOUR"
+    internal const val ACTION_ALLOW_TODAY = "com.bbpillow.haku.external.ALLOW_TODAY"
     internal const val ACTION_DENY = "com.bbpillow.haku.external.DENY"
     internal const val EXTRA_REQUEST_ID = "requestId"
 
