@@ -54,9 +54,15 @@ class GoalStore(private val db: SQLiteConnection) : GoalRepository {
         "id TEXT PRIMARY KEY, " +
         "area_id TEXT NOT NULL, " +
         "rule TEXT NOT NULL, " +
-        "per_week INTEGER NOT NULL DEFAULT 1 CHECK(per_week BETWEEN 0 AND 7))",
+        "per_week INTEGER NOT NULL DEFAULT 1 CHECK(per_week BETWEEN 0 AND 7), " +
+        "anchor TEXT NULL, " +
+        "tiny TEXT NULL, " +
+        "cue TEXT NULL CHECK(cue IS NULL OR cue IN ('TIME','PLACE','AFTER_APPOINTMENT','UNLOCK')), " +
+        "cue_value TEXT NULL, " +
+        "started_day TEXT NULL)",
     )
     db.execSQL("CREATE INDEX IF NOT EXISTS idx_minimums_area ON minimums(area_id)")
+    migrateMinimumColumns()
     db.execSQL(
       "CREATE TABLE IF NOT EXISTS minimum_hits(" +
         "minimum_id TEXT NOT NULL, " +
@@ -185,17 +191,52 @@ class GoalStore(private val db: SQLiteConnection) : GoalRepository {
     exec("DELETE FROM life_areas WHERE id = ?", listOf(id))
   }
 
-  override fun minimums(areaId: String): List<MinimumRecord> =
-    query("SELECT id, area_id, rule, per_week FROM minimums WHERE area_id = ? ORDER BY id", listOf(areaId)) {
-      MinimumRecord(id = it.getText(0), areaId = it.getText(1), rule = it.getText(2), perWeek = it.getLong(3).toInt())
+  private fun migrateMinimumColumns() {
+    val existing = query("PRAGMA table_info(minimums)", emptyList()) { it.getText(1) }.toSet()
+    fun addIfMissing(name: String, definition: String) {
+      if (name !in existing) db.execSQL("ALTER TABLE minimums ADD COLUMN $name $definition")
     }
+    addIfMissing("anchor", "TEXT NULL")
+    addIfMissing("tiny", "TEXT NULL")
+    addIfMissing("cue", "TEXT NULL CHECK(cue IS NULL OR cue IN ('TIME','PLACE','AFTER_APPOINTMENT','UNLOCK'))")
+    addIfMissing("cue_value", "TEXT NULL")
+    addIfMissing("started_day", "TEXT NULL")
+  }
+
+  override fun minimums(areaId: String): List<MinimumRecord> =
+    query("SELECT $MINIMUM_COLUMNS FROM minimums WHERE area_id = ? ORDER BY id", listOf(areaId), ::minimumRow)
+
+  override fun allMinimums(): List<MinimumRecord> =
+    query("SELECT $MINIMUM_COLUMNS FROM minimums ORDER BY area_id, id", emptyList(), ::minimumRow)
 
   override fun putMinimum(record: MinimumRecord) {
     exec(
-      "INSERT OR REPLACE INTO minimums(id, area_id, rule, per_week) VALUES(?, ?, ?, ?)",
-      listOf(record.id, record.areaId, record.rule, record.perWeek),
+      "INSERT OR REPLACE INTO minimums($MINIMUM_COLUMNS) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      listOf(
+        record.id,
+        record.areaId,
+        record.rule,
+        record.perWeek,
+        record.anchor,
+        record.tiny,
+        record.cue?.name,
+        record.cueValue,
+        record.startedDay,
+      ),
     )
   }
+
+  private fun minimumRow(st: SQLiteStatement) = MinimumRecord(
+    id = st.getText(0),
+    areaId = st.getText(1),
+    rule = st.getText(2),
+    perWeek = st.getLong(3).toInt(),
+    anchor = nullableText(st, 4),
+    tiny = nullableText(st, 5),
+    cue = nullableText(st, 6)?.let(HabitCue::valueOf),
+    cueValue = nullableText(st, 7),
+    startedDay = nullableText(st, 8),
+  )
 
   override fun deleteMinimum(id: String) = inTransaction {
     exec("DELETE FROM minimum_hits WHERE minimum_id = ?", listOf(id))
@@ -288,5 +329,9 @@ class GoalStore(private val db: SQLiteConnection) : GoalRepository {
       is Boolean -> st.bindLong(i + 1, if (a) 1L else 0L)
       else -> st.bindText(i + 1, a.toString())
     }
+  }
+
+  private companion object {
+    const val MINIMUM_COLUMNS = "id, area_id, rule, per_week, anchor, tiny, cue, cue_value, started_day"
   }
 }

@@ -175,6 +175,7 @@ private class FakeGoalRepo(
   override fun putArea(record: LifeAreaRecord) = Unit
   override fun deleteArea(id: String) = Unit
   override fun minimums(areaId: String): List<MinimumRecord> = emptyList()
+  override fun allMinimums(): List<MinimumRecord> = emptyList()
   override fun putMinimum(record: MinimumRecord) = Unit
   override fun deleteMinimum(id: String) = Unit
   override fun hits(minimumId: String): List<MinimumHitRecord> = emptyList()

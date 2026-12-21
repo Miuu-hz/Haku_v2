@@ -102,6 +102,7 @@ private class FakeGoals(private val items: List<GoalRecord> = emptyList()) : Goa
   override fun putArea(record: LifeAreaRecord) {}
   override fun deleteArea(id: String) {}
   override fun minimums(areaId: String): List<MinimumRecord> = emptyList()
+  override fun allMinimums(): List<MinimumRecord> = emptyList()
   override fun putMinimum(record: MinimumRecord) {}
   override fun deleteMinimum(id: String) {}
   override fun hits(minimumId: String): List<MinimumHitRecord> = emptyList()
