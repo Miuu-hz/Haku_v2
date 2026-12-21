@@ -143,6 +143,7 @@ internal fun PlanCalendarWeekSection(
   onChangeWeek: (Int) -> Unit,
   bottomScrollPadding: Dp = 0.dp,
   showHeader: Boolean = true,
+  loadDetail: suspend (Long) -> CalendarEventDetail? = { null },
   modifier: Modifier = Modifier,
 ) {
   var detail by remember { mutableStateOf<Pair<PlanDayUi, PlanCalendarItem>?>(null) }
@@ -192,7 +193,13 @@ internal fun PlanCalendarWeekSection(
   }
 
   detail?.let { (day, item) ->
-    PlanItemDetailDialog(day = day, item = item, onDismiss = { detail = null })
+    PlanItemDetailDialog(
+      day = day,
+      item = item,
+      tzOffsetMinutes = weekState.tzOffsetMinutes,
+      loadDetail = loadDetail,
+      onDismiss = { detail = null },
+    )
   }
 }
 

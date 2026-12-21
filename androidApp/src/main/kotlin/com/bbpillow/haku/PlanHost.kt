@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.bbpillow.haku.platform.signals.CalendarReader
 import com.bbpillow.haku.surface.plan.PlanCalendarMode
 import com.bbpillow.haku.surface.plan.PlanMonthUiState
 import com.bbpillow.haku.surface.plan.PlanScreen
@@ -23,7 +24,9 @@ import com.bbpillow.haku.surface.plan.PlanView
 import com.bbpillow.haku.surface.plan.PlanWeekPresenter
 import com.bbpillow.haku.surface.plan.PlanWeekUiState
 import com.bbpillow.haku.surface.tasks.TasksUiState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun PlanTab(
@@ -53,6 +56,7 @@ internal fun PlanTab(
   }
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
+  val appContext = context.applicationContext
 
   LaunchedEffect(tasksVersion, weekOffset, monthOffset, calendarMode, offersVersion, resumes) {
     val now = System.currentTimeMillis()
@@ -103,6 +107,7 @@ internal fun PlanTab(
       focusedDay = day
       calendarModeName = PlanCalendarMode.WEEK.name
     },
+    loadDetail = { eventId -> withContext(Dispatchers.IO) { CalendarReader.readDetail(appContext, eventId) } },
     contentPadding = contentPadding,
   )
 }

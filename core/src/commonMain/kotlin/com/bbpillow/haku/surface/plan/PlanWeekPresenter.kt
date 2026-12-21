@@ -30,6 +30,11 @@ data class PlanCalendarItem(
   val endMinuteOfDay: Int? = null,
   /** Appointments only: the device calendar's colour (ARGB); null = neutral grey. */
   val colorArgb: Int? = null,
+  val eventId: Long? = null,
+  val beginUtcMs: Long? = null,
+  val endUtcMs: Long? = null,
+  val location: String? = null,
+  val allDay: Boolean = false,
 )
 
 data class PlanDayUi(
@@ -52,6 +57,7 @@ data class PlanWeekUiState(
   val weekOffset: Int,
   val days: List<PlanDayUi>,
   val counts: PlanWeekCounts,
+  val tzOffsetMinutes: Int = 0,
 )
 
 data class PlanMonthCellUi(
@@ -77,6 +83,8 @@ private data class TimedEntry(
   val endUtcMs: Long?,
   val title: String,
   val colorArgb: Int? = null,
+  val eventId: Long? = null,
+  val location: String? = null,
 )
 
 /**
@@ -125,6 +133,7 @@ class PlanWeekPresenter(
       weekOffset = weekOffset,
       days = days,
       counts = counts,
+      tzOffsetMinutes = tzOffsetMinutes,
     )
   }
 
@@ -208,16 +217,33 @@ class PlanWeekPresenter(
       // past days are what the diary kept: a line the user deleted there does not come back from the calendar
       val live = if (day < today) emptyList() else rowsByDay[day].orEmpty()
       val liveTimed = live.filter { !it.allDay }.map {
-        TimedEntry("cal-${it.eventId}-${it.beginUtcMs}", it.beginUtcMs, it.endUtcMs, it.title!!.trim(), it.colorArgb)
+        TimedEntry(
+          id = "cal-${it.eventId}-${it.beginUtcMs}",
+          startUtcMs = it.beginUtcMs,
+          endUtcMs = it.endUtcMs,
+          title = it.title!!.trim(),
+          colorArgb = it.colorArgb,
+          eventId = it.eventId,
+          location = cleanLocation(it.location),
+        )
       }
-      val liveEndByKey = liveTimed.associate { (it.startUtcMs to it.title) to it.endUtcMs }
+      val liveByKey = liveTimed.associateBy { it.startUtcMs to it.title }
       // colour only: past days still take the colour the device calendar shows for the same event
       val liveColorByKey = rowsByDay[day].orEmpty().filter { !it.allDay }
         .associate { (it.beginUtcMs to it.title!!.trim()) to it.colorArgb }
       val storedTimed = storedByDay[day].orEmpty().map { event ->
         val title = event.appointmentTitle()
-        val endMs = event.endUtcMs ?: liveEndByKey[event.timeUtcMs to title]
-        TimedEntry(event.id, event.timeUtcMs, endMs, title, liveColorByKey[event.timeUtcMs to title])
+        val liveMatch = liveByKey[event.timeUtcMs to title]
+        val endMs = event.endUtcMs ?: liveMatch?.endUtcMs
+        TimedEntry(
+          id = event.id,
+          startUtcMs = event.timeUtcMs,
+          endUtcMs = endMs,
+          title = title,
+          colorArgb = liveColorByKey[event.timeUtcMs to title],
+          eventId = liveMatch?.eventId,
+          location = liveMatch?.location,
+        )
       }
       val timed = (storedTimed + liveTimed)
         .distinctBy { it.startUtcMs to it.title }
@@ -225,10 +251,31 @@ class PlanWeekPresenter(
 
       // the same holiday often comes from two subscribed calendars
       val appointmentItems = live.filter { it.allDay }.distinctBy { it.title!!.trim() }.map {
-        appointment("cal-${it.eventId}-$day", it.title!!.trim(), ALL_DAY, colorArgb = it.colorArgb)
+        appointment(
+          id = "cal-${it.eventId}-$day",
+          title = it.title!!.trim(),
+          timeText = ALL_DAY,
+          colorArgb = it.colorArgb,
+          eventId = it.eventId,
+          beginUtcMs = it.beginUtcMs,
+          endUtcMs = it.endUtcMs,
+          location = cleanLocation(it.location),
+          allDay = true,
+        )
       } + timed.map { entry ->
         val (startMin, endMin) = minuteBounds(entry.startUtcMs, entry.endUtcMs)
-        appointment(entry.id, entry.title, hhmm(entry.startUtcMs), startMin, endMin, entry.colorArgb)
+        appointment(
+          id = entry.id,
+          title = entry.title,
+          timeText = hhmm(entry.startUtcMs),
+          startMinuteOfDay = startMin,
+          endMinuteOfDay = endMin,
+          colorArgb = entry.colorArgb,
+          eventId = entry.eventId,
+          beginUtcMs = entry.startUtcMs,
+          endUtcMs = entry.endUtcMs,
+          location = entry.location,
+        )
       }
 
       val taskItems = openDueTasksByDay[day].orEmpty().map { task ->
@@ -256,6 +303,9 @@ class PlanWeekPresenter(
             title = offer.title,
             timeText = ALL_DAY,
             tone = PlanItemTone.OFFERED,
+            beginUtcMs = offer.startUtcMs,
+            endUtcMs = offer.endUtcMs,
+            allDay = true,
           )
         } else {
           val (startMin, endMin) = minuteBounds(offer.startUtcMs, offer.endUtcMs)
@@ -267,6 +317,9 @@ class PlanWeekPresenter(
             tone = PlanItemTone.OFFERED,
             startMinuteOfDay = startMin,
             endMinuteOfDay = endMin,
+            beginUtcMs = offer.startUtcMs,
+            endUtcMs = offer.endUtcMs,
+            allDay = false,
           )
         }
       }
@@ -289,6 +342,11 @@ class PlanWeekPresenter(
     startMinuteOfDay: Int? = null,
     endMinuteOfDay: Int? = null,
     colorArgb: Int? = null,
+    eventId: Long? = null,
+    beginUtcMs: Long? = null,
+    endUtcMs: Long? = null,
+    location: String? = null,
+    allDay: Boolean = false,
   ) = PlanCalendarItem(
     id = id,
     kind = PlanItemKind.APPOINTMENT,
@@ -298,7 +356,14 @@ class PlanWeekPresenter(
     startMinuteOfDay = startMinuteOfDay,
     endMinuteOfDay = endMinuteOfDay,
     colorArgb = colorArgb,
+    eventId = eventId,
+    beginUtcMs = beginUtcMs,
+    endUtcMs = endUtcMs,
+    location = location,
+    allDay = allDay,
   )
+
+  private fun cleanLocation(raw: String?): String? = raw?.trim()?.takeIf { it.isNotEmpty() }
 
   private fun minuteBounds(startUtcMs: Long, endUtcMs: Long?): Pair<Int, Int> {
     val startMin = ((startUtcMs + tzOffsetMinutes * MIN_MS).mod(DAY_MS) / MIN_MS).toInt()

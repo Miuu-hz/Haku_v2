@@ -1,36 +1,71 @@
 package com.bbpillow.haku.surface.plan
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.language.ThaiDateFormat
+import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
+import com.bbpillow.haku.surface.theme.SemanticTone
+
+private const val DESCRIPTION_PREVIEW_LINES = 6
 
 @Composable
 internal fun PlanItemDetailDialog(
   day: PlanDayUi,
   item: PlanCalendarItem,
+  tzOffsetMinutes: Int = 0,
+  loadDetail: suspend (Long) -> CalendarEventDetail? = { null },
   onDismiss: () -> Unit,
 ) {
-  val dateLabel = runCatching { ThaiDateFormat.dayHeader(day.day) }
-    .getOrElse { "${day.weekday} ${day.dayOfMonth}" }
-  val timeLabel = if (item.startMinuteOfDay == null) {
-    "ทั้งวัน"
-  } else {
-    item.timeText.orEmpty().ifBlank { "ทั้งวัน" }
+  if (item.kind == PlanItemKind.APPOINTMENT) {
+    AppointmentDetailDialog(
+      day = day,
+      item = item,
+      tzOffsetMinutes = tzOffsetMinutes,
+      loadDetail = loadDetail,
+      onDismiss = onDismiss,
+    )
+    return
+  }
+
+  val dateLabel = formatDateLabel(day)
+  val timeLabel = when (item.kind) {
+    PlanItemKind.OFFER -> timeRangeText(item, tzOffsetMinutes)
+    else -> if (item.startMinuteOfDay == null) "ทั้งวัน" else item.timeText.orEmpty().ifBlank { "ทั้งวัน" }
   }
 
   AlertDialog(
@@ -44,62 +79,290 @@ internal fun PlanItemDetailDialog(
     },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-          text = dateLabel,
-          style = MaterialTheme.typography.bodyMedium,
-          color = HakuColors.Ink,
-        )
-        Text(
-          text = timeLabel,
-          style = MaterialTheme.typography.bodyMedium,
-          color = HakuColors.Body,
-        )
+        Text(text = dateLabel, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
+        Text(text = timeLabel, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body)
         when (item.kind) {
-          PlanItemKind.APPOINTMENT -> {
-            val colors = itemColors(item, toneOf(item.tone))
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Box(
-                modifier = Modifier
-                  .size(10.dp)
-                  .background(colors.strong, RoundedCornerShape(3.dp)),
-              )
-              Text(
-                text = "นัดในปฏิทินเครื่อง",
-                style = MaterialTheme.typography.bodySmall,
-                color = HakuColors.Muted,
-              )
-            }
-          }
-          PlanItemKind.OFFER -> {
-            Text(
-              text = "Haku เสนอ · ยืนยันหรือปฏิเสธได้ที่หน้า วันนี้ หรือ ตามงาน",
-              style = MaterialTheme.typography.bodySmall,
-              color = HakuColors.VioletInk,
-            )
-          }
-          PlanItemKind.TASK -> {
-            Text(
-              text = "งาน",
-              style = MaterialTheme.typography.bodySmall,
-              color = HakuColors.Muted,
-            )
-          }
+          PlanItemKind.OFFER -> Text(
+            text = "Haku เสนอ · ยืนยันหรือปฏิเสธได้ที่หน้า วันนี้ หรือ ตามงาน",
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.VioletInk,
+          )
+          PlanItemKind.TASK -> Text(
+            text = "งาน",
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.Muted,
+          )
+          PlanItemKind.APPOINTMENT -> Unit
         }
       }
     },
     confirmButton = {
       TextButton(onClick = onDismiss) {
-        Text(
-          text = "ปิด",
-          style = MaterialTheme.typography.labelLarge,
-          color = HakuColors.Ink,
-        )
+        Text(text = "ปิด", style = MaterialTheme.typography.labelLarge, color = HakuColors.Ink)
       }
     },
     containerColor = HakuColors.Surface,
     shape = HakuRadius.Card,
   )
 }
+
+@Composable
+private fun AppointmentDetailDialog(
+  day: PlanDayUi,
+  item: PlanCalendarItem,
+  tzOffsetMinutes: Int,
+  loadDetail: suspend (Long) -> CalendarEventDetail?,
+  onDismiss: () -> Unit,
+) {
+  val uriHandler = LocalUriHandler.current
+  val eventId = item.eventId
+  var detail by remember(item.id, eventId) { mutableStateOf<CalendarEventDetail?>(null) }
+  var loading by remember(item.id, eventId) { mutableStateOf(eventId != null) }
+
+  LaunchedEffect(item.id, eventId) {
+    if (eventId == null) {
+      detail = null
+      loading = false
+      return@LaunchedEffect
+    }
+    loading = true
+    detail = runCatching { loadDetail(eventId) }.getOrNull()
+    loading = false
+  }
+
+  val colors = itemColors(item, toneOf(item.tone))
+  val calendarLabel = detail?.calendarName?.takeIf { it.isNotBlank() } ?: "นัดในปฏิทินเครื่อง"
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+          text = item.title,
+          style = MaterialTheme.typography.titleMedium,
+          color = HakuColors.Ink,
+        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(10.dp)
+              .background(colors.strong, RoundedCornerShape(3.dp)),
+          )
+          Text(
+            text = calendarLabel,
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.Muted,
+          )
+        }
+      }
+    },
+    text = {
+      AppointmentDetailBody(
+        dateLabel = formatDateLabel(day),
+        timeLabel = timeRangeText(item, tzOffsetMinutes),
+        location = (detail?.location ?: item.location)?.trim()?.takeIf { it.isNotEmpty() },
+        detail = detail,
+        loading = loading,
+        onOpenUri = { uri -> runCatching { uriHandler.openUri(uri) } },
+      )
+    },
+    dismissButton = if (eventId != null) {
+      {
+        TextButton(
+          onClick = { runCatching { uriHandler.openUri("content://com.android.calendar/events/$eventId") } },
+        ) {
+          Text(
+            text = "เปิดในปฏิทินเครื่อง",
+            style = MaterialTheme.typography.labelLarge,
+            color = HakuColors.BlueInk,
+          )
+        }
+      }
+    } else {
+      null
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) {
+        Text(text = "ปิด", style = MaterialTheme.typography.labelLarge, color = HakuColors.Ink)
+      }
+    },
+    containerColor = HakuColors.Surface,
+    shape = HakuRadius.Card,
+  )
+}
+
+@Composable
+private fun AppointmentDetailBody(
+  dateLabel: String,
+  timeLabel: String,
+  location: String?,
+  detail: CalendarEventDetail?,
+  loading: Boolean,
+  onOpenUri: (String) -> Unit,
+) {
+  val meetingUrl = detail?.meetingUrl ?: findMeetingUrl(location)
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .verticalScroll(rememberScrollState()),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(text = dateLabel, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
+      Text(text = timeLabel, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Body)
+    }
+
+    if (location != null) {
+      LocationRow(location = location, onOpen = { onOpenUri("geo:0,0?q=${encodeUriQueryComponent(location)}") })
+    }
+
+    if (meetingUrl != null) {
+      CapsuleButton(
+        text = "เข้าประชุม",
+        onClick = { onOpenUri(meetingUrl) },
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
+
+    if (loading) {
+      LoadingDetailRow()
+    }
+
+    if (detail != null) {
+      DetailMetadataSection(detail = detail)
+      detail.description?.takeIf { it.isNotBlank() }?.let { description ->
+        DescriptionSection(description = description)
+      }
+    }
+  }
+}
+
+@Composable
+private fun LocationRow(location: String, onOpen: () -> Unit) {
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .defaultMinSize(minHeight = 44.dp)
+      .clip(HakuRadius.Small)
+      .clickable(role = Role.Button, onClickLabel = "เปิดแผนที่", onClick = onOpen)
+      .padding(vertical = 4.dp),
+    verticalArrangement = Arrangement.spacedBy(2.dp),
+  ) {
+    Text(
+      text = "สถานที่",
+      style = calendarMicroTextStyle(),
+      color = HakuColors.Muted,
+    )
+    Text(
+      text = location,
+      style = MaterialTheme.typography.bodyMedium,
+      color = HakuColors.BlueInk,
+    )
+  }
+}
+
+@Composable
+private fun LoadingDetailRow() {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    CircularProgressIndicator(
+      modifier = Modifier.size(16.dp),
+      strokeWidth = 2.dp,
+      color = HakuColors.Muted,
+    )
+    Text(
+      text = "กำลังโหลดรายละเอียด…",
+      style = calendarMicroTextStyle(),
+      color = HakuColors.Muted,
+    )
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailMetadataSection(detail: CalendarEventDetail) {
+  val organizer = detail.organizer?.takeIf { it.isNotBlank() }
+  val statusLabel = detail.selfStatus.thaiLabel()
+  val hasAny = organizer != null || detail.attendeeCount > 0 || statusLabel != null || detail.isRecurring
+  if (!hasAny) return
+
+  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (organizer != null) {
+      Text(
+        text = "ผู้จัด: $organizer",
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Body,
+      )
+    }
+    if (detail.attendeeCount > 0) {
+      Text(
+        text = "ผู้เข้าร่วม ${detail.attendeeCount} คน",
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Body,
+      )
+    }
+    if (statusLabel != null || detail.isRecurring) {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        if (statusLabel != null) {
+          StatusChip(
+            text = statusLabel,
+            tone = selfStatusTone(detail.selfStatus),
+            showCheck = detail.selfStatus == SelfStatus.ACCEPTED,
+          )
+        }
+        if (detail.isRecurring) {
+          StatusChip(text = "นัดซ้ำ", tone = SemanticTone.GREY)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun DescriptionSection(description: String) {
+  var expanded by remember(description) { mutableStateOf(false) }
+  var hasOverflow by remember(description) { mutableStateOf(false) }
+
+  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    HorizontalDivider(color = HakuColors.Line)
+    Text(
+      text = description,
+      style = MaterialTheme.typography.bodySmall,
+      color = HakuColors.Body,
+      maxLines = if (expanded) Int.MAX_VALUE else DESCRIPTION_PREVIEW_LINES,
+      overflow = TextOverflow.Ellipsis,
+      onTextLayout = { result ->
+        if (!expanded) hasOverflow = result.hasVisualOverflow
+      },
+      modifier = Modifier.padding(top = 6.dp),
+    )
+    if (hasOverflow || expanded) {
+      TextButton(onClick = { expanded = !expanded }) {
+        Text(
+          text = if (expanded) "ย่อ" else "ดูทั้งหมด",
+          style = MaterialTheme.typography.labelLarge,
+          color = HakuColors.Ink,
+        )
+      }
+    }
+  }
+}
+
+private fun selfStatusTone(status: SelfStatus): SemanticTone = when (status) {
+  SelfStatus.ACCEPTED -> SemanticTone.GREEN
+  SelfStatus.DECLINED -> SemanticTone.RED
+  SelfStatus.TENTATIVE -> SemanticTone.ORANGE
+  SelfStatus.NO_REPLY, SelfStatus.NONE -> SemanticTone.GREY
+}
+
+private fun formatDateLabel(day: PlanDayUi): String =
+  runCatching { ThaiDateFormat.dayHeader(day.day) }
+    .getOrElse { "${day.weekday} ${day.dayOfMonth}" }

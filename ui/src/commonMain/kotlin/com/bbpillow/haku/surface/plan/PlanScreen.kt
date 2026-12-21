@@ -91,6 +91,7 @@ fun PlanScreen(
   onChangeCalendarMode: (PlanCalendarMode) -> Unit = {},
   onChangeMonth: (Int) -> Unit = {},
   onSelectMonthDay: (String) -> Unit = {},
+  loadDetail: suspend (Long) -> CalendarEventDetail? = { null },
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
   var viewName by rememberSaveable { mutableStateOf(initialView.name) }
@@ -188,6 +189,7 @@ fun PlanScreen(
           onChangeWeek = onChangeWeek,
           onChangeMonth = onChangeMonth,
           onSelectMonthDay = onSelectMonthDay,
+          loadDetail = loadDetail,
         )
       }
     }
@@ -439,6 +441,7 @@ private fun ColumnScope.PlanCalendarContent(
   onChangeWeek: (Int) -> Unit,
   onChangeMonth: (Int) -> Unit,
   onSelectMonthDay: (String) -> Unit,
+  loadDetail: suspend (Long) -> CalendarEventDetail?,
 ) {
   val showTodayButton = (calendarMode == PlanCalendarMode.WEEK && weekState.weekOffset != 0) ||
     (calendarMode == PlanCalendarMode.MONTH && monthState.monthOffset != 0)
@@ -546,6 +549,7 @@ private fun ColumnScope.PlanCalendarContent(
       onChangeWeek = onChangeWeek,
       bottomScrollPadding = bottomScrollPadding,
       showHeader = !isWideHeader,
+      loadDetail = loadDetail,
       modifier = Modifier.weight(1f).fillMaxWidth(),
     )
     PlanCalendarMode.MONTH -> {
