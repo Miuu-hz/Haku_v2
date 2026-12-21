@@ -862,6 +862,7 @@ private fun SettingsTab(
     )
     SettingsPage.NOTIFICATION_APPS -> return NotificationAppsHost(graph, activity, notifOn) { page = SettingsPage.MAIN }
     SettingsPage.BACKUP -> return BackupHost(graph, activity) { page = SettingsPage.MAIN }
+    SettingsPage.HABITS -> return HabitHost(graph) { page = SettingsPage.MAIN }
     SettingsPage.MAIN, SettingsPage.STYLE, SettingsPage.BRIEF -> Unit
   }
 
@@ -923,6 +924,7 @@ private fun SettingsTab(
     onOpenLicenses = { page = SettingsPage.LICENSES },
     onOpenStyle = { page = SettingsPage.STYLE },
     onOpenBrief = { page = SettingsPage.BRIEF },
+    onOpenHabits = { page = SettingsPage.HABITS },
     onOpenMyData = onOpenMyData,
     onOpenBackup = { page = SettingsPage.BACKUP },
     onOpenPlus = onOpenPlus,
@@ -954,7 +956,7 @@ private fun SettingsTab(
 
 private val CAPTURE_KINDS = listOf(PermissionKind.LOCATION, PermissionKind.ACTIVITY, PermissionKind.CALENDAR)
 
-private enum class SettingsPage { MAIN, STYLE, BRIEF, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, PC_CONNECT, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS, BACKUP }
+private enum class SettingsPage { MAIN, STYLE, BRIEF, HABITS, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, PC_CONNECT, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS, BACKUP }
 
 /** P5.8: one switch per chat app, each saved at once. The listener reads the same store. */
 @Composable

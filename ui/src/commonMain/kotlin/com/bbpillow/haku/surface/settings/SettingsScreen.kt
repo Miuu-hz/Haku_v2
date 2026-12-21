@@ -46,6 +46,7 @@ fun SettingsScreen(
   onOpenBrief: () -> Unit,
   onToggleLock: (Boolean) -> Unit,
   modifier: Modifier = Modifier,
+  onOpenHabits: () -> Unit = {},
   onOpenExtensions: () -> Unit = {},
   notificationAccessOn: Boolean = false,
   onOpenNotificationAccess: () -> Unit = {},
@@ -101,6 +102,7 @@ fun SettingsScreen(
 
     SectionLabel("งานและการทัก", Modifier.padding(top = 4.dp))
     NavRow(HakuIcons.Sun, "การทักและสรุป", "เช้า ${state.morningBriefTime} · บ่าย ${state.afternoonBriefTime} · เย็น ${state.eveningBriefTime}", onOpenBrief)
+    NavRow(HakuIcons.Target, "นิสัยเล็ก", "ผูกเรื่องที่อยากรักษาไว้กับสิ่งที่ทำอยู่แล้ว", onOpenHabits)
 
     SectionLabel("Haku กับคุณ", Modifier.padding(top = 4.dp))
     NavRow(HakuIcons.Chat, "คำลงท้ายและชื่อเรียก", styleSummary(state), onOpenStyle)
