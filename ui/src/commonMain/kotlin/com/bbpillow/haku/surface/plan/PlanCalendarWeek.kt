@@ -36,7 +36,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,11 +53,17 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.floor
 import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.ImportanceFlag
@@ -69,6 +78,16 @@ private val TimeAxisWidth = 44.dp
 private val HourHeight = 44.dp
 private val EventBlockRadius = RoundedCornerShape(5.dp)
 private val SwatchRadius = RoundedCornerShape(3.dp)
+internal val CalendarMicroLineHeight = 17.sp
+
+@Composable
+internal fun calendarMicroTextStyle(): TextStyle = HakuText.micro.copy(
+  lineHeight = CalendarMicroLineHeight,
+  lineHeightStyle = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.None,
+  ),
+)
 
 @Composable
 internal fun PlanCalendarNavBar(
@@ -126,6 +145,14 @@ internal fun PlanCalendarWeekSection(
   showHeader: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
+  var detail by remember { mutableStateOf<Pair<PlanDayUi, PlanCalendarItem>?>(null) }
+  val onItemClick: (PlanDayUi, PlanCalendarItem) -> Unit = { day, item ->
+    when (item.kind) {
+      PlanItemKind.TASK -> onOpenTask(item.id)
+      PlanItemKind.APPOINTMENT, PlanItemKind.OFFER -> detail = day to item
+    }
+  }
+
   Column(
     modifier = modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -148,7 +175,7 @@ internal fun PlanCalendarWeekSection(
         PlanWeekHourGrid(
           weekState = weekState,
           focusedDay = focusedDay,
-          onOpenTask = onOpenTask,
+          onItemClick = onItemClick,
           bottomScrollPadding = bottomScrollPadding,
           modifier = Modifier.fillMaxSize(),
         )
@@ -156,12 +183,16 @@ internal fun PlanCalendarWeekSection(
         PlanWeekAgendaList(
           weekState = weekState,
           focusedDay = focusedDay,
-          onOpenTask = onOpenTask,
+          onItemClick = onItemClick,
           bottomScrollPadding = bottomScrollPadding,
           modifier = Modifier.fillMaxSize(),
         )
       }
     }
+  }
+
+  detail?.let { (day, item) ->
+    PlanItemDetailDialog(day = day, item = item, onDismiss = { detail = null })
   }
 }
 
@@ -169,7 +200,7 @@ internal fun PlanCalendarWeekSection(
 private fun PlanWeekHourGrid(
   weekState: PlanWeekUiState,
   focusedDay: String?,
-  onOpenTask: (String) -> Unit,
+  onItemClick: (PlanDayUi, PlanCalendarItem) -> Unit,
   bottomScrollPadding: Dp,
   modifier: Modifier = Modifier,
 ) {
@@ -246,7 +277,7 @@ private fun PlanWeekHourGrid(
               WeekGridBlock(
                 item = item,
                 maxLines = 2,
-                onOpenTask = onOpenTask,
+                onClick = { onItemClick(day, item) },
                 modifier = Modifier.fillMaxWidth(),
               )
             }
@@ -323,22 +354,25 @@ private fun PlanWeekHourGrid(
             }
           }
 
+          val lineHeightDp = with(density) { CalendarMicroLineHeight.toDp() }
           weekState.days.forEachIndexed { dayIndex, day ->
             val timed = day.items.filter { it.startMinuteOfDay != null }
             val placed = layoutDayLanes(timed)
             placed.forEach { block ->
               val topDp = HourHeight * (block.startMin / 60f)
-              val minHeight = if (block.item.kind == PlanItemKind.TASK) 44.dp else 28.dp
+              val minHeight = if (block.item.kind == PlanItemKind.TASK) 44.dp else 30.dp
               val rawHeight = HourHeight * ((block.endMin - block.startMin) / 60f)
               val blockHeight = maxOf(rawHeight, minHeight)
               val blockWidth = ((dayColWidth - 3.dp) / block.laneCount).coerceAtLeast(12.dp)
               val xOffset = TimeAxisWidth + dayColWidth * dayIndex + 1.5.dp + blockWidth * block.lane
-              val lines = if (blockHeight >= 52.dp) 3 else if (blockHeight >= 36.dp) 2 else 1
+              val lines = floor(((blockHeight - 6.dp) / lineHeightDp).toDouble()).toInt().coerceAtLeast(1)
+              val showTitle = blockWidth >= 28.dp
 
               WeekGridBlock(
                 item = block.item,
                 maxLines = lines,
-                onOpenTask = onOpenTask,
+                onClick = { onItemClick(day, block.item) },
+                showTitle = showTitle,
                 modifier = Modifier
                   .offset(x = xOffset, y = topDp)
                   .width(blockWidth)
@@ -360,8 +394,9 @@ private fun PlanWeekHourGrid(
 private fun WeekGridBlock(
   item: PlanCalendarItem,
   maxLines: Int,
-  onOpenTask: (String) -> Unit,
+  onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  showTitle: Boolean = true,
 ) {
   val isOffer = item.kind == PlanItemKind.OFFER || item.tone == PlanItemTone.OFFERED
   val isTask = item.kind == PlanItemKind.TASK
@@ -392,18 +427,21 @@ private fun WeekGridBlock(
         drawRect(colors.strong, topLeft = Offset.Zero, size = Size(4.dp.toPx(), size.height))
       }
     }
-    .then(if (isTask) Modifier.clickable(role = Role.Button) { onOpenTask(item.id) } else Modifier)
-    .padding(start = if (isOffer) 5.dp else 7.dp, end = 4.dp, top = 3.dp, bottom = 3.dp)
+    .then(if (!showTitle) Modifier.semantics { contentDescription = item.title } else Modifier)
+    .clickable(role = Role.Button, onClickLabel = "ดูรายละเอียด", onClick = onClick)
+    .padding(start = if (isOffer) 5.dp else 7.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
 
   Box(modifier = baseModifier) {
-    Text(
-      text = item.title,
-      style = HakuText.micro,
-      fontWeight = FontWeight.Medium,
-      color = if (isOffer) HakuColors.VioletInk else colors.ink,
-      maxLines = maxLines,
-      overflow = TextOverflow.Ellipsis,
-    )
+    if (showTitle) {
+      Text(
+        text = item.title,
+        style = calendarMicroTextStyle(),
+        fontWeight = FontWeight.Medium,
+        color = if (isOffer) HakuColors.VioletInk else colors.ink,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
   }
 }
 
@@ -457,7 +495,7 @@ private fun layoutDayLanes(items: List<PlanCalendarItem>): List<PlacedBlock> {
   return result
 }
 
-private fun toneOf(tone: PlanItemTone): SemanticTone = when (tone) {
+internal fun toneOf(tone: PlanItemTone): SemanticTone = when (tone) {
   PlanItemTone.URGENT -> SemanticTone.RED
   PlanItemTone.IMPORTANT -> SemanticTone.BLUE
   PlanItemTone.NORMAL -> SemanticTone.GREY
@@ -468,7 +506,7 @@ private fun toneOf(tone: PlanItemTone): SemanticTone = when (tone) {
 private fun PlanWeekAgendaList(
   weekState: PlanWeekUiState,
   focusedDay: String?,
-  onOpenTask: (String) -> Unit,
+  onItemClick: (PlanDayUi, PlanCalendarItem) -> Unit,
   bottomScrollPadding: Dp,
   modifier: Modifier = Modifier,
 ) {
@@ -483,7 +521,7 @@ private fun PlanWeekAgendaList(
         PlanDayAgendaRow(
           day = day,
           isFocused = day.day == focusedDay,
-          onOpenTask = onOpenTask,
+          onItemClick = onItemClick,
         )
         if (index < weekState.days.lastIndex) {
           HorizontalDivider(
@@ -501,7 +539,7 @@ private fun PlanWeekAgendaList(
 private fun PlanDayAgendaRow(
   day: PlanDayUi,
   isFocused: Boolean,
-  onOpenTask: (String) -> Unit,
+  onItemClick: (PlanDayUi, PlanCalendarItem) -> Unit,
 ) {
   val bringIntoViewRequester = remember { BringIntoViewRequester() }
   LaunchedEffect(isFocused) {
@@ -557,7 +595,7 @@ private fun PlanDayAgendaRow(
         )
       } else {
         day.items.forEach { item ->
-          PlanCalendarItemBlock(item = item, onOpenTask = onOpenTask)
+          PlanCalendarItemBlock(item = item, onClick = { onItemClick(day, item) })
         }
       }
     }
@@ -568,7 +606,7 @@ private fun PlanDayAgendaRow(
 @Composable
 private fun PlanCalendarItemBlock(
   item: PlanCalendarItem,
-  onOpenTask: (String) -> Unit,
+  onClick: () -> Unit,
 ) {
   when (item.kind) {
     PlanItemKind.APPOINTMENT -> {
@@ -576,11 +614,14 @@ private fun PlanCalendarItemBlock(
       LeftBarBlock(
         bg = colors.soft,
         bar = colors.strong,
+        modifier = Modifier
+          .defaultMinSize(minHeight = 44.dp)
+          .clickable(role = Role.Button, onClickLabel = "ดูรายละเอียด", onClick = onClick),
       ) {
         item.timeText?.let {
           Text(it, style = HakuText.micro, color = colors.ink)
         }
-        Text(item.title, style = MaterialTheme.typography.bodyMedium, color = colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.title, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
       }
     }
     PlanItemKind.TASK -> {
@@ -596,7 +637,7 @@ private fun PlanCalendarItemBlock(
         bar = tone.strong,
         modifier = Modifier
           .defaultMinSize(minHeight = 44.dp)
-          .clickable(role = Role.Button) { onOpenTask(item.id) },
+          .clickable(role = Role.Button, onClickLabel = "ดูรายละเอียด", onClick = onClick),
       ) {
         Text(item.title, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
         if (item.timeText != null || item.isOverdue || isUrgent || isImportant) {
@@ -621,7 +662,10 @@ private fun PlanCalendarItemBlock(
     }
     PlanItemKind.OFFER -> {
       HakuCallout(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(HakuRadius.Card)
+          .clickable(role = Role.Button, onClickLabel = "ดูรายละเอียด", onClick = onClick),
         label = "Haku เสนอ",
         dashed = true,
       ) {
