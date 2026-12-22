@@ -48,7 +48,8 @@ class CoreMemorySource(
     )
     val out = ArrayList<ExternalItemOutput>()
     val seenPages = HashSet<String>()
-    val pageCtx = pageContext()
+    val unlockedIds = ExternalProjectRecord.unlockedPageIds(categories)
+    val pageCtx = pageContext(unlockedIds)
     for (h in hits) {
       val m = h.memory ?: continue
       if (m.provenance !in ALLOWED) continue
@@ -61,7 +62,7 @@ class CoreMemorySource(
           MemoryLevel.CORE -> if (!hideCore) out += ExternalItemOutput(m.ref.key, m.ref.group, h.text, m.atEpochMs, kind = MemoryLevel.CORE.name, title = previewTitle(h.text))
           MemoryLevel.DAILY -> if (!hideDaily) out += ExternalItemOutput(m.ref.key, DAILY_CATEGORY, h.text, m.atEpochMs, kind = MemoryLevel.DAILY.name, title = previewTitle(h.text))
           MemoryLevel.PAGE -> {
-            if (pages == null || pageCtx == null || !m.aiExternal) continue
+            if (pages == null || pageCtx == null || (!m.aiExternal && m.ref.group !in unlockedIds)) continue
             val pageId = m.ref.group
             if (pageId in seenPages) continue
             val page = pages.page(pageId)
@@ -85,7 +86,7 @@ class CoreMemorySource(
     return when (parts[0]) {
       MemoryLevel.CORE.name -> if (hidesCore(categories)) null else readCore(categories, allUnlocked, itemId, parts[1], parts[2])
       MemoryLevel.DAILY.name -> if (allUnlocked && !hidesDaily(categories)) readDaily(parts[1], parts[2]) else null
-      MemoryLevel.PAGE.name -> if (allUnlocked && pages != null) readPage(itemId, parts[1]) else null
+      MemoryLevel.PAGE.name -> if (allUnlocked && pages != null) readPage(categories, itemId, parts[1]) else null
       else -> null
     }
   }
@@ -97,7 +98,7 @@ class CoreMemorySource(
     val all = ArrayList<ExternalCategoryOutput>()
 
     if (allUnlocked) {
-      val pageCtx = pageContext()
+      val pageCtx = pageContext(ExternalProjectRecord.unlockedPageIds(categories))
       if (pages != null && pageCtx != null) {
         val rawCats = pages.categories()
         val catById = rawCats.associateBy { it.id }
@@ -278,7 +279,7 @@ class CoreMemorySource(
         paginateItems(items, lockedCount = 0, cursor = cursor, limit = limit)
       }
       category.startsWith("page:") -> {
-        val pageCtx = pageContext()
+        val pageCtx = pageContext(ExternalProjectRecord.unlockedPageIds(categories))
         if (!allUnlocked || pages == null || pageCtx == null) return null
         val keyPart = category.removePrefix("page:")
         val matchingPages = when (keyPart) {
@@ -354,16 +355,75 @@ class CoreMemorySource(
       ?.takeIf { it.kind != PageKind.SUMMARY }
       ?.let { ExternalTargetPageOutput(it.id, pageTitle(it)) }
 
+  override fun listLockedTitles(
+    categories: Set<String>,
+    query: String?,
+    limit: Int,
+  ): ExternalLockedTitlesOutput {
+    if (
+      ExternalProjectRecord.ALL_UNLOCKED !in categories ||
+      ExternalProjectRecord.HIDE_LOCKED_TITLES in categories ||
+      pages == null
+    ) {
+      return ExternalLockedTitlesOutput(emptyList(), enabled = false, explanation = LOCKED_TITLES_DISABLED_EXPLANATION)
+    }
+    if (limit <= 0) return ExternalLockedTitlesOutput(emptyList(), enabled = true)
+    val pageCtx = PageContextSource(pages, ExternalProjectRecord.unlockedPageIds(categories))
+    val q = query?.trim()?.takeIf { it.isNotEmpty() }
+    val effLimit = limit.coerceIn(1, MAX_LOCKED_TITLES_LIMIT)
+    val items = pages.pages(null)
+      .asSequence()
+      .filter { !it.aiExternal && !it.hideTitle && it.kind != PageKind.SUMMARY && !pageCtx.mayLeave(it) }
+      .filter { q == null || pageTitle(it).contains(q, ignoreCase = true) }
+      .sortedWith(compareByDescending<PageRecord> { it.updatedUtcMs }.thenBy { it.id })
+      .take(effLimit)
+      .map { p ->
+        ExternalItemHeaderOutput(
+          id = "PAGE|${p.id}|page",
+          category = pageCategoryLabel(p),
+          day = p.day ?: localDay(p.updatedUtcMs),
+          title = pageTitle(p),
+          kind = p.kind.name,
+          updatedEpochMs = p.updatedUtcMs,
+        )
+      }
+      .toList()
+    return ExternalLockedTitlesOutput(items = items, enabled = true, explanation = null)
+  }
+
+  override fun resolveLockedPageForUnlock(
+    categories: Set<String>,
+    itemId: String,
+  ): ExternalUnlockPageCheck {
+    if (
+      ExternalProjectRecord.ALL_UNLOCKED !in categories ||
+      ExternalProjectRecord.HIDE_LOCKED_TITLES in categories ||
+      pages == null
+    ) {
+      return ExternalUnlockPageCheck.NotFound
+    }
+    val parts = itemId.split('|', limit = 3)
+    if (parts.size != 3 || parts[0] != MemoryLevel.PAGE.name || parts[1].isBlank() || parts[2] != "page") {
+      return ExternalUnlockPageCheck.NotFound
+    }
+    val page = pages.page(parts[1]) ?: return ExternalUnlockPageCheck.NotFound
+    if (page.kind == PageKind.SUMMARY || page.hideTitle) return ExternalUnlockPageCheck.NotFound
+    val pageCtx = PageContextSource(pages, ExternalProjectRecord.unlockedPageIds(categories))
+    if (pageCtx.mayLeave(page)) return ExternalUnlockPageCheck.AlreadyOpen
+    return ExternalUnlockPageCheck.Locked(page.id, pageTitle(page))
+  }
+
   private fun hidesCore(categories: Set<String>) = ExternalProjectRecord.HIDE_CORE in categories
 
   private fun hidesDaily(categories: Set<String>) = ExternalProjectRecord.HIDE_DAILY in categories
 
-  private fun pageContext(): PageContextSource? = pages?.let(::PageContextSource)
+  private fun pageContext(unlockedPageIds: Set<String> = emptySet()): PageContextSource? =
+    pages?.let { PageContextSource(it, unlockedPageIds) }
 
   private fun resolveUnlockedPage(categories: Set<String>, itemId: String): PageRecord? {
     if (ExternalProjectRecord.ALL_UNLOCKED !in categories) return null
     val pageRepo = pages ?: return null
-    val pageCtx = PageContextSource(pageRepo)
+    val pageCtx = PageContextSource(pageRepo, ExternalProjectRecord.unlockedPageIds(categories))
     val parts = itemId.split('|', limit = 3)
     if (parts.size != 3 || parts[0] != MemoryLevel.PAGE.name || parts[1].isBlank() || parts[2] != "page") return null
     val page = pageRepo.page(parts[1]) ?: return null
@@ -420,9 +480,9 @@ class CoreMemorySource(
     return ExternalItemOutput(ref.key, DAILY_CATEGORY, r.text, r.atEpochMs, kind = MemoryLevel.DAILY.name, title = previewTitle(r.text))
   }
 
-  private fun readPage(itemId: String, pageId: String): ExternalItemOutput? {
+  private fun readPage(categories: Set<String>, itemId: String, pageId: String): ExternalItemOutput? {
     val pageRepo = pages ?: return null
-    val pageCtx = PageContextSource(pageRepo)
+    val pageCtx = PageContextSource(pageRepo, ExternalProjectRecord.unlockedPageIds(categories))
     val page = pageRepo.page(pageId)?.takeIf { pageCtx.mayLeave(it) } ?: return null
     val rendered = pageCtx.forExternal(listOf(page.id)).pages.firstOrNull() ?: return null
     return ExternalItemOutput(
@@ -508,6 +568,9 @@ class CoreMemorySource(
     const val NAME_DAILY = "บันทึกรายวัน"
     const val TITLE_PREVIEW_CHARS = 80
     const val SEARCH_POOL = 200
+    const val MAX_LOCKED_TITLES_LIMIT = 100
+    const val LOCKED_TITLES_DISABLED_EXPLANATION =
+      "Locked page titles are hidden because the 'Locked page titles' setting is turned off in Haku on the user's phone."
 
     fun parseCursorStrict(cursor: String, expectedPrefix: Char): Int? {
       if (cursor.length < 3 || cursor[0] != expectedPrefix || cursor[1] != ':') return null

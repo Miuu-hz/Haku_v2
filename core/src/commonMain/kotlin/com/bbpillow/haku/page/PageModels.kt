@@ -30,6 +30,7 @@ data class CategoryRecord(
  *
  * @property tags Stored in SQLite as `\n`-delimited text.
  * @property aiExternal False = device-only (`ในเครื่อง`); true = eligible for confirmed external AI prompts.
+ * @property hideTitle True = never shown even in locked-title listings and never eligible for temporary unlock.
  */
 data class PageRecord(
   val id: String,
@@ -45,6 +46,7 @@ data class PageRecord(
   val createdUtcMs: Long,
   val updatedUtcMs: Long,
   val openedUtcMs: Long? = null,
+  val hideTitle: Boolean = false,
 )
 
 /**

@@ -30,7 +30,7 @@ class ExternalConsentNotifier(private val context: Context) {
     }
     val lockScreen = NotificationCompat.Builder(context, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_stat_haku)
-      .setContentTitle(prompt.title)
+      .setContentTitle(lockScreenTitle(prompt))
       .setContentText(prompt.publicBody)
       .build()
     val open = PendingIntent.getActivity(
@@ -53,12 +53,8 @@ class ExternalConsentNotifier(private val context: Context) {
       // own group: otherwise the system bundles it under the "connected" notice and the buttons need a second tap
       .setGroup("consent:${prompt.requestId}")
       .apply {
-        if (prompt.chatRead) {
-          addAction(allowAction("อนุญาต 1 ชม.", ACTION_ALLOW_HOUR, prompt))
-          addAction(allowAction("อนุญาตวันนี้", ACTION_ALLOW_TODAY, prompt))
-        } else {
-          addAction(allowAction("อนุญาตครั้งเดียว", ACTION_ALLOW_ONCE, prompt))
-          addAction(allowAction("อนุญาต 1 ชม.", ACTION_ALLOW_HOUR, prompt))
+        for ((title, action) in allowActions(prompt)) {
+          addAction(allowAction(title, action, prompt))
         }
       }
       .addAction(0, "ไม่อนุญาต", actionIntent(ACTION_DENY, prompt.requestId))
@@ -131,8 +127,20 @@ class ExternalConsentNotifier(private val context: Context) {
     internal const val ACTION_ALLOW_ONCE = "com.bbpillow.haku.external.ALLOW_ONCE"
     internal const val ACTION_ALLOW_HOUR = "com.bbpillow.haku.external.ALLOW_HOUR"
     internal const val ACTION_ALLOW_TODAY = "com.bbpillow.haku.external.ALLOW_TODAY"
+    internal const val ACTION_ALLOW_UNLOCK = "com.bbpillow.haku.external.ALLOW_UNLOCK"
     internal const val ACTION_DENY = "com.bbpillow.haku.external.DENY"
     internal const val EXTRA_REQUEST_ID = "requestId"
+
+    /** Lock-screen public title never exposes locked page titles or unlock reasons. */
+    internal fun lockScreenTitle(prompt: ExternalConsentPromptOutput): String =
+      if (prompt.pageId != null) "${prompt.connectionLabel} ขอเข้าถึงข้อมูลของคุณ" else prompt.title
+
+    /** Allow actions shown before the fixed "ไม่อนุญาต" button. */
+    internal fun allowActions(prompt: ExternalConsentPromptOutput): List<Pair<String, String>> = when {
+      prompt.pageId != null -> listOf("อนุญาต 30 นาที" to ACTION_ALLOW_UNLOCK)
+      prompt.chatRead -> listOf("อนุญาต 1 ชม." to ACTION_ALLOW_HOUR, "อนุญาตวันนี้" to ACTION_ALLOW_TODAY)
+      else -> listOf("อนุญาตครั้งเดียว" to ACTION_ALLOW_ONCE, "อนุญาต 1 ชม." to ACTION_ALLOW_HOUR)
+    }
 
     /** One fixed id, tagged with the request id: (tag, id) is unique per request, so two pending prompts never replace each other. */
     private const val NOTIFICATION_ID = NOTIFICATION_BASE_ID

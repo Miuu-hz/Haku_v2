@@ -12,6 +12,10 @@ import com.bbpillow.haku.memory.index.IndexedMemory
 import com.bbpillow.haku.memory.index.SearchIndexStore
 import com.bbpillow.haku.memory.index.SearchQueryInput
 import com.bbpillow.haku.memory.index.VectorStore
+import com.bbpillow.haku.page.summary.SummaryMeta
+import com.bbpillow.haku.page.summary.SummarySource
+import com.bbpillow.haku.page.summary.SummaryStatus
+import com.bbpillow.haku.page.summary.SummaryWriter
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -94,5 +98,38 @@ class PageContextSourceTest {
     val rawHits = index.search(SearchQueryInput("โปรเจกต์", levels = setOf(MemoryLevel.PAGE)))
     assertEquals(1, rawHits.size)
     assertTrue(contextSource.filterExternalHits(rawHits).isEmpty())
+  }
+
+  @Test fun unlockedPageIdsAllowsTemporaryReadAndBlocksHideTitleAndSummaryWithLockedSource() {
+    pages.putPage(PageRecord("p-locked", title = "โปรเจกต์ลับ", aiExternal = false, createdUtcMs = at, updatedUtcMs = at))
+    pages.putBlocks("p-locked", listOf(BlockWriteOp.Upsert(BlockRecord("b1", "p-locked", sort = 1024.0, text = "โปรเจกต์ลับเฉพาะกาล", updatedUtcMs = at))))
+
+    pages.putPage(PageRecord("p-hidden", title = "โปรเจกต์ซ่อน", aiExternal = true, hideTitle = true, createdUtcMs = at, updatedUtcMs = at))
+    pages.putBlocks("p-hidden", listOf(BlockWriteOp.Upsert(BlockRecord("b2", "p-hidden", sort = 1024.0, text = "โปรเจกต์ซ่อนชื่อ", updatedUtcMs = at))))
+
+    pages.putPage(PageRecord("p-sum", kind = PageKind.SUMMARY, title = "สรุปหมวด", aiExternal = true, createdUtcMs = at, updatedUtcMs = at))
+    pages.putBlocks(
+      "p-sum",
+      listOf(
+        BlockWriteOp.Upsert(
+          BlockRecord(
+            "b-sum", "p-sum", sort = 1024.0, type = BlockType.HAKU_SUMMARY, text = "สรุป",
+            props = SummaryMeta("cat", SummaryWriter.EXTERNAL, SummaryStatus.FRESH, "สรุป", listOf(SummarySource("p-locked", "fp"))).encode(),
+            updatedUtcMs = at,
+          ),
+        ),
+      ),
+    )
+
+    indexer.reindexAll()
+
+    val tempSource = PageContextSource(pages, unlockedPageIds = setOf("p-locked", "p-hidden"))
+    val ext = tempSource.forExternal(listOf("p-locked", "p-hidden", "p-sum"))
+    assertEquals(listOf("p-locked"), ext.pages.map { it.pageId })
+    assertEquals(2, ext.lockedExcludedCount)
+
+    val rawHits = index.search(SearchQueryInput("โปรเจกต์", levels = setOf(MemoryLevel.PAGE)))
+    val filtered = tempSource.filterExternalHits(rawHits)
+    assertEquals(listOf("p-locked"), filtered.map { it.memory!!.ref.group })
   }
 }

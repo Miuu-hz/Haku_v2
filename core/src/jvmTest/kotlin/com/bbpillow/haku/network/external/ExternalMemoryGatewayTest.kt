@@ -205,9 +205,17 @@ class ExternalMemoryGatewayTest {
         "retrieve_context",
         "read_page_blocks",
         "edit_page",
+        "list_locked_titles",
+        "request_unlock",
       ),
       ExternalTool.entries.map { it.toolName },
     )
+    assertTrue(ExternalTool.LIST_LOCKED_TITLES.readOnly)
+    assertEquals(ExternalGrantRecord.SCOPE_READ, ExternalTool.LIST_LOCKED_TITLES.grantScope())
+    assertEquals(listOf("project", "query", "limit"), ExternalTool.LIST_LOCKED_TITLES.params.map { it.name })
+    assertFalse(ExternalTool.REQUEST_UNLOCK.readOnly)
+    assertEquals(ExternalGrantRecord.SCOPE_UNLOCK_PREFIX, ExternalTool.REQUEST_UNLOCK.grantScope())
+    assertEquals(listOf("project", "item_id", "reason"), ExternalTool.REQUEST_UNLOCK.params.map { it.name })
     assertTrue(ExternalTool.SEARCH.params.single { it.name == "limit" }.let { !it.required && it.type == "integer" })
     assertTrue(ExternalTool.READ_ITEM.params.single { it.name == "offset" }.let { !it.required && it.type == "integer" })
     assertTrue(ExternalTool.READ_ITEM.params.single { it.name == "limit" }.let { !it.required && it.type == "integer" })

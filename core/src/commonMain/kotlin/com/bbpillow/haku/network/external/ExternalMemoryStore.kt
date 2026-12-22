@@ -27,8 +27,12 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     }
     db.execSQL(
       "CREATE TABLE IF NOT EXISTS ext_consent_requests(id TEXT PRIMARY KEY, connection_id TEXT NOT NULL, " +
-        "project_id TEXT NOT NULL, tool TEXT NOT NULL, summary TEXT NOT NULL, at_ms INTEGER NOT NULL)",
+        "project_id TEXT NOT NULL, tool TEXT NOT NULL, summary TEXT NOT NULL, at_ms INTEGER NOT NULL, page_id TEXT)",
     )
+    val consentCols = query("PRAGMA table_info(ext_consent_requests)", emptyList()) { it.getText(1) }
+    if ("page_id" !in consentCols) {
+      db.execSQL("ALTER TABLE ext_consent_requests ADD COLUMN page_id TEXT")
+    }
     db.execSQL(
       "CREATE TABLE IF NOT EXISTS ext_access_log(at_ms INTEGER NOT NULL, connection_id TEXT NOT NULL, project_id TEXT, " +
         "tool TEXT NOT NULL, outcome TEXT NOT NULL, chars_sent INTEGER NOT NULL)",
@@ -112,16 +116,29 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     "SELECT connection_id, project_id, until_ms, once, scope, allowed_tool FROM ext_grants " +
       "WHERE connection_id = ? AND project_id = ? AND scope = ? AND until_ms > ?",
     listOf(connectionId, projectId, scope, nowMs),
-  ) { st ->
-    ExternalGrantRecord(
-      connectionId = st.getText(0),
-      projectId = st.getText(1),
-      untilEpochMs = st.getLong(2),
-      once = st.getLong(3) != 0L,
-      scope = st.getText(4),
-      allowedTool = if (st.isNull(5)) null else st.getText(5),
-    )
-  }.firstOrNull()
+    ::mapGrantRow,
+  ).firstOrNull()
+
+  override fun activeGrantsByScopePrefix(
+    connectionId: String,
+    projectId: String,
+    nowMs: Long,
+    scopePrefix: String,
+  ): List<ExternalGrantRecord> = query(
+    "SELECT connection_id, project_id, until_ms, once, scope, allowed_tool FROM ext_grants " +
+      "WHERE connection_id = ? AND project_id = ? AND substr(scope, 1, length(?)) = ? AND until_ms > ?",
+    listOf(connectionId, projectId, scopePrefix, scopePrefix, nowMs),
+    ::mapGrantRow,
+  )
+
+  private fun mapGrantRow(st: SQLiteStatement) = ExternalGrantRecord(
+    connectionId = st.getText(0),
+    projectId = st.getText(1),
+    untilEpochMs = st.getLong(2),
+    once = st.getLong(3) != 0L,
+    scope = st.getText(4),
+    allowedTool = if (st.isNull(5)) null else st.getText(5),
+  )
 
   override fun consumeOnceGrant(connectionId: String, projectId: String, scope: String) = exec(
     "DELETE FROM ext_grants WHERE connection_id = ? AND project_id = ? AND scope = ? AND once = 1",
@@ -162,11 +179,19 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
 
   override fun cloudMemory(): CloudMemoryOptions {
     val on = query("SELECT key FROM ext_settings WHERE value = 1", emptyList()) { it.getText(0) }.toSet()
-    return CloudMemoryOptions(core = KEY_CLOUD_CORE in on, daily = KEY_CLOUD_DAILY in on)
+    return CloudMemoryOptions(
+      core = KEY_CLOUD_CORE in on,
+      daily = KEY_CLOUD_DAILY in on,
+      lockedTitles = KEY_CLOUD_LOCKED_TITLES in on,
+    )
   }
 
   override fun putCloudMemory(options: CloudMemoryOptions) = inTransaction {
-    for ((key, on) in listOf(KEY_CLOUD_CORE to options.core, KEY_CLOUD_DAILY to options.daily)) {
+    for ((key, on) in listOf(
+      KEY_CLOUD_CORE to options.core,
+      KEY_CLOUD_DAILY to options.daily,
+      KEY_CLOUD_LOCKED_TITLES to options.lockedTitles,
+    )) {
       exec("INSERT OR REPLACE INTO ext_settings(key, value) VALUES(?, ?)", listOf(key, on))
     }
   }
@@ -176,15 +201,23 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
   private fun linkTable(slot: PcLinkSlot) = if (slot == PcLinkSlot.AI_CHAT) "ext_chat_link" else "ext_pc_link"
 
   override fun addConsentRequest(record: ExternalConsentRequestRecord) = exec(
-    "INSERT OR REPLACE INTO ext_consent_requests(id, connection_id, project_id, tool, summary, at_ms) VALUES(?, ?, ?, ?, ?, ?)",
-    listOf(record.id, record.connectionId, record.projectId, record.tool, record.summary, record.atEpochMs),
+    "INSERT OR REPLACE INTO ext_consent_requests(id, connection_id, project_id, tool, summary, at_ms, page_id) VALUES(?, ?, ?, ?, ?, ?, ?)",
+    listOf(record.id, record.connectionId, record.projectId, record.tool, record.summary, record.atEpochMs, record.pageId),
   )
 
   override fun consentRequests(): List<ExternalConsentRequestRecord> = query(
-    "SELECT id, connection_id, project_id, tool, summary, at_ms FROM ext_consent_requests ORDER BY at_ms, rowid",
+    "SELECT id, connection_id, project_id, tool, summary, at_ms, page_id FROM ext_consent_requests ORDER BY at_ms, rowid",
     emptyList(),
   ) { st ->
-    ExternalConsentRequestRecord(st.getText(0), st.getText(1), st.getText(2), st.getText(3), st.getText(4), st.getLong(5))
+    ExternalConsentRequestRecord(
+      st.getText(0),
+      st.getText(1),
+      st.getText(2),
+      st.getText(3),
+      st.getText(4),
+      st.getLong(5),
+      if (st.isNull(6)) null else st.getText(6),
+    )
   }
 
   override fun removeConsentRequest(id: String) = exec("DELETE FROM ext_consent_requests WHERE id = ?", listOf(id))
@@ -285,6 +318,7 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     const val MAX_LOG_ROWS = 1_000
     private const val KEY_CLOUD_CORE = "cloud_core"
     private const val KEY_CLOUD_DAILY = "cloud_daily"
+    private const val KEY_CLOUD_LOCKED_TITLES = "cloud_locked_titles"
     private const val CREATE_EXT_GRANTS_SQL =
       "CREATE TABLE IF NOT EXISTS ext_grants(connection_id TEXT NOT NULL, project_id TEXT NOT NULL, " +
         "scope TEXT NOT NULL DEFAULT 'read', allowed_tool TEXT, until_ms INTEGER NOT NULL, once INTEGER NOT NULL, " +

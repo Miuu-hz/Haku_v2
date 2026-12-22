@@ -71,10 +71,11 @@ object HakuBlocks {
     /** Linked TODOs keep only `taskId`; with [tasks] their line carries the task's done state, assignee, due and status. */
     tasks: TaskRepository? = null,
     tzOffsetMinutes: Int = 0,
+    unlockedPageIds: Set<String> = emptySet(),
   ): PageAsk? {
     val page = pages.page(pageId) ?: return null
     val full = if (toExternal) {
-      PageContextSource(pages).forExternal(listOf(pageId)).pages.firstOrNull()?.content ?: return null
+      PageContextSource(pages, unlockedPageIds).forExternal(listOf(pageId)).pages.firstOrNull()?.content ?: return null
     } else {
       val blocks = pages.blocks(pageId).map { block ->
         val task = block.taskId?.let { tasks?.find(it) } ?: return@map block

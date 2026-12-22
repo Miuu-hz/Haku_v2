@@ -60,6 +60,7 @@ internal object ExternalMcpProtocol {
       },
       title = args.optStringField("title", errors),
       editOps = args.optEditOpsField("ops", errors),
+      reason = args.optStringField("reason", errors),
     )
     return if (errors.isEmpty()) ToolArgsParseResult.Ok(parsed) else ToolArgsParseResult.Invalid(errors.first())
   }

@@ -128,6 +128,9 @@ internal class CloudScopeRig(repo: ((ExternalMemoryStore) -> ExternalMemoryRepos
       listOf(lockedPageItem, missingPageItem, null).map { ExternalToolArgs(text = "hello", targetPageId = it) }
     ExternalTool.RETRIEVE_CONTEXT ->
       listOf(null, "specific", "mixed", "overview").map { ExternalToolArgs(question = "sharedword", mode = it) }
+    ExternalTool.LIST_LOCKED_TITLES -> listOf(ExternalToolArgs(), ExternalToolArgs(query = "LTITLEmk"))
+    ExternalTool.REQUEST_UNLOCK ->
+      listOf(lockedPageItem, missingPageItem).map { ExternalToolArgs(itemId = it, reason = "ต้องการข้อมูล") }
     else -> error("no test case for ${tool.toolName}: add one in CloudScopeRig.argsFor")
   }
 

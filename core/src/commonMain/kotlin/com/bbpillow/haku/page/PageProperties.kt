@@ -4,12 +4,18 @@ package com.bbpillow.haku.page
 data class CategoryPickItem(val id: String, val name: String, val depth: Int)
 
 /** The editable property fields of a page (everything on [PageRecord] the property rows change). */
-data class PageProps(val categoryId: String?, val tags: List<String>, val aiExternal: Boolean, val kind: PageKind = PageKind.NOTE) {
+data class PageProps(
+  val categoryId: String?,
+  val tags: List<String>,
+  val aiExternal: Boolean,
+  val kind: PageKind = PageKind.NOTE,
+  val hideTitle: Boolean = false,
+) {
   /** TASK and JOURNAL pages live under งาน / บันทึกประจำวัน, never in a category. */
   val hasCategory: Boolean get() = kind == PageKind.NOTE || kind == PageKind.MEETING
 
   companion object {
-    fun of(page: PageRecord) = PageProps(page.categoryId, page.tags, page.aiExternal, page.kind)
+    fun of(page: PageRecord) = PageProps(page.categoryId, page.tags, page.aiExternal, page.kind, page.hideTitle)
   }
 }
 

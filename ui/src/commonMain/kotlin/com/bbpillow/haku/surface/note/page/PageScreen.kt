@@ -89,6 +89,7 @@ fun PageScreen(
   onCategoryChange: (String?) -> Unit,
   onTagsChange: (List<String>) -> Unit,
   onAiExternalChange: (Boolean) -> Unit,
+  onHideTitleChange: (Boolean) -> Unit = {},
   onDeletePage: () -> Unit,
   onTapEmptyArea: () -> Unit,
   /** Tasks behind linked TODO blocks (by task id); checked/due/assignee are read from them, never from the block. */
@@ -218,6 +219,7 @@ fun PageScreen(
           onCategoryChange = onCategoryChange,
           onTagsChange = onTagsChange,
           onAiExternalChange = onAiExternalChange,
+          onHideTitleChange = onHideTitleChange,
         )
       }
 

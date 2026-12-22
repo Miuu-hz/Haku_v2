@@ -21,15 +21,32 @@ data class ExternalProjectRecord(
      */
     const val HIDE_CORE = "!core"
     const val HIDE_DAILY = "!daily"
+    const val HIDE_LOCKED_TITLES = "!locked_titles"
+
+    fun unlockedPageIds(categories: Set<String>): Set<String> {
+      if (ALL_UNLOCKED !in categories || HIDE_LOCKED_TITLES in categories) return emptySet()
+      return categories.mapNotNullTo(HashSet()) { token ->
+        if (token.startsWith(ExternalGrantRecord.SCOPE_UNLOCK_PREFIX)) {
+          token.removePrefix(ExternalGrantRecord.SCOPE_UNLOCK_PREFIX).takeIf { it.isNotBlank() }
+        } else {
+          null
+        }
+      }
+    }
   }
 }
 
-/** What the AI chat link may see of the user's personal memory, on top of unlocked pages. Both off unless the user turns them on. */
-data class CloudMemoryOptions(val core: Boolean = false, val daily: Boolean = false) {
+/** What the AI chat link may see of the user's personal memory, on top of unlocked pages. Off unless the user turns them on. */
+data class CloudMemoryOptions(
+  val core: Boolean = false,
+  val daily: Boolean = false,
+  val lockedTitles: Boolean = false,
+) {
   /** The scope tokens that hide what is off. */
   fun hiddenTokens(): Set<String> = buildSet {
     if (!core) add(ExternalProjectRecord.HIDE_CORE)
     if (!daily) add(ExternalProjectRecord.HIDE_DAILY)
+    if (!lockedTitles) add(ExternalProjectRecord.HIDE_LOCKED_TITLES)
   }
 
   companion object {
@@ -59,6 +76,7 @@ data class ExternalGrantRecord(
     const val SCOPE_READ = "read"
     const val SCOPE_PROPOSE = "propose"
     const val SCOPE_EDIT = "edit"
+    const val SCOPE_UNLOCK_PREFIX = "unlock:"
   }
 }
 
@@ -70,6 +88,7 @@ data class ExternalConsentRequestRecord(
   val tool: String,
   val summary: String,
   val atEpochMs: Long,
+  val pageId: String? = null,
 )
 
 enum class ExternalOutcome { OK, NEEDS_CONSENT, DENIED, NOT_FOUND, BAD_REQUEST, CONFLICT, REVOKED }
@@ -139,6 +158,18 @@ data class ExternalItemListOutput(
   val lockedCount: Int,
   val nextCursor: String?,
 )
+
+data class ExternalLockedTitlesOutput(
+  val items: List<ExternalItemHeaderOutput>,
+  val enabled: Boolean = true,
+  val explanation: String? = null,
+)
+
+sealed interface ExternalUnlockPageCheck {
+  data object NotFound : ExternalUnlockPageCheck
+  data object AlreadyOpen : ExternalUnlockPageCheck
+  data class Locked(val pageId: String, val title: String) : ExternalUnlockPageCheck
+}
 
 data class ExternalAttachmentMetaOutput(
   val attachmentId: String,
@@ -282,6 +313,7 @@ data class ExternalToolArgs(
   val editOps: List<ExternalBlockEditOp>? = null,
   /** Who is asking, on the AI chat link only (from `_meta["haku/client"]`). The desktop link never sets it. */
   val client: ExternalClientIdentity? = null,
+  val reason: String? = null,
 )
 
 data class ExternalToolOutput(val outcome: ExternalOutcome, val text: String)
@@ -414,10 +446,33 @@ enum class ExternalTool(
     ),
     false,
   ),
+  LIST_LOCKED_TITLES(
+    "list_locked_titles",
+    "List titles and metadata of locked pages in a shared project (no page content is returned), optionally filtered by title query. " +
+      "Use this to find a locked page id to pass to request_unlock.",
+    listOf(
+      ExternalToolParam("project", "string", true, "Project id from list_projects."),
+      ExternalToolParam("query", "string", false, "Optional text to match against page titles only."),
+      ExternalToolParam("limit", "integer", false, "Maximum number of titles to return, 1 to 100 (default 30)."),
+    ),
+    true,
+  ),
+  REQUEST_UNLOCK(
+    "request_unlock",
+    "Request temporary 30-minute read access to one locked page by its item id (PAGE|<id>|page) from list_locked_titles. " +
+      "Always prompts the user on their phone with your reason.",
+    listOf(
+      ExternalToolParam("project", "string", true, "Project id from list_projects."),
+      ExternalToolParam("item_id", "string", true, "Locked page item id (PAGE|<id>|page) from list_locked_titles."),
+      ExternalToolParam("reason", "string", true, "Short reason shown to the user on their phone (max 140 characters)."),
+    ),
+    false,
+  ),
   ;
 
   fun grantScope(): String = when {
     this == EDIT_PAGE -> ExternalGrantRecord.SCOPE_EDIT
+    this == REQUEST_UNLOCK -> ExternalGrantRecord.SCOPE_UNLOCK_PREFIX
     readOnly -> ExternalGrantRecord.SCOPE_READ
     else -> ExternalGrantRecord.SCOPE_PROPOSE
   }
@@ -427,7 +482,16 @@ enum class ExternalTool(
 
     /** The only tools the cloud AI-chat connection may use. An allowlist, so a tool added later is denied there by default. */
     val CLOUD_ALLOWED: Set<ExternalTool> = setOf(
-      LIST_PROJECTS, LIST_ITEMS, SEARCH, READ_ITEM, PROPOSE_NOTE, LIST_ATTACHMENTS, READ_ATTACHMENT_TEXT, RETRIEVE_CONTEXT,
+      LIST_PROJECTS,
+      LIST_ITEMS,
+      SEARCH,
+      READ_ITEM,
+      PROPOSE_NOTE,
+      LIST_ATTACHMENTS,
+      READ_ATTACHMENT_TEXT,
+      RETRIEVE_CONTEXT,
+      LIST_LOCKED_TITLES,
+      REQUEST_UNLOCK,
     )
   }
 }
@@ -448,6 +512,17 @@ interface ExternalMemorySource {
   fun readAttachmentText(categories: Set<String>, itemId: String, attachmentId: String): ExternalAttachmentTextOutput? = null
 
   fun resolveUnlockedTargetPage(categories: Set<String>, itemId: String): ExternalTargetPageOutput? = null
+
+  fun listLockedTitles(
+    categories: Set<String>,
+    query: String? = null,
+    limit: Int = 30,
+  ): ExternalLockedTitlesOutput = ExternalLockedTitlesOutput(emptyList(), enabled = false, explanation = "Not supported.")
+
+  fun resolveLockedPageForUnlock(
+    categories: Set<String>,
+    itemId: String,
+  ): ExternalUnlockPageCheck = ExternalUnlockPageCheck.NotFound
 }
 
 /** Question-routed RAG retrieval over unlocked pages, chunks, and summaries for external AI. */
@@ -485,6 +560,14 @@ interface ExternalMemoryRepository {
     nowMs: Long,
     scope: String = ExternalGrantRecord.SCOPE_READ,
   ): ExternalGrantRecord?
+
+  /** All active grants whose [ExternalGrantRecord.untilEpochMs] is after [nowMs] and whose [ExternalGrantRecord.scope] starts with [scopePrefix]. */
+  fun activeGrantsByScopePrefix(
+    connectionId: String,
+    projectId: String,
+    nowMs: Long,
+    scopePrefix: String,
+  ): List<ExternalGrantRecord> = emptyList()
 
   fun consumeOnceGrant(
     connectionId: String,

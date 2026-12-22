@@ -136,4 +136,43 @@ class ExternalMemoryStoreTest {
       legacyDb.close()
     }
   }
+
+  @Test fun `migrates legacy ext_consent_requests missing page_id and queries unlock grants by prefix`() {
+    val legacyDb = BundledSQLiteDriver().open(":memory:")
+    try {
+      legacyDb.execSQL(
+        "CREATE TABLE ext_consent_requests(id TEXT PRIMARY KEY, connection_id TEXT NOT NULL, " +
+          "project_id TEXT NOT NULL, tool TEXT NOT NULL, summary TEXT NOT NULL, at_ms INTEGER NOT NULL)",
+      )
+      legacyDb.execSQL(
+        "INSERT INTO ext_consent_requests(id, connection_id, project_id, tool, summary, at_ms) " +
+          "VALUES('old-req', 'c1', 'p1', 'search', 'old summary', 100)",
+      )
+
+      val upgraded = ExternalMemoryStore(legacyDb)
+      val oldReq = upgraded.consentRequests().single()
+      assertEquals("old-req", oldReq.id)
+      assertNull(oldReq.pageId)
+
+      val newReq = ExternalConsentRequestRecord("new-req", "c1", "p1", "request_unlock", "sum", 200L, pageId = "p-secret")
+      upgraded.addConsentRequest(newReq)
+      assertEquals("p-secret", upgraded.consentRequests().last().pageId)
+
+      // Cloud locked_titles persists in ext_settings
+      assertEquals(CloudMemoryOptions.OFF, upgraded.cloudMemory())
+      upgraded.putCloudMemory(CloudMemoryOptions(lockedTitles = true))
+      assertEquals(CloudMemoryOptions(lockedTitles = true), upgraded.cloudMemory())
+
+      // activeGrantsByScopePrefix uses exact prefix (no LIKE wildcard traps) and checks expiry
+      upgraded.putGrant(ExternalGrantRecord("c1", "p1", 500L, once = false, scope = "unlock:p1"))
+      upgraded.putGrant(ExternalGrantRecord("c1", "p1", 200L, once = false, scope = "unlock:expired"))
+      upgraded.putGrant(ExternalGrantRecord("c1", "p1", 500L, once = false, scope = "unlock_other:p2"))
+      upgraded.putGrant(ExternalGrantRecord("c1", "p1", 500L, once = false, scope = ExternalGrantRecord.SCOPE_READ))
+
+      val active = upgraded.activeGrantsByScopePrefix("c1", "p1", 300L, ExternalGrantRecord.SCOPE_UNLOCK_PREFIX)
+      assertEquals(listOf("unlock:p1"), active.map { it.scope })
+    } finally {
+      legacyDb.close()
+    }
+  }
 }

@@ -99,6 +99,26 @@ private sealed interface CommitResult {
   data object ConflictOrMissing : CommitResult
 }
 
+internal fun mergePageProps(
+  basePage: PageRecord,
+  curProps: PageProps,
+  storedPage: PageRecord,
+): PageProps {
+  val mergedCategoryId = if (curProps.categoryId != basePage.categoryId) curProps.categoryId else storedPage.categoryId
+  val mergedTags = if (curProps.tags != basePage.tags) curProps.tags else storedPage.tags
+  // The lock must never be loosened by a merge: if either side says false, the result is false.
+  val mergedAiExternal = curProps.aiExternal && storedPage.aiExternal
+  // Same fail-closed rule for hideTitle: if either side says true, the result is true.
+  val mergedHideTitle = curProps.hideTitle || storedPage.hideTitle
+  return curProps.copy(
+    categoryId = mergedCategoryId,
+    tags = mergedTags,
+    aiExternal = mergedAiExternal,
+    kind = storedPage.kind,
+    hideTitle = mergedHideTitle,
+  )
+}
+
 /**
  * Presenter/host glue for [PageScreen]: loads or creates a page on the DB dispatcher,
  * drives [PageEditorState], debounces incremental block saves, and flushes on Back / ON_STOP.
@@ -179,16 +199,7 @@ internal fun PageHost(
     val theirsTitle = stored.page.taskId?.let { allTasks[it]?.title } ?: stored.page.title
     val mergedTitle = PageMerge.mergeTitle(baseTitle, curEditor.title, theirsTitle)
 
-    val mergedCategoryId = if (curProps.categoryId != basePage.categoryId) curProps.categoryId else stored.page.categoryId
-    val mergedTags = if (curProps.tags != basePage.tags) curProps.tags else stored.page.tags
-    // The lock must never be loosened by a merge: if either side says false, the result is false.
-    val mergedAiExternal = curProps.aiExternal && stored.page.aiExternal
-    val mergedProps = curProps.copy(
-      categoryId = mergedCategoryId,
-      tags = mergedTags,
-      aiExternal = mergedAiExternal,
-      kind = stored.page.kind,
-    )
+    val mergedProps = mergePageProps(basePage, curProps, stored.page)
 
     val focusedBlock = curEditor.focusedBlockId?.let { id -> mergedBlocks.firstOrNull { it.id == id } }
     val nextCursor = if (focusedBlock != null) curEditor.cursorOffset.coerceIn(0, focusedBlock.text.length) else 0
@@ -233,6 +244,7 @@ internal fun PageHost(
         currentCategoryId = liveProps?.categoryId ?: lastPage.categoryId,
         currentTags = liveProps?.tags ?: lastPage.tags,
         currentAiExternal = liveProps?.aiExternal ?: lastPage.aiExternal,
+        currentHideTitle = liveProps?.hideTitle ?: lastPage.hideTitle,
       )
       if (!plan.hasChanges) {
         saveError = null
@@ -339,6 +351,7 @@ internal fun PageHost(
               categoryId = live.categoryId,
               tags = live.tags,
               aiExternal = live.aiExternal,
+              hideTitle = live.hideTitle,
               updatedUtcMs = now,
             ),
             blocks = cur.blocks,
@@ -764,6 +777,7 @@ internal fun PageHost(
     onCategoryChange = { id -> updateProps(liveProps.copy(categoryId = id)) },
     onTagsChange = { tags -> updateProps(liveProps.copy(tags = tags)) },
     onAiExternalChange = { on -> updateProps(liveProps.copy(aiExternal = on)) },
+    onHideTitleChange = { on -> updateProps(liveProps.copy(hideTitle = on)) },
     onDeletePage = deletePage,
     onSendToPc = {
       if (!closing && !ref.deleted) {

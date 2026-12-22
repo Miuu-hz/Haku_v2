@@ -263,6 +263,7 @@ class TransparencyPresenter(
         aiExternal = page.aiExternal,
         blocks = blocks,
         attachments = attachmentTexts(blocks, store.attachments, AttachmentLimits.MAX_EXTRACTED_CHARS),
+        hideTitle = page.hideTitle,
       )
     }
   }

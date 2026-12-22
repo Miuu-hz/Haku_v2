@@ -41,7 +41,8 @@ class ExternalPageEditor(
       return ExternalPageBlocksResult.NotFound
     }
     val page = pages.page(pageId) ?: return ExternalPageBlocksResult.NotFound
-    if (!PageContextSource(pages).mayLeave(page)) {
+    val pageCtx = PageContextSource(pages, ExternalProjectRecord.unlockedPageIds(categories))
+    if (!pageCtx.mayLeave(page)) {
       return ExternalPageBlocksResult.NotFound
     }
     if (!isEditablePageKind(page.kind)) {
@@ -98,7 +99,8 @@ class ExternalPageEditor(
     val pageId = parsePageId(input.itemId)
       ?: return ExternalPageEditOutput.BadRequest("Invalid item_id format.")
     val page = pages.page(pageId) ?: return ExternalPageEditOutput.NotFound
-    if (!PageContextSource(pages).mayLeave(page)) {
+    val pageCtx = PageContextSource(pages, ExternalProjectRecord.unlockedPageIds(categories))
+    if (!pageCtx.mayLeave(page)) {
       return ExternalPageEditOutput.NotFound
     }
     if (!isEditablePageKind(page.kind)) {
@@ -235,7 +237,7 @@ class ExternalPageEditor(
     if (newRevision == null) {
       val latestRevision = pages.revision(page.id)
       val latestPage = pages.page(page.id)
-      return if (latestRevision == null || latestPage == null || !PageContextSource(pages).mayLeave(latestPage)) {
+      return if (latestRevision == null || latestPage == null || !pageCtx.mayLeave(latestPage)) {
         ExternalPageEditOutput.NotFound
       } else {
         ExternalPageEditOutput.Conflict(latestRevision, latestPage.updatedUtcMs)

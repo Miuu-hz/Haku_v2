@@ -162,6 +162,7 @@ class PageStoreTest {
     assertEquals(PageKind.NOTE, page.kind)
     assertEquals("หน้าเก่า", page.title)
     assertEquals(false, page.aiExternal)
+    assertEquals(false, page.hideTitle)
     assertEquals(emptyList(), page.tags)
 
     val block = store.blocks("p-old").single()
@@ -176,6 +177,7 @@ class PageStoreTest {
       aiExternal = true,
       openedUtcMs = 999L,
       updatedUtcMs = 888L,
+      hideTitle = true,
     )
     store.putPage(updatedPage)
 

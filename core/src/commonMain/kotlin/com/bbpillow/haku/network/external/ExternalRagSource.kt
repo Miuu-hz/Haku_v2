@@ -66,7 +66,8 @@ class ExternalRagSource(
     val allPages = pages.pages(null)
     val scope = resolveScope(category, allCats, catById, allPages) ?: return null
 
-    val pageCtx = PageContextSource(pages)
+    val unlockedPageIds = ExternalProjectRecord.unlockedPageIds(categories)
+    val pageCtx = PageContextSource(pages, unlockedPageIds)
     val (unlockedRaw, lockedRaw) = scope.inScopePages.partition { pageCtx.mayLeave(it) }
     val unlockedPages = unlockedRaw.sortedWith(compareByDescending<PageRecord> { it.updatedUtcMs }.thenBy { it.id })
     val lockedExcludedCount = lockedRaw.size
@@ -102,6 +103,7 @@ class ExternalRagSource(
         lockedExcludedCount = lockedExcludedCount,
         eligibleCategorySummaries = emptyList(),
         pageCtx = pageCtx,
+        unlockedPageIds = unlockedPageIds,
         queryVector = queryVector,
         embedModel = embedModel,
       )
@@ -114,6 +116,7 @@ class ExternalRagSource(
         lockedExcludedCount = lockedExcludedCount,
         eligibleCategorySummaries = eligibleCategorySummaries,
         pageCtx = pageCtx,
+        unlockedPageIds = unlockedPageIds,
         queryVector = queryVector,
         embedModel = embedModel,
       )
@@ -141,6 +144,7 @@ class ExternalRagSource(
     lockedExcludedCount: Int,
     eligibleCategorySummaries: List<PageRecord>,
     pageCtx: PageContextSource,
+    unlockedPageIds: Set<String>,
     queryVector: FloatArray?,
     embedModel: String?,
   ): ExternalRagContextOutput {
@@ -208,7 +212,7 @@ class ExternalRagSource(
         if (unchunked.isNotEmpty()) {
           val hits = legacyHits(question, unchunked.mapTo(HashSet()) { it.id })
           val ordered = unchunked.sortedWith(compareByDescending<PageRecord> { hits[it.id] ?: 0 }.thenByDescending { it.updatedUtcMs }.thenBy { it.id })
-          usedTokens = packUnchunkedFallback(ordered, chunkBudget, usedTokens, sources, coveredPageIds)
+          usedTokens = packUnchunkedFallback(ordered, chunkBudget, usedTokens, sources, coveredPageIds, unlockedPageIds)
         }
       } else if (chunkBudget - usedTokens >= MIN_FALLBACK_PAGE_TOKENS) {
         val unchunked = unlockedPages.filter { it.id !in coveredPageIds && chunks.chunksForPage(it.id).isEmpty() }
@@ -216,13 +220,13 @@ class ExternalRagSource(
           val hits = legacyHits(question, unchunked.mapTo(HashSet()) { it.id })
           val matched = unchunked.filter { (hits[it.id] ?: 0) > 0 }
             .sortedWith(compareByDescending<PageRecord> { hits[it.id] ?: 0 }.thenByDescending { it.updatedUtcMs }.thenBy { it.id })
-          usedTokens = packUnchunkedFallback(matched, chunkBudget, usedTokens, sources, coveredPageIds)
+          usedTokens = packUnchunkedFallback(matched, chunkBudget, usedTokens, sources, coveredPageIds, unlockedPageIds)
         }
       }
     } else {
       val hits = legacyHits(question, unlockedIds)
       val ordered = unlockedPages.sortedWith(compareByDescending<PageRecord> { hits[it.id] ?: 0 }.thenByDescending { it.updatedUtcMs }.thenBy { it.id })
-      usedTokens = packUnchunkedFallback(ordered, chunkBudget, usedTokens, sources, coveredPageIds)
+      usedTokens = packUnchunkedFallback(ordered, chunkBudget, usedTokens, sources, coveredPageIds, unlockedPageIds)
     }
 
     if (level == AskLevel.MIXED && summaryCandidates.isNotEmpty()) {
@@ -462,6 +466,7 @@ class ExternalRagSource(
     initialUsed: Int,
     sources: MutableList<ExternalRagSourceEntry>,
     coveredPageIds: MutableSet<String>,
+    unlockedPageIds: Set<String>,
   ): Int {
     var usedTokens = initialUsed
     for (page in orderedPages) {
@@ -474,6 +479,7 @@ class ExternalRagSource(
         budgetTokens = Int.MAX_VALUE,
         tasks = tasks,
         tzOffsetMinutes = tzOffsetMinutes,
+        unlockedPageIds = unlockedPageIds,
       ) ?: continue
       val text = trimToTokenBudget(ask.text.trim(), remaining)
       if (text.isEmpty()) continue

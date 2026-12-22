@@ -91,13 +91,15 @@ object PageSaveDiff {
     currentCategoryId: String? = savedPage.categoryId,
     currentTags: List<String> = savedPage.tags,
     currentAiExternal: Boolean = savedPage.aiExternal,
+    currentHideTitle: Boolean = savedPage.hideTitle,
   ): PageSavePlan {
     val nextTitle = cleanTitle(currentTitle)
     val nextTags = PageRules.decodeTags(PageRules.encodeTags(currentTags))
     val ops = PageEditorState.diffBlocks(savedBlocks, currentBlocks)
     val propsSame = currentCategoryId == savedPage.categoryId &&
       nextTags == savedPage.tags &&
-      currentAiExternal == savedPage.aiExternal
+      currentAiExternal == savedPage.aiExternal &&
+      currentHideTitle == savedPage.hideTitle
     if (nextTitle == savedPage.title && propsSame && ops.isEmpty()) {
       return PageSavePlan(pageToPut = null, blockOps = emptyList())
     }
@@ -107,6 +109,7 @@ object PageSaveDiff {
         categoryId = currentCategoryId,
         tags = nextTags,
         aiExternal = currentAiExternal,
+        hideTitle = currentHideTitle,
         updatedUtcMs = nowUtcMs,
       ),
       blockOps = ops,

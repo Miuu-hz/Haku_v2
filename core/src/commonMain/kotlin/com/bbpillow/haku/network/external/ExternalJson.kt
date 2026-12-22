@@ -214,6 +214,37 @@ internal object ExternalJson {
     return body.toString()
   }
 
+  fun buildLockedTitlesResponse(
+    projectId: String,
+    out: ExternalLockedTitlesOutput,
+    maxChars: Int,
+  ): String {
+    if (!out.enabled) {
+      return buildString {
+        append("{\"project\":").append(quote(projectId))
+        append(",\"enabled\":false")
+        append(",\"explanation\":").append(quoteOrNull(out.explanation))
+        append(",\"items\":[]}")
+      }
+    }
+    val prefix = "{\"project\":${quote(projectId)},\"enabled\":true,\"items\":["
+    val body = StringBuilder(prefix)
+    var packed = 0
+    for (item in out.items) {
+      val itemJson = serializeItemHeader(item)
+      val truncatedAfter = packed + 1 < out.items.size
+      val suffix = "],\"truncated\":$truncatedAfter}"
+      val sep = if (packed > 0) 1 else 0
+      if (packed > 0 && body.length + sep + itemJson.length + suffix.length > maxChars) break
+      if (sep > 0) body.append(',')
+      body.append(itemJson)
+      packed++
+    }
+    val truncated = packed < out.items.size
+    body.append("],\"truncated\":").append(truncated).append('}')
+    return body.toString()
+  }
+
   fun buildRagContextResponse(
     projectId: String,
     ctx: ExternalRagContextOutput,

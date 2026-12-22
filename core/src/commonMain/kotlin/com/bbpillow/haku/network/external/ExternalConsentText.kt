@@ -11,6 +11,7 @@ data class ExternalConsentPromptOutput(
   val publicBody: String,
   /** True when the answer goes to an AI service on the internet: the notification needs an unlocked phone to allow. */
   val cloud: Boolean = false,
+  val pageId: String? = null,
 ) {
   /** The AI chat's single read consent: answered with "1 hour" or "today", never "once". */
   val chatRead: Boolean get() = cloud && ExternalTool.byName(tool)?.grantScope() == ExternalGrantRecord.SCOPE_READ
@@ -20,6 +21,7 @@ data class ExternalConsentPromptOutput(
 object ExternalConsentText {
   const val PUBLIC_BODY = "มีคำขอเข้าถึงข้อมูล Haku รอคุณตัดสินใจ"
   const val MAX_QUERY_CHARS = 80
+  const val MAX_UNLOCK_REASON_CHARS = 140
   private val LINE_BREAKS = Regex("[\\r\\n]+")
 
   fun summaryLine(connectionLabel: String, projectName: String, tool: ExternalTool, query: String = "", cloud: Boolean = false): String =
@@ -50,6 +52,37 @@ object ExternalConsentText {
     )
   }
 
+  fun unlockSummaryLine(connectionLabel: String, pageTitle: String, reason: String): String {
+    val safeTitle = clean(pageTitle).ifEmpty { CoreMemorySource.UNTITLED_PAGE }
+    val safeReason = shorten(clean(reason), MAX_UNLOCK_REASON_CHARS)
+    return "$connectionLabel ขอเปิด '$safeTitle'\nเหตุผลจาก AI: $safeReason"
+  }
+
+  fun unlockPrompt(
+    requestId: String,
+    connectionLabel: String,
+    projectName: String,
+    pageId: String,
+    pageTitle: String,
+    reason: String,
+    cloud: Boolean = true,
+  ): ExternalConsentPromptOutput {
+    val safeTitle = clean(pageTitle).ifEmpty { CoreMemorySource.UNTITLED_PAGE }
+    val safeReason = shorten(clean(reason), MAX_UNLOCK_REASON_CHARS)
+    val what = "$connectionLabel ขอเปิด '$safeTitle' เป็นเวลา 30 นาที\nเหตุผลจาก AI: $safeReason"
+    return ExternalConsentPromptOutput(
+      requestId = requestId,
+      connectionLabel = connectionLabel,
+      projectName = projectName,
+      tool = ExternalTool.REQUEST_UNLOCK.toolName,
+      title = "$connectionLabel ขอเปิด '$safeTitle'",
+      body = if (cloud) "$what\n$CLOUD_NOTICE" else "$what\nอนุญาตแล้วให้ถามใหม่อีกครั้งใน $connectionLabel",
+      publicBody = PUBLIC_BODY,
+      cloud = cloud,
+      pageId = pageId,
+    )
+  }
+
   private fun actionPhrase(projectName: String, tool: ExternalTool, query: String): String = when (tool) {
     ExternalTool.LIST_PROJECTS -> "ขอดูรายชื่อโปรเจกต์ที่แชร์"
     ExternalTool.LIST_ITEMS -> "ขอดูรายการบันทึกในโปรเจกต์ \"$projectName\""
@@ -61,16 +94,18 @@ object ExternalConsentText {
     ExternalTool.RETRIEVE_CONTEXT -> "ขอค้นบริบทคำถาม \"${shorten(clean(query))}\" ในโปรเจกต์ \"$projectName\""
     ExternalTool.READ_PAGE_BLOCKS -> "ขออ่านบล็อกของหน้าบันทึกในโปรเจกต์ \"$projectName\""
     ExternalTool.EDIT_PAGE -> "ขอแก้ไขหน้าบันทึกในโปรเจกต์ \"$projectName\""
+    ExternalTool.LIST_LOCKED_TITLES -> "ขอดูรายชื่อหน้าที่ล็อกในโปรเจกต์ \"$projectName\""
+    ExternalTool.REQUEST_UNLOCK -> "ขอเปิดหน้าที่ล็อกชั่วคราวในโปรเจกต์ \"$projectName\""
   }
 
   /** Outside text: one line, without control or bidi/format characters that could make the prompt read differently. */
   private fun clean(q: String): String =
     q.replace(LINE_BREAKS, " ").filterNot { it.category == CharCategory.CONTROL || it.category == CharCategory.FORMAT }
 
-  /** Cuts to [MAX_QUERY_CHARS] with an ellipsis, without splitting a surrogate pair. */
-  private fun shorten(q: String): String {
-    if (q.length <= MAX_QUERY_CHARS) return q
-    var end = MAX_QUERY_CHARS
+  /** Cuts to [maxChars] with an ellipsis, without splitting a surrogate pair. */
+  private fun shorten(q: String, maxChars: Int = MAX_QUERY_CHARS): String {
+    if (q.length <= maxChars) return q
+    var end = maxChars
     if (q[end - 1].isHighSurrogate() && q[end].isLowSurrogate()) end--
     return q.substring(0, end) + "…"
   }

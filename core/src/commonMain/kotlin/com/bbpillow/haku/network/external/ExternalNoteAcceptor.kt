@@ -51,7 +51,7 @@ class ExternalNoteAcceptor(
   private val clock: () -> Long,
 ) {
   fun listPending(): List<ExternalProposalViewOutput> {
-    val pageCtx = PageContextSource(pages)
+    val now = clock()
     val projectsById = externalRepo.projects().associateBy { it.id }
     return externalRepo.notes().map { note ->
       val project = projectsById[note.projectId]
@@ -70,7 +70,7 @@ class ExternalNoteAcceptor(
         val available = projectAllows &&
           page != null &&
           page.kind != PageKind.SUMMARY &&
-          pageCtx.mayLeave(page)
+          pageContextFor(note, now).mayLeave(page)
         ExternalProposalViewOutput(
           note = note,
           targetPageTitle = page?.title?.ifBlank { CoreMemorySource.UNTITLED_PAGE },
@@ -133,7 +133,7 @@ class ExternalNoteAcceptor(
       return ExternalProposalAcceptOutput.TargetUnavailable
     }
     val targetPage = pages.page(targetPageId) ?: return ExternalProposalAcceptOutput.TargetUnavailable
-    if (targetPage.kind == PageKind.SUMMARY || !PageContextSource(pages).mayLeave(targetPage)) {
+    if (targetPage.kind == PageKind.SUMMARY || !pageContextFor(note, now).mayLeave(targetPage)) {
       return ExternalProposalAcceptOutput.TargetUnavailable
     }
 
@@ -177,6 +177,29 @@ class ExternalNoteAcceptor(
     externalRepo.note(noteId) ?: return false
     externalRepo.deleteNote(noteId)
     return true
+  }
+
+  private fun pageContextFor(note: ExternalNoteRecord, now: Long): PageContextSource {
+    val targetId = note.targetPageId ?: return PageContextSource(pages)
+    val cloud = PcLinkSlot.byConnectionId(note.connectionId)?.cloud == true
+    val titlesOn = if (!cloud) {
+      true
+    } else {
+      try {
+        externalRepo.cloudMemory().lockedTitles
+      } catch (_: Exception) {
+        false
+      }
+    }
+    val unlocked = if (
+      titlesOn &&
+      externalRepo.activeGrant(note.connectionId, note.projectId, now, ExternalGrantRecord.SCOPE_UNLOCK_PREFIX + targetId) != null
+    ) {
+      setOf(targetId)
+    } else {
+      emptySet()
+    }
+    return PageContextSource(pages, unlocked)
   }
 
   private fun standaloneOps(specs: List<BlockSpec>, prefix: String, pageId: String, now: Long): List<BlockWriteOp> {

@@ -79,6 +79,7 @@ data class ExportPageRecord(
   val blocks: List<BlockRecord> = emptyList(),
   /** Attachments with their extracted text (the Markdown export carries name + text, not the original bytes). */
   val attachments: List<PageAttachmentText> = emptyList(),
+  val hideTitle: Boolean = false,
 )
 
 /**
@@ -197,6 +198,7 @@ object MemoryExport {
         val cleanTags = p.tags.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleanTags.isNotEmpty()) add("แท็ก: ${cleanTags.joinToString(", ")}")
         add("AI ภายนอก: ${if (p.aiExternal) "เปิดให้ Claude" else "ในเครื่องเท่านั้น"}")
+        if (p.hideTitle) add("ซ่อนหัวข้อจาก AI")
       }
       appendLine("- ${meta.joinToString(" · ")}")
       if (p.blocks.isNotEmpty()) {

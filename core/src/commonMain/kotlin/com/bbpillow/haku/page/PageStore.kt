@@ -43,7 +43,8 @@ class PageStore(
         "created_ms INTEGER NOT NULL, " +
         "updated_ms INTEGER NOT NULL, " +
         "opened_ms INTEGER, " +
-        "revision INTEGER NOT NULL DEFAULT 1)",
+        "revision INTEGER NOT NULL DEFAULT 1, " +
+        "hide_title INTEGER NOT NULL DEFAULT 0)",
     )
     db.execSQL(
       "CREATE TABLE IF NOT EXISTS blocks(" +
@@ -86,6 +87,7 @@ class PageStore(
     addIfMissing("pages", pageCols, "updated_ms", "INTEGER NOT NULL DEFAULT 0")
     addIfMissing("pages", pageCols, "opened_ms", "INTEGER")
     addIfMissing("pages", pageCols, "revision", "INTEGER NOT NULL DEFAULT 1")
+    addIfMissing("pages", pageCols, "hide_title", "INTEGER NOT NULL DEFAULT 0")
 
     val blockCols = tableColumns("blocks")
     addIfMissing("blocks", blockCols, "page_id", "TEXT NOT NULL DEFAULT ''")
@@ -177,7 +179,7 @@ class PageStore(
   private fun writePageRow(page: PageRecord) {
     PageRules.validatePage(page)
     exec(
-      "INSERT INTO pages($PAGE_COLUMNS) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "INSERT INTO pages($PAGE_COLUMNS) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT(id) DO UPDATE SET " +
         "kind = excluded.kind, " +
         "category_id = excluded.category_id, " +
@@ -191,6 +193,7 @@ class PageStore(
         "created_ms = excluded.created_ms, " +
         "updated_ms = excluded.updated_ms, " +
         "opened_ms = excluded.opened_ms, " +
+        "hide_title = excluded.hide_title, " +
         "revision = revision + 1",
       listOf(
         page.id,
@@ -206,6 +209,7 @@ class PageStore(
         page.createdUtcMs,
         page.updatedUtcMs,
         page.openedUtcMs,
+        page.hideTitle,
       ),
     )
   }
@@ -345,6 +349,7 @@ class PageStore(
       createdUtcMs = st.getLong(10),
       updatedUtcMs = st.getLong(11),
       openedUtcMs = if (st.isNull(12)) null else st.getLong(12),
+      hideTitle = st.getLong(13) != 0L,
     )
   }
 
@@ -405,7 +410,7 @@ class PageStore(
 
     private const val PAGE_COLUMNS =
       "id, kind, category_id, title, icon, tags, due_ms, ai_external, task_id, day, " +
-        "created_ms, updated_ms, opened_ms"
+        "created_ms, updated_ms, opened_ms, hide_title"
 
     private const val BLOCK_COLUMNS =
       "id, page_id, parent_id, sort, type, text, checked, task_id, props, updated_ms"

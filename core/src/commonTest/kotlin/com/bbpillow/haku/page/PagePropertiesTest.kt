@@ -87,4 +87,20 @@ class PagePropertiesTest {
     val p = PageSaveDiff.plan(withCat, emptyList(), "t", emptyList(), 9L, currentCategoryId = null)
     assertNull(assertNotNull(p.pageToPut).categoryId)
   }
+
+  @Test fun pagePropsCarriesHideTitleAndSaveDiffPersistsChanges() {
+    val lockedVisible = saved.copy(aiExternal = false, hideTitle = false)
+    val lockedHidden = saved.copy(aiExternal = false, hideTitle = true)
+    assertEquals(false, PageProps.of(lockedVisible).hideTitle)
+    assertEquals(true, PageProps.of(lockedHidden).hideTitle)
+
+    val unchanged = PageSaveDiff.plan(lockedHidden, emptyList(), "t", emptyList(), 9L, currentHideTitle = true)
+    assertNull(unchanged.pageToPut)
+
+    val hide = assertNotNull(PageSaveDiff.plan(lockedVisible, emptyList(), "t", emptyList(), 9L, currentHideTitle = true).pageToPut)
+    assertEquals(true, hide.hideTitle)
+
+    val unhide = assertNotNull(PageSaveDiff.plan(lockedHidden, emptyList(), "t", emptyList(), 9L, currentHideTitle = false).pageToPut)
+    assertEquals(false, unhide.hideTitle)
+  }
 }

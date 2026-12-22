@@ -330,6 +330,33 @@ class ExternalMcpProtocolTest {
     }
   }
 
+  @Test
+  fun parseToolArgsAndToolsCallParseUnlockReasonAndRejectMalformedValues() {
+    var capturedArgs: ExternalToolArgs? = null
+    val validResp = handleRaw(
+      """{"jsonrpc":"2.0","id":45,"method":"tools/call","params":{"name":"request_unlock","arguments":{"project":"all","item_id":"PAGE|p1|page","reason":"ต้องการตรวจสอบรายละเอียดนัด"}}}""",
+    ) { _, args ->
+      capturedArgs = args
+      ExternalToolOutput(ExternalOutcome.NEEDS_CONSENT, "waiting")
+    }
+    assertEquals(200, validResp.status)
+    assertEquals("all", capturedArgs?.project)
+    assertEquals("PAGE|p1|page", capturedArgs?.itemId)
+    assertEquals("ต้องการตรวจสอบรายละเอียดนัด", capturedArgs?.reason)
+
+    for (badReason in listOf("123", "true", "[]", "{}")) {
+      val argsJson = """{"project":"all","item_id":"PAGE|p1|page","reason":$badReason}"""
+      val direct = ExternalMcpProtocol.parseToolArgs(parseObj(argsJson))
+      assertTrue(direct is ToolArgsParseResult.Invalid, "expected Invalid for $argsJson")
+
+      assertToolsCallBadRequest(
+        """{"jsonrpc":"2.0","id":46,"method":"tools/call","params":{"name":"request_unlock","arguments":$argsJson}}""",
+        expectedTool = "request_unlock",
+        context = "arguments=$argsJson",
+      )
+    }
+  }
+
   private fun assertToolsCallBadRequest(
     requestBody: String,
     expectedTool: String = "read_item",

@@ -72,6 +72,7 @@ internal fun PagePropertyRows(
   onCategoryChange: (String?) -> Unit,
   onTagsChange: (List<String>) -> Unit,
   onAiExternalChange: (Boolean) -> Unit,
+  onHideTitleChange: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var revealed by remember { mutableStateOf(false) }
@@ -99,6 +100,9 @@ internal fun PagePropertyRows(
     }
     if (showTags) TagsRow(tags = props.tags, onTagsChange = onTagsChange)
     AiExternalRow(aiExternal = props.aiExternal, onChange = onAiExternalChange)
+    if (!props.aiExternal) {
+      HideTitleRow(hideTitle = props.hideTitle, onChange = onHideTitleChange)
+    }
     if (!(showCategory && showTags)) {
       Box(
         modifier = Modifier
@@ -230,17 +234,46 @@ private fun AiExternalRow(aiExternal: Boolean, onChange: (Boolean) -> Unit) {
         checked = aiExternal,
         onCheckedChange = onChange,
         modifier = Modifier.semantics { contentDescription = "เปิดให้ AI ภายนอกอ่านหน้านี้" },
-        colors = SwitchDefaults.colors(
-          checkedThumbColor = HakuColors.Surface,
-          checkedTrackColor = HakuColors.Orange,
-          uncheckedThumbColor = HakuColors.Surface,
-          uncheckedTrackColor = HakuColors.Grey,
-          uncheckedBorderColor = HakuColors.Grey,
-        ),
+        colors = propertySwitchColors(),
       )
     }
   }
 }
+
+@Composable
+private fun HideTitleRow(hideTitle: Boolean, onChange: (Boolean) -> Unit) {
+  PropertyRow(label = "") {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = "ซ่อนชื่อจาก AI ด้วย",
+          style = MaterialTheme.typography.bodyMedium,
+          color = HakuColors.Ink,
+        )
+        Text(
+          text = "แม้เปิดให้ AI เห็นชื่อหน้าที่ล็อก หน้านี้จะไม่โผล่เลย",
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.Muted,
+        )
+      }
+      Switch(
+        checked = hideTitle,
+        onCheckedChange = onChange,
+        modifier = Modifier.semantics { contentDescription = "ซ่อนชื่อหน้านี้จาก AI ภายนอก" },
+        colors = propertySwitchColors(),
+      )
+    }
+  }
+}
+
+@Composable
+private fun propertySwitchColors() = SwitchDefaults.colors(
+  checkedThumbColor = HakuColors.Surface,
+  checkedTrackColor = HakuColors.Orange,
+  uncheckedThumbColor = HakuColors.Surface,
+  uncheckedTrackColor = HakuColors.Grey,
+  uncheckedBorderColor = HakuColors.Grey,
+)
 
 @Composable
 private fun CategoryPickerDialog(

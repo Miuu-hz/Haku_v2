@@ -112,10 +112,20 @@ class ExternalAiChatSlotTest {
       ExternalTool.entries.toSet() - ExternalTool.CLOUD_ALLOWED,
     )
     val args = ExternalToolArgs(project = "all", query = "กาแฟ", itemId = "PAGE|n1|page", attachmentId = "a1", question = "q", text = "บันทึก")
-    for (tool in ExternalTool.CLOUD_ALLOWED - ExternalTool.LIST_PROJECTS) {
+    for (tool in ExternalTool.CLOUD_ALLOWED - ExternalTool.LIST_PROJECTS - ExternalTool.REQUEST_UNLOCK) {
       val out = callChat(g, tool.toolName, args)
       assertEquals(ExternalOutcome.NEEDS_CONSENT, out.outcome, tool.toolName)
     }
+    assertEquals(
+      ExternalOutcome.DENIED,
+      callChat(g, ExternalTool.REQUEST_UNLOCK.toolName, args.copy(reason = "ต้องการอ่าน")).outcome,
+    )
+    rig.pages.putPage(com.bbpillow.haku.page.PageRecord("n1", title = "หน้าล็อก", aiExternal = false, createdUtcMs = 1L, updatedUtcMs = 1L))
+    store.putCloudMemory(CloudMemoryOptions(lockedTitles = true))
+    assertEquals(
+      ExternalOutcome.NEEDS_CONSENT,
+      callChat(g, ExternalTool.REQUEST_UNLOCK.toolName, args.copy(reason = "ต้องการอ่าน")).outcome,
+    )
     assertEquals(ExternalOutcome.OK, callChat(g, "list_projects", ExternalToolArgs()).outcome)
   }
 

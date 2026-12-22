@@ -24,6 +24,8 @@ class ExternalMemoryGateway(
 ) {
   private var noteSeq = 0
   private val readContinuations = HashMap<Pair<String, String>, ReadContinuation>()
+  // ponytail: in-memory 1-hour deny cooldown per (connectionId, pageId); ceiling: lost on app restart
+  private val unlockDenyCooldownUntil = HashMap<Pair<String, String>, Long>()
 
   /**
    * [callerId] is the link's connection id. On the AI chat link ("ai-chat") the call must carry [ExternalToolArgs.client]:
@@ -54,8 +56,12 @@ class ExternalMemoryGateway(
         return@run ExternalToolOutput(ExternalOutcome.REVOKED, "This connection was revoked by the user.")
       }
       val tool = ExternalTool.byName(toolName) ?: return@run bad("Unknown tool \"${toolName.take(MAX_ID_CHARS)}\".")
-      if (PcLinkSlot.byConnectionId(conn.id)?.cloud == true && tool !in ExternalTool.CLOUD_ALLOWED) {
+      val isCloud = PcLinkSlot.byConnectionId(conn.id)?.cloud == true
+      if (isCloud && tool !in ExternalTool.CLOUD_ALLOWED) {
         return@run denied("This tool is not available to the AI chat connection.")
+      }
+      if (!isCloud && (tool == ExternalTool.LIST_LOCKED_TITLES || tool == ExternalTool.REQUEST_UNLOCK)) {
+        return@run denied("This tool is only available to the AI chat connection.")
       }
       if (tool == ExternalTool.LIST_PROJECTS) return@run listProjects(conn)
       val pid = args.project?.trim().orEmpty()
@@ -66,7 +72,7 @@ class ExternalMemoryGateway(
         return@run denied("Project not available.")
       }
       // the one place that narrows the scope for the AI chat: every tool below reads `project.categories`
-      val project = scopedFor(conn, stored)
+      val project = scopedFor(conn, stored, now)
       projectId = pid
       if (tool == ExternalTool.PROPOSE_NOTE && project.access != ExternalAccess.READ_PROPOSE) {
         return@run denied("This project does not allow proposing notes.")
@@ -155,6 +161,19 @@ class ExternalMemoryGateway(
           )
           ExternalPageEditor.validateInput(editInput)?.let { return@run bad(it) }
         }
+        ExternalTool.LIST_LOCKED_TITLES -> {
+          if (args.limit != null && args.limit < 1) return@run bad("limit must be at least 1.")
+        }
+        ExternalTool.REQUEST_UNLOCK -> {
+          if (itemId.isEmpty()) return@run bad("Missing required argument: item_id.")
+          if (!TARGET_PAGE_ID_REGEX.matches(itemId)) return@run bad("Invalid item_id format.")
+          val reason = args.reason?.trim().orEmpty()
+          if (reason.isEmpty() && !args.waiting) return@run bad("Missing required argument: reason.")
+          if (reason.length > ExternalConsentText.MAX_UNLOCK_REASON_CHARS) {
+            return@run bad("reason is too long (max ${ExternalConsentText.MAX_UNLOCK_REASON_CHARS} characters).")
+          }
+          return@run handleRequestUnlock(conn, project, itemId, reason, args.waiting, now)
+        }
         else -> Unit
       }
       val scope = tool.grantScope()
@@ -220,6 +239,7 @@ class ExternalMemoryGateway(
         ExternalTool.RETRIEVE_CONTEXT -> retrieveContext(project, question, category, mode, args.budgetTokens, queryVector, embedModel)
         ExternalTool.READ_PAGE_BLOCKS -> readPageBlocks(project, itemId, cursor, args.limit)
         ExternalTool.EDIT_PAGE -> editPage(project, itemId, args.expectedRevision!!, args.title, args.editOps.orEmpty(), now)
+        ExternalTool.LIST_LOCKED_TITLES -> listLockedTitles(project, query, args.limit)
         else -> error("Unreachable tool: ${tool.toolName}")
       }
       if (result.outcome == ExternalOutcome.OK && grant != null && grant.once) {
@@ -240,14 +260,20 @@ class ExternalMemoryGateway(
    * The AI chat link sees personal memory (CORE facts, DAILY diary) only while its switch is on, read at every call.
    * If the switches cannot be read, both count as off. The desktop link keeps its full scope.
    */
-  private fun scopedFor(conn: ExternalConnectionRecord, project: ExternalProjectRecord): ExternalProjectRecord {
+  private fun scopedFor(conn: ExternalConnectionRecord, project: ExternalProjectRecord, now: Long): ExternalProjectRecord {
     if (PcLinkSlot.byConnectionId(conn.id)?.cloud != true) return project
     val options = try {
       repo.cloudMemory()
     } catch (e: Exception) {
       CloudMemoryOptions.OFF
     }
-    return project.copy(categories = project.categories + options.hiddenTokens())
+    val unlockTokens = if (options.lockedTitles && ExternalProjectRecord.ALL_UNLOCKED in project.categories) {
+      repo.activeGrantsByScopePrefix(conn.id, project.id, now, ExternalGrantRecord.SCOPE_UNLOCK_PREFIX)
+        .mapTo(HashSet()) { it.scope }
+    } else {
+      emptySet()
+    }
+    return project.copy(categories = project.categories + options.hiddenTokens() + unlockTokens)
   }
 
   private fun resolveClient(callerId: String, args: ExternalToolArgs, now: Long): Pair<String, ExternalToolOutput?> {
@@ -334,6 +360,7 @@ class ExternalMemoryGateway(
   /** The user allowed a pending request on the phone. [once] grants one call; both kinds expire after [durationMs]. False = unknown or already answered. */
   fun allow(requestId: String, once: Boolean, durationMs: Long): Boolean {
     val req = repo.consentRequests().firstOrNull { it.id == requestId } ?: return false
+    if (req.tool == ExternalTool.REQUEST_UNLOCK.toolName || req.pageId != null) return false
     val tool = ExternalTool.byName(req.tool) ?: return false
     // an AI chat's read consent covers every read tool, so "once" would only let one of its calls through
     val oneCall = once && consentKey(req.connectionId, req.tool) != CHAT_READ_KEY
@@ -360,9 +387,31 @@ class ExternalMemoryGateway(
   /** "Allow for today": until the end of the user's local day. */
   fun allowToday(requestId: String): Boolean = allowFor(requestId, msUntilLocalDayEnd(clock(), tzOffsetMinutes))
 
+  /** Grants temporary 30-minute read access to one locked page for one AI chat connection. */
+  fun allowUnlock(requestId: String, durationMs: Long = UNLOCK_DURATION_MS): Boolean {
+    val req = repo.consentRequests().firstOrNull { it.id == requestId } ?: return false
+    val pageId = req.pageId?.takeIf { it.isNotBlank() } ?: return false
+    if (req.tool != ExternalTool.REQUEST_UNLOCK.toolName) return false
+    repo.putGrant(
+      ExternalGrantRecord(
+        connectionId = req.connectionId,
+        projectId = req.projectId,
+        untilEpochMs = clock() + durationMs,
+        once = false,
+        scope = ExternalGrantRecord.SCOPE_UNLOCK_PREFIX + pageId,
+        allowedTool = null,
+      ),
+    )
+    repo.removeConsentRequest(requestId)
+    return true
+  }
+
   /** False = unknown or already answered. */
   fun deny(requestId: String): Boolean {
-    if (repo.consentRequests().none { it.id == requestId }) return false
+    val req = repo.consentRequests().firstOrNull { it.id == requestId } ?: return false
+    if (req.pageId != null) {
+      unlockDenyCooldownUntil[req.connectionId to req.pageId] = clock() + UNLOCK_DENY_COOLDOWN_MS
+    }
     repo.removeConsentRequest(requestId)
     return true
   }
@@ -414,6 +463,91 @@ class ExternalMemoryGateway(
     val items = source.search(project.categories, query, (limit ?: DEFAULT_LIMIT).coerceIn(1, MAX_LIMIT))
     if (items.isEmpty()) return ok("No matching notes found in project \"${project.name}\". Do not guess.")
     return ok(cut(render(project, items)))
+  }
+
+  private fun listLockedTitles(
+    project: ExternalProjectRecord,
+    query: String,
+    limit: Int?,
+  ): ExternalToolOutput {
+    val effLimit = (limit ?: DEFAULT_ITEM_LIMIT).coerceIn(1, MAX_LIST_LIMIT)
+    val out = source.listLockedTitles(project.categories, query.takeIf { it.isNotEmpty() }, effLimit)
+    return ok(ExternalJson.buildLockedTitlesResponse(project.id, out, maxCharsPerResult))
+  }
+
+  private fun handleRequestUnlock(
+    conn: ExternalConnectionRecord,
+    project: ExternalProjectRecord,
+    itemId: String,
+    reason: String,
+    waiting: Boolean,
+    now: Long,
+  ): ExternalToolOutput {
+    if (
+      ExternalProjectRecord.HIDE_LOCKED_TITLES in project.categories ||
+      ExternalProjectRecord.ALL_UNLOCKED !in project.categories
+    ) {
+      return denied("Locked page unlock requests are disabled in Haku on the user's phone.")
+    }
+    val check = source.resolveLockedPageForUnlock(project.categories, itemId)
+    val (pageId, pageTitle) = when (check) {
+      ExternalUnlockPageCheck.NotFound ->
+        return ExternalToolOutput(ExternalOutcome.NOT_FOUND, NO_SUCH_PAGE_MESSAGE)
+      ExternalUnlockPageCheck.AlreadyOpen ->
+        return ok("This page is already open for reading.")
+      is ExternalUnlockPageCheck.Locked -> check.pageId to check.title
+    }
+    val requestId = "${conn.id}:${project.id}:${ExternalTool.REQUEST_UNLOCK.toolName}:$pageId"
+    val requests = repo.consentRequests()
+    val pending = requests.firstOrNull { it.id == requestId }
+    if (waiting) {
+      if (pending != null) {
+        return ExternalToolOutput(
+          ExternalOutcome.NEEDS_CONSENT,
+          "The user has not allowed access to this page yet. Wait for them to allow it on their phone, then ask again.",
+        )
+      }
+      return denied("The user did not allow this request.")
+    }
+    val cooldownKey = conn.id to pageId
+    val deniedUntil = unlockDenyCooldownUntil[cooldownKey]
+    if (deniedUntil != null) {
+      if (now < deniedUntil) {
+        return denied("The user recently denied unlocking this page. Try again later.")
+      }
+      unlockDenyCooldownUntil.remove(cooldownKey)
+    }
+    if (pending == null && requests.count { PcLinkSlot.byConnectionId(it.connectionId)?.cloud == true } >= MAX_PENDING_CLOUD_REQUESTS) {
+      return denied("Too many requests are already waiting. Ask the user to answer the pending requests in Haku on their phone first.")
+    }
+    if (pending == null || now - pending.atEpochMs >= REMIND_AFTER_MS) {
+      repo.addConsentRequest(
+        ExternalConsentRequestRecord(
+          id = requestId,
+          connectionId = conn.id,
+          projectId = project.id,
+          tool = ExternalTool.REQUEST_UNLOCK.toolName,
+          summary = ExternalConsentText.unlockSummaryLine(conn.label, pageTitle, reason),
+          atEpochMs = now,
+          pageId = pageId,
+        ),
+      )
+      onConsentRequested(
+        ExternalConsentText.unlockPrompt(
+          requestId = requestId,
+          connectionLabel = conn.label,
+          projectName = project.name,
+          pageId = pageId,
+          pageTitle = pageTitle,
+          reason = reason,
+          cloud = true,
+        ),
+      )
+    }
+    return ExternalToolOutput(
+      ExternalOutcome.NEEDS_CONSENT,
+      "Waiting for the user to approve temporary 30-minute access to this page on their phone.",
+    )
   }
 
   private fun listAttachments(project: ExternalProjectRecord, itemId: String): ExternalToolOutput {
@@ -694,6 +828,12 @@ class ExternalMemoryGateway(
 
     /** How long an "allow once" stays usable if the outside AI does not come back. */
     const val ONCE_WINDOW_MS = 10 * 60 * 1000L
+
+    /** How long a temporary page unlock stays active once allowed on the phone. */
+    const val UNLOCK_DURATION_MS = 30 * 60 * 1000L
+
+    /** How long the same AI chat is blocked from re-requesting the same denied page. */
+    const val UNLOCK_DENY_COOLDOWN_MS = 60 * 60 * 1000L
 
     /** Rolling window per paged `read_item` chunk under "allow once", bounded by [ONCE_WINDOW_MS]. */
     const val READ_CONTINUATION_WINDOW_MS = 2 * 60 * 1000L

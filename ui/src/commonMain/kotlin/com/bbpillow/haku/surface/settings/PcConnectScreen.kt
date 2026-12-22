@@ -184,6 +184,7 @@ fun PcConnectScreen(
   onAllowHour: (String) -> Unit,
   onDeny: (String) -> Unit,
   onAllowToday: (String) -> Unit = {},
+  onAllowUnlock: (String) -> Unit = {},
   onAcceptProposal: (String) -> Unit = {},
   onRejectProposal: (String) -> Unit = {},
   onBack: () -> Unit,
@@ -244,6 +245,7 @@ fun PcConnectScreen(
           onAllowOnce = { onAllowOnce(req.id) },
           onAllowHour = { onAllowHour(req.id) },
           onAllowToday = { onAllowToday(req.id) },
+          onAllowUnlock = { onAllowUnlock(req.id) },
           onDeny = { onDeny(req.id) },
         )
       }
@@ -313,6 +315,11 @@ private fun AiChatSeeCard(options: CloudMemoryOptions, onChange: (CloudMemoryOpt
         "สิ่งที่ Haku จดให้เองในแต่ละวัน เมื่ออนุญาต เนื้อหาจะถูกส่งให้บริษัทเจ้าของแชทนั้น · หน้าบันทึกประจำวันที่คุณเขียนเองเป็นไปตามการล็อกของหน้านั้น",
         options.daily,
       ) { onChange(options.copy(daily = it)) }
+      SeeRow(
+        "ชื่อหน้าที่ล็อก",
+        "AI เห็นแค่ชื่อ ไม่เห็นเนื้อหา และขอเปิดได้ทีละหน้า 30 นาที",
+        options.lockedTitles,
+      ) { onChange(options.copy(lockedTitles = it)) }
     }
   }
 }
@@ -636,8 +643,10 @@ private fun PendingRequestCard(
   onAllowOnce: () -> Unit,
   onAllowHour: () -> Unit,
   onAllowToday: () -> Unit,
+  onAllowUnlock: () -> Unit,
   onDeny: () -> Unit,
 ) {
+  val isUnlock = req.pageId != null
   val chatRead = ExternalMemoryGateway.isChatRead(req.connectionId, req.tool)
   SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.Orange) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -654,7 +663,9 @@ private fun PendingRequestCard(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        if (chatRead) {
+        if (isUnlock) {
+          CapsuleButton(text = "อนุญาต 30 นาที", onClick = onAllowUnlock)
+        } else if (chatRead) {
           CapsuleButton(text = "อนุญาต 1 ชม.", onClick = onAllowHour)
           CapsuleButton(text = "อนุญาตวันนี้", onClick = onAllowToday)
         } else {
@@ -832,6 +843,8 @@ private fun String.thaiToolLabel(): String = when (this) {
   ExternalTool.RETRIEVE_CONTEXT.toolName -> "ค้นบริบทคำถาม"
   ExternalTool.READ_PAGE_BLOCKS.toolName -> "อ่านบล็อกหน้าบันทึก"
   ExternalTool.EDIT_PAGE.toolName -> "แก้ไขหน้าบันทึก"
+  ExternalTool.LIST_LOCKED_TITLES.toolName -> "ดูชื่อหน้าที่ล็อก"
+  ExternalTool.REQUEST_UNLOCK.toolName -> "ขอเปิดหน้าที่ล็อก"
   else -> this
 }
 
