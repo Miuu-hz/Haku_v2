@@ -54,6 +54,7 @@ internal fun PlanItemDetailDialog(
   tzOffsetMinutes: Int = 0,
   loadDetail: suspend (Long) -> CalendarEventDetail? = { null },
   loadInvites: suspend (Long) -> List<AppointmentInviteUi> = { emptyList() },
+  loadNoteSummary: suspend (Long) -> AppointmentNoteSummaryUi? = { null },
   openEvent: (Long, Long?, Long?) -> Unit = { _, _, _ -> },
   onAcceptSuggestion: (PlanCalendarItem) -> Unit = {},
   onSnoozeSuggestion: (PlanCalendarItem) -> Unit = {},
@@ -64,6 +65,8 @@ internal fun PlanItemDetailDialog(
   onEditHabits: () -> Unit = {},
   onSetAppointmentImportance: (Long, AppointmentImportance) -> Unit = { _, _ -> },
   onOpenInviteTask: (String) -> Unit = {},
+  onOpenNotePage: (String) -> Unit = {},
+  onCreateNotePage: (eventId: Long, title: String, day: String) -> Unit = { _, _, _ -> },
   onDismiss: () -> Unit,
 ) {
   when (item.kind) {
@@ -73,9 +76,12 @@ internal fun PlanItemDetailDialog(
       tzOffsetMinutes = tzOffsetMinutes,
       loadDetail = loadDetail,
       loadInvites = loadInvites,
+      loadNoteSummary = loadNoteSummary,
       openEvent = openEvent,
       onSetImportance = onSetAppointmentImportance,
       onOpenInviteTask = onOpenInviteTask,
+      onOpenNotePage = onOpenNotePage,
+      onCreateNotePage = onCreateNotePage,
       onDismiss = onDismiss,
     )
     PlanItemKind.SUGGESTION -> SuggestionDetailDialog(
@@ -305,15 +311,20 @@ private fun AppointmentDetailDialog(
   tzOffsetMinutes: Int,
   loadDetail: suspend (Long) -> CalendarEventDetail?,
   loadInvites: suspend (Long) -> List<AppointmentInviteUi>,
+  loadNoteSummary: suspend (Long) -> AppointmentNoteSummaryUi?,
   openEvent: (Long, Long?, Long?) -> Unit,
   onSetImportance: (Long, AppointmentImportance) -> Unit,
   onOpenInviteTask: (String) -> Unit,
+  onOpenNotePage: (String) -> Unit,
+  onCreateNotePage: (eventId: Long, title: String, day: String) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val uriHandler = LocalUriHandler.current
   val eventId = item.eventId
   var detail by remember(item.id, eventId) { mutableStateOf<CalendarEventDetail?>(null) }
   var invites by remember(item.id, eventId) { mutableStateOf<List<AppointmentInviteUi>>(emptyList()) }
+  var noteSummary by remember(item.id, eventId) { mutableStateOf<AppointmentNoteSummaryUi?>(null) }
+  var noteLoaded by remember(item.id, eventId) { mutableStateOf(false) }
   var loading by remember(item.id, eventId) { mutableStateOf(eventId != null) }
   var selectedImportance by remember(item.id, eventId) { mutableStateOf(importanceOf(item.tone)) }
 
@@ -321,11 +332,15 @@ private fun AppointmentDetailDialog(
     if (eventId == null) {
       detail = null
       invites = emptyList()
+      noteSummary = null
+      noteLoaded = false
       loading = false
       return@LaunchedEffect
     }
     loading = true
     invites = runCatching { loadInvites(eventId) }.getOrDefault(emptyList())
+    noteSummary = runCatching { loadNoteSummary(eventId) }.getOrNull()
+    noteLoaded = true
     detail = runCatching { loadDetail(eventId) }.getOrNull()
     loading = false
   }
@@ -382,6 +397,18 @@ private fun AppointmentDetailDialog(
           onDismiss()
           onOpenInviteTask(taskId)
         },
+        showNoteSection = eventId != null && noteLoaded,
+        noteSummary = noteSummary,
+        onOpenNotePage = { pageId ->
+          onDismiss()
+          onOpenNotePage(pageId)
+        },
+        onCreateNotePage = {
+          if (eventId != null) {
+            onDismiss()
+            onCreateNotePage(eventId, item.title, day.day)
+          }
+        },
       )
     },
     dismissButton = if (eventId != null) {
@@ -421,6 +448,10 @@ private fun AppointmentDetailBody(
   onOpenUri: (String) -> Unit,
   invites: List<AppointmentInviteUi> = emptyList(),
   onOpenInviteTask: (String) -> Unit = {},
+  showNoteSection: Boolean = false,
+  noteSummary: AppointmentNoteSummaryUi? = null,
+  onOpenNotePage: (String) -> Unit = {},
+  onCreateNotePage: () -> Unit = {},
 ) {
   val meetingUrl = detail?.meetingUrl ?: findMeetingUrl(location)
   Column(
@@ -468,6 +499,59 @@ private fun AppointmentDetailBody(
     if (invites.isNotEmpty()) {
       AppointmentInvitesSection(invites = invites, onOpenTask = onOpenInviteTask)
     }
+
+    if (showNoteSection) {
+      AppointmentNoteSection(
+        summary = noteSummary,
+        onOpenNotePage = onOpenNotePage,
+        onCreateNotePage = onCreateNotePage,
+      )
+    }
+  }
+}
+
+@Composable
+private fun AppointmentNoteSection(
+  summary: AppointmentNoteSummaryUi?,
+  onOpenNotePage: (String) -> Unit,
+  onCreateNotePage: () -> Unit,
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    HorizontalDivider(color = HakuColors.Line)
+    Text(
+      text = "บันทึก",
+      style = MaterialTheme.typography.bodySmall,
+      color = HakuColors.Muted,
+    )
+    if (summary != null) {
+      summary.previewText?.takeIf { it.isNotBlank() }?.let { preview ->
+        Text(
+          text = preview,
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.Muted,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      summary.attachmentsLabel()?.let { label ->
+        Text(
+          text = label,
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.Muted,
+        )
+      }
+      CapsuleButton(
+        text = "เปิดบันทึก",
+        onClick = { onOpenNotePage(summary.pageId) },
+        outline = true,
+      )
+    } else {
+      CapsuleButton(
+        text = "เขียนบันทึก",
+        onClick = onCreateNotePage,
+        outline = true,
+      )
+    }
   }
 }
 
@@ -487,7 +571,7 @@ private fun AppointmentInvitesSection(
     invites.forEachIndexed { index, invite ->
       val statusColor = when {
         invite.statusText.startsWith("ตอบแล้ว") -> HakuColors.GreenInk
-        invite.statusText == "ส่งแล้ว รอตอบ" -> HakuColors.OrangeInk
+        invite.statusText.endsWith("รอตอบ") -> HakuColors.OrangeInk
         else -> HakuColors.Muted
       }
       Row(

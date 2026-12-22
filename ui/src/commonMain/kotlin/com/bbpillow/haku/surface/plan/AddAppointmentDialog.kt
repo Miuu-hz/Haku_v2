@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.language.ThaiDateFormat
+import com.bbpillow.haku.page.PageRules
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuIcons
@@ -59,6 +60,12 @@ fun AddAppointmentDialog(
   onSave: () -> Unit,
   onDismiss: () -> Unit,
   onPickInvitee: () -> Unit = {},
+  onPickEmail: () -> Unit = {},
+  attachments: List<PendingAttachmentUi> = emptyList(),
+  attaching: Boolean = false,
+  onAttachImage: () -> Unit = {},
+  onAttachFile: () -> Unit = {},
+  onRemoveAttachment: (String) -> Unit = {},
 ) {
   var showDatePicker by remember { mutableStateOf(false) }
   var showUntilDatePicker by remember { mutableStateOf(false) }
@@ -386,9 +393,13 @@ fun AddAppointmentDialog(
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
-                invitee.phone?.takeIf { it.isNotBlank() }?.let { phone ->
+                val contactDetail = listOfNotNull(
+                  invitee.phone?.takeIf { it.isNotBlank() },
+                  invitee.email?.takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
+                if (contactDetail.isNotEmpty()) {
                   Text(
-                    text = phone,
+                    text = contactDetail,
                     style = MaterialTheme.typography.bodySmall,
                     color = HakuColors.Muted,
                     maxLines = 1,
@@ -421,17 +432,111 @@ fun AddAppointmentDialog(
               }
             }
           }
-          CapsuleButton(
-            text = "+ เลือกจากรายชื่อ",
-            onClick = onPickInvitee,
-            outline = true,
-            enabled = !saving,
-          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            CapsuleButton(
+              text = "+ เลือกจากรายชื่อ",
+              onClick = onPickInvitee,
+              outline = true,
+              enabled = !saving,
+            )
+            CapsuleButton(
+              text = "+ เลือกอีเมล",
+              onClick = onPickEmail,
+              outline = true,
+              enabled = !saving,
+            )
+          }
           Text(
-            text = "บันทึกแล้วจะสร้างงานส่งคำชวนให้แต่ละคน ส่งทาง SMS/LINE ได้ที่ตามงาน",
+            text = "บันทึกแล้วจะสร้างงานส่งคำชวนให้แต่ละคน ส่งทาง SMS/LINE/อีเมล ได้ที่ตามงาน",
             style = MaterialTheme.typography.bodySmall,
             color = HakuColors.Muted,
           )
+        }
+
+        OutlinedTextField(
+          value = draft.note,
+          onValueChange = { onDraftChange(draft.copy(note = it.take(PageRules.MAX_BLOCK_TEXT_CHARS))) },
+          label = { Text("หมายเหตุ") },
+          minLines = 2,
+          maxLines = 5,
+          enabled = !saving,
+          modifier = Modifier.fillMaxWidth(),
+          textStyle = MaterialTheme.typography.bodyMedium,
+          colors = fieldColors,
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "แนบ",
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.Muted,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            CapsuleButton(
+              text = "+ รูป",
+              onClick = onAttachImage,
+              outline = true,
+              enabled = !saving && !attaching,
+            )
+            CapsuleButton(
+              text = "+ ไฟล์",
+              onClick = onAttachFile,
+              outline = true,
+              enabled = !saving && !attaching,
+            )
+          }
+          if (attachments.isNotEmpty()) {
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              attachments.forEach { attachment ->
+                Row(
+                  modifier = Modifier
+                    .defaultMinSize(minHeight = 44.dp)
+                    .clip(HakuRadius.Small)
+                    .background(HakuColors.SurfaceSubtle, HakuRadius.Small)
+                    .padding(start = 12.dp, end = 2.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Text(
+                    text = attachment.label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HakuColors.Ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                  )
+                  Box(
+                    modifier = Modifier
+                      .size(44.dp)
+                      .clip(HakuRadius.Button)
+                      .semantics { contentDescription = "เอาออก" }
+                      .clickable(
+                        enabled = !saving,
+                        role = Role.Button,
+                        onClick = { onRemoveAttachment(attachment.id) },
+                      ),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Text(
+                      text = "×",
+                      style = MaterialTheme.typography.titleMedium,
+                      color = HakuColors.Muted,
+                      modifier = Modifier.clearAndSetSemantics {},
+                    )
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -447,7 +552,7 @@ fun AddAppointmentDialog(
       CapsuleButton(
         text = "บันทึก",
         onClick = onSave,
-        enabled = !saving && NewAppointment.canSave(draft),
+        enabled = !saving && !attaching && NewAppointment.canSave(draft),
       )
     },
     containerColor = HakuColors.Surface,

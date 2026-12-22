@@ -20,6 +20,7 @@ import com.bbpillow.haku.surface.onboarding.ProfileRecord
 import com.bbpillow.haku.surface.onboarding.ProfileRepository
 import com.bbpillow.haku.surface.plan.AppointmentImportanceRepository
 import com.bbpillow.haku.surface.plan.AppointmentInviteRepository
+import com.bbpillow.haku.surface.plan.AppointmentNoteRepository
 import com.bbpillow.haku.surface.widget.WidgetConfigRepository
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.thinking.prep.BriefMetricsRepository
@@ -91,6 +92,8 @@ class ForgetEverything(
   private val appointmentImportance: AppointmentImportanceRepository? = null,
   /** Links between device-calendar appointments and delegated invite tasks; null only in older tests. */
   private val appointmentInvites: AppointmentInviteRepository? = null,
+  /** Links between device-calendar appointments and MEETING note pages; null only in older tests. */
+  private val appointmentNotes: AppointmentNoteRepository? = null,
 ) {
   /** Returns how many capture events were erased. */
   fun run(): Int {
@@ -122,6 +125,7 @@ class ForgetEverything(
     suggestionSnoozes?.clear()
     appointmentImportance?.clear()
     appointmentInvites?.clear()
+    appointmentNotes?.clear()
     memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
     val cleared = p.copy(

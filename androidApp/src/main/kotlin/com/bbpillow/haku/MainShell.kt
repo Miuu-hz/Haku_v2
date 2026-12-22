@@ -1529,6 +1529,7 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
   var initial by remember(id) { mutableStateOf<TaskDraft?>(null) }
   var ready by remember(id) { mutableStateOf(isNew) }
   var reply by remember(id) { mutableStateOf(TaskReplyState()) }
+  var assigneeEmail by remember(id) { mutableStateOf<String?>(null) }
   val offersVersion by graph.offersVersion.collectAsState()
   suspend fun reloadReply() {
     reply = TaskReplyState.of(graph.safeIo { tasksPresenter.draftOf(id) })
@@ -1537,7 +1538,9 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
     if (!isNew) {
       // the form is read once; a reply arriving later only refreshes the reply part, so typing is never wiped
       if (!ready) {
-        initial = graph.safeIo { tasksPresenter.draftOf(id) }
+        val loaded = graph.safeIo { tasksPresenter.draftOf(id) to appointmentInvites.emailFor(id) }
+        initial = loaded?.first
+        assigneeEmail = loaded?.second
         if (initial == null) { onBack(); return@LaunchedEffect } // deleted since the widget drew it: back out, not a blank form
         reply = TaskReplyState.of(initial)
       } else {
@@ -1606,9 +1609,30 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
         sentOk(saved) { launchShareText(context, TaskRules.withStoredCode(body, draft.code, saved?.code)) }
       }
     },
+    assigneeEmail = assigneeEmail,
+    onSendMail = assigneeEmail?.let { email ->
+      { draft, body ->
+        scope.launch {
+          val saved = graph.safeIo { tasksPresenter.recordSent(taskId, draft, channel = "MAIL", appPackage = "mail") }
+          val sentBody = TaskRules.withStoredCode(body, draft.code, saved?.code)
+          val storedCode = saved?.code ?: draft.code.orEmpty()
+          val baseTitle = saved?.title ?: draft.title.trim()
+          val subject = if (storedCode.isNotBlank()) "$baseTitle [$storedCode]" else baseTitle
+          sentOk(saved) { launchMail(context, email, subject, sentBody) }
+        }
+      }
+    },
     // a reply to the assignee's reply only opens the composer: the task (reply, status) is left as it is
-    onSendReply = { channel, phone, body ->
-      if (channel == "LINE") launchShareText(context, body) else launchSmsOrRcs(context, phone.orEmpty(), body)
+    onSendReply = { channel, target, body ->
+      when {
+        channel == "MAIL" || channel == "อีเมล" -> {
+          val title = initial?.title?.trim().orEmpty()
+          val codeSuffix = initial?.code?.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()
+          launchMail(context, target ?: assigneeEmail.orEmpty(), "$title$codeSuffix", body)
+        }
+        channel == "LINE" -> launchShareText(context, body)
+        else -> launchSmsOrRcs(context, target.orEmpty(), body)
+      }
     },
     onClearReply = if (isNew) null else ({
       scope.launch {

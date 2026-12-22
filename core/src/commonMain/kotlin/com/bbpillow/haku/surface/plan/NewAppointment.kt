@@ -10,7 +10,8 @@ enum class AppointmentRepeat { NONE, DAILY, WEEKLY, MONTHLY, YEARLY }
 
 data class Invitee(
   val name: String,
-  val phone: String?,
+  val phone: String? = null,
+  val email: String? = null,
 )
 
 data class AppointmentInviteUi(
@@ -31,6 +32,7 @@ data class NewAppointmentDraft(
   val repeatUntilDay: String? = null,
   val reminderMinutes: Int? = NewAppointment.DEFAULT_REMINDER_MINUTES,
   val invitees: List<Invitee> = emptyList(),
+  val note: String = "",
 )
 
 data class AppointmentTimeOutput(
@@ -144,17 +146,27 @@ object NewAppointment {
     return "PT${minutes}M"
   }
 
-  fun addInvitee(draft: NewAppointmentDraft, name: String, phone: String?): NewAppointmentDraft {
+  fun addInvitee(
+    draft: NewAppointmentDraft,
+    name: String,
+    phone: String? = null,
+    email: String? = null,
+  ): NewAppointmentDraft {
     val cleanName = name.trim()
     val trimmedPhone = phone?.trim()?.takeIf { it.isNotEmpty() }
-    if (cleanName.isEmpty() && trimmedPhone == null) return draft
+    val trimmedEmail = email?.trim()?.takeIf { it.isNotEmpty() }
+    if (cleanName.isEmpty() && trimmedPhone == null && trimmedEmail == null) return draft
     val normalizedPhone = TaskRules.cleanPhone(trimmedPhone)
     if (normalizedPhone != null && draft.invitees.any { TaskRules.cleanPhone(it.phone) == normalizedPhone }) {
       return draft
     }
+    if (trimmedEmail != null && draft.invitees.any { it.email?.trim()?.equals(trimmedEmail, ignoreCase = true) == true }) {
+      return draft
+    }
     val added = Invitee(
-      name = cleanName.ifEmpty { trimmedPhone.orEmpty() },
+      name = cleanName.ifEmpty { trimmedPhone ?: trimmedEmail.orEmpty() },
       phone = trimmedPhone,
+      email = trimmedEmail,
     )
     return draft.copy(invitees = draft.invitees + added)
   }
@@ -177,9 +189,16 @@ object NewAppointment {
     }
     return when {
       task.sentUtcMs != null && task.status == TaskStatus.ACCEPTED -> "ตอบแล้ว"
-      task.sentUtcMs != null -> "ส่งแล้ว รอตอบ"
+      task.sentUtcMs != null -> inviteChannelLabel(task.sentChannel)?.let { "ส่งทาง $it แล้ว รอตอบ" } ?: "ส่งแล้ว รอตอบ"
       else -> "ยังไม่ส่ง"
     }
+  }
+
+  private fun inviteChannelLabel(sentChannel: String?): String? = when (sentChannel?.trim()?.uppercase()) {
+    "SMS", "RCS", "SMS/RCS" -> "SMS"
+    "LINE" -> "LINE"
+    "MAIL" -> "อีเมล"
+    else -> null
   }
 
   fun formatMinute(minute: Int): String {

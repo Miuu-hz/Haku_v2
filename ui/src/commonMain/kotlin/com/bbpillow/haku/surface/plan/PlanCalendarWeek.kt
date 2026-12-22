@@ -145,6 +145,7 @@ internal fun PlanCalendarWeekSection(
   showHeader: Boolean = true,
   loadDetail: suspend (Long) -> CalendarEventDetail? = { null },
   loadInvites: suspend (Long) -> List<AppointmentInviteUi> = { emptyList() },
+  loadNoteSummary: suspend (Long) -> AppointmentNoteSummaryUi? = { null },
   openEvent: (Long, Long?, Long?) -> Unit = { _, _, _ -> },
   onAcceptSuggestion: (PlanCalendarItem) -> Unit = {},
   onSnoozeSuggestion: (PlanCalendarItem) -> Unit = {},
@@ -154,6 +155,8 @@ internal fun PlanCalendarWeekSection(
   onEditHabits: () -> Unit = {},
   onSetAppointmentImportance: (Long, AppointmentImportance) -> Unit = { _, _ -> },
   onOpenInviteTask: (String) -> Unit = onOpenTask,
+  onOpenNotePage: (String) -> Unit = {},
+  onCreateNotePage: (eventId: Long, title: String, day: String) -> Unit = { _, _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   var detail by remember { mutableStateOf<Pair<PlanDayUi, PlanCalendarItem>?>(null) }
@@ -210,6 +213,7 @@ internal fun PlanCalendarWeekSection(
       tzOffsetMinutes = weekState.tzOffsetMinutes,
       loadDetail = loadDetail,
       loadInvites = loadInvites,
+      loadNoteSummary = loadNoteSummary,
       openEvent = openEvent,
       onAcceptSuggestion = onAcceptSuggestion,
       onSnoozeSuggestion = onSnoozeSuggestion,
@@ -220,6 +224,8 @@ internal fun PlanCalendarWeekSection(
       onEditHabits = onEditHabits,
       onSetAppointmentImportance = onSetAppointmentImportance,
       onOpenInviteTask = onOpenInviteTask,
+      onOpenNotePage = onOpenNotePage,
+      onCreateNotePage = onCreateNotePage,
       onDismiss = { detail = null },
     )
   }

@@ -14,7 +14,9 @@ import com.bbpillow.haku.thinking.summary.FakeSummaries
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import androidx.sqlite.execSQL
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
 
@@ -78,5 +80,34 @@ class AppointmentInviteStoreTest {
 
     assertTrue(store.taskIdsFor("event-1").isEmpty())
     assertTrue(store.taskIdsFor("event-2").isEmpty())
+  }
+
+  @Test fun migratesLegacyTableWithoutEmailColumnAndStoresEmail() {
+    val db = openDb()
+    db.execSQL(
+      "CREATE TABLE appointment_invites(" +
+        "event_key TEXT NOT NULL, " +
+        "task_id TEXT NOT NULL, " +
+        "PRIMARY KEY(event_key, task_id))",
+    )
+    db.execSQL("INSERT INTO appointment_invites(event_key, task_id) VALUES('event-legacy', 'task-legacy')")
+
+    val store = AppointmentInviteStore(db)
+    assertEquals(listOf("task-legacy"), store.taskIdsFor("event-legacy"))
+    assertNull(store.emailFor("task-legacy"))
+
+    store.add("event-legacy", "task-legacy", "legacy@example.com")
+    assertEquals("legacy@example.com", store.emailFor("task-legacy"))
+
+    store.add("event-1", "task-mail", "  alice@example.com  ")
+    store.add("event-1", "task-blank", "   ")
+    store.add("event-1", "task-mail", null) // does not wipe existing email
+    assertEquals("alice@example.com", store.emailFor("task-mail"))
+    assertNull(store.emailFor("task-blank"))
+    assertNull(store.emailFor("missing-task"))
+
+    store.clear()
+    assertNull(store.emailFor("task-mail"))
+    assertNull(store.emailFor("task-legacy"))
   }
 }

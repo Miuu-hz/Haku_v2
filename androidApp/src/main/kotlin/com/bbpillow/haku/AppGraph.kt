@@ -146,6 +146,7 @@ import com.bbpillow.haku.surface.note.QuickNote
 import com.bbpillow.haku.surface.note.WorkspacePresenter
 import com.bbpillow.haku.surface.plan.AppointmentImportanceStore
 import com.bbpillow.haku.surface.plan.AppointmentInviteStore
+import com.bbpillow.haku.surface.plan.AppointmentNoteStore
 import com.bbpillow.haku.surface.plan.PlanWeekPresenter
 import com.bbpillow.haku.surface.onboarding.ActiveModel
 import com.bbpillow.haku.surface.onboarding.ModelChoice
@@ -456,6 +457,8 @@ class AppGraph(val app: Application) {
     val appointmentImportance = AppointmentImportanceStore(db)
     /** Links between phone-calendar appointments and delegated invite tasks, cleared by forget-everything. */
     val appointmentInvites = AppointmentInviteStore(db)
+    /** Links between phone-calendar appointments and MEETING note pages, cleared by forget-everything. */
+    val appointmentNotes = AppointmentNoteStore(db)
     /** P3.7 the user's tasks: done ones go after 30 days, all of them with forget-everything. */
     val tasks = TaskStore(db)
     /** M2 page attachments: sealed files in app-private storage (never external), PDF text via PdfBox, DOCX/XLSX/TXT via core. */
@@ -548,7 +551,7 @@ class AppGraph(val app: Application) {
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
       memory,
-      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics, suggestionSnoozes = suggestionSnoozes, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites),
+      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics, suggestionSnoozes = suggestionSnoozes, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes),
       connections, tz,
       diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, System::currentTimeMillis,
     )

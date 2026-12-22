@@ -45,12 +45,13 @@ object TaskMessageMatcher {
   )
   private val SMS_CHANNELS: Set<String> = setOf("SMS", "RCS", "SMS/RCS")
   private val TAG_REGEX = Regex("""(?:^|\s)#([A-Za-z0-9ก-๙_-]{2,20})(?=\s|$)""")
+  private val BRACKET_CODE_REGEX = Regex("""\[([A-Za-z0-9_-]{2,20})\]""")
   private val WHITESPACE = Regex("""\s+""")
   private val GROUP_SUFFIX_DELIMITERS = charArrayOf(' ', '(', '[', '·', '-', ':', '/')
 
   fun match(input: TaskNotificationInput, allTasks: List<TaskRecord>): TaskMatchOutput {
-    if (input.packageName in MAIL_PACKAGES) return TaskMatchOutput.Ignored
-    if (input.packageName !in KNOWN_PACKAGES) return TaskMatchOutput.Ignored
+    val isMail = input.packageName in MAIL_PACKAGES
+    if (!isMail && input.packageName !in KNOWN_PACKAGES) return TaskMatchOutput.Ignored
     if (NotificationAppointmentRule.LIVE_STREAM.containsMatchIn(input.body)) return TaskMatchOutput.Ignored
     val cleanedReply = TaskRules.cleanReply(input.body) ?: return TaskMatchOutput.Ignored
     val appName = input.appName.trim().ifEmpty {
@@ -58,25 +59,21 @@ object TaskMessageMatcher {
     }
 
     val normalizedTasks = allTasks.map { it.normalized() }
+    if (isMail) {
+      val openMail = normalizedTasks.filter {
+        it.doneUtcMs == null && it.sentChannel?.trim()?.equals("MAIL", ignoreCase = true) == true
+      }
+      val searchText = "${input.sender}\n${input.body}"
+      val mailTokens = TAG_REGEX.findAll(searchText).map { it.groupValues[1] }.toList() +
+        BRACKET_CODE_REGEX.findAll(searchText).map { it.groupValues[1] }.toList()
+      return matchByCode(mailTokens, openMail, cleanedReply, input.postedUtcMs, appName) ?: TaskMatchOutput.Ignored
+    }
+
     val openDelegated = normalizedTasks.filter { it.doneUtcMs == null && it.isDelegated }
     val tagsInBody = TAG_REGEX.findAll(input.body).map { it.groupValues[1] }.toList()
 
     // (a) #code in body matches an open delegated task across any known/enabled chat app.
-    if (tagsInBody.isNotEmpty()) {
-      for (token in tagsInBody) {
-        val match = openDelegated
-          .filter { it.code != null && it.code.equals(token, ignoreCase = true) }
-          .maxWithOrNull(MATCH_PRIORITY)
-        if (match != null) {
-          return TaskMatchOutput.ReplyMatched(
-            taskId = match.id,
-            replyText = cleanedReply,
-            replyUtcMs = input.postedUtcMs,
-            replyApp = appName,
-          )
-        }
-      }
-    }
+    matchByCode(tagsInBody, openDelegated, cleanedReply, input.postedUtcMs, appName)?.let { return it }
 
     // (b) Sender matches assignee on an open delegated task sent via matching channel/app within 14 days.
     val normSender = normalizePerson(input.sender)
@@ -130,6 +127,29 @@ object TaskMessageMatcher {
 
     // (d) Everything else is ignored.
     return TaskMatchOutput.Ignored
+  }
+
+  private fun matchByCode(
+    tokens: List<String>,
+    candidates: List<TaskRecord>,
+    cleanedReply: String,
+    postedUtcMs: Long,
+    appName: String,
+  ): TaskMatchOutput.ReplyMatched? {
+    for (token in tokens) {
+      val match = candidates
+        .filter { it.code != null && it.code.equals(token, ignoreCase = true) }
+        .maxWithOrNull(MATCH_PRIORITY)
+      if (match != null) {
+        return TaskMatchOutput.ReplyMatched(
+          taskId = match.id,
+          replyText = cleanedReply,
+          replyUtcMs = postedUtcMs,
+          replyApp = appName,
+        )
+      }
+    }
+    return null
   }
 
   private fun appMatches(task: TaskRecord, packageName: String): Boolean {

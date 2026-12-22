@@ -224,7 +224,12 @@ class NewAppointmentTest {
       createdUtcMs = 0L,
     )
     assertEquals("ยังไม่ส่ง", NewAppointment.inviteStatusText(base))
-    assertEquals("ส่งแล้ว รอตอบ", NewAppointment.inviteStatusText(base.copy(sentUtcMs = 100L, status = TaskStatus.WAITING_REPLY)))
+    assertEquals("ส่งทาง SMS แล้ว รอตอบ", NewAppointment.inviteStatusText(base.copy(sentUtcMs = 100L, sentChannel = "SMS", status = TaskStatus.WAITING_REPLY)))
+    assertEquals("ส่งทาง SMS แล้ว รอตอบ", NewAppointment.inviteStatusText(base.copy(sentUtcMs = 100L, sentChannel = "RCS", status = TaskStatus.WAITING_REPLY)))
+    assertEquals("ส่งทาง SMS แล้ว รอตอบ", NewAppointment.inviteStatusText(base.copy(sentUtcMs = 100L, sentChannel = "SMS/RCS", status = TaskStatus.WAITING_REPLY)))
+    assertEquals("ส่งทาง LINE แล้ว รอตอบ", NewAppointment.inviteStatusText(base.copy(sentUtcMs = 100L, sentChannel = "LINE", status = TaskStatus.WAITING_REPLY)))
+    assertEquals("ส่งทาง อีเมล แล้ว รอตอบ", NewAppointment.inviteStatusText(base.copy(sentUtcMs = 100L, sentChannel = "MAIL", status = TaskStatus.WAITING_REPLY)))
+    assertEquals("ส่งแล้ว รอตอบ", NewAppointment.inviteStatusText(base.copy(sentUtcMs = 100L, sentChannel = null, status = TaskStatus.WAITING_REPLY)))
     assertEquals("ตอบแล้ว", NewAppointment.inviteStatusText(base.copy(sentUtcMs = 100L, status = TaskStatus.ACCEPTED)))
 
     val longReply = "ได้เลยครับ เดี๋ยวผมไปถึงก่อนเวลาสักสิบห้านาทีนะครับเจอกันที่หน้าห้อง"
@@ -232,5 +237,22 @@ class NewAppointmentTest {
       "ตอบแล้ว: ${longReply.take(40)}",
       NewAppointment.inviteStatusText(base.copy(sentUtcMs = 100L, status = TaskStatus.ACCEPTED, replyText = longReply)),
     )
+  }
+
+  @Test
+  fun addInviteeDeduplicatesEmailCaseInsensitivelyAndFallsBackToEmailName() {
+    var draft = NewAppointmentDraft(title = "ประชุม", day = today)
+    draft = NewAppointment.addInvitee(draft, "สมชาย", phone = null, email = "  Alice@Example.com ")
+    draft = NewAppointment.addInvitee(draft, "ซ้ำ", phone = null, email = "alice@example.com")
+    assertEquals(1, draft.invitees.size)
+    assertEquals("Alice@Example.com", draft.invitees.first().email)
+
+    draft = NewAppointment.addInvitee(draft, "", phone = null, email = "bob@example.com")
+    assertEquals(2, draft.invitees.size)
+    assertEquals("bob@example.com", draft.invitees.last().name)
+    assertEquals("bob@example.com", draft.invitees.last().email)
+
+    draft = NewAppointment.addInvitee(draft, "  ", phone = "  ", email = "  ")
+    assertEquals(2, draft.invitees.size)
   }
 }

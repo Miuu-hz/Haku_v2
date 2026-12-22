@@ -50,9 +50,17 @@ class HakuNotificationListener : NotificationListenerService() {
     val tzOffsetMinutes = TimeZone.getDefault().getOffset(postedUtcMs) / 60_000
     val appMeta = NotificationApps.ALL.firstOrNull { it.packageName == sbn.packageName }
     val appName = appMeta?.name
-    if (appMeta?.isMail != true) {
-      TaskNotificationHooks.onNotification?.invoke(TaskNotificationInput(sbn.packageName, appName ?: sbn.packageName, title, body, postedUtcMs))
+    val taskBody = if (appMeta?.isMail == true) {
+      val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+      when {
+        bigText == null -> body
+        bigText.contains(body) -> bigText
+        else -> "$body\n$bigText"
+      }
+    } else {
+      body
     }
+    TaskNotificationHooks.onNotification?.invoke(TaskNotificationInput(sbn.packageName, appName ?: sbn.packageName, title, taskBody, postedUtcMs))
     NotificationWorkRule.extract(
       packageName = sbn.packageName,
       appName = appName ?: sbn.packageName,
