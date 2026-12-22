@@ -135,6 +135,18 @@ class FreeTimeSuggesterTest {
     assertEquals("สำคัญ · กำหนด อ 29 ธ.ค.", result[3].reason)
   }
 
+  @Test fun unsentDelegatedTasksAreSkippedButWaitingOnesStay() {
+    val freeDay = FreeDay(day, hasAppointments = false, slots = listOf(FreeSlot(day, 9 * 60, 18 * 60)))
+    val tasks = listOf(
+      task("invite", "ไปนัด: ประชุม", dueDay = "2026-12-22", assigneeName = "คุณบี"),
+      task("wait", "ส่งใบเสนอราคา", status = TaskStatus.WAITING_REPLY, assigneeName = "คุณบี", sentUtcMs = now - 2L * dayMs),
+    )
+
+    val result = FreeTimeSuggester.suggest(freeDay, tasks, now, tz, max = 4)
+
+    assertEquals(listOf("task:wait"), result.map { it.key })
+  }
+
   @Test fun snoozedKeysAndDoneTasksAreSkipped() {
     // Arrange
     val freeDay = FreeDay(day, hasAppointments = false, slots = listOf(FreeSlot(day, 9 * 60, 18 * 60)))

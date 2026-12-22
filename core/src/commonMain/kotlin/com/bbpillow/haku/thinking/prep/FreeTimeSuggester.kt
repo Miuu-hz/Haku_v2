@@ -65,6 +65,8 @@ object FreeTimeSuggester {
     val taskCandidates = tasks
       .map { it.normalized() }
       .filter { it.doneUtcMs == null && "task:${it.id}" !in snoozedKeys }
+      // a delegated task not sent yet (e.g. an appointment invite) is someone else's job, not a work block for the user
+      .filterNot { it.isDelegated && it.sentUtcMs == null }
       .map { toTaskCandidate(it, nowUtcMs, tzOffsetMinutes, targetEpochDay, targetAnchorMs) }
     val cueCandidates = toCueCandidates(cues, nowUtcMs, snoozedKeys)
     val intentionCandidates = toIntentionCandidates(intentions, nowUtcMs, snoozedKeys)
