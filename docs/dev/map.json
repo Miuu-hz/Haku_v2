@@ -1,0 +1,67 @@
+{
+  "planDir": "../Haku-v2-Plan",
+  "artifact": {
+    "url": "https://claude.ai/artifact/4HG9UnaDpFBqXWyYKraz4M",
+    "version": "1797868839-bf0f",
+    "pages": {
+      "DesignRules.dc.html": "8728944e6bb9421b1407ee47d74be93b832a629dcdff90f520ecd142e9d7ecac",
+      "DkA2A.dc.html": "541684ac3d8d5ef467d26e25ebb09149237b8113b3aea6cbed1cb363c8cf7134",
+      "DkAskSheet.dc.html": "463b4de5c73e625f9195d964302952c417a735c7094063f0a4861d4fcecbc54d",
+      "DkAssign.dc.html": "096f86f4c5ca9d68055b5d849f113f1e7aede7e86fb8c70fc416edceac9ea153",
+      "DkConnect.dc.html": "d924bdc613e849c35dcd397f98e1b9cf8851d90e7155334815d9dd93364ab81f",
+      "DkFollow.dc.html": "0f934549aa9598d5b74a4c15359c39ce248f27ae126510dc28bab3924d34f1f5",
+      "DkGoalSetup.dc.html": "da30f02050fd35004466b96f3a92e082739d53644ce1dbbb92934bae6ea45d3b",
+      "DkGoals.dc.html": "41afb3e87c87d11beadcf51ebd29e11fbddde5b99eb3cb277022d42b591b3613",
+      "DkHome.dc.html": "e74d668623cab39d394550e204b96e2bef76454fc5f134bda32a2e29142ed823",
+      "DkJournal.dc.html": "f61b8940616fc3bed2f46500ca43cad1be3f2868ca3a1992182aec7f3ce1b25b",
+      "DkMeeting.dc.html": "67c0162097b8671c61b25c1b560996676ecd59371be5b7a79d9b3574161fdc0e",
+      "DkPage.dc.html": "1dff4c93237cecdca252c5d60f457a5fc29b8c57b7a1284440346803b7a72f23",
+      "DkPair.dc.html": "ce624fdd1fd08b6b600ca65feb8b1978c829293a1582a3f94e886d65149424d2",
+      "DkPcTask.dc.html": "8814e530866d31bf393ecf238ff98e94730e2febbba6e0e2f98b913f2b8caf66",
+      "DkPlan.dc.html": "1a6312dd69c662e0d1040c2a4e0cb93456e51fc9b0c3872ca09243cc1fb75d7b",
+      "DkReply.dc.html": "be7a55fd76d81a24be777c203a4b8a7fe0d74895119b19defc09c6e8fad8d8e4",
+      "DkSlash.dc.html": "0b170e3d679ca6ab0dfa444b61878ce8a3d950aa0fc113d441059844f45819d7",
+      "DkTaskDb.dc.html": "e161b79a4f6ef9339a3ec010626955ae91c880f361f21fffdc6668a6d2d6ba66",
+      "DkWeekReview.dc.html": "d6c634c459f065a28e107489c7530563ca667874c0a8b442fa022278c721c194",
+      "DkWorkspace.dc.html": "84c82d532d99bd9916f8578a729061bbae3b3149640dcb720121f2d44a7dd557",
+      "Gaps.dc.html": "852e4afb80aa812ddecfbf577ddfe1f38496d604d12fd9b4e87861409ba5a357",
+      "Map.dc.html": "91ee9ba1012c34ebbd786e2ad35dc11853d2b3c2bdcb5f52f02764ef753e22d6",
+      "NA2A.dc.html": "437ce5a6fa54a9a9538d41329b641742d0c78fbbdd2e09d2a8a78722be9b2579",
+      "NAskSheet.dc.html": "83b2744a0273aa1d4df5a894e38f7b53f5f0b544bfc19a7d5685431d5b8c374e",
+      "NCalendarDb.dc.html": "57d94ba765e323ad2fe0ec126e10ade3fee48ba9994241f29de8723af3dda610",
+      "NConnect.dc.html": "af3043e77a2db51a6026fb14cca3ff8af7ed3998535653021fed29237c04b13d",
+      "NFollowBoard.dc.html": "162cf38564a4e1bf149fac551550451c2c0e55483b40224eef48a8f9df68f67a",
+      "NGoalSetup.dc.html": "15301690b97cb0a451d4ca4588644ce3dd2abc0f6d1902e54b46d2b7848613f1",
+      "NGoals.dc.html": "a017f769c64191c83048a86876d67a7a074c8c3ef882d1bb1f988dcbf82f04b2",
+      "NHabitPlan.dc.html": "2cfeff35f7d2253f6f3495589fd02a608c832a1af2ff9cb154943a7195f3b1a2",
+      "NHabitSetup.dc.html": "7bfbf9d0a2f94c171fe1544861b2bf46125f728c563dbc97f58e71ca7ca02872",
+      "NHabitToday.dc.html": "c407e2bf4e0d01c2e99ec3e5a8d10fd6129da6e37a69e149ecbda09db5fa9e44",
+      "NJournal.dc.html": "ebbf9b743a93636e6c9e2b90cbab6e60b80649b6b48d831ed84e62735400e70e",
+      "NMeeting.dc.html": "77e38e75913ebfc3a345b156ea6c8b00296a8c22bbe8bf7ef7f4823a2b342204",
+      "NPage.dc.html": "5a0541dead0f2dbf1cf22632ceac5ae222dc31fcd202155955e04d6b2f3fea47",
+      "NPair.dc.html": "ffa60d3bece7801295e86880f9ceef4f74ade38925b83caed278c441a4de2a87",
+      "NPcTask.dc.html": "967206731f386b99def9c4c59151c69ef5cf2203584fbe6c6d6eb993390a3756",
+      "NSlash.dc.html": "8fc5dc84fad93277269eac8990f23e28a7f2271dbf3a9e4249e97a199eda5f9c",
+      "NTaskDb.dc.html": "f296eaeb0d62cab1dec6f3aa4720953371a4f7585fd76718bb5364df716cf8e9",
+      "NWeekReview.dc.html": "1a83d94d35064029eca4240f6eadfbc47cb70a2bae88ada084594017c580254d",
+      "NWidgetPicker.dc.html": "61e5b3c34957ae960e7e6eb4464a0a26a12483cf9b68c0fa2c249ec8ad83286c",
+      "NWidgets.dc.html": "90c148322804a7ca4a4081fed5e62ec4bf1c36086d13c1b05ad737c47e9560c4",
+      "NWidgetsCal.dc.html": "c74b299a594ed08c5de4af847c41876f81079b6e735036e8d90313031fbc48f0",
+      "NWidgetsTasks.dc.html": "af1aab7ad5052c357e6a849ee060f1971e7cda0df34550dfefe645e90995feea",
+      "NWorkspace.dc.html": "2d81cdd455b165abe7ad01f7429c05391a20f60981c4fe70b7658087fee34178",
+      "ThC1.dc.html": "373c21ad0c73e64cf311823db2bf37502760aae3f15dbf9c9e84f2dd8be5115d",
+      "ThC2.dc.html": "e05d178fbb0292ad3930629d47644637c4b83e3749d9ba43118f3b473d3f4314",
+      "ThC3.dc.html": "4591dfd29368494cf82f145e3fcec6386c7678238206f2f8f02d8dcadc3cecbe"
+    }
+  },
+  "cover": {
+    "BACKEND-MAP.md": [
+      "^(core|androidApp)/src/\\w*[mM]ain/.*(Store|Repository|Worker|Service|Receiver|Client|Server)\\.kt$"
+    ],
+    "ALERTS.md": ["^androidApp/src/main/.*Notifier\\.kt$"],
+    "FRONTEND-MAP.md": [
+      "^ui/src/commonMain/.*(Screen|Page|Sheet|Tab|Theme)\\.kt$",
+      "^androidApp/src/main/.*Host\\.kt$"
+    ]
+  }
+}
