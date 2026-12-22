@@ -20,10 +20,11 @@ import java.net.URL
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,6 +77,7 @@ class ModelDownloader(
 
   private var activeChoice: ModelChoice? = null
   private var job: Job? = null
+  /** Newest job per model, downloads and deletes alike. Each waits for the one before it, so only one touches the files. */
   private val lastJobByChoice = mutableMapOf<ModelChoice, Job>()
   private var queue = DownloadQueue()
   private val pausedChoices = mutableSetOf<ModelChoice>()
@@ -171,38 +173,35 @@ class ModelDownloader(
   }
 
   /** Cancels any active/queued download for [choice] and removes both the model file and its `.part`. */
+  @OptIn(ExperimentalCoroutinesApi::class)
   suspend fun delete(choice: ModelChoice) {
-    val (jobToCancel, wasActive) = synchronized(stateLock) {
+    val deletion = synchronized(stateLock) {
       pausedChoices.remove(choice)
       _finishedChat.update { it.takeIf { done -> done != choice } }
       _errors.update { it - choice }
       queue = queue.remove(choice)
       _queued.value = queue.choices
+      if (_state.value?.choice == choice) _state.value = null
+      val previous = lastJobByChoice[choice]
       if (activeChoice == choice) {
-        val active = job
+        job?.cancel()
         activeChoice = null
         job = null
-        if (_state.value?.choice == choice) _state.value = null
-        active to true
-      } else {
-        if (_state.value?.choice == choice) _state.value = null
-        lastJobByChoice[choice] to false
       }
-    }
-    jobToCancel?.cancelAndJoin()
-    withContext(Dispatchers.IO) {
-      file(choice).delete()
-      partOf(choice).delete()
-      pausedMark(choice).delete()
-    }
-    if (wasActive) {
-      synchronized(stateLock) {
-        if (activeChoice == null && job == null) {
-          popAndStartNextLocked()
+      // on the app scope: closing the screen that asked must not leave the files or a waiting queue behind
+      scope.launch(Dispatchers.IO, CoroutineStart.ATOMIC) {
+        val selfJob = coroutineContext[Job]!!
+        try {
+          withContext(NonCancellable) { previous?.join() }
+          file(choice).delete()
+          partOf(choice).delete()
+          pausedMark(choice).delete()
+        } finally {
+          onJobFinished(choice, selfJob, isDelete = true)
         }
-      }
+      }.also { lastJobByChoice[choice] = it }
     }
-    syncService()
+    deletion.join()
   }
 
   /** App start after onboarding: continue a download the process lost, on Wi-Fi only. No-op when nothing was started. */
@@ -213,25 +212,32 @@ class ModelDownloader(
       if (activeChoice == choice && job?.isActive == true && job?.isCancelled == false) return
     }
     scope.launch(Dispatchers.IO) {
-      val skip = synchronized(stateLock) {
-        (_state.value?.choice == choice && _state.value?.paused == true) || choice in pausedChoices
+      // check and start under one lock: a pause in between must win
+      synchronized(stateLock) {
+        val isPaused = (_state.value?.choice == choice && _state.value?.paused == true) || choice in pausedChoices
+        if (isPaused || choice in lastJobByChoice || pausedMark(choice).exists()) return@launch // a job still there may be its delete
+        if (!file(choice).exists() && partOf(choice).exists()) start(choice)
       }
-      if (skip || pausedMark(choice).exists()) return@launch
-      if (!file(choice).exists() && partOf(choice).exists()) start(choice)
     }
   }
 
+  @OptIn(ExperimentalCoroutinesApi::class)
   private fun startLocked(choice: ModelChoice, allowMetered: Boolean) {
+    queue = queue.remove(choice)
+    _queued.value = queue.choices
     pausedMark(choice).delete()
     val previousSameChoice = lastJobByChoice[choice]
     val current = _state.value
     val initialFraction = if (current?.choice == choice && !current.done) current.fraction else partFraction(choice)
     activeChoice = choice
     _state.value = DownloadState(choice, initialFraction, paused = false, error = null)
-    val launched = scope.launch(Dispatchers.IO) {
+    // ATOMIC: a job cancelled before it ran must still wait its turn, or the next one would skip ahead
+    val launched = scope.launch(Dispatchers.IO, CoroutineStart.ATOMIC) {
       val selfJob = coroutineContext[Job]!!
       try {
-        previousSameChoice?.cancelAndJoin() // a paused job may still be writing its last chunk: never two writers on the .part file
+        // a paused job may still be writing its last chunk: never two writers on the .part file, even if this one is paused too
+        withContext(NonCancellable) { previousSameChoice?.join() }
+        coroutineContext.ensureActive()
         download(choice, allowMetered, selfJob)
       } catch (e: CancellationException) {
         synchronized(stateLock) {
@@ -278,12 +284,12 @@ class ModelDownloader(
     }
   }
 
-  private fun onJobFinished(choice: ModelChoice, selfJob: Job) {
+  private fun onJobFinished(choice: ModelChoice, selfJob: Job, isDelete: Boolean = false) {
     synchronized(stateLock) {
       if (lastJobByChoice[choice] === selfJob) {
         lastJobByChoice.remove(choice)
       }
-      if (job === selfJob) {
+      if (job === selfJob || (isDelete && job == null)) {
         activeChoice = null
         job = null
         popAndStartNextLocked()

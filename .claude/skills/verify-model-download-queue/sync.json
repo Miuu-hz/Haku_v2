@@ -1,0 +1,13 @@
+{
+  "code": {
+    "ChainHolds": true,
+    "DeleteInChain": true,
+    "StartLeavesQueue": true,
+    "ResumeAtomic": true
+  },
+  "covers": {
+    "androidApp/src/main/kotlin/com/bbpillow/haku/platform/ModelDownloader.kt": "9436a1cfb0d9c6bf0bc997527bb04aaa2fe3e849f4fe0ce6b01696feb273efc3",
+    "core/src/commonMain/kotlin/com/bbpillow/haku/network/DownloadQueue.kt": "0a8e451b995c223b34166180141e36d514aaec7fc346e09c6744be8432123850"
+  },
+  "knownBreaks": []
+}

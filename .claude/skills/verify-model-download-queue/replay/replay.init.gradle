@@ -1,0 +1,8 @@
+// Adds the replay tests to :androidApp for this run only. The app's own build files stay as they are.
+def replayDir = new File(initscript.sourceFile.parentFile, "kotlin")
+gradle.beforeProject { p ->
+  if (p.path == ":androidApp") p.plugins.withId("com.android.application") {
+    p.android.testOptions.unitTests.returnDefaultValues = true
+    p.android.sourceSets.getByName("test").java.srcDir(replayDir)
+  }
+}
