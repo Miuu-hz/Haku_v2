@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.platform.LiteRtLocalModel
 import com.bbpillow.haku.platform.NanoFallbackLocalModel
 import com.bbpillow.haku.surface.habit.AddMinimumInput
@@ -39,8 +40,10 @@ internal fun HabitHost(
   val scope = rememberCoroutineScope()
   var state by remember { mutableStateOf(HabitSetupUiState()) }
   var modelAvailable by remember { mutableStateOf(false) }
+  var confirmedPlaces by remember { mutableStateOf(emptyList<PlaceRecord>()) }
 
   LaunchedEffect(Unit) {
+    graph.safeIo { places.list().filter { it.confirmed } }?.let { confirmedPlaces = it }
     graph.safeIo { HabitSetupPresenter(goals, ::newHabitId).load() }?.let { state = it }
     val plan = try {
       graph.chatBackend()
@@ -91,6 +94,7 @@ internal fun HabitHost(
       runMutation { addMinimum(snapshot, input) }
     },
     onShortenTiny = shorten,
+    confirmedPlaces = confirmedPlaces,
     contentPadding = FullScreenPadding,
   )
 }

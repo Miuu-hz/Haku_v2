@@ -25,15 +25,14 @@ object AppointmentOfferNotifier {
   private const val CHANNEL_ID = "appointment-offers"
   private const val CHANNEL_NAME = "นัดจากแชท"
   private const val PUBLIC_TEXT = "Haku พบข้อความที่น่าจะเป็นนัด"
-  private const val NOTIFICATION_BASE_ID = 7600
+  /** One id for every offer: the tag (the proposal id) keeps offers apart, and no other notifier uses this number. */
+  internal const val NOTIFICATION_ID = 7610
   private const val EXPIRED_TEXT = "ข้อเสนอนี้หมดอายุ เปิดแชทแล้วพิมพ์นัดอีกครั้ง"
   private const val RESULT_TIMEOUT_MS = 8_000L
 
   internal const val ACTION_CONFIRM = "com.bbpillow.haku.offer.CONFIRM"
   internal const val ACTION_DISMISS = "com.bbpillow.haku.offer.DISMISS"
   internal const val EXTRA_PROPOSAL_ID = "proposal-id"
-
-  fun notificationId(proposalId: String): Int = NOTIFICATION_BASE_ID + (proposalId.hashCode() and 0xFFF)
 
   /** Returns false when notifications are not allowed; the kept offer still waits on Home. */
   @SuppressLint("MissingPermission") // checked in canPost
@@ -50,7 +49,7 @@ object AppointmentOfferNotifier {
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
       .build()
-    NotificationManagerCompat.from(context).notify(notificationId(proposal.id), notification)
+    NotificationManagerCompat.from(context).notify(proposal.id, NOTIFICATION_ID, notification)
     return true
   }
 
@@ -63,13 +62,13 @@ object AppointmentOfferNotifier {
       .setOnlyAlertOnce(true)
       .setTimeoutAfter(RESULT_TIMEOUT_MS)
       .build()
-    NotificationManagerCompat.from(context).notify(notificationId(proposalId), notification)
+    NotificationManagerCompat.from(context).notify(proposalId, NOTIFICATION_ID, notification)
   }
 
   /** The offer is gone (its appointment ended, or it was already decided): same slot, no buttons. */
   fun showExpired(context: Context, proposalId: String) = showResult(context, proposalId, EXPIRED_TEXT)
 
-  fun cancel(context: Context, proposalId: String) = NotificationManagerCompat.from(context).cancel(notificationId(proposalId))
+  fun cancel(context: Context, proposalId: String) = NotificationManagerCompat.from(context).cancel(proposalId, NOTIFICATION_ID)
 
   private fun canPost(context: Context): Boolean {
     val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH).apply {
@@ -82,7 +81,7 @@ object AppointmentOfferNotifier {
   private fun base(context: Context): NotificationCompat.Builder {
     val open = PendingIntent.getActivity(
       context,
-      NOTIFICATION_BASE_ID,
+      NOTIFICATION_ID,
       MainActivity.intent(context, TAB_TODAY),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )

@@ -1,5 +1,11 @@
 package com.bbpillow.haku.thinking.prep
 
+import com.bbpillow.haku.capture.CaptureEvent
+import com.bbpillow.haku.capture.CaptureIds
+import com.bbpillow.haku.capture.CaptureSource
+import com.bbpillow.haku.capture.EventPlace
+import com.bbpillow.haku.capture.PlaceCategory
+import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.goal.HabitCue
 import com.bbpillow.haku.goal.HabitOfDay
 import com.bbpillow.haku.goal.StreakUnit
@@ -194,6 +200,65 @@ class HabitNudgePlannerTest {
     // Quiet hours
     val quiet = baseProfile.copy(quietFromMinute = 7 * 60, quietToMinute = 9 * 60)
     assertNull(HabitNudgePlanner.plan(HabitNudgeInput(listOf(h1), now, tz, quiet, postedTodayCount = 0)))
+  }
+
+  private val home = PlaceRecord("p-home", 13.7500, 100.5000, "คอนโด", PlaceCategory.HOME, confirmed = true)
+  private val park = PlaceRecord("p-park", 13.7600, 100.5100, "สวน", confirmed = true)
+
+  private fun placeHabit() = habit(id = "hPlace", cue = HabitCue.PLACE, cueValue = "สวน", startMinuteOfDay = null)
+
+  private fun unlockHabit() = habit(id = "hUnlock", cue = HabitCue.UNLOCK, cueValue = null, startMinuteOfDay = null)
+
+  private fun dwellAt(place: PlaceRecord, atUtcMs: Long) =
+    CaptureEvent(CaptureIds.dwellStart(atUtcMs), atUtcMs, CaptureSource.DwellStart, EventPlace(place.lat, place.lon))
+
+  private fun planWith(
+    h: HabitOfDay,
+    signal: HabitSignal?,
+    hhmm: String = "10:00",
+    profile: ProfileRecord = baseProfile,
+    notified: Set<String> = emptySet(),
+  ) = HabitNudgePlanner.plan(
+    HabitNudgeInput(listOf(h), bangkokUtc("2026-12-21", hhmm), tz, profile, 0, notifiedHabitIdsToday = notified, signal = signal),
+  )
+
+  @Test fun placeCueFiresOnArrivalAtTheNamedPlaceOnly() {
+    val now = bangkokUtc("2026-12-21", "10:00")
+    val atPark = HabitNudgePlanner.arrivalSignal(listOf(dwellAt(park, now - 60_000L)), listOf(home, park), now)
+    assertEquals("p-park", atPark?.place?.id)
+    assertEquals("hPlace", planWith(placeHabit(), atPark)?.minimumId)
+    assertNull(planWith(placeHabit(), HabitSignal.Arrival(home)))
+    assertNull(planWith(placeHabit(), HabitSignal.Unlock))
+    assertNull(planWith(placeHabit(), signal = null))
+
+    // unconfirmed place, too far, stale delivery
+    assertNull(HabitNudgePlanner.arrivalSignal(listOf(dwellAt(park, now)), listOf(park.copy(confirmed = false)), now))
+    assertNull(HabitNudgePlanner.arrivalSignal(listOf(dwellAt(park, now)), listOf(home), now))
+    assertNull(HabitNudgePlanner.arrivalSignal(listOf(dwellAt(park, now - 31 * 60_000L)), listOf(park), now))
+  }
+
+  @Test fun placeNameMatchIsExactOrHomeAndWorkWords() {
+    assertTrue(HabitNudgePlanner.matchesPlace(" สวน ", park))
+    assertTrue(HabitNudgePlanner.matchesPlace("บ้าน", home))
+    assertTrue(HabitNudgePlanner.matchesPlace("ที่ทำงาน", park.copy(category = PlaceCategory.WORK)))
+    assertFalse(HabitNudgePlanner.matchesPlace("บ้าน", park.copy(label = "บ้านแม่")))
+    assertFalse(HabitNudgePlanner.matchesPlace("สวน", park.copy(confirmed = false)))
+  }
+
+  @Test fun signalCuesKeepTheOncePerDayDoneAndQuietRules() {
+    val quiet = baseProfile.copy(quietFromMinute = 9 * 60, quietToMinute = 11 * 60)
+    for ((h, signal) in listOf(placeHabit() to HabitSignal.Arrival(park), unlockHabit() to HabitSignal.Unlock)) {
+      assertNotNull(planWith(h, signal))
+      assertNull(planWith(h, signal, notified = setOf(h.minimumId)))
+      assertNull(planWith(h.copy(doneToday = true), signal))
+      assertNull(planWith(h.copy(weekHits = 3, perWeek = 3), signal))
+      assertNull(planWith(h, signal, profile = quiet))
+    }
+    assertNull(planWith(unlockHabit(), HabitSignal.Unlock, hhmm = "04:59"))
+    assertNotNull(planWith(unlockHabit(), HabitSignal.Unlock, hhmm = "05:00"))
+    assertNull(planWith(unlockHabit(), signal = null))
+    // a signal never drags in a due time habit
+    assertNull(planWith(habit(startMinuteOfDay = 7 * 60), HabitSignal.Unlock))
   }
 
   @Test fun nextWakePicksEarliestTodayOrRollsToTomorrow() {

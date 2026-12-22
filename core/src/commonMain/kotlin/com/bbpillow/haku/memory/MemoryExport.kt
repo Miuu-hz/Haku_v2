@@ -5,6 +5,10 @@ import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.normalized
 import com.bbpillow.haku.capture.ArrivalNudge
 import com.bbpillow.haku.capture.PlaceLifeArea
+import com.bbpillow.haku.expense.ExpenseKind
+import com.bbpillow.haku.expense.ExpenseParser
+import com.bbpillow.haku.expense.ExpenseRecord
+import com.bbpillow.haku.mail.ImportantMailRecord
 import com.bbpillow.haku.goal.GoalKind
 import com.bbpillow.haku.goal.GoalStatus
 import com.bbpillow.haku.goal.LifeRate
@@ -84,7 +88,8 @@ data class ExportPageRecord(
 
 /**
  * P3.4 export: every personal-data record as one readable Markdown document (standing, intentions, core by category,
- * daily log, dream reports, goals, life areas, places, pages, chat conversations, saved router examples, tasks/replies and task proposals). Text is written
+ * daily log, dream reports, goals, life areas, places, pages, chat conversations, saved router examples, tasks/replies,
+ * task proposals, stored mail and income/expense records). Text is written
  * verbatim so nothing is cut. User-initiated and handed to the OS file picker by the caller: it is not network egress.
  */
 object MemoryExport {
@@ -103,6 +108,8 @@ object MemoryExport {
     externalNotes: List<ExportExternalNoteRecord> = emptyList(),
     externalAccess: List<ExportExternalAccessRecord> = emptyList(),
     pages: List<ExportPageRecord> = emptyList(),
+    mails: List<ImportantMailRecord> = emptyList(),
+    expenses: List<ExpenseRecord> = emptyList(),
   ): String = buildString {
     appendLine("# Haku: ความจำทั้งหมดของคุณ")
     section("คำสั่งถาวร", memory.readStanding())
@@ -142,6 +149,28 @@ object MemoryExport {
         appendLine("\n### #${p.tag} ${p.title}")
         appendLine("- ผู้ส่ง: ${p.sender} (${p.appName}) · ${MemoryFormat.formatUtc(p.createdUtcMs)}")
       }
+    }
+    mailsSection(mails)
+    expensesSection(expenses)
+  }
+
+  private fun StringBuilder.mailsSection(mails: List<ImportantMailRecord>) {
+    if (mails.isEmpty()) return
+    appendLine("\n## เมลที่เก็บจากแจ้งเตือน")
+    for (m in mails) {
+      val due = m.dueDay?.let { " · กำหนด $it" }.orEmpty()
+      appendLine("\n### ${m.subject}")
+      appendLine("- ผู้ส่ง: ${m.sender} (${m.appName}) · ${MemoryFormat.formatUtc(m.capturedUtcMs)}$due")
+      appendLine("\n${m.preview}")
+    }
+  }
+
+  private fun StringBuilder.expensesSection(expenses: List<ExpenseRecord>) {
+    if (expenses.isEmpty()) return
+    appendLine("\n## รายรับรายจ่าย")
+    for (e in expenses) {
+      val kind = if (e.kind == ExpenseKind.INCOME) "รายรับ" else "รายจ่าย"
+      appendLine("- ${MemoryFormat.formatUtc(e.atUtcMs)} · $kind ${ExpenseParser.formatBaht(e.amountSatang)} บาท · ${e.label}")
     }
   }
 

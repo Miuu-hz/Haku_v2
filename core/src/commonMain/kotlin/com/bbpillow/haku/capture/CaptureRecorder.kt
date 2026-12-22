@@ -12,7 +12,19 @@ data class CalendarRowInput(
   val location: String? = null,
   /** Event colour, else its calendar's colour, as the device calendar app shows it (ARGB). */
   val colorArgb: Int? = null,
-)
+  /** The event sits in a holiday calendar, see [isHolidayCalendar]. */
+  val holidayCalendar: Boolean = false,
+) {
+  /** A holiday calendar says so, or the title itself does. */
+  val isHoliday: Boolean
+    get() = holidayCalendar ||
+      title.orEmpty().let { "หยุด" in it || "ปีใหม่" in it || it.contains("holiday", ignoreCase = true) }
+}
+
+/** Google's holiday calendars are owned by `…#holiday@group.v.calendar.google.com`; others say so in their name. */
+fun isHolidayCalendar(ownerAccount: String?, calendarName: String?): Boolean =
+  ownerAccount?.contains("#holiday@") == true ||
+    calendarName?.let { "วันหยุด" in it || it.contains("holiday", ignoreCase = true) } == true
 
 /**
  * The one place platform adapters (P2.2 location, P2.5 signals/calendar) write capture events through. Keeps the

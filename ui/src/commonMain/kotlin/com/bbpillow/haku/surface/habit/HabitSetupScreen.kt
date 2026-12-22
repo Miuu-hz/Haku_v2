@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.goal.HabitCue
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
@@ -73,6 +74,7 @@ fun HabitSetupScreen(
   onClearHabit: (String) -> Unit,
   onAddMinimum: (AddMinimumInput) -> Unit,
   onShortenTiny: (suspend (String) -> String?)? = null,
+  confirmedPlaces: List<PlaceRecord> = emptyList(),
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
@@ -111,6 +113,7 @@ fun HabitSetupScreen(
           onSaveEditor = onSaveEditor,
           onClearHabit = { onClearHabit(row.id) },
           onShortenTiny = onShortenTiny,
+          confirmedPlaces = confirmedPlaces,
         )
       }
       CapsuleButton(
@@ -169,6 +172,7 @@ private fun HabitItemCard(
   onSaveEditor: () -> Unit,
   onClearHabit: () -> Unit,
   onShortenTiny: (suspend (String) -> String?)?,
+  confirmedPlaces: List<PlaceRecord>,
 ) {
   val content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
     HabitRowHeader(row = row, onToggleExpand = onToggleExpand, onChangePerWeek = onChangePerWeek)
@@ -185,6 +189,7 @@ private fun HabitItemCard(
         onSaveEditor = onSaveEditor,
         onClearHabit = onClearHabit,
         onShortenTiny = onShortenTiny,
+        confirmedPlaces = confirmedPlaces,
       )
     }
   }
@@ -297,6 +302,7 @@ private fun HabitEditorPanel(
   onSaveEditor: () -> Unit,
   onClearHabit: () -> Unit,
   onShortenTiny: (suspend (String) -> String?)?,
+  confirmedPlaces: List<PlaceRecord>,
 ) {
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     OutlinedTextField(
@@ -322,6 +328,7 @@ private fun HabitEditorPanel(
       onSelectCue = onSelectCue,
       onTimeChange = onTimeChange,
       onPlaceChange = onPlaceChange,
+      confirmedPlaces = confirmedPlaces,
     )
 
     HabitPreviewCard(row = row, editor = editor)
@@ -424,6 +431,7 @@ private fun CuePickerSection(
   onSelectCue: (HabitCue) -> Unit,
   onTimeChange: (String) -> Unit,
   onPlaceChange: (String) -> Unit,
+  confirmedPlaces: List<PlaceRecord>,
 ) {
   val options = listOf(
     HabitCue.TIME to "เวลา",
@@ -473,7 +481,7 @@ private fun CuePickerSection(
     }
     editor.cue?.let { cue ->
       Text(
-        HabitSetupPresenter.cueExplanation(cue, editor.timeValue, editor.placeValue),
+        HabitSetupPresenter.cueExplanation(cue, editor.timeValue, editor.placeValue, confirmedPlaces),
         style = MaterialTheme.typography.bodySmall,
         color = HakuColors.Muted,
       )

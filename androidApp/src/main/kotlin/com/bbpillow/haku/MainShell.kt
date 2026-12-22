@@ -365,6 +365,26 @@ fun MainShell(
     graph.openTab.value?.let { graph.openTab.value = null; switchTab(it) }
     editingTaskId = id
   }
+  val requestedAsk by graph.openAsk.collectAsState()
+  LaunchedEffect(requestedAsk) {
+    if (!requestedAsk) return@LaunchedEffect
+    graph.openAsk.value = false
+    plusOpen = false
+    modelsOpen = false
+    closeSettings()
+    a2aOpen = false
+    editingTaskId = null
+    openPageId = null
+    openPageIsNew = false
+    openAttachment = null
+    meetingOpen = false
+    mailOpen = false
+    if (askPage != null) { // a page-pinned chat is not the ordinary one
+      askPage = null
+      resetChat()
+    }
+    chatOpen = true
+  }
   val requestedMeeting by graph.openMeeting.collectAsState()
   LaunchedEffect(requestedMeeting) {
     if (!requestedMeeting) return@LaunchedEffect

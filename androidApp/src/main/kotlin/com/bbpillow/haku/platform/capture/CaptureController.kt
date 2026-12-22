@@ -23,6 +23,7 @@ import com.bbpillow.haku.capture.DwellDetectOutput
 import com.bbpillow.haku.capture.DwellDetector
 import com.bbpillow.haku.capture.EventPlace
 import com.bbpillow.haku.platform.DataKeys
+import com.bbpillow.haku.platform.notify.HabitReminderWorker
 import com.bbpillow.haku.platform.signals.CalendarReader
 import com.bbpillow.haku.platform.signals.DeviceSignalReceiver
 import com.bbpillow.haku.platform.widget.HakuWidget
@@ -143,6 +144,7 @@ object CaptureController {
       // P5.3: new stays and appointments can fire intentions; this runs on the capture thread, as onCaptureThread wants
       val data = (context.applicationContext as HakuApplication).graph.onCaptureThread()
       data.fireIntents { data.intents.onCapture(fresh, System.currentTimeMillis()) }
+      HabitReminderWorker.onCapture(context.applicationContext, fresh) // "ถึงที่" habit cue
     }.also { recorder = it }
 
   /** Keep the geofence on the open stay: fence a new one, drop it when the stay ended. */

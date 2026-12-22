@@ -7,7 +7,12 @@ import com.bbpillow.haku.capture.PlaceStore
 import com.bbpillow.haku.capture.SyntheticWeek
 import com.bbpillow.haku.capture.diary.DiaryComposer
 import com.bbpillow.haku.capture.diary.DiaryLedgerStore
+import com.bbpillow.haku.expense.ExpenseKind
+import com.bbpillow.haku.expense.ExpenseRecord
+import com.bbpillow.haku.expense.ExpenseStore
 import com.bbpillow.haku.language.TextPipeline
+import com.bbpillow.haku.mail.ImportantMailRecord
+import com.bbpillow.haku.mail.ImportantMailStore
 import com.bbpillow.haku.memory.CoreCategories
 import com.bbpillow.haku.memory.CoreFactInput
 import com.bbpillow.haku.memory.MemoryFormat
@@ -59,6 +64,8 @@ class PdpaExportTest {
   private val chats = ChatHistoryStore(db)
   private val routeExamples = RouteExampleStore(db)
   private val external = ExternalMemoryStore(db)
+  private val expenses = ExpenseStore(db)
+  private val mails = ImportantMailStore(db)
   private val at = 1_790_121_600_000L
   private val forgetAll = ForgetEverything(
     events = events,
@@ -82,6 +89,8 @@ class PdpaExportTest {
     chats = chats,
     routeExamples = routeExamples,
     external = external,
+    expenses = expenses,
+    importantMails = mails,
   ) { at }
 
   @AfterTest fun close() = db.close()
@@ -129,6 +138,21 @@ class PdpaExportTest {
     assertFalse(md.contains("ประวัติการสนทนา"))
     assertFalse(md.contains("ตัวอย่างการเลือกเส้นทางคำถาม"))
     assertFalse(md.contains("AI ภายนอก"))
+  }
+
+  @Test fun exportIncludesStoredMailAndMoneyRecords() {
+    expenses.add(ExpenseRecord("e1", ExpenseKind.EXPENSE, 8550L, "ค่ากาแฟ", at))
+    expenses.add(ExpenseRecord("e2", ExpenseKind.INCOME, 100_000L, "ค่าจ้าง", at + 1_000L))
+    mails.put(ImportantMailRecord("m1", "pkg", "Gmail", "คุณเอ", "ใบแจ้งหนี้", "กรุณาชำระ", "2026-12-25", false, at, at + 1_000L))
+    mails.put(ImportantMailRecord("m2", "pkg", "Gmail", "คุณบี", "นัดส่งงาน", "พรุ่งนี้", null, false, at + 5L, at + 1_000L))
+    mails.dismiss("m2") // hidden from the app, still stored, so still the user's data
+
+    val md = presenter.exportMarkdown()
+
+    assertTrue(md.contains("## รายรับรายจ่าย\n- ${MemoryFormat.formatUtc(at)} · รายจ่าย 85.50 บาท · ค่ากาแฟ"), md)
+    assertTrue(md.contains("· รายรับ 1000 บาท · ค่าจ้าง"), md)
+    assertTrue(md.contains("### ใบแจ้งหนี้\n- ผู้ส่ง: คุณเอ (Gmail) · ${MemoryFormat.formatUtc(at)} · กำหนด 2026-12-25\n\nกรุณาชำระ"), md)
+    assertTrue(md.contains("### นัดส่งงาน"), md)
   }
 
   @Test fun exportListsOutsideAiSharingWithoutQueryText() {

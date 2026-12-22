@@ -233,6 +233,8 @@ class AppGraph(val app: Application) {
   val openTab = MutableStateFlow<Int?>(null)
   /** A widget row tap: the task whose edit page opens, after [openTab] has switched the tab. */
   val openTaskId = MutableStateFlow<String?>(null)
+  /** The widget's "ถาม Haku": opens the chat sheet once on screen (after the app lock). */
+  val openAsk = MutableStateFlow(false)
   /** Meeting notification tap: opens [MeetingHost] once on screen (after the app lock). */
   val openMeeting = MutableStateFlow(false)
   /** Meeting completion notification tap: opens that meeting page once on screen (after the app lock). */
@@ -556,7 +558,7 @@ class AppGraph(val app: Application) {
       memory,
       ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics, suggestionSnoozes = suggestionSnoozes, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes, importantMails = importantMails),
       connections, tz,
-      diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, System::currentTimeMillis,
+      diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, expenses, importantMails, System::currentTimeMillis,
     )
     val onboarding = OnboardingPresenter(profile, places)
     val modelManager = ModelManagerPresenter(profile)

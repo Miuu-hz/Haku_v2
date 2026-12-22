@@ -95,6 +95,7 @@ class MainActivity : FragmentActivity() {
     // untrusted like the tab: capped, trimmed, blank means none. A made-up id only opens nothing (the edit page closes on an unknown id)
     val taskId = runCatching { intent.getStringExtra(EXTRA_TASK_ID) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_TASK_ID_CHARS }
     if (taskId != null) graph.openTaskId.value = taskId
+    if (intent.action == ACTION_ASK) graph.openAsk.value = true
     val openMeeting = runCatching { intent.getBooleanExtra(EXTRA_OPEN_MEETING, false) }.getOrDefault(false)
     if (openMeeting) graph.openMeeting.value = true
     val openPcConnect = runCatching { intent.getBooleanExtra(EXTRA_OPEN_PC_CONNECT, false) }.getOrDefault(false)
@@ -150,6 +151,7 @@ class MainActivity : FragmentActivity() {
   }
 
   companion object {
+    private const val ACTION_ASK = "com.bbpillow.haku.action.ASK"
     private const val EXTRA_TAB = "tab"
     private const val NO_TAB = -1
     private const val EXTRA_TASK_ID = "task_id"
@@ -171,6 +173,11 @@ class MainActivity : FragmentActivity() {
     fun intent(context: Context, tab: Int): Intent = Intent(context, MainActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .putExtra(EXTRA_TAB, tab)
+
+    /** The widget's "ถาม Haku": the chat sheet, behind the app lock. An action of its own, so no tab PendingIntent replaces it. */
+    fun askIntent(context: Context): Intent = Intent(context, MainActivity::class.java)
+      .setAction(ACTION_ASK)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     /** A widget row's tap: [tab] first, then that task's edit page. */
     fun taskIntent(context: Context, tab: Int, taskId: String): Intent = intent(context, tab).putExtra(EXTRA_TASK_ID, taskId)

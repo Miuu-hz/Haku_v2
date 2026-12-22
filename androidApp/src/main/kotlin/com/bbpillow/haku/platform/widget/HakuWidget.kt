@@ -11,7 +11,6 @@ import com.bbpillow.haku.HakuApplication
 import com.bbpillow.haku.MainActivity
 import com.bbpillow.haku.QuickNoteActivity
 import com.bbpillow.haku.R
-import com.bbpillow.haku.TAB_TODAY
 import com.bbpillow.haku.platform.capture.CaptureController
 import com.bbpillow.haku.surface.home.BriefPeriod
 import com.bbpillow.haku.surface.home.CaptureStatus
@@ -133,7 +132,7 @@ class HakuWidget : HakuWidgetProvider() {
 
         setOnClickPendingIntent(R.id.widget_root, activityIntent(context, id * 10, Intent(context, MainActivity::class.java)))
         setOnClickPendingIntent(R.id.widget_note, activityIntent(context, id * 10 + 1, QuickNoteActivity.intent(context)))
-        setOnClickPendingIntent(R.id.widget_ask, activityIntent(context, id * 10 + 2, MainActivity.intent(context, TAB_TODAY)))
+        setOnClickPendingIntent(R.id.widget_ask, activityIntent(context, id * 10 + 2, MainActivity.askIntent(context)))
       }
     }
 

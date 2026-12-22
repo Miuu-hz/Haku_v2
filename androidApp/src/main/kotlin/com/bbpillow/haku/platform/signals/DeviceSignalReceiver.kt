@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import com.bbpillow.haku.platform.capture.CaptureController
+import com.bbpillow.haku.platform.notify.HabitReminderWorker
 
 /**
  * Charging, screen-off and unlock (P2.5). These broadcasts cannot be declared in the manifest (Android 8+), so this receiver lives
@@ -48,6 +49,8 @@ object DeviceSignalReceiver : BroadcastReceiver() {
         Intent.ACTION_SCREEN_ON -> recorder.recordScreenInUse(now)
         Intent.ACTION_USER_PRESENT -> recorder.recordUnlock(now)
       }
+      // "ปลดล็อก" habit cue. SCREEN_ON gets here only with no lock screen, where no USER_PRESENT follows.
+      if (intent.action == Intent.ACTION_USER_PRESENT || intent.action == Intent.ACTION_SCREEN_ON) HabitReminderWorker.onUnlock(context.applicationContext)
     }
   }
 }

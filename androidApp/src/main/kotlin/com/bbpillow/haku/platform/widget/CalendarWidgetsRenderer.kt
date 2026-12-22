@@ -8,7 +8,6 @@ import com.bbpillow.haku.HakuApplication
 import com.bbpillow.haku.MainActivity
 import com.bbpillow.haku.R
 import com.bbpillow.haku.TAB_PLAN
-import com.bbpillow.haku.capture.CalendarRowInput
 import com.bbpillow.haku.capture.CaptureQueryInput
 import com.bbpillow.haku.capture.CaptureSource
 import com.bbpillow.haku.capture.CaptureTypes
@@ -112,7 +111,7 @@ internal object CalendarWidgetsRenderer {
       val days = WidgetText.daysOf(row.beginUtcMs, row.endUtcMs, row.allDay, tz)
       val isMultiDayAllDay = row.allDay && days.first != days.last
       val tone = when {
-        isMultiDayAllDay -> if (isGreenHoliday(title, row)) ChipTone.ALL_DAY_GREEN else ChipTone.ALL_DAY_BLUE
+        isMultiDayAllDay -> if (row.isHoliday) ChipTone.ALL_DAY_GREEN else ChipTone.ALL_DAY_BLUE
         row.allDay -> ChipTone.IMPORTANT
         else -> ChipTone.NORMAL
       }
@@ -143,9 +142,6 @@ internal object CalendarWidgetsRenderer {
     val sorted = buckets.mapValues { (_, list) -> list.sortedBy { it.sortKey } }
     return Triple(profile, cfgs, sorted)
   }
-
-  private fun isGreenHoliday(title: String, row: CalendarRowInput): Boolean =
-    "หยุด" in title || "ปีใหม่" in title || "holiday" in title.lowercase() || (row.eventId % 2L == 1L)
 
   suspend fun updateWeek(app: Context, manager: AppWidgetManager, ids: IntArray, now: Long, tz: Int) {
     val cells = WidgetText.weekCells(now, tz)

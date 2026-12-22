@@ -1,12 +1,26 @@
 package com.bbpillow.haku.thinking.prep
 
+import com.bbpillow.haku.capture.CaptureEvent
+import com.bbpillow.haku.capture.CaptureSource
+import com.bbpillow.haku.capture.PlaceCategory
+import com.bbpillow.haku.capture.PlaceRecognizer
+import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.goal.HabitCue
 import com.bbpillow.haku.goal.HabitOfDay
 import com.bbpillow.haku.goal.StreakUnit
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.surface.onboarding.ProfileRecord
+import com.bbpillow.haku.thinking.intent.IntentService
 
 enum class HabitNudgeKind { CUE, MISSED_SECOND_DAY, CELEBRATE }
+
+/** Something the phone just told us, for the cues no timer can know. */
+sealed interface HabitSignal {
+  data object Unlock : HabitSignal
+
+  /** A new stay began at this confirmed place. */
+  data class Arrival(val place: PlaceRecord) : HabitSignal
+}
 
 data class HabitNudgeInput(
   val habits: List<HabitOfDay>,
@@ -18,6 +32,8 @@ data class HabitNudgeInput(
   val missedNudgedKeys: Set<String> = emptySet(),
   val celebratedKeys: Set<String> = emptySet(),
   val todayAppointments: List<CalendarRowInput> = emptyList(),
+  /** Set = only cue reminders for that signal; null = the timed wake-up (time, after-appointment, missed, celebration). */
+  val signal: HabitSignal? = null,
 )
 
 data class HabitNudgeOutput(
@@ -40,6 +56,9 @@ object HabitNudgePlanner {
   const val AFTER_APPOINTMENT_DELAY_MS = 10L * 60_000L
   const val DEFAULT_MISSED_NUDGE_MINUTE = 9 * 60
   const val MORNING_REFRESH_MINUTE = 8 * 60
+  const val UNLOCK_FROM_MINUTE = 5 * 60
+  /** An arrival delivered later than this is old news: no reminder. */
+  const val ARRIVAL_FRESH_MS = 30L * 60_000L
 
   private const val MIN_MS = 60_000L
   private const val DAY_MS = 86_400_000L
@@ -57,9 +76,39 @@ object HabitNudgePlanner {
     val nowMinute = localMinuteOfDay(input.nowUtcMs, input.tzOffsetMinutes)
     val eligible = input.habits.filter { it.minimumId !in input.notifiedHabitIdsToday }
 
+    if (input.signal != null) return pickCue(eligible, input, today, nowMinute)
+
     return pickCelebration(eligible, input.celebratedKeys)
       ?: pickMissedSecondDay(eligible, today, nowMinute, input.missedNudgedKeys)
       ?: pickCue(eligible, input, today, nowMinute)
+  }
+
+  /** The confirmed place the newest fresh stay-start in [events] is at (the nearest one), else null. */
+  fun arrivalSignal(events: List<CaptureEvent>, places: List<PlaceRecord>, nowUtcMs: Long): HabitSignal.Arrival? {
+    val at = events
+      .filter { it.source == CaptureSource.DwellStart && nowUtcMs - it.timeUtcMs <= ARRIVAL_FRESH_MS }
+      .maxByOrNull { it.timeUtcMs }?.place ?: return null
+    return places.filter { it.confirmed }
+      .map { it to PlaceRecognizer.distanceMeters(at.lat, at.lon, it.lat, it.lon) }
+      .filter { it.second <= IntentService.ARRIVAL_RADIUS_M }
+      .minByOrNull { it.second }
+      ?.let { HabitSignal.Arrival(it.first) }
+  }
+
+  /**
+   * Whether the typed cue names this confirmed place: its whole label, or บ้าน / ที่ทำงาน for the home and work places.
+   * ponytail: exact match apart from spaces and case, so "บ้าน" never fires at "บ้านแม่"; the setup screen says when nothing matches.
+   */
+  fun matchesPlace(cueValue: String?, place: PlaceRecord): Boolean {
+    fun key(s: String) = s.filterNot(Char::isWhitespace).lowercase()
+    val want = key(cueValue.orEmpty())
+    if (want.isEmpty() || !place.confirmed) return false
+    if (place.label?.let(::key) == want) return true
+    return when (place.category) {
+      PlaceCategory.HOME -> want == "บ้าน"
+      PlaceCategory.WORK -> want == "ที่ทำงาน"
+      PlaceCategory.OTHER -> false
+    }
   }
 
   fun afterAppointmentFireUtc(
@@ -182,12 +231,13 @@ object HabitNudgePlanner {
       if (h.doneToday || h.weekComplete) continue
       if (h.perWeek == 7 && h.missedDaysInRow == 2) continue
       val due = when (h.cue) {
-        HabitCue.TIME -> h.startMinuteOfDay != null && nowMinute >= h.startMinuteOfDay
+        HabitCue.TIME -> input.signal == null && h.startMinuteOfDay != null && nowMinute >= h.startMinuteOfDay
         HabitCue.AFTER_APPOINTMENT -> {
           val fireUtc = afterAppointmentFireUtc(h, input.todayAppointments, today, input.tzOffsetMinutes)
           fireUtc != null && input.nowUtcMs >= fireUtc
         }
-        HabitCue.UNLOCK, HabitCue.PLACE -> false
+        HabitCue.UNLOCK -> input.signal == HabitSignal.Unlock && nowMinute >= UNLOCK_FROM_MINUTE
+        HabitCue.PLACE -> input.signal is HabitSignal.Arrival && matchesPlace(h.cueValue, input.signal.place)
       }
       if (!due) continue
       return HabitNudgeOutput(

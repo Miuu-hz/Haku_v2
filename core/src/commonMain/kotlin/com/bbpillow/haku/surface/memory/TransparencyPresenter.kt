@@ -4,7 +4,9 @@ import com.bbpillow.haku.capture.ArrivalNudge
 import com.bbpillow.haku.capture.PlaceRepository
 import com.bbpillow.haku.capture.diary.DiaryComposer
 import com.bbpillow.haku.capture.diary.DiaryLineKind
+import com.bbpillow.haku.expense.ExpenseRepository
 import com.bbpillow.haku.language.ThaiDateFormat
+import com.bbpillow.haku.mail.ImportantMailRepository
 import com.bbpillow.haku.memory.CoreCategories
 import com.bbpillow.haku.memory.ExportChatConversationRecord
 import com.bbpillow.haku.goal.GoalRepository
@@ -116,6 +118,9 @@ class TransparencyPresenter(
   private val external: ExternalMemoryRepository? = null,
   /** Block pages for transparency counts and export; null only in older tests. */
   private val pages: PageRepository? = null,
+  /** Income/expense records and stored mail for the export; null only in older tests. */
+  private val expenses: ExpenseRepository? = null,
+  private val importantMails: ImportantMailRepository? = null,
   private val nowMs: () -> Long,
 ) {
   fun load(): TransparencyUiState {
@@ -249,6 +254,8 @@ class TransparencyPresenter(
       ExportPlaceRecord(p.label ?: p.autoName ?: UNNAMED_PLACE, p.lifeArea, p.arrivalNudge)
     },
     pages = exportPages(),
+    mails = importantMails?.all().orEmpty(),
+    expenses = expenses?.range(Long.MIN_VALUE, Long.MAX_VALUE).orEmpty(),
   )
 
   private fun exportPages(): List<ExportPageRecord> {

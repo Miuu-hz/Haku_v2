@@ -55,7 +55,7 @@ fun KeyLostScreen(onReset: () -> Unit, modifier: Modifier = Modifier) {
       title = { Text("ลบข้อมูลเดิมทั้งหมดไหม", style = MaterialTheme.typography.titleMedium) },
       text = {
         Text(
-          "ข้อมูลที่เก็บไว้ใน Haku บนเครื่องนี้จะถูกลบถาวร กู้คืนไม่ได้ แล้ว Haku จะเริ่มใหม่เหมือนติดตั้งใหม่",
+          "ข้อมูลที่เก็บไว้ใน Haku บนเครื่องนี้จะถูกลบถาวร กู้คืนไม่ได้ แล้ว Haku จะเริ่มใหม่เหมือนติดตั้งใหม่ · เสียงประชุมที่ยังไม่ได้ถอดความ (ถ้ามี) จะเก็บไว้ให้",
           style = MaterialTheme.typography.bodyMedium,
           color = HakuColors.Muted,
         )

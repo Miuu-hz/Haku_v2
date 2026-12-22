@@ -1,10 +1,12 @@
 package com.bbpillow.haku.surface.habit
 
+import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.goal.AreaSource
 import com.bbpillow.haku.goal.GoalRepository
 import com.bbpillow.haku.goal.HabitCue
 import com.bbpillow.haku.goal.LifeAreaRecord
 import com.bbpillow.haku.goal.MinimumRecord
+import com.bbpillow.haku.thinking.prep.HabitNudgePlanner
 import kotlin.random.Random
 
 /** One minimum row rendered in the small-habits setup screen. */
@@ -266,11 +268,27 @@ class HabitSetupPresenter(
 
     fun isValidTime(raw: String): Boolean = TIME_REGEX.matches(raw.trim())
 
-    fun cueExplanation(cue: HabitCue, timeValue: String, placeValue: String): String = when (cue) {
+    fun cueExplanation(
+      cue: HabitCue,
+      timeValue: String,
+      placeValue: String,
+      places: List<PlaceRecord> = emptyList(),
+    ): String = when (cue) {
       HabitCue.TIME -> "เตือน ${timeValue.trim().ifEmpty { DEFAULT_TIME }} เฉพาะวันที่สัปดาห์นี้ยังไม่ครบ"
-      HabitCue.PLACE -> "เตือนเมื่อถึง${placeValue.trim().ifEmpty { "สถานที่ที่ตั้งไว้" }}"
+      HabitCue.PLACE -> placeExplanation(placeValue.trim(), places)
       HabitCue.AFTER_APPOINTMENT -> "เตือนหลังนัดสุดท้ายของวัน · ขึ้นต่อท้ายนัดในปฏิทิน"
-      HabitCue.UNLOCK -> "เตือนตอนปลดล็อกเครื่องครั้งแรกหลัง 05:00"
+      HabitCue.UNLOCK -> "เตือนตอนปลดล็อกเครื่องครั้งแรกหลัง 05:00 · ได้เฉพาะตอนเปิดการบันทึกและ Haku ยังทำงานอยู่เบื้องหลัง บางวันอาจไม่เตือน"
+    }
+
+    private fun placeExplanation(place: String, places: List<PlaceRecord>): String {
+      val confirmed = places.filter { it.confirmed }
+      if (place.isNotEmpty() && confirmed.none { HabitNudgePlanner.matchesPlace(place, it) }) {
+        val names = confirmed.mapNotNull { it.label }.distinct().joinToString(", ")
+        return "ยังไม่มีสถานที่ที่ยืนยันแล้วชื่อ \"$place\" จึงยังไม่เตือน · " +
+          if (names.isEmpty()) "ยืนยันสถานที่ก่อน แล้วใส่ชื่อให้ตรง" else "ใส่ให้ตรงกับชื่อที่มี: $names"
+      }
+      return "เตือนเมื่อถึง${place.ifEmpty { "สถานที่ที่ตั้งไว้" }} · รู้หลังหยุดอยู่กับที่สักพัก อาจช้าหลายนาที " +
+        "ต้องเปิดการบันทึกและให้สิทธิ์ตำแหน่ง \"ตลอดเวลา\""
     }
 
     fun previewSentence(anchor: String, tiny: String, rule: String): String {

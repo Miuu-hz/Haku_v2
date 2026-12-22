@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.database.Cursor
 import android.provider.CalendarContract
 import com.bbpillow.haku.capture.CalendarRowInput
+import com.bbpillow.haku.capture.isHolidayCalendar
 import com.bbpillow.haku.surface.plan.CalendarEventDetail
 import com.bbpillow.haku.surface.plan.SelfStatus
 import com.bbpillow.haku.surface.plan.findMeetingUrl
@@ -26,6 +27,8 @@ object CalendarReader {
     CalendarContract.Instances.SELF_ATTENDEE_STATUS,
     CalendarContract.Instances.EVENT_LOCATION,
     CalendarContract.Instances.DISPLAY_COLOR,
+    CalendarContract.Instances.OWNER_ACCOUNT,
+    CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
   )
 
   private val DETAIL_PROJECTION = arrayOf(
@@ -149,6 +152,7 @@ object CalendarReader {
             declined = c.getInt(6) == CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED,
             location = c.getString(7),
             colorArgb = if (c.isNull(8)) null else c.getInt(8),
+            holidayCalendar = isHolidayCalendar(c.getString(9), c.getString(10)),
           ),
         )
       }

@@ -11,6 +11,8 @@ import com.bbpillow.haku.security.DataKeyPolicy
 import com.bbpillow.haku.security.DataKeyStatus
 import com.bbpillow.haku.security.FileCipher
 import com.bbpillow.haku.security.SealedFileSystem
+import com.bbpillow.haku.security.backup.BackupPaths
+import com.bbpillow.haku.security.backup.RestoreApplier
 import java.io.File
 import java.io.FileOutputStream
 import android.security.keystore.KeyPermanentlyInvalidatedException
@@ -41,7 +43,7 @@ class DataKeyLostException : IllegalStateException("data key lost")
 
 object DataKeys {
   private const val ALIAS = "haku-d11"
-  private const val DB_KEY_FILE = "haku.dbkey"
+  internal const val DB_KEY_FILE = "haku.dbkey"
   private const val TAG = "HakuD11"
 
   private val key: SecretKey by lazy {
@@ -136,14 +138,10 @@ object DataKeys {
 
   /**
    * The user's "start over" after a lost key: deletes the database, its key file, the sealed files (unreadable too) and
-   * the Keystore alias, so the next start is a fresh install. Callers must have asked twice; nothing here asks.
+   * the Keystore alias (see [deleteUserFiles] for what stays). Callers must have asked twice; nothing here asks.
    */
   fun wipeAfterKeyLoss(context: Context) {
-    val dir = context.noBackupFilesDir
-    dir.listFiles()?.filter { it.name.startsWith("haku.db") || it.name.startsWith(DB_KEY_FILE) || it.name == "d11.sealed" }
-      ?.forEach { it.delete() }
-    listOf("memory", "summaries", "profile.txt", "entitlement.txt", "mcp", "mcp-keys", "skills", "external-ai")
-      .forEach { context.filesDir.resolve(it).deleteRecursively() }
+    deleteUserFiles(context.filesDir, context.noBackupFilesDir)
     runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) }
   }
 
@@ -250,4 +248,19 @@ object DataKeys {
     if (failed.isEmpty()) done.createNewFile() else Log.w(TAG, "${failed.size} files left unsealed, retry next launch")
     return sealed
   }
+}
+
+/**
+ * The file half of [DataKeys.wipeAfterKeyLoss]. Kept on purpose (owner, 2026-12-23): `meetings/`, since a recording waiting
+ * to be transcribed is not sealed and still usable, as KeyLostScreen says; and everything outside these two dirs (models).
+ */
+internal fun deleteUserFiles(filesDir: File, noBackupDir: File) {
+  noBackupDir.listFiles()?.filter { it.name.startsWith("haku.db") || it.name.startsWith(DataKeys.DB_KEY_FILE) || it.name == "d11.sealed" }
+    ?.forEach { it.delete() }
+  noBackupDir.resolve(RestoreApplier.FILE_BACKUP_CODE).delete()
+  noBackupDir.resolve(RestoreApplier.STAGE_DIR_NAME).deleteRecursively()
+  listOf(
+    "memory", "summaries", "profile.txt", "entitlement.txt", "mcp", "mcp-keys", "skills", "external-ai", "agents",
+    BackupPaths.ATTACHMENTS_ROOT,
+  ).forEach { filesDir.resolve(it).deleteRecursively() }
 }

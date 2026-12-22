@@ -11,14 +11,18 @@ import androidx.work.WorkerParameters
 import com.bbpillow.haku.AppGraph
 import com.bbpillow.haku.BuildConfig
 import com.bbpillow.haku.HakuApplication
+import com.bbpillow.haku.capture.CaptureEvent
+import com.bbpillow.haku.capture.CaptureSource
 import com.bbpillow.haku.goal.HabitCue
 import com.bbpillow.haku.goal.HabitDay
 import com.bbpillow.haku.goal.HabitOfDay
+import com.bbpillow.haku.logFailure
 import com.bbpillow.haku.safeIo
 import com.bbpillow.haku.thinking.prep.CalendarRowInput
 import com.bbpillow.haku.thinking.prep.HabitNudgeInput
 import com.bbpillow.haku.thinking.prep.HabitNudgeOutput
 import com.bbpillow.haku.thinking.prep.HabitNudgePlanner
+import com.bbpillow.haku.thinking.prep.HabitSignal
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -41,28 +45,18 @@ class HabitReminderWorker(context: Context, params: WorkerParameters) : Coroutin
     val habitsToday = graph.safeIo { HabitDay.habitsOf(goals, today) } ?: return Result.retry()
     val todayAppointments = readTodayAppointmentsIfNeeded(graph, habitsToday, todayStartUtc)
 
-    for (ignored in habitsToday.indices) {
-      if (!HabitNotifier.canPost(applicationContext)) break
-      val postedCount = BriefWorker.postedCountToday(applicationContext, today)
-      val state = readState(applicationContext, today)
-      val nudge = HabitNudgePlanner.plan(
-        HabitNudgeInput(
-          habits = habitsToday,
-          nowUtcMs = now,
-          tzOffsetMinutes = graph.tzOffsetMinutes,
-          profile = profile,
-          postedTodayCount = postedCount,
-          notifiedHabitIdsToday = state.notifiedIdsToday,
-          missedNudgedKeys = state.missedKeys,
-          celebratedKeys = state.celebratedKeys,
-          todayAppointments = todayAppointments,
-        ),
-      ) ?: break
-      if (!HabitNotifier.post(applicationContext, nudge, today)) break
-      BriefWorker.recordExternalNudgePosted(applicationContext, today)
-      recordPosted(applicationContext, today, nudge)
-      if (BuildConfig.DEBUG) Log.i(TAG, "posted kind=${nudge.kind}")
-    }
+    postDue(
+      applicationContext,
+      HabitNudgeInput(
+        habits = habitsToday,
+        nowUtcMs = now,
+        tzOffsetMinutes = graph.tzOffsetMinutes,
+        profile = profile,
+        postedTodayCount = 0, // postDue reads the live count and state
+        todayAppointments = todayAppointments,
+      ),
+      today,
+    )
 
     scheduleNext(app, ExistingWorkPolicy.APPEND_OR_REPLACE)
     return Result.success()
@@ -95,6 +89,53 @@ class HabitReminderWorker(context: Context, params: WorkerParameters) : Coroutin
         prefs(context).edit().clear().commit()
       }
       WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+    }
+
+    /** Posts everything [base] makes due. Locked: the timed wake-up and a live signal must not both post one habit. */
+    private fun postDue(context: Context, base: HabitNudgeInput, today: String): Unit = synchronized(prefsLock) {
+      for (ignored in base.habits.indices) {
+        if (!HabitNotifier.canPost(context)) break
+        val state = readState(context, today)
+        val nudge = HabitNudgePlanner.plan(
+          base.copy(
+            postedTodayCount = BriefWorker.postedCountToday(context, today),
+            notifiedHabitIdsToday = state.notifiedIdsToday,
+            missedNudgedKeys = state.missedKeys,
+            celebratedKeys = state.celebratedKeys,
+          ),
+        ) ?: break
+        if (!HabitNotifier.post(context, nudge, today)) break
+        BriefWorker.recordExternalNudgePosted(context, today)
+        recordPosted(context, today, nudge)
+        if (BuildConfig.DEBUG) Log.i(TAG, "posted kind=${nudge.kind}")
+      }
+    }
+
+    /** "ปลดล็อก" cue. Only heard while the process lives (DeviceSignalReceiver). Capture thread only. */
+    fun onUnlock(context: Context) = onSignal(context) { _, _ -> HabitSignal.Unlock }
+
+    /** "ถึงที่" cue: new capture rows, possibly a stay that just began. Capture thread only. */
+    fun onCapture(context: Context, events: List<CaptureEvent>) {
+      if (events.none { it.source == CaptureSource.DwellStart }) return
+      onSignal(context) { data, now -> HabitNudgePlanner.arrivalSignal(events, data.places.list(), now) }
+    }
+
+    private fun onSignal(context: Context, signalOf: (AppGraph.Data, Long) -> HabitSignal?) {
+      val app = context.applicationContext as HakuApplication
+      try {
+        val graph = app.graph
+        val data = graph.onCaptureThread()
+        val profile = data.profile.load()
+        if (!profile.onboarded) return
+        val now = System.currentTimeMillis()
+        val signal = signalOf(data, now) ?: return
+        val today = graph.today(now)
+        val habits = HabitDay.habitsOf(data.goals, today)
+        val input = HabitNudgeInput(habits, now, graph.tzOffsetMinutes, profile, postedTodayCount = 0, signal = signal)
+        postDue(app, input, today)
+      } catch (e: Exception) {
+        logFailure(TAG, "habit signal failed", e)
+      }
     }
 
     private suspend fun scheduleNext(app: HakuApplication, policy: ExistingWorkPolicy) {

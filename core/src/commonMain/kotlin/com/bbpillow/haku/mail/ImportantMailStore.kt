@@ -26,6 +26,8 @@ interface ImportantMailRepository {
   fun active(nowUtcMs: Long): List<ImportantMailRecord>
   fun ofDay(startUtcMs: Long, endUtcMs: Long): List<ImportantMailRecord>
   fun unclassified(limit: Int): List<ImportantMailRecord>
+  /** Every row still stored, dismissed and expired ones too, oldest first: for the user's own export. */
+  fun all(): List<ImportantMailRecord>
   fun setCategories(byId: Map<String, MailCategory>)
   fun dismiss(id: String)
   fun purgeExpired(nowUtcMs: Long): Int
@@ -142,6 +144,9 @@ class ImportantMailStore(private val db: SQLiteConnection) : ImportantMailReposi
       ::mapRow,
     )
   }
+
+  override fun all(): List<ImportantMailRecord> =
+    query("SELECT $COLUMNS FROM important_mails ORDER BY captured_ms, id", emptyList(), ::mapRow)
 
   override fun setCategories(byId: Map<String, MailCategory>) {
     if (byId.isEmpty()) return
