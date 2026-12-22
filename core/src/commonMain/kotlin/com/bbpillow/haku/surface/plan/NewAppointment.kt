@@ -176,7 +176,7 @@ object NewAppointment {
     val dayPart = "${ThaiDateFormat.shortWeekday(draft.day)} ${ThaiDateFormat.shortDate(draft.day)}"
     val timePart = if (draft.allDay) "ทั้งวัน" else formatMinute(draft.startMinute)
     val locPart = draft.location.trim().takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()
-    return "ไปนัด: $cleanTitle · $dayPart $timePart$locPart"
+    return "${TaskRules.INVITE_TITLE_PREFIX}$cleanTitle · $dayPart $timePart$locPart"
   }
 
   fun inviteStatusText(task: TaskRecord): String {

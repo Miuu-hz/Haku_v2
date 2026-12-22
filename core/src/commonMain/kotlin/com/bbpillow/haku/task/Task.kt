@@ -111,6 +111,9 @@ interface TaskRepository {
 }
 
 object TaskRules {
+  /** Title prefix of the task Haku makes for each person invited to an appointment. */
+  const val INVITE_TITLE_PREFIX = "ไปนัด: "
+
   const val URGENT_WINDOW_MS = 48L * 3_600_000L
   const val KEEP_DONE_MS = 30L * 86_400_000L
   const val MAX_TITLE_CHARS = 200
@@ -269,6 +272,12 @@ object TaskRules {
     followUp: Boolean = false,
   ): String {
     val greet = greeting(assigneeName)
+    if (title.startsWith(INVITE_TITLE_PREFIX)) {
+      // an invite title already carries day, time and place; it is not work with a deadline
+      val event = title.removePrefix(INVITE_TITLE_PREFIX)
+      val ask = if (followUp) "ขอตามเรื่องนัด $event ว่าสะดวกมาไหมครับ" else "ขอชวนมาร่วม $event สะดวกไหมครับ"
+      return ensureCodeInMessage("$greet$ask ตอบกลับได้เลย", code)
+    }
     val verb = if (followUp) "ขออนุญาตตามงาน" else "รบกวน"
     val duePart = if (dueUtcMs == null) {
       ""

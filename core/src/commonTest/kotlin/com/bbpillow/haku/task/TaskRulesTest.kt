@@ -321,6 +321,15 @@ class TaskRulesTest {
       TaskRules.composeNaturalDraft(null, "ตรวจเอกสาร", dueUtcMs = null, hasDueTime = false, tzOffsetMinutes = tz, code = "M9P4"),
     )
 
+    assertEquals(
+      "คุณBeeครับ ขอชวนมาร่วม ประชุม · อ 22 ธ.ค. 12:00 · ห้อง 2 สะดวกไหมครับ ตอบกลับได้เลย #6PN2",
+      TaskRules.composeNaturalDraft("Bee", "ไปนัด: ประชุม · อ 22 ธ.ค. 12:00 · ห้อง 2", dueAt1700, hasDueTime = true, tzOffsetMinutes = tz, code = "6PN2"),
+    )
+    assertEquals(
+      "คุณBeeครับ ขอตามเรื่องนัด ประชุม · อ 22 ธ.ค. 12:00 ว่าสะดวกมาไหมครับ ตอบกลับได้เลย #6PN2",
+      TaskRules.composeNaturalDraft("Bee", "ไปนัด: ประชุม · อ 22 ธ.ค. 12:00", dueAt1700, hasDueTime = true, tzOffsetMinutes = tz, code = "6PN2", followUp = true),
+    )
+
     // ensureCodeInMessage re-appends #CODE if removed and avoids duplicating when present
     assertEquals("ข้อความแก้ไข #H7K2", TaskRules.ensureCodeInMessage("ข้อความแก้ไข", "h7k2"))
     assertEquals("ข้อความมี #h7k2 อยู่แล้ว", TaskRules.ensureCodeInMessage("ข้อความมี #h7k2 อยู่แล้ว", "H7K2"))
