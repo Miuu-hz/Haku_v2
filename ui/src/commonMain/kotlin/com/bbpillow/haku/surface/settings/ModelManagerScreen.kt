@@ -58,6 +58,7 @@ fun ModelManagerScreen(
   onDelete: (ModelCardItem) -> Unit,
   onImport: () -> Unit,
   onDownloadNano: () -> Unit = {},
+  onCancelQueue: (ModelChoice) -> Unit = {},
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
@@ -91,6 +92,7 @@ fun ModelManagerScreen(
           if (card.isBuiltInSystem) onDownloadNano() else card.choice?.let(onDownload)
         },
         onPauseResume = { pause -> card.choice?.let { onPauseResume(it, pause) } },
+        onCancelQueue = { card.choice?.let(onCancelQueue) },
         onSetActive = { onSetActive(card.ref) },
         onRequestDelete = { deleting = card },
       )
@@ -146,6 +148,7 @@ private fun ModelCard(
   card: ModelCardItem,
   onDownload: () -> Unit,
   onPauseResume: (Boolean) -> Unit,
+  onCancelQueue: () -> Unit,
   onSetActive: () -> Unit,
   onRequestDelete: () -> Unit,
 ) {
@@ -175,7 +178,7 @@ private fun ModelCard(
       when (card.status) {
         ModelStatus.ACTIVE -> StatusChip("ใช้งานอยู่", SemanticTone.GREEN, showCheck = true)
         ModelStatus.DOWNLOADED -> StatusChip("พร้อมใช้", SemanticTone.GREY)
-        ModelStatus.DOWNLOADING, ModelStatus.NOT_DOWNLOADED -> {}
+        ModelStatus.QUEUED, ModelStatus.DOWNLOADING, ModelStatus.NOT_DOWNLOADED -> {}
       }
     }
 
@@ -188,6 +191,15 @@ private fun ModelCard(
       )
     }
 
+    card.error?.let { err ->
+      Text(
+        err,
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.RedInk,
+        modifier = Modifier.padding(top = 8.dp),
+      )
+    }
+
     when (card.status) {
       ModelStatus.NOT_DOWNLOADED -> {
         Row(
@@ -196,6 +208,26 @@ private fun ModelCard(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           CapsuleButton("ดาวน์โหลด", onDownload)
+        }
+      }
+      ModelStatus.QUEUED -> {
+        val pct = (card.downloadFraction * 100).toInt()
+        Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (card.downloadFraction > 0f) {
+            LinearProgressIndicator(
+              progress = { card.downloadFraction },
+              modifier = Modifier.fillMaxWidth().height(10.dp).clip(HakuRadius.Pill),
+              color = HakuColors.Ink,
+              trackColor = HakuColors.Track,
+              strokeCap = StrokeCap.Round,
+              drawStopIndicator = {},
+            )
+          }
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val statusText = if (card.downloadFraction > 0f) "รอคิว · $pct%" else "รอคิว"
+            Text(statusText, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.weight(1f))
+            ActionLink("ยกเลิก", onClick = onCancelQueue)
+          }
         }
       }
       ModelStatus.DOWNLOADING -> {
@@ -220,7 +252,12 @@ private fun ModelCard(
           }
           if (card.isBuiltInSystem) {
             val statusText = if (card.downloadFraction > 0f) "กำลังดาวน์โหลด $pct%" else "กำลังดาวน์โหลดจากระบบ…"
-            Text(statusText, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+              Text(statusText, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.weight(1f))
+              if (!card.downloadOwnedByHaku) {
+                ActionLink("ลองใหม่", onClick = onDownload)
+              }
+            }
           } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
               val statusText = if (card.downloadPaused) "หยุดไว้ที่ $pct%" else "กำลังดาวน์โหลด $pct%"

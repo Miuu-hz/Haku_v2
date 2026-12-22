@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -27,6 +28,7 @@ import com.bbpillow.haku.surface.timeline.PlainDayMap
 import com.bbpillow.haku.surface.timeline.TimelinePresenter
 import com.bbpillow.haku.surface.timeline.TimelineScreen
 import com.bbpillow.haku.surface.timeline.TimelineUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,17 +48,26 @@ internal fun TimelineTab(
   draft: MutableState<String>? = null,
 ) {
   var today by remember { mutableStateOf(graph.today(System.currentTimeMillis())) }
-  // stale after midnight if the app stayed open: recompute whenever it comes back to the foreground
+  val day = selected ?: today
+  val currentSelected by rememberUpdatedState(selected)
+  var reload by remember { mutableIntStateOf(0) }
+  // recompute today's view whenever the screen returns to foreground, even on the same date
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   DisposableEffect(lifecycle) {
-    val observer = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) today = graph.today(System.currentTimeMillis()) }
+    var active = false
+    val observer = LifecycleEventObserver { _, e ->
+      if (e == Lifecycle.Event.ON_RESUME) {
+        val nowToday = graph.today(System.currentTimeMillis())
+        today = nowToday
+        if (active && (currentSelected ?: nowToday) == nowToday) reload++
+        active = true
+      }
+    }
     lifecycle.addObserver(observer)
     onDispose { lifecycle.removeObserver(observer) }
   }
-  val day = selected ?: today
   val scope = rememberCoroutineScope()
   var state by remember { mutableStateOf<TimelineUiState?>(null) }
-  var reload by remember { mutableIntStateOf(0) }
   var savingNote by remember { mutableStateOf(false) }
   var noteMessage by remember { mutableStateOf<String?>(null) }
   // the presenter keeps the last deleted line; another day or another change ends the offer to bring it back
@@ -65,7 +76,20 @@ internal fun TimelineTab(
   LaunchedEffect(day, today, reload) {
     canUndo = false
     message = null
-    state = graph.safeIo { compose(day); timeline.load(day, today) }
+    if (day == today) {
+      try {
+        graph.recordSteps()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        logFailure("HakuTimeline", "recordSteps failed", e)
+      }
+    }
+    val now = System.currentTimeMillis()
+    state = graph.safeIo {
+      compose(day)
+      timeline.load(day, today, nowUtcMs = now, steps = dailySteps.forDay(day))
+    }
   }
   val s = state ?: return
   fun change(undoAfter: Boolean, block: TimelinePresenter.() -> TimelineUiState) {

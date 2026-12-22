@@ -14,6 +14,7 @@ import androidx.work.WorkerParameters
 import com.bbpillow.haku.BuildConfig
 import com.bbpillow.haku.AppGraph
 import com.bbpillow.haku.HakuApplication
+import com.bbpillow.haku.classifyPending
 import com.bbpillow.haku.capture.CaptureQueryInput
 import com.bbpillow.haku.capture.CaptureTypes
 import com.bbpillow.haku.capture.PlaceNames
@@ -27,6 +28,8 @@ import com.bbpillow.haku.platform.signals.CalendarReader
 import com.bbpillow.haku.platform.widget.HakuWidget
 import com.bbpillow.haku.skill.ToolMemory
 import com.bbpillow.haku.task.TaskRules
+import com.bbpillow.haku.thinking.GenerateEvent
+import com.bbpillow.haku.thinking.GenerateInput
 import com.bbpillow.haku.thinking.LocalModelClient
 import com.bbpillow.haku.thinking.ModelConfig
 import com.bbpillow.haku.thinking.summary.EveningSummarizer
@@ -40,7 +43,10 @@ import com.bbpillow.haku.page.summary.SummaryRun
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /**
@@ -95,10 +101,12 @@ class NightlyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
       tasks.deleteDoneBefore(System.currentTimeMillis() - TaskRules.KEEP_DONE_MS)
       eventMarks.deleteOlderThan(System.currentTimeMillis() - KEEP_EVENT_MARKS_MS)
       notificationCues.purgeExpired(System.currentTimeMillis())
+      importantMails.purgeExpired(System.currentTimeMillis())
     }
     embed(graph) // before summarize: the embedder must open before (or after) the LLM, never while it is open
     if (config != null && plan.summarizeDays.isNotEmpty()) summarize(graph, config, plan.summarizeDays, facts)
     summarizePages(graph, config)
+    classifyMails(graph, config)
     dream(graph, plan.dreamDay)
     HakuWidget.update(applicationContext) // P3.5: the new diary/summary shows on the widget
     return Result.success()
@@ -133,6 +141,32 @@ class NightlyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
       throw e
     } catch (e: Exception) {
       Log.e(TAG, "page summaries failed: ${e::class.simpleName}")
+    }
+  }
+
+  /** Classifies pending non-NEWS mails with one Gemma load; never fails the nightly job. */
+  private suspend fun classifyMails(graph: AppGraph, config: ModelConfig?) {
+    if (config == null) return
+    try {
+      if (graph.io { importantMails.unclassified(1).isEmpty() }) return
+      val model = LiteRtLocalModel()
+      try {
+        val client = LocalModelClient(model)
+        client.load(config)
+        classifyPending(graph) { prompt ->
+          client.generate(GenerateInput(prompt))
+            .filterIsInstance<GenerateEvent.Finished>()
+            .first()
+            .output
+            .text
+        }
+      } finally {
+        withContext(NonCancellable) { runCatching { model.unload() } }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "mail classify failed: ${e::class.simpleName}")
     }
   }
 

@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.Location
 import android.os.BatteryManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.sqlite.SQLiteConnection
 import com.bbpillow.haku.BuildConfig
@@ -58,9 +60,12 @@ object CaptureController {
   private const val GEOFENCE_ID = "open-dwell"
   private const val REQUEST_ACTIVITY = 1
   private const val REQUEST_GEOFENCE = 2
-  /** Wake-ups run inside goAsync (about 10 s before the system gives up on the broadcast), so the fix gets less. */
-  private const val FIX_TIMEOUT_MS = 8_000L
+  /** Wake-ups run inside goAsync (about 10 s before the system gives up on the broadcast), so both fix steps stay within 8 s. */
+  private const val FIX_TIMEOUT_MS = 7_000L
+  private const val LAST_FIX_TIMEOUT_MS = 1_000L
   private const val FIX_MAX_AGE_MS = 60_000L
+  private const val LAST_FIX_MAX_AGE_MS = 120_000L
+  private const val LAST_FIX_MAX_ACCURACY_M = 200f
 
   /** Every DB touch runs here, one at a time (the store is not thread-safe). Receivers hand work over with [runAsync]. */
   private val io = Executors.newSingleThreadExecutor()
@@ -165,24 +170,41 @@ object CaptureController {
 
   /**
    * One balanced-power (Wi-Fi/cell, ~100 m) fix, reusing a cached one up to a minute old, at most [FIX_TIMEOUT_MS].
-   * Waits on an IO thread, not the capture thread.
+   * Falls back to `lastLocation` only when it is at most 2 minutes old and 200 m accurate. Waits on an IO thread.
    */
   @SuppressLint("MissingPermission")
   suspend fun takeFix(context: Context): EventPlace? {
     if (!has(context, Manifest.permission.ACCESS_FINE_LOCATION) && !has(context, Manifest.permission.ACCESS_COARSE_LOCATION)) return null
+    val client = LocationServices.getFusedLocationProviderClient(context)
     val request = CurrentLocationRequest.Builder()
       .setPriority(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
       .setMaxUpdateAgeMillis(FIX_MAX_AGE_MS)
       .setDurationMillis(FIX_TIMEOUT_MS)
       .build()
     val cancel = CancellationTokenSource()
-    val task = LocationServices.getFusedLocationProviderClient(context).getCurrentLocation(request, cancel.token)
-    return withContext(Dispatchers.IO) {
-      runCatching { Tasks.await(task, FIX_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+    val current = withContext(Dispatchers.IO) {
+      runCatching { Tasks.await(client.getCurrentLocation(request, cancel.token), FIX_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
         .onFailure { Log.w(TAG, "no fix", it) }
         .also { cancel.cancel() } // stop the request on timeout; no-op once it completed
         .getOrNull()
-    }?.let { EventPlace(it.latitude, it.longitude) }
+    }
+    val location = current ?: withContext(Dispatchers.IO) {
+      runCatching { Tasks.await(client.lastLocation, LAST_FIX_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+        .onFailure { Log.w(TAG, "no lastLocation", it) }
+        .getOrNull()
+        ?.takeIf(::isUsableLastLocation)
+    }
+    return location?.let { EventPlace(it.latitude, it.longitude) }
+  }
+
+  private fun isUsableLastLocation(loc: Location): Boolean {
+    if (!loc.hasAccuracy() || loc.accuracy > LAST_FIX_MAX_ACCURACY_M) return false
+    val ageMs = if (loc.elapsedRealtimeNanos > 0L) {
+      (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000L
+    } else {
+      System.currentTimeMillis() - loc.time
+    }
+    return ageMs in 0L..LAST_FIX_MAX_AGE_MS
   }
 
   fun wakeIntent(context: Context, requestCode: Int): PendingIntent = PendingIntent.getBroadcast(

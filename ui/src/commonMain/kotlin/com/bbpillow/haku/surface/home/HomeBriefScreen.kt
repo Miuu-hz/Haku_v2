@@ -90,6 +90,8 @@ fun HomeBriefScreen(
   onOpenCalendar: () -> Unit = onOpenTasks,
   onEnableAfternoonInvite: () -> Unit = {},
   onDismissAfternoonInvite: () -> Unit = {},
+  /** P5.10 important mails; draws nothing when there are none. */
+  mailCard: @Composable () -> Unit = {},
 ) {
   LazyColumn(
     modifier = modifier.fillMaxWidth(),
@@ -141,6 +143,7 @@ fun HomeBriefScreen(
         }
       }
     }
+    item { Box(Modifier.documentWidth()) { mailCard() } }
     val topTasksEndedWithDivider = state.topTasks.isNotEmpty() && !hasDecisions
     item { YesterdaySection(state, onOpenDay, showTopDivider = !topTasksEndedWithDivider) }
     // the design has no capture line; it stays only for the case the user must act on

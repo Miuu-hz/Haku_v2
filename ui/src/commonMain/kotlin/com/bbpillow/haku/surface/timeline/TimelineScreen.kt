@@ -113,6 +113,11 @@ fun TimelineScreen(
         }
       }
     }
+    state.movement?.let { movement ->
+      item(key = "day_movement") {
+        DayMovementCard(movement, Modifier.padding(top = 4.dp))
+      }
+    }
     // stops come from rows, so a map with no rows can only be the stay in progress
     if (state.lines.isEmpty() && map != null) {
       item {

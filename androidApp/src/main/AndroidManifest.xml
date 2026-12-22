@@ -26,6 +26,7 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
   <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -298,6 +299,11 @@
       android:name=".platform.network.AiChatConnectService"
       android:exported="false"
       android:foregroundServiceType="connectedDevice" />
+    <!-- Resumable on-device model download foreground service -->
+    <service
+      android:name=".platform.ModelDownloadService"
+      android:exported="false"
+      android:foregroundServiceType="dataSync" />
     <!-- Read-only temporary URI grants limited to cacheDir/shared_attachments/ for original attachment sharing -->
     <provider
       android:name="androidx.core.content.FileProvider"

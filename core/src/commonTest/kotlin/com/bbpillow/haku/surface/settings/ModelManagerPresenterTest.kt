@@ -301,4 +301,80 @@ class ModelManagerPresenterTest {
     )
     assertEquals(ActiveModel.GeminiNano, store.load().model)
   }
+
+  @Test fun queuedCardShowsQueuedStatusAndErrorStaysScopedToItsOwnCard() {
+    val installed = listOf(
+      InstalledModelRecord(ModelChoice.QWEN2_5_1_5B.fileName, bytes = 0L, partBytes = ModelChoice.QWEN2_5_1_5B.bytes / 4),
+    )
+    val active = DownloadProgressInput(ModelChoice.E2B, fraction = 0.5f, paused = false)
+    val ui = presenter.load(
+      ramGb = 12,
+      installed = installed,
+      download = active,
+      queued = listOf(ModelChoice.E4B, ModelChoice.QWEN2_5_1_5B),
+      downloadErrors = mapOf(ModelChoice.EMBEDDING_GEMMA_2 to "พื้นที่ไม่พอ"),
+    )
+
+    val e2b = ui.models.first { it.choice == ModelChoice.E2B }
+    assertEquals(ModelStatus.DOWNLOADING, e2b.status)
+    assertEquals(0.5f, e2b.downloadFraction)
+    assertNull(e2b.error)
+
+    val e4b = ui.models.first { it.choice == ModelChoice.E4B }
+    assertEquals(ModelStatus.QUEUED, e4b.status)
+    assertEquals(0f, e4b.downloadFraction)
+    assertNull(e4b.error)
+
+    val qwen = ui.models.first { it.choice == ModelChoice.QWEN2_5_1_5B }
+    assertEquals(ModelStatus.QUEUED, qwen.status)
+    assertEquals(0.25f, qwen.downloadFraction)
+    assertNull(qwen.error)
+
+    val emb = ui.models.first { it.choice == ModelChoice.EMBEDDING_GEMMA_2 }
+    assertEquals(ModelStatus.NOT_DOWNLOADED, emb.status)
+    assertEquals("พื้นที่ไม่พอ", emb.error)
+  }
+
+  @Test fun nanoCanBeActivatedWhileGemmaIsPartialDownloadingOrQueued() {
+    store.save(ProfileRecord(model = ActiveModel.None, onboarded = true))
+    val partialE2b = listOf(
+      InstalledModelRecord(ModelChoice.E2B.fileName, bytes = 0L, partBytes = ModelChoice.E2B.bytes / 2),
+    )
+    val downloadingE2b = DownloadProgressInput(ModelChoice.E2B, fraction = 0.5f, paused = false)
+    val ui = presenter.setActive(
+      target = ActiveModel.GeminiNano,
+      ramGb = 8,
+      installed = partialE2b,
+      download = downloadingE2b,
+      queued = listOf(ModelChoice.E4B),
+      geminiNano = GeminiNanoDownloadInput(GeminiNanoStatus.AVAILABLE),
+    )
+
+    assertEquals(ActiveModel.GeminiNano, store.load().model)
+    assertEquals(ModelManagerPresenter.GEMINI_NANO_TITLE, ui.activeModelLabel)
+    assertEquals(ModelStatus.ACTIVE, ui.models.first { it.ref == ActiveModel.GeminiNano }.status)
+    assertEquals(ModelStatus.DOWNLOADING, ui.models.first { it.choice == ModelChoice.E2B }.status)
+    assertEquals(ModelStatus.QUEUED, ui.models.first { it.choice == ModelChoice.E4B }.status)
+  }
+
+  @Test fun finishedGemmaDoesNotReplaceActiveAvailableNano() {
+    store.save(ProfileRecord(model = ActiveModel.GeminiNano, onboarded = true))
+    val installed = listOf(
+      InstalledModelRecord(ModelChoice.E2B.fileName, ModelChoice.E2B.bytes),
+    )
+    presenter.activateIfNoneReady(ActiveModel.Catalog(ModelChoice.E2B), installed, GeminiNanoStatus.AVAILABLE)
+    assertEquals(ActiveModel.GeminiNano, store.load().model)
+  }
+
+  @Test fun nanoExternalDownloadingExposesRetryFlag() {
+    val ui = presenter.load(
+      ramGb = 8,
+      installed = emptyList(),
+      geminiNano = GeminiNanoDownloadInput(GeminiNanoStatus.DOWNLOADING, fraction = 0f),
+      nanoOwnedByHaku = false,
+    )
+    val nano = ui.models.first { it.ref == ActiveModel.GeminiNano }
+    assertEquals(ModelStatus.DOWNLOADING, nano.status)
+    assertFalse(nano.downloadOwnedByHaku)
+  }
 }

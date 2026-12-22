@@ -18,6 +18,8 @@ import com.bbpillow.haku.capture.diary.DiaryLedgerStore
 import com.bbpillow.haku.capture.diary.DiaryStyle
 import com.bbpillow.haku.capture.diary.EndingParticle
 import com.bbpillow.haku.language.TextPipeline
+import com.bbpillow.haku.mail.ImportantMailRecord
+import com.bbpillow.haku.mail.ImportantMailStore
 import com.bbpillow.haku.memory.CoreCategories
 import com.bbpillow.haku.memory.CoreFactInput
 import com.bbpillow.haku.memory.DREAM_LEDGER_DAY
@@ -113,7 +115,8 @@ class ForgetTest {
   private val appointmentImportance = AppointmentImportanceStore(db)
   private val appointmentInvites = AppointmentInviteStore(db)
   private val appointmentNotes = AppointmentNoteStore(db)
-  private val forgetAll = ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chats, toolMemory, tasks = tasks, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes)
+  private val importantMails = ImportantMailStore(db)
+  private val forgetAll = ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chats, toolMemory, tasks = tasks, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes, importantMails = importantMails)
   private val presenter = TransparencyPresenter(memory, forgetAll, connections, tz, diary, places, tasks) { at }
 
   @AfterTest fun close() = db.close()
@@ -150,6 +153,20 @@ class ForgetTest {
     appointmentImportance.set("42", AppointmentImportance.URGENT)
     appointmentInvites.add("42", "task-invite-1", "invitee@example.com")
     appointmentNotes.link("42", "page-note-1")
+    importantMails.put(
+      ImportantMailRecord(
+        id = "mail-1",
+        packageName = "com.google.android.gm",
+        appName = "Gmail",
+        sender = "Alice",
+        subject = "Invoice #1",
+        preview = "Please approve",
+        dueDay = null,
+        urgent = false,
+        capturedUtcMs = at,
+        expiresUtcMs = at + 86_400_000L,
+      ),
+    )
   }
 
   private fun assertNothingLeft() {
@@ -169,6 +186,8 @@ class ForgetTest {
     assertTrue(appointmentInvites.taskIdsFor("42").isEmpty())
     assertNull(appointmentInvites.emailFor("task-invite-1"))
     assertNull(appointmentNotes.pageIdFor("42"))
+    assertTrue(importantMails.active(0L).isEmpty())
+    assertNull(importantMails.find("mail-1"))
   }
 
   @Test fun theDatabaseIsCompactedAfterEveryStoreIsEmptied() {
@@ -261,6 +280,45 @@ class ForgetTest {
     presenter.forgetEverything()
     assertEquals(kept.copy(style = kept.style.copy(nickname = "")), profile.load())
     assertEquals("", profile.load().style.nickname)
+  }
+
+  @Test fun forgetEverythingClearsImportantMails() {
+    importantMails.put(
+      ImportantMailRecord(
+        id = "mail-active",
+        packageName = "com.google.android.gm",
+        appName = "Gmail",
+        sender = "Alice",
+        subject = "Approve Q4 budget",
+        preview = "Due tomorrow",
+        dueDay = "2026-09-23",
+        urgent = true,
+        capturedUtcMs = at,
+        expiresUtcMs = at + 86_400_000L,
+      ),
+    )
+    importantMails.put(
+      ImportantMailRecord(
+        id = "mail-dismissed",
+        packageName = "com.microsoft.office.outlook",
+        appName = "Outlook",
+        sender = "Bob",
+        subject = "Review contract",
+        preview = "",
+        dueDay = null,
+        urgent = false,
+        capturedUtcMs = at,
+        expiresUtcMs = at + 86_400_000L,
+      ),
+    )
+    importantMails.dismiss("mail-dismissed")
+
+    forgetAll.run()
+
+    assertTrue(importantMails.active(0L).isEmpty())
+    assertNull(importantMails.find("mail-active"))
+    val remainingRows = db.prepare("SELECT count(*) FROM important_mails").use { it.step(); it.getLong(0) }
+    assertEquals(0L, remainingRows)
   }
 
   @Test fun dreamLedgerIsNotListedOrExported() {

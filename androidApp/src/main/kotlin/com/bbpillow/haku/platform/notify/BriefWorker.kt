@@ -14,6 +14,7 @@ import com.bbpillow.haku.BuildConfig
 import com.bbpillow.haku.HakuApplication
 import com.bbpillow.haku.capture.CaptureIds
 import com.bbpillow.haku.goal.HabitDay
+import com.bbpillow.haku.mail.MailDay
 import com.bbpillow.haku.platform.widget.HakuWidget
 import com.bbpillow.haku.readinessOf
 import com.bbpillow.haku.surface.chat.ChatAnswerOutput
@@ -120,7 +121,12 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val style = profile.load().style
         compose(graph.today(now - DAY_MS)) // the diary exists even if nobody opened the app (as Home does)
         compose(today)
-        DailyBrief.compose(kind, home.load(now, style), style, DailyBrief.readinessLine(readinessOf(graph, today), tasks.all(), now))
+        val homeState = home.load(now, style)
+        val mailLine = if (kind == BriefKind.MORNING) {
+          val todayStartUtc = graph.dayStartUtcMs(now)
+          MailDay.briefLine(importantMails.ofDay(todayStartUtc, todayStartUtc + DAY_MS))
+        } else null
+        DailyBrief.compose(kind, homeState, style, DailyBrief.readinessLine(readinessOf(graph, today), tasks.all(), now), mailLine)
       } ?: return "nothing to say".also(::log)
       graph.io { briefMetrics.increment(kind, BriefMetric.GENERATED) }
       if (!BriefNotifier.post(context, kind, notice)) return "notifications off".also(::log)
@@ -179,10 +185,12 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
       if (plan.isEmpty) return "nothing to say".also(::log)
       if (!BriefNotifier.canPost(context)) return "notifications off".also(::log)
       val output = TomorrowPrepComposer.compose(plan, loadedProfile.style)
+      val mailLine = graph.io { MailDay.briefLine(importantMails.ofDay(todayStartUtc, todayEndUtc)) }
+      val body = if (mailLine != null) "${output.body}\n\n$mailLine" else output.body
       val refs = output.refs.map { TurnSourceRef(it.kind, it.refId, it.label, it.summary, it.day) }
       val answer = ChatAnswerOutput(
         question = "",
-        text = output.body,
+        text = body,
         citations = emptyList(),
         source = ChatAnswerSource.RETRIEVAL,
       )
@@ -195,7 +203,7 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         )
         briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.GENERATED)
       }
-      if (!BriefNotifier.postAfternoon(context, output.title, output.body)) {
+      if (!BriefNotifier.postAfternoon(context, output.title, body)) {
         return "notifications off".also(::log)
       }
       graph.io { briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.POSTED) }

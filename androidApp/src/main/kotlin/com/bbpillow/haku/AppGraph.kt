@@ -187,6 +187,7 @@ import com.bbpillow.haku.thinking.context.VectorIndexOutput
 import com.bbpillow.haku.thinking.context.VectorIndexer
 import com.bbpillow.haku.thinking.context.VectorSemanticTier
 import com.bbpillow.haku.thinking.prep.BriefMetricsStore
+import com.bbpillow.haku.mail.ImportantMailStore
 import com.bbpillow.haku.thinking.prep.NotificationCueStore
 import com.bbpillow.haku.thinking.prep.ReplyContextResolver
 import com.bbpillow.haku.thinking.prep.SuggestionSnoozeStore
@@ -305,7 +306,7 @@ class AppGraph(val app: Application) {
 
   private val modelsDir by lazy { requireNotNull(app.getExternalFilesDir("models")) { "no app-specific storage" } }
   /** Every connection it opens goes into the E3 connection log (Transparency screen). */
-  val downloader by lazy { ModelDownloader(modelsDir, scope, { isMeteredNetwork(app) }) { record -> io { connections.add(record) } } }
+  val downloader by lazy { ModelDownloader(app, modelsDir, scope, { isMeteredNetwork(app) }) { record -> io { connections.add(record) } } }
   val importer by lazy { ModelImporter(app, modelsDir, scope) }
   val mcpClient by lazy { KtorMcpClient { record -> io { connections.add(record) } } }
 
@@ -449,6 +450,8 @@ class AppGraph(val app: Application) {
     val pendingOffers = PendingOfferStore(db)
     /** Staged and surfaced notification work cues (chat/mail), purged on expiry and cleared by forget-everything. */
     val notificationCues = NotificationCueStore(db)
+    /** Important mails caught from allowed mail notifications (up to 50 rows / 7 days), cleared by forget-everything. */
+    val importantMails = ImportantMailStore(db)
     /** Aggregate counters per brief kind (no text, no timestamps), cleared by forget-everything. */
     val briefMetrics = BriefMetricsStore(db)
     /** Snoozed free-time task suggestions, cleared by forget-everything. */
@@ -551,7 +554,7 @@ class AppGraph(val app: Application) {
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
       memory,
-      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics, suggestionSnoozes = suggestionSnoozes, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes),
+      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics, suggestionSnoozes = suggestionSnoozes, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes, importantMails = importantMails),
       connections, tz,
       diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, System::currentTimeMillis,
     )
@@ -682,6 +685,8 @@ class AppGraph(val app: Application) {
 
   /** Goes up whenever a kept offer changes, so an open Home screen reloads. */
   val offersVersion = MutableStateFlow(0)
+  /** Goes up whenever important mails change, so an open Home screen reloads. */
+  val mailsVersion = MutableStateFlow(0)
   /** Goes up whenever external-AI consent requests or access logs change, so an open "เชื่อมคอม" screen reloads. */
   val externalDataVersion = MutableStateFlow(0)
   /** Emits page ids modified outside the phone editor so an open [PageHost] reloads and merges. */
@@ -808,6 +813,7 @@ class AppGraph(val app: Application) {
     TaskReminderWorker.sync(app) // tasks are gone: cancels the pending reminder run
     com.bbpillow.haku.platform.notify.HabitReminderWorker.clearAndCancel(app)
     offersVersion.update { it + 1 }
+    mailsVersion.update { it + 1 }
     externalDataVersion.update { it + 1 }
     HakuWidget.refresh(app)
     return state

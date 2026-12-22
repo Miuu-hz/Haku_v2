@@ -18,6 +18,7 @@ import android.app.Application
 import com.bbpillow.haku.platform.AttachmentSharer
 import com.bbpillow.haku.platform.backup.BackupManager
 import com.bbpillow.haku.platform.capture.CaptureController
+import com.bbpillow.haku.platform.capture.ImportantMailHooks
 import com.bbpillow.haku.platform.capture.WorkCueNotificationHooks
 import com.bbpillow.haku.thinking.prep.NotificationCueRecord
 import java.util.UUID
@@ -85,6 +86,13 @@ class HakuApplication : Application() {
             ),
           )
         }
+      }
+    }
+    // incoming important mail -> persisted into importantMails (works whether afternoon brief is on or off; never log text/sender)
+    ImportantMailHooks.onMail = { draft ->
+      graph.scope.launch {
+        val saved = graph.safeIo { importantMails.put(draft.toRecord()) }
+        if (saved == true) graph.mailsVersion.update { it + 1 }
       }
     }
     // No-op until capture was explicitly started once (end of onboarding, CaptureController.start).

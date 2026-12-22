@@ -41,8 +41,9 @@ object NotificationWorkRule {
     """\bOTP\b|รหัสผ่านชั่วคราว|รหัสยืนยัน|รหัส\s*\d\s*หลัก|verification\s+code|one[- ]time\s+password|2fa\s+code|security\s+code""",
     RegexOption.IGNORE_CASE,
   )
+  /** A year (2026, 2569) is not a code: "ยืนยันนัด 15/12/2569" is work, not an OTP. */
   private val OTP_CODE_WITH_DIGITS = Regex(
-    """(?:รหัส|code|pin|verify|ยืนยัน).{0,24}\b\d{4,8}\b|\b\d{4,8}\b.{0,24}(?:รหัส|code|otp|verify|ยืนยัน)""",
+    """(?:รหัส|code|pin|verify|ยืนยัน).{0,24}\b(?!(?:20|25)\d{2}\b)\d{4,8}\b|\b(?!(?:20|25)\d{2}\b)\d{4,8}\b.{0,24}(?:รหัส|code|otp|verify|ยืนยัน)""",
     RegexOption.IGNORE_CASE,
   )
   private val BANK_ALERT_PATTERN = Regex(
@@ -144,11 +145,17 @@ object NotificationWorkRule {
     )
   }
 
-  private fun isNoise(text: String): Boolean =
+  fun isOtpOrBankAlert(text: String): Boolean =
     OTP_PATTERN.containsMatchIn(text) ||
       OTP_CODE_WITH_DIGITS.containsMatchIn(text) ||
-      BANK_ALERT_PATTERN.containsMatchIn(text) ||
-      PROMO_NEWSLETTER_PATTERN.containsMatchIn(text) ||
+      BANK_ALERT_PATTERN.containsMatchIn(text)
+
+  fun isPromoOrNewsletter(text: String): Boolean =
+    PROMO_NEWSLETTER_PATTERN.containsMatchIn(text)
+
+  private fun isNoise(text: String): Boolean =
+    isOtpOrBankAlert(text) ||
+      isPromoOrNewsletter(text) ||
       LIVE_STREAM_PATTERN.containsMatchIn(text)
 
   private fun hasWorkCue(text: String, hasDueDay: Boolean): Boolean {
@@ -165,7 +172,7 @@ object NotificationWorkRule {
     return hasDeadlineSignal || hasDirectRequest
   }
 
-  private fun extractDueDay(text: String, postedUtcMs: Long, tzOffsetMinutes: Int): String? {
+  fun extractDueDay(text: String, postedUtcMs: Long, tzOffsetMinutes: Int): String? {
     val norm = text.map { if (it in '๐'..'๙') '0' + (it - '๐') else it }.joinToString("")
     val postedDay = MemoryFormat.dayOf(postedUtcMs + tzOffsetMinutes * MIN_MS)
 

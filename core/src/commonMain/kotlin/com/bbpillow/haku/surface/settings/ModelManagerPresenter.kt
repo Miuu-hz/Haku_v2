@@ -32,6 +32,7 @@ data class DownloadProgressInput(
 
 enum class ModelStatus {
   NOT_DOWNLOADED,
+  QUEUED,
   DOWNLOADING,
   DOWNLOADED,
   ACTIVE,
@@ -52,6 +53,8 @@ data class ModelCardItem(
   val downloadPaused: Boolean = false,
   val isImported: Boolean = false,
   val isBuiltInSystem: Boolean = false,
+  val error: String? = null,
+  val downloadOwnedByHaku: Boolean = true,
 )
 
 data class ModelManagerUiState(
@@ -204,6 +207,9 @@ class ModelManagerPresenter(
     importFraction: Float = 0f,
     message: String? = null,
     geminiNano: GeminiNanoDownloadInput? = null,
+    queued: List<ModelChoice> = emptyList(),
+    downloadErrors: Map<ModelChoice, String> = emptyMap(),
+    nanoOwnedByHaku: Boolean = true,
   ): ModelManagerUiState {
     val saved = profile.load()
     val catalogFiles = ModelChoice.entries.map { it.fileName }.toSet()
@@ -233,6 +239,8 @@ class ModelManagerPresenter(
           downloadPaused = false,
           isImported = false,
           isBuiltInSystem = true,
+          error = geminiNano.error,
+          downloadOwnedByHaku = if (cardStatus == ModelStatus.DOWNLOADING) nanoOwnedByHaku else true,
         )
       )
     }
@@ -245,20 +253,23 @@ class ModelManagerPresenter(
       val dl = download?.takeIf {
         it.choice == choice && !it.done && !(it.fraction <= 0f && it.error != null && partBytes == 0L)
       }
-      val hasPartial = !isInstalled && (dl != null || partBytes > 0L)
+      val isQueued = !isInstalled && choice in queued && (dl == null || dl.paused)
+      val hasPartial = !isInstalled && !isQueued && (dl != null || partBytes > 0L)
       val status = when {
         // ponytail: an embedding model has no "use this" choice; once on disk it is simply on (ACTIVE hides the button)
         isInstalled && choice.kind == ModelKind.EMBEDDING -> ModelStatus.ACTIVE
         isInstalled && saved.model == ActiveModel.Catalog(choice) -> ModelStatus.ACTIVE
         isInstalled -> ModelStatus.DOWNLOADED
+        isQueued -> ModelStatus.QUEUED
         hasPartial -> ModelStatus.DOWNLOADING
         else -> ModelStatus.NOT_DOWNLOADED
       }
-      val fraction = if (hasPartial) {
-        (dl?.fraction?.takeIf { it > 0f } ?: (partBytes.toFloat() / choice.bytes)).coerceIn(0f, 1f)
-      } else {
-        0f
+      val fraction = when {
+        hasPartial -> (dl?.fraction?.takeIf { it > 0f } ?: (partBytes.toFloat() / choice.bytes)).coerceIn(0f, 1f)
+        isQueued && partBytes > 0L -> (partBytes.toFloat() / choice.bytes).coerceIn(0f, 1f)
+        else -> 0f
       }
+      val cardError = downloadErrors[choice] ?: download?.takeIf { it.choice == choice }?.error
       ModelCardItem(
         ref = ActiveModel.Catalog(choice),
         choice = choice,
@@ -272,6 +283,7 @@ class ModelManagerPresenter(
         downloadFraction = fraction,
         downloadPaused = if (hasPartial) (dl?.paused ?: true) else false,
         isImported = false,
+        error = cardError,
       )
     }
 
@@ -311,6 +323,9 @@ class ModelManagerPresenter(
     installed: List<InstalledModelRecord>,
     download: DownloadProgressInput? = null,
     geminiNano: GeminiNanoDownloadInput? = null,
+    queued: List<ModelChoice> = emptyList(),
+    downloadErrors: Map<ModelChoice, String> = emptyMap(),
+    nanoOwnedByHaku: Boolean = true,
   ): ModelManagerUiState {
     val cur = profile.load()
     val canActivate = when (target) {
@@ -318,7 +333,15 @@ class ModelManagerPresenter(
       else -> isChat(target)
     }
     if (canActivate) profile.save(cur.copy(model = target))
-    return load(ramGb, installed, download, geminiNano = geminiNano)
+    return load(
+      ramGb = ramGb,
+      installed = installed,
+      download = download,
+      geminiNano = geminiNano,
+      queued = queued,
+      downloadErrors = downloadErrors,
+      nanoOwnedByHaku = nanoOwnedByHaku,
+    )
   }
 
   /** If no installed model is currently active, activates [candidate] once it finishes downloading or importing. */
@@ -346,9 +369,20 @@ class ModelManagerPresenter(
     installedAfterDelete: List<InstalledModelRecord>,
     download: DownloadProgressInput? = null,
     geminiNano: GeminiNanoDownloadInput? = null,
+    queued: List<ModelChoice> = emptyList(),
+    downloadErrors: Map<ModelChoice, String> = emptyMap(),
+    nanoOwnedByHaku: Boolean = true,
   ): ModelManagerUiState {
     if (deleted == ActiveModel.GeminiNano) {
-      return load(ramGb, installedAfterDelete, download, geminiNano = geminiNano)
+      return load(
+        ramGb = ramGb,
+        installed = installedAfterDelete,
+        download = download,
+        geminiNano = geminiNano,
+        queued = queued,
+        downloadErrors = downloadErrors,
+        nanoOwnedByHaku = nanoOwnedByHaku,
+      )
     }
     val cur = profile.load()
     val catalogFiles = ModelChoice.entries.map { it.fileName }.toSet()
@@ -363,7 +397,15 @@ class ModelManagerPresenter(
       val fallback = nextCatalog ?: nextImported ?: nextNano ?: ActiveModel.None
       profile.save(cur.copy(model = fallback))
     }
-    return load(ramGb, remaining, download, geminiNano = geminiNano)
+    return load(
+      ramGb = ramGb,
+      installed = remaining,
+      download = download,
+      geminiNano = geminiNano,
+      queued = queued,
+      downloadErrors = downloadErrors,
+      nanoOwnedByHaku = nanoOwnedByHaku,
+    )
   }
 
   /** Short display name of the active model when its file or built-in runtime is ready, or [NO_MODEL_LABEL] when none is ready. */
@@ -406,7 +448,6 @@ class ModelManagerPresenter(
     const val GEMINI_NANO_NOTE = "ใช้แชตได้ทันทีโดยไม่ต้องโหลดไฟล์ใหญ่ · งานเบื้องหลังและเครื่องมือยังใช้ Gemma"
     const val NO_MODEL_LABEL = "ยังไม่มีโมเดล"
     const val RAM_WARNING_TEXT = "เครื่องนี้ RAM น้อยกว่าที่แนะนำ อาจช้าหรือปิดเอง"
-    const val BUSY_DOWNLOAD_TEXT = "รอให้ตัวที่โหลดอยู่เสร็จก่อน"
     const val INVALID_IMPORT_TEXT = "รองรับเฉพาะไฟล์ .litertlm (LiteRT-LM)"
     const val FOOTER_NOTE = "โมเดลทำงานในเครื่องนี้ทั้งหมด ข้อมูลของคุณไม่ถูกส่งออกไปไหน · ดาวน์โหลดจาก Hugging Face ครั้งเดียว"
     const val LITERTLM_SUFFIX = ".litertlm"

@@ -4,6 +4,7 @@ import com.bbpillow.haku.capture.CaptureEvent
 import com.bbpillow.haku.capture.CaptureEventRepository
 import com.bbpillow.haku.capture.CaptureQueryInput
 import com.bbpillow.haku.capture.CaptureSource
+import com.bbpillow.haku.capture.CaptureTypes
 import com.bbpillow.haku.capture.OpenStay
 import com.bbpillow.haku.capture.PlaceRecognitionInput
 import com.bbpillow.haku.capture.PlaceRecognitionOutput
@@ -116,6 +117,13 @@ class DiaryComposer(
   /** The stays and places the diary sees for the local day (timeline mini map, P3.2). Read-only; deleted events are gone. */
   fun placesOfDay(day: String, tzOffsetMinutes: Int): PlaceRecognitionOutput =
     renderDay(day, tzOffsetMinutes, DiaryStyle()).recognized
+
+  /** Activity transition events within the local [day] window. Read-only; deleted events are gone. */
+  fun activityEventsOfDay(day: String, tzOffsetMinutes: Int): List<CaptureEvent> {
+    val (start, end) = window(day, tzOffsetMinutes)
+    return events.query(CaptureQueryInput(start, end, setOf(CaptureTypes.ACTIVITY)))
+      .filter { it.source is CaptureSource.ActivityTransition }
+  }
 
   /** The stay still open at the end of the local [day]: arrived, no departure yet. Null when the user was moving or nothing is known. */
   fun openStay(day: String, tzOffsetMinutes: Int): OpenStay? {
