@@ -26,6 +26,7 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
   <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -228,6 +229,10 @@
     <receiver
       android:name=".platform.notify.BriefDismissReceiver"
       android:exported="false" />
+    <!-- P5.15 "ทำแล้ว" / "ไว้พรุ่งนี้" actions on small-habit reminders, via our own PendingIntent only -->
+    <receiver
+      android:name=".platform.notify.HabitActionReceiver"
+      android:exported="false" />
 
     <!-- P5.8 appointments from chat notifications. Notification access is granted by the user in system settings (starts OFF);
          exported=true is required by Android so the system can bind, the BIND permission keeps every other app out.
@@ -294,6 +299,11 @@
       android:name=".platform.network.AiChatConnectService"
       android:exported="false"
       android:foregroundServiceType="connectedDevice" />
+    <!-- Resumable on-device model download foreground service -->
+    <service
+      android:name=".platform.ModelDownloadService"
+      android:exported="false"
+      android:foregroundServiceType="dataSync" />
     <!-- Read-only temporary URI grants limited to cacheDir/shared_attachments/ for original attachment sharing -->
     <provider
       android:name="androidx.core.content.FileProvider"

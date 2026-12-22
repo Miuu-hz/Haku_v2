@@ -2,10 +2,12 @@ package com.bbpillow.haku.goal
 
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class GoalStoreTest {
@@ -150,5 +152,74 @@ class GoalStoreTest {
     s.putReview(WeeklyReviewRecord("2026-W49"))
     s.deleteReview("2026-W48")
     assertEquals(listOf("2026-W49"), s.reviews().map { it.weekKey })
+  }
+
+  @Test fun habitMinimumFieldsRoundTripAndAllMinimumsOrder() {
+    val s = GoalStore(db())
+    val m1 = MinimumRecord(
+      id = "m2",
+      areaId = "a2",
+      rule = "ยืดเส้น 10 นาที",
+      perWeek = 7,
+      anchor = "หลังตื่นนอน",
+      tiny = "ยืดไหล่ 2 นาที",
+      cue = HabitCue.TIME,
+      cueValue = "07:15",
+      startedDay = "2026-12-01",
+    )
+    val m2 = MinimumRecord(
+      id = "m1",
+      areaId = "a1",
+      rule = "ดื่มน้ำ",
+      perWeek = 7,
+      anchor = "หลังปลดล็อกจอ",
+      tiny = null,
+      cue = HabitCue.UNLOCK,
+      cueValue = null,
+      startedDay = null,
+    )
+    val m3 = MinimumRecord(id = "m3", areaId = "a1", rule = "กินข้าวเย็นด้วยกัน", perWeek = 3)
+
+    s.putMinimum(m1)
+    s.putMinimum(m3)
+    s.putMinimum(m2)
+
+    assertEquals(listOf(m2, m3), s.minimums("a1"))
+    assertEquals(listOf(m1), s.minimums("a2"))
+    assertEquals(listOf(m2, m3, m1), s.allMinimums(), "ordered by area_id then id")
+    assertTrue(m1.isHabit)
+    assertTrue(m2.isHabit)
+    assertTrue(!m3.isHabit)
+  }
+
+  @Test fun migratesOldMinimumsSchemaPreservingExistingRows() {
+    val conn = db()
+    conn.execSQL(
+      "CREATE TABLE minimums(" +
+        "id TEXT PRIMARY KEY, " +
+        "area_id TEXT NOT NULL, " +
+        "rule TEXT NOT NULL, " +
+        "per_week INTEGER NOT NULL DEFAULT 1 CHECK(per_week BETWEEN 0 AND 7))",
+    )
+    conn.execSQL("INSERT INTO minimums(id, area_id, rule, per_week) VALUES('m1', 'a1', 'เดินทุกเช้า', 3)")
+
+    val s = GoalStore(conn)
+    val oldRow = s.minimums("a1").single()
+    assertEquals(MinimumRecord("m1", "a1", "เดินทุกเช้า", perWeek = 3), oldRow)
+    assertNull(oldRow.anchor)
+    assertNull(oldRow.tiny)
+    assertNull(oldRow.cue)
+    assertNull(oldRow.cueValue)
+    assertNull(oldRow.startedDay)
+
+    val updated = oldRow.copy(
+      anchor = "หลังชงกาแฟ",
+      tiny = "เดินรอบบ้าน 2 นาที",
+      cue = HabitCue.PLACE,
+      cueValue = "บ้าน",
+      startedDay = "2026-12-01",
+    )
+    s.putMinimum(updated)
+    assertEquals(listOf(updated), s.allMinimums())
   }
 }

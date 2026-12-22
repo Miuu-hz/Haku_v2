@@ -480,4 +480,83 @@ class TaskMessageMatcherTest {
       )
     }
   }
+
+  @Test fun mailWithCodeOfMailTaskMatchesReply() {
+    val mailTask = delegatedTask(
+      id = "t-mail",
+      assignee = "น้องซี",
+      code = "H7K2",
+      sentChannel = "MAIL",
+      sentAppPackage = "mail",
+    )
+
+    val byBracket = TaskMessageMatcher.match(
+      TaskNotificationInput("com.google.android.gm", "Gmail", "ใครก็ได้", "Re: ไปนัด [H7K2]\nได้เลยครับ", baseTime),
+      listOf(mailTask),
+    )
+    val replyBracket = assertIs<TaskMatchOutput.ReplyMatched>(byBracket)
+    assertEquals("t-mail", replyBracket.taskId)
+    assertEquals("Gmail", replyBracket.replyApp)
+
+    val byHashCaseInsensitive = TaskMessageMatcher.match(
+      TaskNotificationInput("com.microsoft.office.outlook", "Outlook", "ใครก็ได้", "รับทราบค่ะ #h7k2", baseTime),
+      listOf(mailTask),
+    )
+    val replyHash = assertIs<TaskMatchOutput.ReplyMatched>(byHashCaseInsensitive)
+    assertEquals("t-mail", replyHash.taskId)
+    assertEquals("Outlook", replyHash.replyApp)
+  }
+
+  @Test fun mailWithCodeOfSmsTaskIsIgnored() {
+    val smsTask = delegatedTask(
+      id = "t-sms",
+      assignee = "น้องซี",
+      code = "H7K2",
+      sentChannel = "SMS",
+      sentAppPackage = "messages",
+    )
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("com.google.android.gm", "Gmail", "น้องซี", "Re: ไปนัด [H7K2]\nโอเคครับ", baseTime),
+        listOf(smsTask),
+      ),
+    )
+  }
+
+  @Test fun mailWithoutCodeOrWithUnmatchedTagOrDoneMailTaskIsIgnored() {
+    val mailTask = delegatedTask(
+      id = "t-mail",
+      assignee = "น้องซี",
+      code = "H7K2",
+      sentChannel = "MAIL",
+      sentAppPackage = "mail",
+    )
+    val doneMailTask = mailTask.copy(id = "t-mail-done", code = "M9P4", doneUtcMs = baseTime - 1_000L)
+
+    // Matching sender but no code -> Ignored
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("com.google.android.gm", "Gmail", "น้องซี", "ได้เลยครับ เดี๋ยวไปตามนัด", baseTime),
+        listOf(mailTask),
+      ),
+    )
+    // Unmatched #tag -> Ignored (never NewTaskProposal)
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("com.google.android.gm", "Gmail", "พี่เอก", "ฝากดูเอกสาร #งานใหม่", baseTime),
+        listOf(mailTask),
+      ),
+    )
+    // Done MAIL task code -> Ignored
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("com.samsung.android.email.provider", "Samsung Email", "ใครก็ได้", "Re: งาน [M9P4]", baseTime),
+        listOf(doneMailTask),
+      ),
+    )
+  }
 }

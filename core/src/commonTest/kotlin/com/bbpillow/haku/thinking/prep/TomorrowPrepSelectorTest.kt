@@ -2,6 +2,9 @@ package com.bbpillow.haku.thinking.prep
 
 import com.bbpillow.haku.action.ActionOrigin
 import com.bbpillow.haku.action.PendingOfferRecord
+import com.bbpillow.haku.goal.HabitCue
+import com.bbpillow.haku.goal.HabitOfDay
+import com.bbpillow.haku.goal.StreakUnit
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRules
@@ -284,5 +287,69 @@ class TomorrowPrepSelectorTest {
     val p1 = TomorrowPrepSelector.select(TomorrowPrepInput(now, tz, listOf(calA, calB), listOf(taskA, taskB), cues = listOf(cueA)))
     val p2 = TomorrowPrepSelector.select(TomorrowPrepInput(now, tz, listOf(calB, calA), listOf(taskB, taskA), cues = listOf(cueA)))
     assertEquals(p1, p2)
+  }
+
+  private fun habit(
+    id: String,
+    title: String,
+    cue: HabitCue,
+    cueValue: String? = null,
+    startMinute: Int? = null,
+    weekHits: Int = 1,
+    perWeek: Int = 5,
+    anchor: String? = null,
+  ) = HabitOfDay(
+    minimumId = id,
+    areaName = "สุขภาพ",
+    title = title,
+    rule = title,
+    anchor = anchor,
+    cue = cue,
+    cueValue = cueValue,
+    startMinuteOfDay = startMinute,
+    doneToday = false,
+    weekHits = weekHits,
+    perWeek = perWeek,
+    streak = 0,
+    streakUnit = if (perWeek == 7) StreakUnit.DAYS else StreakUnit.WEEKS,
+    missedDaysInRow = 0,
+  )
+
+  @Test fun selectsEarliestIncompleteTimeHabitAndFridayWeeklyLines() {
+    val wedNow = bangkokUtc("2026-10-28", "14:00")
+    val friNow = bangkokUtc("2026-10-30", "14:00")
+    val habits = listOf(
+      habit("place", "เดินเล่น", HabitCue.PLACE, cueValue = "สวน", weekHits = 2, perWeek = 3),
+      habit("done", "ดื่มน้ำ", HabitCue.TIME, cueValue = "06:30", startMinute = 6 * 60 + 30, weekHits = 5, perWeek = 5),
+      habit("late", "อ่านหนังสือ", HabitCue.TIME, cueValue = "21:00", startMinute = 21 * 60, weekHits = 3, perWeek = 7),
+      habit("early", "ยืดไหล่ 2 นาที", HabitCue.TIME, cueValue = "07:05", startMinute = 7 * 60 + 5, weekHits = 4, perWeek = 7),
+    )
+
+    val wedPlan = TomorrowPrepSelector.select(
+      TomorrowPrepInput(wedNow, tz, todayHabits = habits, tomorrowHabits = habits),
+    )
+    assertFalse(wedPlan.isEmpty)
+    assertEquals(PrepHabitLine("early", "ยืดไหล่ 2 นาที", "07:05"), wedPlan.tomorrowHabit)
+    assertTrue(wedPlan.fridayHabitLines.isEmpty())
+
+    val friPlan = TomorrowPrepSelector.select(
+      TomorrowPrepInput(friNow, tz, todayHabits = habits, tomorrowHabits = listOf(habits[1])),
+    )
+    assertFalse(friPlan.isEmpty)
+    assertEquals(null, friPlan.tomorrowHabit)
+    assertEquals(
+      listOf(
+        PrepHabitWeeklyLine("done", "ดื่มน้ำ", 5, 5),
+        PrepHabitWeeklyLine("early", "ยืดไหล่ 2 นาที", 4, 7),
+        PrepHabitWeeklyLine("late", "อ่านหนังสือ", 3, 7),
+        PrepHabitWeeklyLine("place", "เดินเล่น", 2, 3),
+      ),
+      friPlan.fridayHabitLines,
+    )
+
+    val nonTimePlan = TomorrowPrepSelector.select(
+      TomorrowPrepInput(wedNow, tz, tomorrowHabits = listOf(habits[0])),
+    )
+    assertEquals(PrepHabitLine("place", "เดินเล่น", "เมื่อถึงสวน"), nonTimePlan.tomorrowHabit)
   }
 }

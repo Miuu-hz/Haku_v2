@@ -188,4 +188,33 @@ class DailyBriefTest {
     assertFalse(home(emptyList()).showAfternoonInvite)
     assertTrue(home(emptyList()).copy(showAfternoonInvite = true).showAfternoonInvite)
   }
+
+  @Test fun mailLineAppearsOnlyInMorningAfterAppointmentsAndAloneCanPostBrief() {
+    val appts = TodayAppointments(listOf(AppointmentRow("ประชุม", "09:00", isPast = false, isNext = true)), 0)
+    val alone = assertNotNull(
+      DailyBrief.compose(BriefKind.MORNING, home(emptyList()), DiaryStyle(), mailLine = "เมลวันนี้ 3 ฉบับ · ต้องตอบ 1"),
+    )
+    assertEquals("เมลวันนี้ 3 ฉบับ · ต้องตอบ 1", alone.text)
+
+    val full = assertNotNull(
+      DailyBrief.compose(
+        BriefKind.MORNING,
+        home(listOf("08:30 ออกจากบ้าน"), "เมื่อวานทำงาน", appts),
+        DiaryStyle(),
+        readiness = "ความพร้อมวันนี้ 80/100",
+        mailLine = "เมลวันนี้ 3 ฉบับ · ต้องตอบ 1",
+      ),
+    )
+    assertEquals(
+      "วันนี้มีนัด 1 นัด ถัดไป 09:00 ประชุม\nเมลวันนี้ 3 ฉบับ · ต้องตอบ 1\nความพร้อมวันนี้ 80/100\nเมื่อวาน: เมื่อวานทำงาน",
+      full.text,
+    )
+
+    assertNull(DailyBrief.compose(BriefKind.EVENING, home(emptyList()), DiaryStyle(), mailLine = "เมลวันนี้ 3 ฉบับ"))
+    val eveningWithStory = assertNotNull(
+      DailyBrief.compose(BriefKind.EVENING, home(listOf("08:30 ออกจากบ้าน")), DiaryStyle(), mailLine = "เมลวันนี้ 3 ฉบับ"),
+    )
+    assertFalse(eveningWithStory.text.contains("เมลวันนี้"))
+    assertNull(DailyBrief.compose(BriefKind.AFTERNOON, home(emptyList()), DiaryStyle(), mailLine = "เมลวันนี้ 3 ฉบับ"))
+  }
 }

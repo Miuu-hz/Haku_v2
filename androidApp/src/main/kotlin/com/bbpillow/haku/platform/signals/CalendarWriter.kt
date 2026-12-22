@@ -9,6 +9,7 @@ import android.util.Log
 import com.bbpillow.haku.capture.CalendarRowInput
 import com.bbpillow.haku.capture.notification.NotificationAppointmentRule
 import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.surface.plan.NewAppointment
 import java.time.ZoneId
 import java.util.TimeZone
 
@@ -19,6 +20,7 @@ import java.util.TimeZone
 object CalendarWriter {
   private const val TAG = "CalendarWriter"
   private const val DAY_MS = 86_400_000L
+  private const val DEFAULT_REMINDER_MINUTES = 15
 
   private val CALENDAR_PROJECTION = arrayOf(
     CalendarContract.Calendars._ID,
@@ -46,6 +48,9 @@ object CalendarWriter {
     startUtcMs: Long,
     endUtcMs: Long,
     allDay: Boolean = false,
+    location: String? = null,
+    rrule: String? = null,
+    reminderMinutes: Int? = if (allDay) null else DEFAULT_REMINDER_MINUTES,
   ): Long? {
     if (!canWrite(context)) return null
     return try {
@@ -76,9 +81,16 @@ object CalendarWriter {
         ?: candidates.firstOrNull()?.id
         ?: return null
 
+      val cleanRrule = rrule?.trim()?.takeIf { it.isNotEmpty() }
+      val effectiveReminder = reminderMinutes?.takeIf { it >= 0 }
+
       val eventValues = ContentValues().apply {
         put(CalendarContract.Events.CALENDAR_ID, calendarId)
         put(CalendarContract.Events.TITLE, title)
+        val cleanLocation = location?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanLocation != null) {
+          put(CalendarContract.Events.EVENT_LOCATION, cleanLocation)
+        }
         if (allDay) {
           val tz = TimeZone.getDefault()
           val startOffset = tz.getOffset(startUtcMs)
@@ -87,12 +99,24 @@ object CalendarWriter {
           val dtEnd = (endUtcMs + endOffset).floorDiv(DAY_MS) * DAY_MS
           put(CalendarContract.Events.ALL_DAY, 1)
           put(CalendarContract.Events.DTSTART, dtStart)
-          put(CalendarContract.Events.DTEND, dtEnd)
+          if (cleanRrule != null) {
+            put(CalendarContract.Events.RRULE, cleanRrule)
+            put(CalendarContract.Events.DURATION, NewAppointment.duration(startUtcMs, endUtcMs, allDay = true))
+          } else {
+            put(CalendarContract.Events.DTEND, dtEnd)
+          }
           put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
         } else {
           put(CalendarContract.Events.DTSTART, startUtcMs)
-          put(CalendarContract.Events.DTEND, endUtcMs)
+          if (cleanRrule != null) {
+            put(CalendarContract.Events.RRULE, cleanRrule)
+            put(CalendarContract.Events.DURATION, NewAppointment.duration(startUtcMs, endUtcMs, allDay = false))
+          } else {
+            put(CalendarContract.Events.DTEND, endUtcMs)
+          }
           put(CalendarContract.Events.EVENT_TIMEZONE, ZoneId.systemDefault().id)
+        }
+        if (effectiveReminder != null) {
           put(CalendarContract.Events.HAS_ALARM, 1)
         }
       }
@@ -100,17 +124,17 @@ object CalendarWriter {
       val eventUri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, eventValues)
       val eventId = eventUri?.lastPathSegment?.toLongOrNull() ?: return null
 
-      if (!allDay) {
-        // ponytail: 15-minute alert reminder; don't fail event creation if reminder fails
+      if (effectiveReminder != null) {
+        // Don't fail event creation if reminder insert fails
         val reminderValues = ContentValues().apply {
           put(CalendarContract.Reminders.EVENT_ID, eventId)
-          put(CalendarContract.Reminders.MINUTES, 15)
+          put(CalendarContract.Reminders.MINUTES, effectiveReminder)
           put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
         }
         try {
           context.contentResolver.insert(CalendarContract.Reminders.CONTENT_URI, reminderValues)
         } catch (e: Exception) {
-          Log.e(TAG, "Failed to insert reminder for event", e)
+          Log.e(TAG, "Failed to insert reminder: ${e::class.simpleName}")
         }
       }
 

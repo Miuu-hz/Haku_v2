@@ -18,6 +18,8 @@ import com.bbpillow.haku.capture.diary.DiaryLedgerStore
 import com.bbpillow.haku.capture.diary.DiaryStyle
 import com.bbpillow.haku.capture.diary.EndingParticle
 import com.bbpillow.haku.language.TextPipeline
+import com.bbpillow.haku.mail.ImportantMailRecord
+import com.bbpillow.haku.mail.ImportantMailStore
 import com.bbpillow.haku.memory.CoreCategories
 import com.bbpillow.haku.memory.CoreFactInput
 import com.bbpillow.haku.memory.DREAM_LEDGER_DAY
@@ -37,6 +39,10 @@ import com.bbpillow.haku.surface.onboarding.ActiveModel
 import com.bbpillow.haku.surface.onboarding.ModelChoice
 import com.bbpillow.haku.surface.onboarding.ProfileRecord
 import com.bbpillow.haku.surface.onboarding.ProfileStore
+import com.bbpillow.haku.surface.plan.AppointmentImportance
+import com.bbpillow.haku.surface.plan.AppointmentImportanceStore
+import com.bbpillow.haku.surface.plan.AppointmentInviteStore
+import com.bbpillow.haku.surface.plan.AppointmentNoteStore
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.thinking.summary.EveningSummaryRecord
@@ -106,7 +112,11 @@ class ForgetTest {
   private val chats = com.bbpillow.haku.surface.chat.ChatHistoryStore(db)
   private val toolMemory = com.bbpillow.haku.skill.ToolMemoryStore(db)
   private val tasks = com.bbpillow.haku.task.TaskStore(db)
-  private val forgetAll = ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chats, toolMemory, tasks = tasks)
+  private val appointmentImportance = AppointmentImportanceStore(db)
+  private val appointmentInvites = AppointmentInviteStore(db)
+  private val appointmentNotes = AppointmentNoteStore(db)
+  private val importantMails = ImportantMailStore(db)
+  private val forgetAll = ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chats, toolMemory, tasks = tasks, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes, importantMails = importantMails)
   private val presenter = TransparencyPresenter(memory, forgetAll, connections, tz, diary, places, tasks) { at }
 
   @AfterTest fun close() = db.close()
@@ -140,6 +150,23 @@ class ForgetTest {
     memory.appendDaily(DailyEventInput("10:00 coffee", Provenance.USER_TYPED, at))
     memory.writeDreamReport("2026-09-23", "coffee dream")
     memory.writeDreamReport(DREAM_LEDGER_DAY, "P	key	you	f1")
+    appointmentImportance.set("42", AppointmentImportance.URGENT)
+    appointmentInvites.add("42", "task-invite-1", "invitee@example.com")
+    appointmentNotes.link("42", "page-note-1")
+    importantMails.put(
+      ImportantMailRecord(
+        id = "mail-1",
+        packageName = "com.google.android.gm",
+        appName = "Gmail",
+        sender = "Alice",
+        subject = "Invoice #1",
+        preview = "Please approve",
+        dueDay = null,
+        urgent = false,
+        capturedUtcMs = at,
+        expiresUtcMs = at + 86_400_000L,
+      ),
+    )
   }
 
   private fun assertNothingLeft() {
@@ -155,6 +182,12 @@ class ForgetTest {
     assertNull(memory.readDreamReport(DREAM_LEDGER_DAY), "dream ledger must go too")
     assertEquals(0, index.count())
     assertNull(summaries.find("2026-09-08"))
+    assertTrue(appointmentImportance.all().isEmpty())
+    assertTrue(appointmentInvites.taskIdsFor("42").isEmpty())
+    assertNull(appointmentInvites.emailFor("task-invite-1"))
+    assertNull(appointmentNotes.pageIdFor("42"))
+    assertTrue(importantMails.active(0L).isEmpty())
+    assertNull(importantMails.find("mail-1"))
   }
 
   @Test fun theDatabaseIsCompactedAfterEveryStoreIsEmptied() {
@@ -247,6 +280,45 @@ class ForgetTest {
     presenter.forgetEverything()
     assertEquals(kept.copy(style = kept.style.copy(nickname = "")), profile.load())
     assertEquals("", profile.load().style.nickname)
+  }
+
+  @Test fun forgetEverythingClearsImportantMails() {
+    importantMails.put(
+      ImportantMailRecord(
+        id = "mail-active",
+        packageName = "com.google.android.gm",
+        appName = "Gmail",
+        sender = "Alice",
+        subject = "Approve Q4 budget",
+        preview = "Due tomorrow",
+        dueDay = "2026-09-23",
+        urgent = true,
+        capturedUtcMs = at,
+        expiresUtcMs = at + 86_400_000L,
+      ),
+    )
+    importantMails.put(
+      ImportantMailRecord(
+        id = "mail-dismissed",
+        packageName = "com.microsoft.office.outlook",
+        appName = "Outlook",
+        sender = "Bob",
+        subject = "Review contract",
+        preview = "",
+        dueDay = null,
+        urgent = false,
+        capturedUtcMs = at,
+        expiresUtcMs = at + 86_400_000L,
+      ),
+    )
+    importantMails.dismiss("mail-dismissed")
+
+    forgetAll.run()
+
+    assertTrue(importantMails.active(0L).isEmpty())
+    assertNull(importantMails.find("mail-active"))
+    val remainingRows = db.prepare("SELECT count(*) FROM important_mails").use { it.step(); it.getLong(0) }
+    assertEquals(0L, remainingRows)
   }
 
   @Test fun dreamLedgerIsNotListedOrExported() {

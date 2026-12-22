@@ -17,8 +17,16 @@ object NudgeBudget {
     nowUtcMs: Long,
     tzOffsetMinutes: Int,
     postedTodayCount: Int,
+  ): Boolean = canPost(profile, kind.name, nowUtcMs, tzOffsetMinutes, postedTodayCount)
+
+  fun canPost(
+    profile: ProfileRecord,
+    kindName: String,
+    nowUtcMs: Long,
+    tzOffsetMinutes: Int,
+    postedTodayCount: Int,
   ): Boolean {
-    if (profile.mutedKinds.any { it.equals(kind.name, ignoreCase = true) }) return false
+    if (profile.mutedKinds.any { it.equals(kindName, ignoreCase = true) }) return false
     if (postedTodayCount >= profile.briefMaxPerDay) return false
     val from = profile.quietFromMinute
     val to = profile.quietToMinute

@@ -69,9 +69,15 @@ object DailyBrief {
 
   /**
    * Text from the Home Brief state of the fire time (morning = yesterday's story, evening = today's). Null when there is
-   * nothing to say: no diary line for the story day and (morning) no appointment and no [readinessLine] today. Never a zero or a made-up line.
+   * nothing to say: no diary line for the story day and (morning) no appointment, no [mailLine], and no [readinessLine] today. Never a zero or a made-up line.
    */
-  fun compose(kind: BriefKind, home: HomeBriefUiState, style: DiaryStyle, readiness: String? = null): BriefNoticeOutput? {
+  fun compose(
+    kind: BriefKind,
+    home: HomeBriefUiState,
+    style: DiaryStyle,
+    readiness: String? = null,
+    mailLine: String? = null,
+  ): BriefNoticeOutput? {
     if (kind == BriefKind.AFTERNOON) return null
     val story = when {
       home.storyLines.isEmpty() -> null
@@ -82,10 +88,11 @@ object DailyBrief {
       val total = a.rows.size + a.moreCount
       "วันนี้มีนัด $total นัด" + (next?.let { " ถัดไป ${it.timeText} ${it.title}" } ?: "")
     }
+    val mail = mailLine?.takeIf { kind == BriefKind.MORNING && it.isNotBlank() }
     val ready = readiness?.takeIf { kind == BriefKind.MORNING }
-    if (story == null && appointments == null && ready == null) return null
+    if (story == null && appointments == null && mail == null && ready == null) return null
     val text = when (kind) {
-      BriefKind.MORNING -> listOfNotNull(appointments, ready, story?.let { "${home.storyTitle}: $it" })
+      BriefKind.MORNING -> listOfNotNull(appointments, mail, ready, story?.let { "${home.storyTitle}: $it" })
       BriefKind.AFTERNOON -> emptyList()
       BriefKind.EVENING -> listOfNotNull(story, EVENING_INVITE)
     }.joinToString("\n")

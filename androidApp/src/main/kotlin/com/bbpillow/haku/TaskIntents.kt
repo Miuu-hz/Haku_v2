@@ -20,6 +20,15 @@ internal fun launchShareText(context: Context, body: String) {
   launchOrToast(context, Intent.createChooser(send, "ส่งงาน"), "ไม่พบแอปสำหรับแชร์ข้อความ")
 }
 
+/** Mail composer with prefilled recipient, subject and body; the user presses send. */
+internal fun launchMail(context: Context, to: String, subject: String, body: String) {
+  val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+    .putExtra(Intent.EXTRA_EMAIL, arrayOf(to.trim()))
+    .putExtra(Intent.EXTRA_SUBJECT, subject)
+    .putExtra(Intent.EXTRA_TEXT, body)
+  launchOrToast(context, intent, "ไม่พบแอปอีเมล")
+}
+
 private fun launchOrToast(context: Context, intent: Intent, failure: String) {
   runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     .onFailure { Toast.makeText(context, failure, Toast.LENGTH_SHORT).show() }
@@ -27,10 +36,24 @@ private fun launchOrToast(context: Context, intent: Intent, failure: String) {
 
 internal fun pickContactIntent() = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
 
+internal fun pickEmailIntent() = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Email.CONTENT_URI)
+
 /** Name and number of the contact the picker returned; null when it cannot be read. Never logged. */
 internal fun readPickedContact(context: Context, uri: Uri?): Pair<String, String?>? {
   uri ?: return null
   val columns = arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER)
+  return runCatching {
+    context.contentResolver.query(uri, columns, null, null, null)?.use { c ->
+      if (c.moveToFirst()) (c.getString(0) ?: "") to c.getString(1) else null
+    }
+  }.getOrNull()?.takeIf { it.first.isNotBlank() || !it.second.isNullOrBlank() }
+}
+
+/** Name and email address of the contact email the picker returned; null when it cannot be read. Never logged. */
+internal fun readPickedEmail(context: Context, uri: Uri?): Pair<String, String?>? {
+  uri ?: return null
+  // Email.DISPLAY_NAME is data4 (the label inside "Name <addr>"), usually empty: read the contact's name instead
+  val columns = arrayOf(ContactsContract.Contacts.DISPLAY_NAME, ContactsContract.CommonDataKinds.Email.ADDRESS)
   return runCatching {
     context.contentResolver.query(uri, columns, null, null, null)?.use { c ->
       if (c.moveToFirst()) (c.getString(0) ?: "") to c.getString(1) else null

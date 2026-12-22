@@ -38,6 +38,8 @@ data class TimelineUiState(
   val map: TimelineMapState? = null,
   /** Non-null exactly when [map] is null. */
   val mapEmpty: TimelineMapEmpty? = null,
+  /** Daily stays, moves and totals; null when there is no movement data for the day. */
+  val movement: DayMovement? = null,
 )
 
 /**
@@ -53,7 +55,13 @@ class TimelinePresenter(
   private val tzOffsetMinutes: Int,
   private val captureOn: () -> Boolean = { true },
 ) {
-  fun load(day: String, today: String): TimelineUiState {
+  fun load(
+    day: String,
+    today: String,
+    nowUtcMs: Long? = null,
+    steps: Long = 0L,
+  ): TimelineUiState {
+    lastLoad = LoadContext(day, nowUtcMs, steps)
     val records = diary.readDay(day, tzOffsetMinutes)
     val current = if (day == today && captureOn()) diary.openStay(day, tzOffsetMinutes) else null
     val currentSince = current?.let {
@@ -63,8 +71,24 @@ class TimelinePresenter(
       if (stayDay == day) "ตั้งแต่ $time" else "ตั้งแต่ ${ThaiDateFormat.shortDate(stayDay)} $time"
     }
     val places = diary.placesOfDay(day, tzOffsetMinutes)
-    val map = TimelineMap.build(records.map { it.atEpochMs }, places, current, currentSince)
+    val lineTimes = records.map { it.atEpochMs }
+    val map = TimelineMap.build(lineTimes, places, current, currentSince)
     val mapEmpty = if (map != null) null else if (!captureOn()) TimelineMapEmpty.CAPTURE_OFF else TimelineMapEmpty.NO_STAYS
+    val dayStart = requireNotNull(MemoryFormat.parseUtc("${day}T00:00:00.000Z")) { "bad day: $day" } - tzOffsetMinutes * MIN_MS
+    val dayEnd = dayStart + DAY_MS
+    val effectiveNow = nowUtcMs ?: if (current != null) maxOf(current.startUtcMs, dayStart) else dayEnd
+    val movement = DayMovement.build(
+      visits = places.visits,
+      places = places.places,
+      activities = diary.activityEventsOfDay(day, tzOffsetMinutes),
+      lineTimesUtcMs = lineTimes,
+      dayStartUtcMs = dayStart,
+      dayEndUtcMs = dayEnd,
+      tzOffsetMinutes = tzOffsetMinutes,
+      nowUtcMs = effectiveNow,
+      openStay = current,
+      steps = steps,
+    )
     return TimelineUiState(
       day = day,
       today = today,
@@ -77,8 +101,13 @@ class TimelinePresenter(
       },
       map = map?.first,
       mapEmpty = mapEmpty,
+      movement = movement,
     )
   }
+
+  private data class LoadContext(val day: String, val nowUtcMs: Long?, val steps: Long)
+
+  private var lastLoad: LoadContext? = null
 
   // ponytail: last delete only, per presenter instance; a multi-level undo stack when the UI needs one
   private var lastDeleted: Pair<TimelineLine, String?>? = null
@@ -92,7 +121,7 @@ class TimelinePresenter(
     remove(line)
     forgetSummaryOf(line)
     lastDeleted = line to lineId
-    return load(state.day, state.today)
+    return reload(state)
   }
 
   /** Bring back the most recent [delete] (snackbar undo): same text and time, strike returned. No-op when nothing to undo. */
@@ -104,7 +133,7 @@ class TimelinePresenter(
       memory.appendDaily(DailyEventInput(text, line.provenance, line.atEpochMs))
     }
     forgetSummaryOf(line) // the line is back, so the summary written without it is stale too
-    return load(state.day, state.today)
+    return reload(state)
   }
 
   /**
@@ -118,7 +147,12 @@ class TimelinePresenter(
     memory.appendDaily(DailyEventInput("${line.time} $text", Provenance.USER_TYPED, line.atEpochMs))
     remove(line, countsAsStrike = false) // replaced by the user's own words, not rejected
     forgetSummaryOf(line)
-    return load(state.day, state.today)
+    return reload(state)
+  }
+
+  private fun reload(state: TimelineUiState): TimelineUiState {
+    val ctx = lastLoad?.takeIf { it.day == state.day }
+    return load(state.day, state.today, ctx?.nowUtcMs, ctx?.steps ?: state.movement?.totals?.steps ?: 0L)
   }
 
   /** The summary is keyed by local day; the line's own timestamp says which one, whatever day the screen shows. */

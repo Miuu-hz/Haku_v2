@@ -18,13 +18,18 @@ import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import com.bbpillow.haku.surface.chat.RouteExampleRepository
 import com.bbpillow.haku.surface.onboarding.ProfileRecord
 import com.bbpillow.haku.surface.onboarding.ProfileRepository
+import com.bbpillow.haku.surface.plan.AppointmentImportanceRepository
+import com.bbpillow.haku.surface.plan.AppointmentInviteRepository
+import com.bbpillow.haku.surface.plan.AppointmentNoteRepository
 import com.bbpillow.haku.surface.widget.WidgetConfigRepository
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.thinking.prep.BriefMetricsRepository
 import com.bbpillow.haku.thinking.prep.NotificationCueRepository
+import com.bbpillow.haku.thinking.prep.SuggestionSnoozeRepository
 import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 import com.bbpillow.haku.capture.EventMarkRepository
 import com.bbpillow.haku.goal.GoalRepository
+import com.bbpillow.haku.mail.ImportantMailRepository
 import com.bbpillow.haku.page.PageRepository
 import com.bbpillow.haku.page.chunk.PageChunkRepository
 import com.bbpillow.haku.security.backup.RecoveryCodeRepository
@@ -82,6 +87,16 @@ class ForgetEverything(
   private val notificationCues: NotificationCueRepository? = null,
   /** Daily brief metrics counters; null only in older tests. */
   private val briefMetrics: BriefMetricsRepository? = null,
+  /** Snoozed free-time suggestions; null only in older tests. */
+  private val suggestionSnoozes: SuggestionSnoozeRepository? = null,
+  /** User-selected importance of device-calendar appointments; null only in older tests. */
+  private val appointmentImportance: AppointmentImportanceRepository? = null,
+  /** Links between device-calendar appointments and delegated invite tasks; null only in older tests. */
+  private val appointmentInvites: AppointmentInviteRepository? = null,
+  /** Links between device-calendar appointments and MEETING note pages; null only in older tests. */
+  private val appointmentNotes: AppointmentNoteRepository? = null,
+  /** Important mails caught from mail notifications; null only in older tests. */
+  private val importantMails: ImportantMailRepository? = null,
 ) {
   /** Returns how many capture events were erased. */
   fun run(): Int {
@@ -110,6 +125,11 @@ class ForgetEverything(
     recoveryCode?.clear()
     notificationCues?.clear()
     briefMetrics?.clear()
+    suggestionSnoozes?.clear()
+    appointmentImportance?.clear()
+    appointmentInvites?.clear()
+    appointmentNotes?.clear()
+    importantMails?.clear()
     memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
     val cleared = p.copy(

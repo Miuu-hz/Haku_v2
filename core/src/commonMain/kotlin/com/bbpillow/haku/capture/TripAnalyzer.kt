@@ -31,24 +31,12 @@ object TripAnalyzer {
     activities: List<CaptureEvent>,
   ): List<TripRecord> {
     val byId = places.associateBy { it.id }
-    val activityEvents = activities.mapNotNull { e ->
-      (e.source as? CaptureSource.ActivityTransition)
-        ?.takeIf { it.activity != ActivityKind.STILL }
-        ?.let { e.timeUtcMs to it.activity }
-    }
     return visits.sortedBy { it.startUtcMs }.zipWithNext().mapNotNull { (a, b) ->
       if (a.placeId == b.placeId) return@mapNotNull null // out and back with no stop: no route to show
       val duration = b.startUtcMs - a.endUtcMs
       if (duration !in DiaryThresholds.MIN_TRAVEL_MS..DiaryThresholds.MAX_TRAVEL_MS) return@mapNotNull null
       val from = byId[a.placeId] ?: return@mapNotNull null
       val to = byId[b.placeId] ?: return@mapNotNull null
-      val mode = activityEvents
-        .filter { (t, _) -> t in a.endUtcMs..b.startUtcMs }
-        .groupingBy { it.second }
-        .eachCount()
-        .entries
-        .maxWithOrNull(compareBy<Map.Entry<ActivityKind, Int>> { it.value }.thenBy { it.key.ordinal })
-        ?.key
       TripRecord(
         fromPlaceId = a.placeId,
         toPlaceId = b.placeId,
@@ -56,10 +44,25 @@ object TripAnalyzer {
         endUtcMs = b.startUtcMs,
         distanceMeters = PlaceRecognizer.distanceMeters(from.lat, from.lon, to.lat, to.lon),
         durationMs = duration,
-        mode = mode,
+        mode = dominantMode(activities, a.endUtcMs, b.startUtcMs),
       )
     }
   }
+
+  /** Picks the dominant non-STILL activity transition within [fromUtcMs]..[toUtcMs], or null when none exists. */
+  internal fun dominantMode(
+    activities: List<CaptureEvent>,
+    fromUtcMs: Long,
+    toUtcMs: Long,
+  ): ActivityKind? = activities
+    .asSequence()
+    .filter { it.timeUtcMs in fromUtcMs..toUtcMs }
+    .mapNotNull { (it.source as? CaptureSource.ActivityTransition)?.activity?.takeIf { a -> a != ActivityKind.STILL } }
+    .groupingBy { it }
+    .eachCount()
+    .entries
+    .maxWithOrNull(compareBy<Map.Entry<ActivityKind, Int>> { it.value }.thenBy { it.key.ordinal })
+    ?.key
 
   /** Groups trips by `(fromPlaceId, toPlaceId)` and keeps routes seen at least [minCount] times. */
   fun repeatedRoutes(trips: List<TripRecord>, minCount: Int = 3): List<RepeatedRouteRecord> =

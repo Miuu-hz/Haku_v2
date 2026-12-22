@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.Context
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
@@ -261,9 +262,11 @@ private fun AppRoot(graph: AppGraph, activity: FragmentActivity) {
   }
   val profile = record ?: return
   val lockOn = profile.lockEnabled
-  // the app switcher and screenshots must not show content while the lock is on
+  // Screenshots are allowed (owner, 2026-12-22: needed to report bugs); the app switcher still hides content while the lock is on.
+  // Screens that show a secret (recovery words, connect code, approval) set FLAG_SECURE on their own.
   LaunchedEffect(lockOn) {
-    if (lockOn) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity.setRecentsScreenshotEnabled(!lockOn)
+    else if (lockOn) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) // Android 12 can only hide both
     else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
   }
   DisposableEffect(activity, lockOn) {

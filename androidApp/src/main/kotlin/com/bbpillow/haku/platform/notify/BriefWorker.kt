@@ -13,6 +13,8 @@ import com.bbpillow.haku.AppGraph
 import com.bbpillow.haku.BuildConfig
 import com.bbpillow.haku.HakuApplication
 import com.bbpillow.haku.capture.CaptureIds
+import com.bbpillow.haku.goal.HabitDay
+import com.bbpillow.haku.mail.MailDay
 import com.bbpillow.haku.platform.widget.HakuWidget
 import com.bbpillow.haku.readinessOf
 import com.bbpillow.haku.surface.chat.ChatAnswerOutput
@@ -81,6 +83,7 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         if (profile.onboarded && DailyBrief.isOn(profile, kind)) enqueue(context, kind, DailyBrief.minuteOf(profile, kind), policy)
         else WorkManager.getInstance(context).cancelUniqueWork(name(kind))
       }
+      HabitReminderWorker.sync(context, policy)
     }
 
     private fun enqueue(context: Context, kind: BriefKind, minute: Int, policy: ExistingWorkPolicy) {
@@ -118,7 +121,12 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val style = profile.load().style
         compose(graph.today(now - DAY_MS)) // the diary exists even if nobody opened the app (as Home does)
         compose(today)
-        DailyBrief.compose(kind, home.load(now, style), style, DailyBrief.readinessLine(readinessOf(graph, today), tasks.all(), now))
+        val homeState = home.load(now, style)
+        val mailLine = if (kind == BriefKind.MORNING) {
+          val todayStartUtc = graph.dayStartUtcMs(now)
+          MailDay.briefLine(importantMails.ofDay(todayStartUtc, todayStartUtc + DAY_MS))
+        } else null
+        DailyBrief.compose(kind, homeState, style, DailyBrief.readinessLine(readinessOf(graph, today), tasks.all(), now), mailLine)
       } ?: return "nothing to say".also(::log)
       graph.io { briefMetrics.increment(kind, BriefMetric.GENERATED) }
       if (!BriefNotifier.post(context, kind, notice)) return "notifications off".also(::log)
@@ -153,6 +161,7 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
       val rawCalendar = withContext(Dispatchers.IO) { graph.readLookaheadCalendarChecked(fromUtcMs, toUtcMs) }
       val calendarReadable = rawCalendar != null
       val calendarRows = mapLookaheadCalendar(rawCalendar.orEmpty())
+      val tomorrow = graph.today(todayStartUtc + DAY_MS)
       val plan = graph.io {
         syncCalendar(now)
         notificationCues.purgeExpired(now)
@@ -167,16 +176,21 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             intentions = intents.all().mapNotNull { it.second },
             cues = notificationCues.recent(now),
             calendarReadable = calendarReadable,
+            snoozedSuggestionKeys = suggestionSnoozes.activeKeys(now),
+            todayHabits = HabitDay.habitsOf(goals, today),
+            tomorrowHabits = HabitDay.habitsOf(goals, tomorrow),
           ),
         )
       }
       if (plan.isEmpty) return "nothing to say".also(::log)
       if (!BriefNotifier.canPost(context)) return "notifications off".also(::log)
       val output = TomorrowPrepComposer.compose(plan, loadedProfile.style)
+      val mailLine = graph.io { MailDay.briefLine(importantMails.ofDay(todayStartUtc, todayEndUtc)) }
+      val body = if (mailLine != null) "${output.body}\n\n$mailLine" else output.body
       val refs = output.refs.map { TurnSourceRef(it.kind, it.refId, it.label, it.summary, it.day) }
       val answer = ChatAnswerOutput(
         question = "",
-        text = output.body,
+        text = body,
         citations = emptyList(),
         source = ChatAnswerSource.RETRIEVAL,
       )
@@ -189,7 +203,7 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         )
         briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.GENERATED)
       }
-      if (!BriefNotifier.postAfternoon(context, output.title, output.body)) {
+      if (!BriefNotifier.postAfternoon(context, output.title, body)) {
         return "notifications off".also(::log)
       }
       graph.io { briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.POSTED) }
@@ -218,6 +232,24 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             allDay = it.allDay,
           )
         }
+
+    internal fun postedCountToday(context: Context, today: String): Int =
+      synchronized(prefsLock) {
+        postedCountForDay(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), today)
+      }
+
+    internal fun recordExternalNudgePosted(context: Context, today: String) {
+      synchronized(prefsLock) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prevCount = postedCountForDay(prefs, today)
+        val todayKey = postedCountKey(today)
+        val edit = prefs.edit().putInt(todayKey, prevCount + 1)
+        prefs.all.keys
+          .filter { it.startsWith(KEY_POSTED_COUNT_PREFIX) && it != todayKey }
+          .forEach { edit.remove(it) }
+        edit.commit()
+      }
+    }
 
     fun clearPrefs(context: Context) {
       synchronized(prefsLock) {

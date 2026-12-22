@@ -14,6 +14,9 @@ enum class AreaSource { USER, SUGGESTED }
 
 enum class HitSource { USER, CALENDAR, PLACE }
 
+/** When or where a small habit is cued. */
+enum class HabitCue { TIME, PLACE, AFTER_APPOINTMENT, UNLOCK }
+
 /** A 90-day goal. [startsDay]/[endsDay] are local `YYYY-MM-DD`. */
 data class GoalRecord(
   val id: String,
@@ -51,8 +54,25 @@ data class LifeAreaRecord(
   val source: AreaSource = AreaSource.USER,
 )
 
-/** A minimum to keep in an area, e.g. "กินข้าวเย็นด้วยกัน" [perWeek] times a week (0..7). */
-data class MinimumRecord(val id: String, val areaId: String, val rule: String, val perWeek: Int = 1)
+/**
+ * A minimum to keep in an area, e.g. "กินข้าวเย็นด้วยกัน" [perWeek] times a week (0..7).
+ * When [cue] is non-null, the minimum is also a small habit with optional [anchor] ("after ..."),
+ * 2-minute [tiny] version, [cueValue] (TIME = "HH:mm" 24h; PLACE = place label; AFTER_APPOINTMENT = null for last
+ * appointment of the day or a title keyword; UNLOCK = null), and [startedDay] ("yyyy-MM-dd").
+ */
+data class MinimumRecord(
+  val id: String,
+  val areaId: String,
+  val rule: String,
+  val perWeek: Int = 1,
+  val anchor: String? = null,
+  val tiny: String? = null,
+  val cue: HabitCue? = null,
+  val cueValue: String? = null,
+  val startedDay: String? = null,
+) {
+  val isHabit: Boolean get() = cue != null
+}
 
 /** One day the minimum was kept. [day] is a local `YYYY-MM-DD`; at most one hit per minimum per day. */
 data class MinimumHitRecord(val minimumId: String, val day: String, val source: HitSource)
@@ -82,6 +102,7 @@ interface GoalRepository {
   fun deleteArea(id: String)
 
   fun minimums(areaId: String): List<MinimumRecord>
+  fun allMinimums(): List<MinimumRecord>
   fun putMinimum(record: MinimumRecord)
 
   /** Also deletes the minimum's hits. */

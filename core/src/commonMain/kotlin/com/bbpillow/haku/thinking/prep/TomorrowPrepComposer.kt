@@ -30,12 +30,14 @@ object TomorrowPrepComposer {
       )
     }
 
+    val hasOtherItems = plan.scheduleItems.isNotEmpty() || plan.priorityItems.isNotEmpty() ||
+      plan.upcomingItems.isNotEmpty() || plan.nextWeekItems.isNotEmpty() || plan.freeSuggestions.isNotEmpty()
     val opener = style.particle.appendTo("เตรียมงานสำหรับ$header")
     val body = buildString {
       append(opener)
       if (!plan.calendarReadable) {
         append("\n\n").append(UNREADABLE_CALENDAR_NOTE)
-      } else if (plan.scheduleItems.isEmpty() && plan.priorityItems.isEmpty()) {
+      } else if (hasOtherItems && plan.scheduleItems.isEmpty() && plan.priorityItems.isEmpty() && plan.freeSuggestions.isEmpty()) {
         append("\n\n").append(TOMORROW_CLEAR_NOTE)
       }
 
@@ -76,6 +78,25 @@ object TomorrowPrepComposer {
           append("\n- ").append(dayPrefix).append(item.title).append(" [").append(item.ref.label).append(']')
         }
       }
+
+      if (plan.freeSuggestions.isNotEmpty()) {
+        append("\n\nช่วงว่าง:")
+        for (item in plan.freeSuggestions) {
+          append("\n- ").append(formatFreeSuggestionLine(item, plan.tomorrow))
+        }
+      }
+
+      plan.tomorrowHabit?.let { habit ->
+        append("\n\nนิสัยพรุ่งนี้: ").append(habit.title).append(" · ").append(habit.whenText)
+      }
+
+      if (plan.fridayHabitLines.isNotEmpty()) {
+        append(if (plan.tomorrowHabit != null) "\n" else "\n\n")
+        plan.fridayHabitLines.forEachIndexed { idx, h ->
+          if (idx > 0) append('\n')
+          append("${h.title} สัปดาห์นี้ ${h.weekHits} จาก ${h.perWeek}")
+        }
+      }
     }
 
     return TomorrowPrepOutput(
@@ -84,5 +105,22 @@ object TomorrowPrepComposer {
       refs = plan.allRefs,
       surfacedCueIds = plan.surfacedCueIds,
     )
+  }
+
+  private fun formatFreeSuggestionLine(item: PrepFreeSuggestion, tomorrow: String): String {
+    val dayPrefix = if (item.day == tomorrow) {
+      "พรุ่งนี้"
+    } else {
+      "${ThaiDateFormat.shortWeekday(item.day)} ${ThaiDateFormat.shortDate(item.day)} "
+    }
+    val freeSpan = "${formatMinute(item.freeStartMinute)}–${formatMinute(item.freeEndMinute)}"
+    val blockSpan = "${formatMinute(item.suggestion.slot.startMinute)}–${formatMinute(item.suggestion.slot.endMinute)}"
+    return "${dayPrefix}ว่าง $freeSpan · เสนอ ${item.suggestion.title} $blockSpan"
+  }
+
+  private fun formatMinute(minute: Int): String {
+    val h = (minute / 60).toString().padStart(2, '0')
+    val m = (minute % 60).toString().padStart(2, '0')
+    return "$h:$m"
   }
 }

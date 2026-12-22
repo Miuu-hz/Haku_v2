@@ -144,6 +144,9 @@ import com.bbpillow.haku.surface.memory.TransparencyPresenter
 import com.bbpillow.haku.surface.note.NotesPresenter
 import com.bbpillow.haku.surface.note.QuickNote
 import com.bbpillow.haku.surface.note.WorkspacePresenter
+import com.bbpillow.haku.surface.plan.AppointmentImportanceStore
+import com.bbpillow.haku.surface.plan.AppointmentInviteStore
+import com.bbpillow.haku.surface.plan.AppointmentNoteStore
 import com.bbpillow.haku.surface.plan.PlanWeekPresenter
 import com.bbpillow.haku.surface.onboarding.ActiveModel
 import com.bbpillow.haku.surface.onboarding.ModelChoice
@@ -184,8 +187,10 @@ import com.bbpillow.haku.thinking.context.VectorIndexOutput
 import com.bbpillow.haku.thinking.context.VectorIndexer
 import com.bbpillow.haku.thinking.context.VectorSemanticTier
 import com.bbpillow.haku.thinking.prep.BriefMetricsStore
+import com.bbpillow.haku.mail.ImportantMailStore
 import com.bbpillow.haku.thinking.prep.NotificationCueStore
 import com.bbpillow.haku.thinking.prep.ReplyContextResolver
+import com.bbpillow.haku.thinking.prep.SuggestionSnoozeStore
 import com.bbpillow.haku.thinking.summary.EveningSummaryStore
 import java.io.File
 import java.util.TimeZone
@@ -301,7 +306,7 @@ class AppGraph(val app: Application) {
 
   private val modelsDir by lazy { requireNotNull(app.getExternalFilesDir("models")) { "no app-specific storage" } }
   /** Every connection it opens goes into the E3 connection log (Transparency screen). */
-  val downloader by lazy { ModelDownloader(modelsDir, scope, { isMeteredNetwork(app) }) { record -> io { connections.add(record) } } }
+  val downloader by lazy { ModelDownloader(app, modelsDir, scope, { isMeteredNetwork(app) }) { record -> io { connections.add(record) } } }
   val importer by lazy { ModelImporter(app, modelsDir, scope) }
   val mcpClient by lazy { KtorMcpClient { record -> io { connections.add(record) } } }
 
@@ -410,6 +415,7 @@ class AppGraph(val app: Application) {
     private val db = CaptureController.connection(app)
     init {
       DataKeys.sealLegacyFiles(app) // D11: any pre-D11 plaintext files, once, before the stores below read them
+      com.bbpillow.haku.platform.notify.HabitReminderWorker.sync(app, androidx.work.ExistingWorkPolicy.KEEP)
     }
 
     val profile = ProfileStore(DataKeys.files, app.filesDir.resolve("profile.txt").path.toPath())
@@ -444,8 +450,18 @@ class AppGraph(val app: Application) {
     val pendingOffers = PendingOfferStore(db)
     /** Staged and surfaced notification work cues (chat/mail), purged on expiry and cleared by forget-everything. */
     val notificationCues = NotificationCueStore(db)
+    /** Important mails caught from allowed mail notifications (up to 50 rows / 7 days), cleared by forget-everything. */
+    val importantMails = ImportantMailStore(db)
     /** Aggregate counters per brief kind (no text, no timestamps), cleared by forget-everything. */
     val briefMetrics = BriefMetricsStore(db)
+    /** Snoozed free-time task suggestions, cleared by forget-everything. */
+    val suggestionSnoozes = SuggestionSnoozeStore(db)
+    /** User-selected importance of phone-calendar appointments, cleared by forget-everything. */
+    val appointmentImportance = AppointmentImportanceStore(db)
+    /** Links between phone-calendar appointments and delegated invite tasks, cleared by forget-everything. */
+    val appointmentInvites = AppointmentInviteStore(db)
+    /** Links between phone-calendar appointments and MEETING note pages, cleared by forget-everything. */
+    val appointmentNotes = AppointmentNoteStore(db)
     /** P3.7 the user's tasks: done ones go after 30 days, all of them with forget-everything. */
     val tasks = TaskStore(db)
     /** M2 page attachments: sealed files in app-private storage (never external), PDF text via PdfBox, DOCX/XLSX/TXT via core. */
@@ -520,7 +536,7 @@ class AppGraph(val app: Application) {
     val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks, goals)
     val notes = NotesPresenter(diary, tz, tasks, events)
     val workspace = WorkspacePresenter(pages, diary, tz, tasks, events, goals, newId = { UUID.randomUUID().toString() })
-    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz, ::readLookaheadCalendar)
+    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz, suggestionSnoozes, goals, appointmentImportance, ::readLookaheadCalendar)
     val placeNames = PlacesPresenter(places, events, diary, tz)
     /** P5.3 standing intentions (INTENTIONS.md): chat adds them, capture and typed notes fire them. */
     val intents = IntentService(memory, places, pipeline)
@@ -538,7 +554,7 @@ class AppGraph(val app: Application) {
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
       memory,
-      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics),
+      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics, suggestionSnoozes = suggestionSnoozes, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes, importantMails = importantMails),
       connections, tz,
       diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, System::currentTimeMillis,
     )
@@ -669,6 +685,8 @@ class AppGraph(val app: Application) {
 
   /** Goes up whenever a kept offer changes, so an open Home screen reloads. */
   val offersVersion = MutableStateFlow(0)
+  /** Goes up whenever important mails change, so an open Home screen reloads. */
+  val mailsVersion = MutableStateFlow(0)
   /** Goes up whenever external-AI consent requests or access logs change, so an open "เชื่อมคอม" screen reloads. */
   val externalDataVersion = MutableStateFlow(0)
   /** Emits page ids modified outside the phone editor so an open [PageHost] reloads and merges. */
@@ -703,7 +721,12 @@ class AppGraph(val app: Application) {
     } else {
       known
     }
-    if (record?.status == ActionStatus.DONE) forgetOffer(id)
+    if (record?.status == ActionStatus.DONE) {
+      offer?.dedupeKey?.takeIf { it.startsWith(SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX) }
+        ?.removePrefix(SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX)
+        ?.let { key -> safeIo { suggestionSnoozes.snooze(key, offer.endUtcMs) } }
+      forgetOffer(id)
+    }
     record
   }
 
@@ -788,7 +811,9 @@ class AppGraph(val app: Application) {
     com.bbpillow.haku.platform.notify.BriefWorker.clearPrefs(app)
     NotificationManagerCompat.from(app).cancelAll() // includes the "task-reminders" channel
     TaskReminderWorker.sync(app) // tasks are gone: cancels the pending reminder run
+    com.bbpillow.haku.platform.notify.HabitReminderWorker.clearAndCancel(app)
     offersVersion.update { it + 1 }
+    mailsVersion.update { it + 1 }
     externalDataVersion.update { it + 1 }
     HakuWidget.refresh(app)
     return state
@@ -796,6 +821,13 @@ class AppGraph(val app: Application) {
 
   /** The user's tap on [ไม่ใช่], from Home or the heads-up. */
   suspend fun dismissOffer(id: String) = offerLock.withLock {
+    val offer = safeIo { pendingOffers.find(id) }
+    offer?.dedupeKey?.takeIf { it.startsWith(SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX) }
+      ?.removePrefix(SuggestionSnoozeStore.OFFER_DEDUPE_PREFIX)
+      ?.let { key ->
+        val until = System.currentTimeMillis() + SuggestionSnoozeStore.DEFAULT_SNOOZE_MS
+        safeIo { suggestionSnoozes.snooze(key, until) }
+      }
     actionGate.dismiss(id)
     forgetOffer(id)
   }

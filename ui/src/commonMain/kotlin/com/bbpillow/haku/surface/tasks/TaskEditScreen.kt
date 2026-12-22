@@ -100,6 +100,8 @@ fun TaskEditScreen(
   onPickContact: (() -> Unit)? = null,
   onSendSms: ((TaskDraft, String) -> Unit)? = null,
   onShareText: ((TaskDraft, String) -> Unit)? = null,
+  assigneeEmail: String? = null,
+  onSendMail: ((TaskDraft, String) -> Unit)? = null,
   /** Launches the composer with a reply draft; must not change the task. */
   onSendReply: ((channel: String, phone: String?, body: String) -> Unit)? = null,
   onClearReply: (() -> Unit)? = null,
@@ -181,7 +183,13 @@ fun TaskEditScreen(
     null
   }
 
-  val selectedChannel = channelChoice ?: if (cleanPhone != null) "SMS" else "LINE"
+  val cleanEmail = assigneeEmail?.trim()?.takeIf { it.isNotEmpty() }
+  val availableChannels = if (cleanEmail != null) CHANNELS + "อีเมล" else CHANNELS
+  val selectedChannel = channelChoice?.takeIf { it in availableChannels } ?: when {
+    cleanPhone != null -> "SMS"
+    cleanEmail != null -> "อีเมล"
+    else -> "LINE"
+  }
   val sentUtcMs = initial?.sentUtcMs
   val replyText = reply.text
   val replyApp = reply.app
@@ -536,14 +544,14 @@ fun TaskEditScreen(
 
       if (hasDelegate) {
         PropertyRow(HakuIcons.Chat, "ช่องทาง", onClick = null) {
-          CHANNELS.forEach { ch ->
+          availableChannels.forEach { ch ->
             ChannelChip(text = ch, selected = ch == selectedChannel, onClick = { channelChoice = ch })
           }
         }
         HorizontalDivider(color = HakuColors.Line)
       }
 
-      val origin = replyApp ?: sentChannel
+      val origin = displayChannel(replyApp ?: sentChannel)
       if (origin != null) {
         PropertyRow(HakuIcons.File, "ที่มา", onClick = null) {
           Text(
@@ -600,7 +608,9 @@ fun TaskEditScreen(
       }
       val draftMessage = draftOverride ?: autoDraft
       val canSend = cleanTitle != null && when {
+        hasReply && selectedChannel == "อีเมล" -> onSendReply != null && cleanEmail != null
         hasReply -> onSendReply != null && (selectedChannel == "LINE" || cleanPhone != null)
+        selectedChannel == "อีเมล" -> cleanEmail != null && onSendMail != null
         selectedChannel == "LINE" -> onShareText != null
         else -> cleanPhone != null && onSendSms != null
       }
@@ -653,8 +663,12 @@ fun TaskEditScreen(
               val clean = cleanTitle ?: return@CapsuleButton
               val finalBody = TaskRules.ensureCodeInMessage(draftMessage, activeCode)
               val base = buildDraft(clean, activeCode)
-              if (hasReply) {
+              if (hasReply && selectedChannel == "อีเมล") {
+                onSendReply?.invoke("MAIL", cleanEmail, finalBody)
+              } else if (hasReply) {
                 onSendReply?.invoke(selectedChannel, cleanPhone, finalBody)
+              } else if (selectedChannel == "อีเมล") {
+                onSendMail?.invoke(base, finalBody)
               } else if (selectedChannel == "LINE") {
                 onShareText?.invoke(base, finalBody)
               } else {
@@ -776,7 +790,7 @@ fun TaskEditScreen(
 
     // ---- Activity ----
     val activityRows = buildList {
-      sentUtcMs?.let { add("สั่งงานทาง ${sentChannel ?: "แชท"}" to ThaiDateFormat.shortDate(TaskRules.dayOf(it, tzOffsetMinutes))) }
+      sentUtcMs?.let { add("สั่งงานทาง ${displayChannel(sentChannel) ?: "แชท"}" to ThaiDateFormat.shortDate(TaskRules.dayOf(it, tzOffsetMinutes))) }
       if (hasReply) {
         replyUtcMs?.let { add("${cleanAssigneeName ?: "ผู้รับ"}ตอบ" to ThaiDateFormat.shortDate(TaskRules.dayOf(it, tzOffsetMinutes))) }
       }
@@ -1233,12 +1247,19 @@ private fun DeleteConfirmationDialog(onConfirm: () -> Unit, onDismiss: () -> Uni
   )
 }
 
-/** `LINE` / `SMS` / `RCS` from a stored channel label (`SMS/RCS` counts as SMS); null when unknown. */
+/** `LINE` / `SMS` / `RCS` / `อีเมล` from a stored channel label (`SMS/RCS` counts as SMS); null when unknown. */
 private fun mapChannel(raw: String?): String? = when (raw?.trim()?.uppercase()) {
   "LINE" -> "LINE"
   "SMS", "SMS/RCS" -> "SMS"
   "RCS" -> "RCS"
+  "MAIL", "EMAIL", "อีเมล" -> "อีเมล"
   else -> null
+}
+
+private fun displayChannel(raw: String?): String? = when {
+  raw.isNullOrBlank() -> null
+  raw.trim().equals("MAIL", ignoreCase = true) -> "อีเมล"
+  else -> raw
 }
 
 /** Avatar initial: first letter of the name, skipping the `คุณ` honorific. */

@@ -7,6 +7,15 @@ import com.bbpillow.haku.capture.CalendarRowInput
 import com.bbpillow.haku.capture.CaptureEvent
 import com.bbpillow.haku.capture.CaptureSource
 import com.bbpillow.haku.capture.diary.FakeEvents
+import com.bbpillow.haku.goal.GoalRecord
+import com.bbpillow.haku.goal.GoalRepository
+import com.bbpillow.haku.goal.GoalStepRecord
+import com.bbpillow.haku.goal.HabitCue
+import com.bbpillow.haku.goal.HitSource
+import com.bbpillow.haku.goal.LifeAreaRecord
+import com.bbpillow.haku.goal.MinimumHitRecord
+import com.bbpillow.haku.goal.MinimumRecord
+import com.bbpillow.haku.goal.WeeklyReviewRecord
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRepository
@@ -41,6 +50,66 @@ private class FakePlanOffers(records: List<PendingOfferRecord> = emptyList()) : 
   }
   override fun delete(id: String) { rows.removeAll { it.id == id } }
   override fun deleteExpired(nowUtcMs: Long) = 0
+  override fun clear() { rows.clear() }
+}
+
+private class FakePlanGoals(
+  areas: List<LifeAreaRecord> = emptyList(),
+  minimums: List<MinimumRecord> = emptyList(),
+  hits: List<MinimumHitRecord> = emptyList(),
+) : GoalRepository {
+  private val goalRows = mutableListOf<GoalRecord>()
+  private val stepRows = mutableListOf<GoalStepRecord>()
+  private val areaRows = areas.toMutableList()
+  private val minimumRows = minimums.toMutableList()
+  private val hitRows = hits.toMutableList()
+  private val reviewRows = mutableListOf<WeeklyReviewRecord>()
+
+  override fun goals(): List<GoalRecord> = goalRows.toList()
+  override fun putGoal(record: GoalRecord) { goalRows.removeAll { it.id == record.id }; goalRows.add(record) }
+  override fun deleteGoal(id: String) { goalRows.removeAll { it.id == id }; stepRows.removeAll { it.goalId == id } }
+  override fun steps(goalId: String): List<GoalStepRecord> = stepRows.filter { it.goalId == goalId }
+  override fun putStep(record: GoalStepRecord) { stepRows.removeAll { it.id == record.id }; stepRows.add(record) }
+  override fun deleteStep(id: String) { stepRows.removeAll { it.id == id } }
+  override fun areas(): List<LifeAreaRecord> = areaRows.toList()
+  override fun putArea(record: LifeAreaRecord) { areaRows.removeAll { it.id == record.id }; areaRows.add(record) }
+  override fun deleteArea(id: String) {
+    val minIds = minimumRows.filter { it.areaId == id }.map { it.id }.toSet()
+    areaRows.removeAll { it.id == id }
+    minimumRows.removeAll { it.areaId == id }
+    hitRows.removeAll { it.minimumId in minIds }
+  }
+  override fun minimums(areaId: String): List<MinimumRecord> = minimumRows.filter { it.areaId == areaId }
+  override fun allMinimums(): List<MinimumRecord> = minimumRows.toList()
+  override fun putMinimum(record: MinimumRecord) { minimumRows.removeAll { it.id == record.id }; minimumRows.add(record) }
+  override fun deleteMinimum(id: String) { minimumRows.removeAll { it.id == id }; hitRows.removeAll { it.minimumId == id } }
+  override fun hits(minimumId: String): List<MinimumHitRecord> = hitRows.filter { it.minimumId == minimumId }
+  override fun putHit(record: MinimumHitRecord) {
+    hitRows.removeAll { it.minimumId == record.minimumId && it.day == record.day }
+    hitRows.add(record)
+  }
+  override fun deleteHit(minimumId: String, day: String) { hitRows.removeAll { it.minimumId == minimumId && it.day == day } }
+  override fun weekHitCount(minimumId: String, dayInWeek: String): Int = 0
+  override fun reviews(): List<WeeklyReviewRecord> = reviewRows.toList()
+  override fun putReview(record: WeeklyReviewRecord) { reviewRows.removeAll { it.weekKey == record.weekKey }; reviewRows.add(record) }
+  override fun deleteReview(weekKey: String) { reviewRows.removeAll { it.weekKey == weekKey } }
+  override fun clear() {
+    goalRows.clear(); stepRows.clear(); areaRows.clear()
+    minimumRows.clear(); hitRows.clear(); reviewRows.clear()
+  }
+}
+
+private class FakeAppointmentImportance : AppointmentImportanceRepository {
+  private val rows = linkedMapOf<String, AppointmentImportance>()
+  var allCalls = 0
+  override fun set(eventKey: String, importance: AppointmentImportance) {
+    if (importance == AppointmentImportance.NORMAL) rows.remove(eventKey) else rows[eventKey] = importance
+  }
+  override fun get(eventKey: String): AppointmentImportance? = rows[eventKey]
+  override fun all(): Map<String, AppointmentImportance> {
+    allCalls++
+    return rows.toMap()
+  }
   override fun clear() { rows.clear() }
 }
 
@@ -80,7 +149,9 @@ class PlanWeekPresenterTest {
     tasks: List<TaskRecord> = emptyList(),
     offers: List<PendingOfferRecord> = emptyList(),
     calendar: List<CalendarRowInput> = emptyList(),
-  ) = PlanWeekPresenter(FakeEvents(events), FakePlanTasks(tasks), FakePlanOffers(offers), tz) { from, to ->
+    goals: GoalRepository? = null,
+    importance: AppointmentImportanceRepository? = null,
+  ) = PlanWeekPresenter(FakeEvents(events), FakePlanTasks(tasks), FakePlanOffers(offers), tz, goals = goals, importance = importance) { from, to ->
     calendar.filter { it.beginUtcMs < to && it.endUtcMs > from }
   }
 
@@ -252,7 +323,7 @@ class PlanWeekPresenterTest {
     ).load(wednesdayNoon)
 
     assertEquals(
-      PlanWeekCounts(urgent = 2, important = 1, normal = 2, offered = 1),
+      PlanWeekCounts(urgent = 2, important = 1, normal = 2, offered = 6),
       state.counts,
     )
   }
@@ -279,11 +350,11 @@ class PlanWeekPresenterTest {
       ),
     ).load(wednesdayNoon)
 
-    val wedItem = state.days[2].items.single()
+    val wedItem = state.days[2].items.single { it.kind == PlanItemKind.TASK }
     assertEquals(PlanItemTone.URGENT, wedItem.tone)
     assertTrue(wedItem.isImportant)
 
-    val thuItem = state.days[3].items.single()
+    val thuItem = state.days[3].items.single { it.kind == PlanItemKind.TASK }
     assertEquals(PlanItemTone.URGENT, thuItem.tone)
     assertFalse(thuItem.isImportant)
   }
@@ -336,7 +407,7 @@ class PlanWeekPresenterTest {
 
     val state = p.load(wednesdayNoon)
 
-    val wedItems = state.days[2].items
+    val wedItems = state.days[2].items.filter { it.kind == PlanItemKind.APPOINTMENT }
     assertEquals(listOf("stored-no-end", "stored-enriched"), wedItems.map { it.id })
     assertEquals(540 to 600, wedItems[0].startMinuteOfDay to wedItems[0].endMinuteOfDay)
     assertEquals(840 to 945, wedItems[1].startMinuteOfDay to wedItems[1].endMinuteOfDay)
@@ -381,5 +452,254 @@ class PlanWeekPresenterTest {
     assertEquals(-1, PlanWeekPresenter.monthOffsetForDay(wednesdayNoon, tz, "2026-10-31"))
     assertEquals(1, PlanWeekPresenter.monthOffsetForDay(wednesdayNoon, tz, "2026-12-01"))
     assertEquals(2, PlanWeekPresenter.monthOffsetForDay(wednesdayNoon, tz, "2027-01-15"))
+  }
+
+  @Test fun timeHabitPlacedAtStartFor30MinAndRespectsStartedDay() {
+    val goals = FakePlanGoals(
+      areas = listOf(LifeAreaRecord("a1", "ออกกำลังกาย")),
+      minimums = listOf(
+        MinimumRecord(
+          id = "m1",
+          areaId = "a1",
+          rule = "ยืดเส้น",
+          perWeek = 3,
+          anchor = "ปิดร้าน",
+          cue = HabitCue.TIME,
+          cueValue = "18:30",
+          startedDay = "2026-11-18",
+        ),
+      ),
+      hits = listOf(MinimumHitRecord("m1", "2026-11-18", HitSource.USER)),
+    )
+    val state = presenter(goals = goals).load(wednesdayNoon)
+
+    assertTrue(state.days[0].items.none { it.kind == PlanItemKind.HABIT })
+    assertTrue(state.days[1].items.none { it.kind == PlanItemKind.HABIT })
+
+    val wedHabit = state.days[2].items.single { it.kind == PlanItemKind.HABIT }
+    assertEquals("m1", wedHabit.habitId)
+    assertTrue(wedHabit.habitDone)
+    assertEquals("18:30", wedHabit.timeText)
+    assertEquals(1110 to 1140, wedHabit.startMinuteOfDay to wedHabit.endMinuteOfDay)
+    assertFalse(wedHabit.allDay)
+    assertEquals("ออกกำลังกาย · หลังปิดร้าน · สัปดาห์นี้ 1 จาก 3", wedHabit.habitSub)
+    assertNull(wedHabit.habitStreakText)
+
+    val thuHabit = state.days[3].items.single { it.kind == PlanItemKind.HABIT }
+    assertFalse(thuHabit.habitDone)
+    assertEquals(1110 to 1140, thuHabit.startMinuteOfDay to thuHabit.endMinuteOfDay)
+  }
+
+  @Test fun afterAppointmentHabitFollowsLastTimedAppointmentOrAllDayStrip() {
+    val goals = FakePlanGoals(
+      areas = listOf(LifeAreaRecord("a1", "สุขภาพ")),
+      minimums = listOf(
+        MinimumRecord(
+          id = "m-after",
+          areaId = "a1",
+          rule = "เดินเล่น",
+          perWeek = 7,
+          cue = HabitCue.AFTER_APPOINTMENT,
+          startedDay = "2026-11-18",
+        ),
+      ),
+    )
+    val state = presenter(
+      calendar = listOf(
+        row(1, "2026-11-18T02:00:00.000Z", "2026-11-18T03:00:00.000Z", "เช้า"), // 09:00-10:00
+        row(2, "2026-11-18T08:00:00.000Z", "2026-11-18T09:30:00.000Z", "เย็น"), // 15:00-16:30
+        row(3, "2026-11-19T00:00:00.000Z", "2026-11-20T00:00:00.000Z", "วันหยุด", allDay = true),
+      ),
+      goals = goals,
+    ).load(wednesdayNoon)
+
+    val wedHabit = state.days[2].items.single { it.kind == PlanItemKind.HABIT }
+    assertEquals(990 to 1020, wedHabit.startMinuteOfDay to wedHabit.endMinuteOfDay)
+    assertEquals("หลังนัดสุดท้าย", wedHabit.timeText)
+    assertFalse(wedHabit.allDay)
+
+    val thuHabit = state.days[3].items.single { it.kind == PlanItemKind.HABIT }
+    assertNull(thuHabit.startMinuteOfDay)
+    assertNull(thuHabit.endMinuteOfDay)
+    assertEquals("ทั้งวัน", thuHabit.timeText)
+    assertTrue(thuHabit.allDay)
+  }
+
+  @Test fun placeUnlockAndUnparsableTimeHabitsGoToAllDayStrip() {
+    val goals = FakePlanGoals(
+      areas = listOf(LifeAreaRecord("a1", "ใจ")),
+      minimums = listOf(
+        MinimumRecord("m-place", "a1", "หายใจลึกๆ", perWeek = 7, cue = HabitCue.PLACE, cueValue = "บ้าน", startedDay = "2026-11-18"),
+        MinimumRecord("m-unlock", "a1", "ดื่มน้ำ", perWeek = 7, cue = HabitCue.UNLOCK, startedDay = "2026-11-18"),
+        MinimumRecord("m-badtime", "a1", "อ่านหนังสือ", perWeek = 7, cue = HabitCue.TIME, cueValue = "99:99", startedDay = "2026-11-18"),
+      ),
+    )
+    val wedHabits = presenter(goals = goals).load(wednesdayNoon).days[2].items.filter { it.kind == PlanItemKind.HABIT }
+    assertEquals(3, wedHabits.size)
+    assertTrue(wedHabits.all { it.allDay && it.startMinuteOfDay == null && it.endMinuteOfDay == null && it.timeText == "ทั้งวัน" })
+  }
+
+  @Test fun weekCompleteHabitHiddenOnOtherDaysAndShownWhenDoneWithStreakText() {
+    val goals = FakePlanGoals(
+      areas = listOf(LifeAreaRecord("a1", "ครอบครัว")),
+      minimums = listOf(
+        MinimumRecord("m-week", "a1", "กินข้าวด้วยกัน", perWeek = 2, cue = HabitCue.UNLOCK, startedDay = "2026-11-01"),
+        MinimumRecord("m-daily", "a1", "จดสั้นๆ", perWeek = 7, cue = HabitCue.UNLOCK, startedDay = "2026-11-16"),
+      ),
+      hits = listOf(
+        MinimumHitRecord("m-week", "2026-11-09", HitSource.USER),
+        MinimumHitRecord("m-week", "2026-11-10", HitSource.USER),
+        MinimumHitRecord("m-week", "2026-11-16", HitSource.USER),
+        MinimumHitRecord("m-week", "2026-11-18", HitSource.USER),
+        MinimumHitRecord("m-daily", "2026-11-17", HitSource.USER),
+        MinimumHitRecord("m-daily", "2026-11-18", HitSource.USER),
+      ),
+    )
+    val state = presenter(goals = goals).load(wednesdayNoon)
+
+    val wedWeek = state.days[2].items.single { it.habitId == "m-week" }
+    assertTrue(wedWeek.habitDone)
+    assertEquals("ครบ 2 สัปดาห์", wedWeek.habitStreakText)
+
+    val wedDaily = state.days[2].items.single { it.habitId == "m-daily" }
+    assertTrue(wedDaily.habitDone)
+    assertEquals("ติดกัน 2 วัน", wedDaily.habitStreakText)
+
+    // Thursday: m-week already reached 2/2 this week and is not done on Thursday -> hidden
+    assertTrue(state.days[3].items.none { it.habitId == "m-week" })
+    assertEquals(1, state.days[3].items.count { it.habitId == "m-daily" })
+  }
+
+  @Test fun pastDaysShowOnlyDoneHabitsAndNeverUndone() {
+    val goals = FakePlanGoals(
+      areas = listOf(LifeAreaRecord("a1", "สุขภาพ")),
+      minimums = listOf(
+        MinimumRecord("m-done", "a1", "เดิน", perWeek = 7, cue = HabitCue.UNLOCK, startedDay = "2026-11-16"),
+        MinimumRecord("m-miss", "a1", "ยืด", perWeek = 7, cue = HabitCue.UNLOCK, startedDay = "2026-11-16"),
+      ),
+      hits = listOf(MinimumHitRecord("m-done", "2026-11-17", HitSource.USER)),
+    )
+    val state = presenter(goals = goals).load(wednesdayNoon)
+
+    val monHabits = state.days[0].items.filter { it.kind == PlanItemKind.HABIT }
+    assertTrue(monHabits.isEmpty())
+
+    val tueHabits = state.days[1].items.filter { it.kind == PlanItemKind.HABIT }
+    assertEquals(listOf("m-done"), tueHabits.map { it.habitId })
+    assertTrue(tueHabits.single().habitDone)
+  }
+
+  @Test fun habitsExcludedFromBusyTimeCountsAndMonthViewAndNullGoalsShowsNone() {
+    val goals = FakePlanGoals(
+      areas = listOf(LifeAreaRecord("a1", "งาน")),
+      minimums = listOf(
+        MinimumRecord("m1", "a1", "ทบทวน", perWeek = 7, cue = HabitCue.TIME, cueValue = "09:00", startedDay = "2026-11-18"),
+        MinimumRecord("m2", "a1", "หายใจ", perWeek = 7, cue = HabitCue.UNLOCK, startedDay = "2026-11-18"),
+      ),
+    )
+    val tasks = listOf(
+      TaskRecord("t1", "ทำงานสำคัญ", TaskRules.dueOfDay("2026-11-22", tz), important = true, createdUtcMs = 1L),
+    )
+    val withGoals = presenter(tasks = tasks, goals = goals)
+    val withoutGoals = presenter(tasks = tasks, goals = null)
+
+    val weekWith = withGoals.load(wednesdayNoon)
+    val weekWithout = withoutGoals.load(wednesdayNoon)
+
+    assertEquals(weekWithout.counts, weekWith.counts)
+    assertTrue(weekWithout.days.all { day -> day.items.none { it.kind == PlanItemKind.HABIT } })
+    assertTrue(weekWith.days[2].items.any { it.habitId == "m1" && it.startMinuteOfDay == 540 })
+
+    // Suggestions remain identical because habits are not fed into FreeSlotFinder busy time.
+    val sugWith = weekWith.days.map { d -> d.day to d.items.filter { it.kind == PlanItemKind.SUGGESTION }.map { it.startMinuteOfDay to it.endMinuteOfDay } }
+    val sugWithout = weekWithout.days.map { d -> d.day to d.items.filter { it.kind == PlanItemKind.SUGGESTION }.map { it.startMinuteOfDay to it.endMinuteOfDay } }
+    assertEquals(sugWithout, sugWith)
+
+    // Month view excludes habit items completely.
+    val month = withGoals.loadMonth(wednesdayNoon)
+    assertTrue(month.cells.all { cell -> cell.items.none { it.kind == PlanItemKind.HABIT } })
+  }
+
+  @Test fun appointmentImportanceMapsOntoFutureAllDayAndPastMatchedAppointmentsWithCountsAndOneLookup() {
+    val store = FakeAppointmentImportance()
+    val p = presenter(
+      events = listOf(
+        appt("past-matched", "2026-11-17T02:00:00.000Z", "นัดเก่าที่ตรงปฏิทิน"),
+        appt("past-unmatched", "2026-11-17T05:00:00.000Z", "นัดเก่าไม่มีในเครื่อง"),
+      ),
+      calendar = listOf(
+        row(10, "2026-11-17T02:00:00.000Z", "2026-11-17T03:00:00.000Z", "นัดเก่าที่ตรงปฏิทิน"),
+        row(20, "2026-11-18T07:00:00.000Z", "2026-11-18T08:00:00.000Z", "ประชุมวันนี้"),
+        row(30, "2026-11-20T00:00:00.000Z", "2026-11-21T00:00:00.000Z", "วันสำคัญทั้งวัน", allDay = true),
+        row(40, "2026-11-21T03:00:00.000Z", "2026-11-21T04:00:00.000Z", "นัดปกติ"),
+      ),
+      importance = store,
+    )
+
+    assertTrue(p.setAppointmentImportance(10L, AppointmentImportance.URGENT))
+    assertTrue(p.setAppointmentImportance(20L, AppointmentImportance.IMPORTANT))
+    assertTrue(p.setAppointmentImportance(30L, AppointmentImportance.URGENT))
+
+    val week = p.load(wednesdayNoon)
+    assertEquals(1, store.allCalls)
+
+    val tueItems = week.days.single { it.day == "2026-11-17" }.items
+    val pastMatched = tueItems.single { it.id == "past-matched" }
+    val pastUnmatched = tueItems.single { it.id == "past-unmatched" }
+    assertEquals(10L, pastMatched.eventId)
+    assertEquals(PlanItemTone.URGENT, pastMatched.tone)
+    assertNull(pastUnmatched.eventId)
+    assertEquals(PlanItemTone.NORMAL, pastUnmatched.tone)
+
+    val wedItem = week.days.single { it.day == "2026-11-18" }.items.single()
+    assertEquals(PlanItemTone.IMPORTANT, wedItem.tone)
+
+    val friItem = week.days.single { it.day == "2026-11-20" }.items.single()
+    assertEquals(PlanItemTone.URGENT, friItem.tone)
+
+    val satItem = week.days.single { it.day == "2026-11-21" }.items.single()
+    assertEquals(PlanItemTone.NORMAL, satItem.tone)
+
+    assertEquals(PlanWeekCounts(urgent = 2, important = 1, normal = 2, offered = 0), week.counts)
+
+    val month = p.loadMonth(wednesdayNoon)
+    assertEquals(2, store.allCalls)
+    assertEquals(PlanItemTone.URGENT, month.cells.single { it.day == "2026-11-17" }.items.single { it.id == "past-matched" }.tone)
+    assertEquals(PlanItemTone.NORMAL, month.cells.single { it.day == "2026-11-17" }.items.single { it.id == "past-unmatched" }.tone)
+    assertEquals(PlanItemTone.IMPORTANT, month.cells.single { it.day == "2026-11-18" }.items.single().tone)
+    assertEquals(PlanItemTone.URGENT, month.cells.single { it.day == "2026-11-20" }.items.single().tone)
+    assertEquals(PlanWeekCounts(urgent = 2, important = 1, normal = 2, offered = 0), month.counts)
+  }
+
+  @Test fun repeatingOccurrencesShareImportanceAndNormalRevertsAll() {
+    val store = FakeAppointmentImportance()
+    val p = presenter(
+      calendar = listOf(
+        row(77L, "2026-11-18T02:00:00.000Z", "2026-11-18T03:00:00.000Z", "standup"),
+        row(77L, "2026-11-19T02:00:00.000Z", "2026-11-19T03:00:00.000Z", "standup"),
+        row(77L, "2026-11-25T02:00:00.000Z", "2026-11-25T03:00:00.000Z", "standup"),
+      ),
+      importance = store,
+    )
+
+    p.setAppointmentImportance(77L, AppointmentImportance.IMPORTANT)
+
+    val week0 = p.load(wednesdayNoon, weekOffset = 0)
+    assertEquals(PlanItemTone.IMPORTANT, week0.days.single { it.day == "2026-11-18" }.items.single().tone)
+    assertEquals(PlanItemTone.IMPORTANT, week0.days.single { it.day == "2026-11-19" }.items.single().tone)
+    assertEquals(PlanWeekCounts(important = 2), week0.counts)
+
+    val week1 = p.load(wednesdayNoon, weekOffset = 1)
+    assertEquals(PlanItemTone.IMPORTANT, week1.days.single { it.day == "2026-11-25" }.items.single().tone)
+    assertEquals(PlanWeekCounts(important = 1), week1.counts)
+
+    // Reverting to NORMAL removes the stored entry and resets every occurrence
+    p.setAppointmentImportance(77L, AppointmentImportance.NORMAL)
+    assertNull(store.get("77"))
+
+    val reverted0 = p.load(wednesdayNoon, weekOffset = 0)
+    assertEquals(PlanItemTone.NORMAL, reverted0.days.single { it.day == "2026-11-18" }.items.single().tone)
+    assertEquals(PlanItemTone.NORMAL, reverted0.days.single { it.day == "2026-11-19" }.items.single().tone)
+    assertEquals(PlanWeekCounts(normal = 2), reverted0.counts)
   }
 }

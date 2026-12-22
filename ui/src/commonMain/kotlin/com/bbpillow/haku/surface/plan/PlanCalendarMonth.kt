@@ -261,7 +261,7 @@ private fun MonthItemPill(item: PlanCalendarItem) {
   ) {
     Text(
       text = item.title,
-      style = HakuText.micro,
+      style = calendarMicroTextStyle(),
       fontWeight = FontWeight.Medium,
       color = if (isOffer) HakuColors.VioletInk else colors.ink,
       maxLines = 1,

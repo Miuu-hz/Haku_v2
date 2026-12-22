@@ -241,6 +241,7 @@ fun MainShell(
   var openAttachment by remember { mutableStateOf<PageCitationTarget.Attachment?>(null) }
   var pagesVersion by rememberSaveable { mutableIntStateOf(0) }
   var meetingOpen by rememberSaveable { mutableStateOf(false) }
+  var mailOpen by rememberSaveable { mutableStateOf(false) }
   var notesSub by rememberSaveable { mutableStateOf<NotesSub?>(null) }
   var timelineDay by rememberSaveable { mutableStateOf<String?>(null) }
   var homeStatsOpen by rememberSaveable { mutableStateOf(false) }
@@ -253,7 +254,13 @@ fun MainShell(
   var a2aOpen by rememberSaveable { mutableStateOf(false) }
   // the chat's model chip lands on the LLM page: back from there returns to the chat, not to the settings list
   var llmFromChat by rememberSaveable { mutableStateOf(false) }
-  val closeSettings = { settingsOpen = false; llmFromChat = false; settingsPage.value = SettingsPage.MAIN }
+  var habitsFromPlan by rememberSaveable { mutableStateOf(false) }
+  val closeSettings = {
+    settingsOpen = false
+    llmFromChat = false
+    habitsFromPlan = false
+    settingsPage.value = SettingsPage.MAIN
+  }
   // the conversation lives as long as the shell, so opening/closing chat or switching tabs keeps it
   var chatTurns by remember { mutableStateOf(listOf<ChatTurn>()) }
   var chatSession by remember { mutableStateOf(ChatSessionState(System.currentTimeMillis())) }
@@ -272,10 +279,10 @@ fun MainShell(
   }
   val chatStop = remember { ChatStop() }
   val shellScope = rememberCoroutineScope() // an answer still lands if the user closes chat while it is being written
-  val dl by graph.downloader.state.collectAsState()
+  val finishedChat by graph.downloader.finishedChat.collectAsState()
   val imp by graph.importer.state.collectAsState()
-  LaunchedEffect(dl?.done, imp?.done) {
-    val choice = dl?.takeIf { it.done }?.choice
+  LaunchedEffect(finishedChat, imp?.done) {
+    val choice = finishedChat
     val imported = imp?.takeIf { it.done }?.fileName
     if (choice == null && imported == null) return@LaunchedEffect
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
@@ -295,8 +302,11 @@ fun MainShell(
     meetingOpen = false
     pagesVersion++
   }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && openAttachment == null && !meetingOpen && chatOpen) { chatOpen = false }
-  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && openAttachment == null && !meetingOpen && !chatOpen && tab == TAB_TODAY && homeStatsOpen) { homeStatsOpen = false }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && openAttachment == null && !meetingOpen && mailOpen) {
+    mailOpen = false
+  }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && openAttachment == null && !meetingOpen && !mailOpen && chatOpen) { chatOpen = false }
+  BackHandler(enabled = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && openAttachment == null && !meetingOpen && !mailOpen && !chatOpen && tab == TAB_TODAY && homeStatsOpen) { homeStatsOpen = false }
 
   val switchTab = { next: Int ->
     if (next != tab) tabStateHolder.removeState(tab)
@@ -308,6 +318,7 @@ fun MainShell(
     openPageIsNew = false
     openAttachment = null
     meetingOpen = false
+    mailOpen = false
   }
   val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     if (!granted) Toast.makeText(activity, "Haku จะเตือนไม่ได้จนกว่าจะอนุญาตการแจ้งเตือน เปิดได้ในการตั้งค่าเครื่อง", Toast.LENGTH_LONG).show()
@@ -346,6 +357,7 @@ fun MainShell(
     a2aOpen = false
     openAttachment = null
     meetingOpen = false
+    mailOpen = false
     chatOpen = false
     // switchTab clears editingTaskId, so the page is set last; the tab (if one came along) is applied by the effect above
     graph.openTab.value?.let { graph.openTab.value = null; switchTab(it) }
@@ -364,6 +376,7 @@ fun MainShell(
     openPageIsNew = false
     openAttachment = null
     chatOpen = false
+    mailOpen = false
     meetingOpen = true
   }
   val requestedPageId by graph.openPageId.collectAsState()
@@ -377,6 +390,7 @@ fun MainShell(
     editingTaskId = null
     openAttachment = null
     meetingOpen = false
+    mailOpen = false
     chatOpen = false
     if (graph.safeIo { pages.page(id) } == null) {
       Toast.makeText(graph.app, "หน้านี้ถูกลบไปแล้ว", Toast.LENGTH_SHORT).show()
@@ -397,6 +411,7 @@ fun MainShell(
     openPageIsNew = false
     openAttachment = null
     meetingOpen = false
+    mailOpen = false
     chatOpen = false
     llmFromChat = false
     settingsPage.value = SettingsPage.PC_CONNECT
@@ -414,6 +429,7 @@ fun MainShell(
     openPageIsNew = false
     openAttachment = null
     meetingOpen = false
+    mailOpen = false
     chatOpen = false
     graph.pcConnect.refreshState()
     graph.a2aTasks.requestApprovalOpen(target.taskId, target.approvalId)
@@ -431,6 +447,7 @@ fun MainShell(
     openPageIsNew = false
     openAttachment = null
     meetingOpen = false
+    mailOpen = false
     chatOpen = false
     graph.pcConnect.refreshState()
     a2aOpen = true
@@ -447,6 +464,7 @@ fun MainShell(
     openPageIsNew = false
     openAttachment = null
     meetingOpen = false
+    mailOpen = false
     askPage = null
     val answers = graph.safeIo {
       agents.select(AgentStore.DIARY)
@@ -485,6 +503,7 @@ fun MainShell(
     openPageIsNew = false
     openAttachment = null
     meetingOpen = false
+    mailOpen = false
     chatOpen = true // the chat takes it from there
   }
   val openDay = { d: String ->
@@ -493,13 +512,14 @@ fun MainShell(
     openPageIsNew = false
     openAttachment = null
     meetingOpen = false
+    mailOpen = false
     chatOpen = false
     timelineDay = d
     notesSub = NotesSub.TIMELINE
     tab = TAB_NOTES
   }
 
-  val showTabs = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && openAttachment == null && !meetingOpen
+  val showTabs = !plusOpen && !modelsOpen && !settingsOpen && !a2aOpen && editingTaskId == null && openPageId == null && openAttachment == null && !meetingOpen && !mailOpen
   val contentModifier = if (showTabs && tab == TAB_PLAN) {
     Modifier.fillMaxSize()
   } else {
@@ -518,6 +538,7 @@ fun MainShell(
           { modelsOpen = true },
           onProfileChanged,
           onLlmBack = { if (llmFromChat) closeSettings() else settingsPage.value = SettingsPage.MAIN },
+          onHabitsBack = { if (habitsFromPlan) closeSettings() else settingsPage.value = SettingsPage.MAIN },
           onClose = closeSettings,
           onOpenMyData = { closeSettings(); switchTab(TAB_NOTES); notesSub = NotesSub.MEMORY },
           onOpenPlus = { plusOpen = true },
@@ -623,6 +644,12 @@ fun MainShell(
           onOpenPage = { id -> meetingOpen = false; openPageIsNew = false; openPageId = id; pagesVersion++ },
           onBack = { meetingOpen = false; pagesVersion++ },
         )
+        mailOpen -> MailDayHost(
+          graph = graph,
+          onOpenTask = { editingTaskId = it },
+          onTasksChanged = { tasksVersion++ },
+          onBack = { mailOpen = false },
+        )
         else -> {
           tabStateHolder.SaveableStateProvider(tab) {
             when (tab) {
@@ -667,6 +694,8 @@ fun MainShell(
                   onOpenBoard = { switchTab(TAB_FOLLOW) },
                   onOpenCalendar = { planView = PlanView.CALENDAR.name; switchTab(TAB_PLAN) },
                   onOpenTask = { editingTaskId = it },
+                  onOpenMail = { mailOpen = true },
+                  onTasksChanged = { tasksVersion++ },
                 )
               }
               TAB_PLAN -> PlanTab(
@@ -681,7 +710,13 @@ fun MainShell(
                   }
                 },
                 onAddTask = { editingTaskId = NEW_TASK },
+                onEditTask = { editingTaskId = it },
                 onTasksChanged = { tasksVersion++ },
+                onOpenHabitSetup = {
+                  habitsFromPlan = true
+                  settingsPage.value = SettingsPage.HABITS
+                  settingsOpen = true
+                },
                 contentPadding = TabPadding,
               )
               else -> FollowTab(
@@ -714,7 +749,7 @@ fun MainShell(
       }
       // the sheet floats over the tab; another full-screen page (settings from the model chip, A2A, plus) takes over from it
       // a full-screen page (settings, models, A2A, plus) takes over from the sheet, the page-pinned one too
-      if (chatOpen && openAttachment == null && (showTabs || (askPage != null && !settingsOpen && !modelsOpen && !a2aOpen && !plusOpen && !meetingOpen))) {
+      if (chatOpen && openAttachment == null && (showTabs || (askPage != null && !settingsOpen && !modelsOpen && !a2aOpen && !plusOpen && !meetingOpen && !mailOpen))) {
         AskHakuSheet(onClose = { chatOpen = false }) {
           ChatTab(
             graph = graph,
@@ -778,17 +813,18 @@ private fun SettingsTab(
   onOpenModels: () -> Unit,
   onProfileChanged: (ProfileRecord) -> Unit,
   onLlmBack: () -> Unit,
+  onHabitsBack: () -> Unit,
   onClose: () -> Unit,
   onOpenMyData: () -> Unit,
   onOpenPlus: () -> Unit,
 ) {
   val scope = rememberCoroutineScope()
   var state by remember { mutableStateOf<SettingsUiState?>(null) }
-  val dl by graph.downloader.state.collectAsState()
+  val finishedChat by graph.downloader.finishedChat.collectAsState()
   val imp by graph.importer.state.collectAsState()
 
-  LaunchedEffect(dl?.done, imp?.done) {
-    val choice = dl?.takeIf { it.done }?.choice
+  LaunchedEffect(finishedChat, imp?.done) {
+    val choice = finishedChat
     val imported = imp?.takeIf { it.done }?.fileName
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
     val nanoStatus = activeNanoStatus(graph)
@@ -843,7 +879,13 @@ private fun SettingsTab(
   }
   val capturePermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { startCapture() }
   var page by pageState
-  BackHandler(enabled = page != SettingsPage.MAIN) { if (page == SettingsPage.LLM) onLlmBack() else page = SettingsPage.MAIN }
+  BackHandler(enabled = page != SettingsPage.MAIN) {
+    when (page) {
+      SettingsPage.LLM -> onLlmBack()
+      SettingsPage.HABITS -> onHabitsBack()
+      else -> page = SettingsPage.MAIN
+    }
+  }
   when (page) {
     SettingsPage.EXTENSIONS -> return ExtensionsTab(graph) { page = SettingsPage.MAIN }
     SettingsPage.LLM -> return LlmSettingsHost(graph, onOpenModels, onLlmBack)
@@ -862,6 +904,7 @@ private fun SettingsTab(
     )
     SettingsPage.NOTIFICATION_APPS -> return NotificationAppsHost(graph, activity, notifOn) { page = SettingsPage.MAIN }
     SettingsPage.BACKUP -> return BackupHost(graph, activity) { page = SettingsPage.MAIN }
+    SettingsPage.HABITS -> return HabitHost(graph, onHabitsBack)
     SettingsPage.MAIN, SettingsPage.STYLE, SettingsPage.BRIEF -> Unit
   }
 
@@ -923,6 +966,7 @@ private fun SettingsTab(
     onOpenLicenses = { page = SettingsPage.LICENSES },
     onOpenStyle = { page = SettingsPage.STYLE },
     onOpenBrief = { page = SettingsPage.BRIEF },
+    onOpenHabits = { page = SettingsPage.HABITS },
     onOpenMyData = onOpenMyData,
     onOpenBackup = { page = SettingsPage.BACKUP },
     onOpenPlus = onOpenPlus,
@@ -954,7 +998,7 @@ private fun SettingsTab(
 
 private val CAPTURE_KINDS = listOf(PermissionKind.LOCATION, PermissionKind.ACTIVITY, PermissionKind.CALENDAR)
 
-private enum class SettingsPage { MAIN, STYLE, BRIEF, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, PC_CONNECT, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS, BACKUP }
+private enum class SettingsPage { MAIN, STYLE, BRIEF, HABITS, EXTENSIONS, AUDIT, INSPECTOR, EXTERNAL_AI, PC_CONNECT, HEALTH, PRIVACY, LICENSES, LLM, NOTIFICATION_APPS, BACKUP }
 
 /** P5.8: one switch per chat app, each saved at once. The listener reads the same store. */
 @Composable
@@ -1213,22 +1257,33 @@ private fun ModelManagerTab(
 ) {
   val scope = rememberCoroutineScope()
   val dl by graph.downloader.state.collectAsState()
+  val dlQueued by graph.downloader.queued.collectAsState()
+  val dlErrors by graph.downloader.errors.collectAsState()
   val imp by graph.importer.state.collectAsState()
   val nano by graph.nanoAvailability.state.collectAsState()
+  val nanoHasCollector by graph.nanoAvailability.hasCollector.collectAsState()
   var state by remember { mutableStateOf<ModelManagerUiState?>(null) }
   var message by remember { mutableStateOf<String?>(null) }
   var ask by remember { mutableStateOf<DownloadAsk?>(null) }
 
-  suspend fun refresh(activateChoice: ModelChoice? = null, activateImport: String? = null, activateNano: Boolean = false) {
+  suspend fun refresh(
+    activateChoice: ModelChoice? = null,
+    activateImport: String? = null,
+    activateNano: Boolean = false,
+    forceRefreshNano: Boolean = false,
+  ) {
     val ram = graph.ramGb()
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
-    val nanoStatus = graph.nanoStatus()
+    val nanoStatus = graph.nanoStatus(forceRefresh = forceRefreshNano)
     val nanoInput = graph.nanoAvailability.state.value.let {
       if (it.status == nanoStatus) it else it.copy(status = nanoStatus)
     }
     val currentDl = graph.downloader.state.value
-    val dlInput = currentDl?.let { DownloadProgressInput(it.choice, it.fraction, it.paused, it.done, it.error) }
+    val dlInput = currentDl?.let { DownloadProgressInput(it.choice, it.fraction, it.paused, it.done, error = null) }
+    val currentQueued = graph.downloader.queued.value
+    val currentErrors = graph.downloader.errors.value
     val currentImp = graph.importer.state.value
+    val nanoOwned = graph.nanoAvailability.hasCollector.value
     graph.safeIo {
       if (activateChoice != null) modelManager.activateIfNoneReady(ActiveModel.Catalog(activateChoice), installed, nanoStatus)
       if (activateImport != null) modelManager.activateIfNoneReady(ActiveModel.Imported(activateImport), installed, nanoStatus)
@@ -1239,12 +1294,37 @@ private fun ModelManagerTab(
         download = dlInput,
         importingFileName = currentImp?.takeIf { !it.done && it.error == null }?.fileName,
         importFraction = currentImp?.takeIf { !it.done && it.error == null }?.fraction ?: 0f,
-        message = message ?: currentImp?.error ?: currentDl?.error ?: nanoInput.error,
+        message = message ?: currentImp?.error ?: nanoInput.error,
         geminiNano = nanoInput,
+        queued = currentQueued,
+        downloadErrors = currentErrors,
+        nanoOwnedByHaku = nanoOwned,
       ) to profile.load()
     }?.let { (ui, rec) ->
       state = ui
       onProfileChanged(rec)
+    }
+  }
+
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  DisposableEffect(lifecycle) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        scope.launch { refresh(forceRefreshNano = true) }
+      }
+    }
+    lifecycle.addObserver(observer)
+    onDispose { lifecycle.removeObserver(observer) }
+  }
+
+  LaunchedEffect(nano.status, nanoHasCollector) {
+    if (nano.status == GeminiNanoStatus.DOWNLOADING && !nanoHasCollector) {
+      while (true) {
+        kotlinx.coroutines.delay(3_000L)
+        val updated = graph.nanoStatus(forceRefresh = true)
+        refresh()
+        if (updated != GeminiNanoStatus.DOWNLOADING) break
+      }
     }
   }
 
@@ -1273,14 +1353,25 @@ private fun ModelManagerTab(
     )
   }
 
-  LaunchedEffect(dl?.choice, dl?.paused, dl?.done, dl?.error) {
-    val current = dl
-    if (current?.error != null) {
-      message = current.error
-      Toast.makeText(activity, "ดาวน์โหลดหยุด: ${current.error}", Toast.LENGTH_LONG).show()
-      graph.downloader.clearError()
+  var lastSeenErrors by remember { mutableStateOf<Map<ModelChoice, String>>(emptyMap()) }
+  LaunchedEffect(dlErrors) {
+    val newError = dlErrors.entries.firstOrNull { (k, v) -> lastSeenErrors[k] != v }?.value
+    lastSeenErrors = dlErrors
+    if (newError != null) {
+      Toast.makeText(activity, "ดาวน์โหลดหยุด: $newError", Toast.LENGTH_LONG).show()
     }
-    refresh(activateChoice = current?.takeIf { it.done }?.choice)
+    refresh()
+  }
+
+  var prevDlChoice by remember { mutableStateOf<ModelChoice?>(null) }
+  LaunchedEffect(dl?.choice, dl?.paused, dl?.done, dlQueued) {
+    val current = dl
+    val finishedChoice = current?.takeIf { it.done }?.choice
+      ?: prevDlChoice?.takeIf { prev ->
+        prev != current?.choice && withContext(Dispatchers.IO) { graph.downloader.file(prev).exists() }
+      }
+    prevDlChoice = current?.choice
+    refresh(activateChoice = finishedChoice)
   }
 
   LaunchedEffect(dl?.fraction) {
@@ -1314,9 +1405,9 @@ private fun ModelManagerTab(
     state = state?.copy(importingFileName = current.fileName, importFraction = current.fraction)
   }
 
-  fun clearErrors() {
+  fun clearErrors(choice: ModelChoice? = null) {
     message = null
-    graph.downloader.clearError()
+    if (choice != null) graph.downloader.clearError(choice) else graph.downloader.clearError()
     graph.importer.clearError()
     graph.nanoAvailability.clearError()
   }
@@ -1332,14 +1423,9 @@ private fun ModelManagerTab(
 
   val s = state ?: return
   fun startDownload(choice: ModelChoice, allowMetered: Boolean) {
-    clearErrors()
-    if (!graph.downloader.start(choice, allowMetered)) {
-      message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT
-      state = s.copy(message = ModelManagerPresenter.BUSY_DOWNLOAD_TEXT)
-      Toast.makeText(activity, ModelManagerPresenter.BUSY_DOWNLOAD_TEXT, Toast.LENGTH_SHORT).show()
-    } else {
-      scope.launch { refresh() }
-    }
+    clearErrors(choice)
+    graph.downloader.start(choice, allowMetered)
+    scope.launch { refresh() }
   }
   DownloadConfirmDialog(ask, onConfirm = { choice, allowMetered -> ask = null; startDownload(choice, allowMetered) }, onDismiss = { ask = null })
   ModelManagerScreen(
@@ -1348,10 +1434,14 @@ private fun ModelManagerTab(
     onDownload = { choice -> ask = DownloadAsk(choice, isMeteredNetwork(activity)) },
     onPauseResume = { choice, pause ->
       when {
-        pause -> graph.downloader.pause()
+        pause -> graph.downloader.pause(choice)
         isMeteredNetwork(activity) -> ask = DownloadAsk(choice, metered = true)
         else -> startDownload(choice, allowMetered = false)
       }
+    },
+    onCancelQueue = { choice ->
+      graph.downloader.cancelQueued(choice)
+      scope.launch { refresh() }
     },
     onSetActive = { target ->
       clearErrors()
@@ -1359,11 +1449,23 @@ private fun ModelManagerTab(
         val ram = graph.ramGb()
         val installed = withContext(Dispatchers.IO) { graph.installedModels() }
         val currentDl = graph.downloader.state.value
-        val dlInput = currentDl?.let { DownloadProgressInput(it.choice, it.fraction, it.paused, it.done, it.error) }
-        val nanoInput = graph.nanoAvailability.state.value
+        val dlInput = currentDl?.let { DownloadProgressInput(it.choice, it.fraction, it.paused, it.done, error = null) }
+        val nanoStatus = graph.nanoStatus()
+        val nanoInput = graph.nanoAvailability.state.value.let {
+          if (it.status == nanoStatus) it else it.copy(status = nanoStatus)
+        }
         if (target == ActiveModel.GeminiNano) graph.warmth.stop()
         graph.safeIo {
-          modelManager.setActive(target, ram, installed, dlInput, nanoInput) to profile.load()
+          modelManager.setActive(
+            target = target,
+            ramGb = ram,
+            installed = installed,
+            download = dlInput,
+            geminiNano = nanoInput,
+            queued = graph.downloader.queued.value,
+            downloadErrors = graph.downloader.errors.value,
+            nanoOwnedByHaku = graph.nanoAvailability.hasCollector.value,
+          ) to profile.load()
         }?.let { (ui, rec) ->
           state = ui
           onProfileChanged(rec)
@@ -1371,7 +1473,7 @@ private fun ModelManagerTab(
       }
     },
     onDelete = { card ->
-      clearErrors()
+      clearErrors(card.choice)
       scope.launch {
         val choice = card.choice
         if (choice != null) graph.downloader.delete(choice) else if (!card.isBuiltInSystem) graph.importer.delete(card.fileName)
@@ -1386,10 +1488,22 @@ private fun ModelManagerTab(
         val ram = graph.ramGb()
         val installed = withContext(Dispatchers.IO) { graph.installedModels() }
         val currentDl = graph.downloader.state.value
-        val dlInput = currentDl?.let { DownloadProgressInput(it.choice, it.fraction, it.paused, it.done, it.error) }
-        val nanoInput = graph.nanoAvailability.state.value
+        val dlInput = currentDl?.let { DownloadProgressInput(it.choice, it.fraction, it.paused, it.done, error = null) }
+        val nanoStatus = graph.nanoStatus()
+        val nanoInput = graph.nanoAvailability.state.value.let {
+          if (it.status == nanoStatus) it else it.copy(status = nanoStatus)
+        }
         graph.safeIo {
-          modelManager.deleteModel(card.ref, ram, installed, dlInput, nanoInput) to profile.load()
+          modelManager.deleteModel(
+            deleted = card.ref,
+            ramGb = ram,
+            installedAfterDelete = installed,
+            download = dlInput,
+            geminiNano = nanoInput,
+            queued = graph.downloader.queued.value,
+            downloadErrors = graph.downloader.errors.value,
+            nanoOwnedByHaku = graph.nanoAvailability.hasCollector.value,
+          ) to profile.load()
         }?.let { (ui, rec) ->
           state = ui
           onProfileChanged(rec)
@@ -1421,6 +1535,8 @@ private fun HomeTab(
   onOpenBoard: () -> Unit,
   onOpenCalendar: () -> Unit,
   onOpenTask: (String) -> Unit,
+  onOpenMail: () -> Unit = {},
+  onTasksChanged: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -1498,6 +1614,7 @@ private fun HomeTab(
         inviteVersion++
       }
     },
+    mailCard = { MailCard(graph, resumes, onOpenAll = onOpenMail, onOpenTask = onOpenTask, onTasksChanged = onTasksChanged) },
   )
 }
 
@@ -1507,6 +1624,7 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
   var initial by remember(id) { mutableStateOf<TaskDraft?>(null) }
   var ready by remember(id) { mutableStateOf(isNew) }
   var reply by remember(id) { mutableStateOf(TaskReplyState()) }
+  var assigneeEmail by remember(id) { mutableStateOf<String?>(null) }
   val offersVersion by graph.offersVersion.collectAsState()
   suspend fun reloadReply() {
     reply = TaskReplyState.of(graph.safeIo { tasksPresenter.draftOf(id) })
@@ -1515,7 +1633,9 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
     if (!isNew) {
       // the form is read once; a reply arriving later only refreshes the reply part, so typing is never wiped
       if (!ready) {
-        initial = graph.safeIo { tasksPresenter.draftOf(id) }
+        val loaded = graph.safeIo { tasksPresenter.draftOf(id) to appointmentInvites.emailFor(id) }
+        initial = loaded?.first
+        assigneeEmail = loaded?.second
         if (initial == null) { onBack(); return@LaunchedEffect } // deleted since the widget drew it: back out, not a blank form
         reply = TaskReplyState.of(initial)
       } else {
@@ -1584,9 +1704,30 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
         sentOk(saved) { launchShareText(context, TaskRules.withStoredCode(body, draft.code, saved?.code)) }
       }
     },
+    assigneeEmail = assigneeEmail,
+    onSendMail = assigneeEmail?.let { email ->
+      { draft, body ->
+        scope.launch {
+          val saved = graph.safeIo { tasksPresenter.recordSent(taskId, draft, channel = "MAIL", appPackage = "mail") }
+          val sentBody = TaskRules.withStoredCode(body, draft.code, saved?.code)
+          val storedCode = saved?.code ?: draft.code.orEmpty()
+          val baseTitle = saved?.title ?: draft.title.trim()
+          val subject = if (storedCode.isNotBlank()) "$baseTitle [$storedCode]" else baseTitle
+          sentOk(saved) { launchMail(context, email, subject, sentBody) }
+        }
+      }
+    },
     // a reply to the assignee's reply only opens the composer: the task (reply, status) is left as it is
-    onSendReply = { channel, phone, body ->
-      if (channel == "LINE") launchShareText(context, body) else launchSmsOrRcs(context, phone.orEmpty(), body)
+    onSendReply = { channel, target, body ->
+      when {
+        channel == "MAIL" || channel == "อีเมล" -> {
+          val title = initial?.title?.trim().orEmpty()
+          val codeSuffix = initial?.code?.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()
+          launchMail(context, target ?: assigneeEmail.orEmpty(), "$title$codeSuffix", body)
+        }
+        channel == "LINE" -> launchShareText(context, body)
+        else -> launchSmsOrRcs(context, target.orEmpty(), body)
+      }
     },
     onClearReply = if (isNew) null else ({
       scope.launch {
@@ -1767,10 +1908,10 @@ private fun ChatTab(
       if (graph.llmSettings.load().loadPolicy == ModelLoadPolicy.ON_CHAT_OPEN) graph.warmth.stop()
     }
   }
-  val dl by graph.downloader.state.collectAsState()
+  val finishedChat by graph.downloader.finishedChat.collectAsState()
   val imp by graph.importer.state.collectAsState()
-  LaunchedEffect(dl?.done, imp?.done) {
-    val choice = dl?.takeIf { it.done }?.choice
+  LaunchedEffect(finishedChat, imp?.done) {
+    val choice = finishedChat
     val imported = imp?.takeIf { it.done }?.fileName
     val installed = withContext(Dispatchers.IO) { graph.installedModels() }
     val nanoStatus = activeNanoStatus(graph)

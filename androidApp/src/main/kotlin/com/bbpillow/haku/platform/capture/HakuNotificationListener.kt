@@ -7,6 +7,9 @@ import androidx.core.app.NotificationCompat
 import com.bbpillow.haku.capture.notification.NotificationAppointmentRule
 import com.bbpillow.haku.capture.notification.NotificationApps
 import com.bbpillow.haku.capture.notification.NotificationTextEvent
+import com.bbpillow.haku.mail.ImportantMailDraft
+import com.bbpillow.haku.mail.ImportantMailInput
+import com.bbpillow.haku.mail.ImportantMailRule
 import com.bbpillow.haku.platform.NotificationAppsPrefs
 import com.bbpillow.haku.platform.notify.AppointmentOfferHooks
 import com.bbpillow.haku.platform.notify.TaskNotificationHooks
@@ -18,6 +21,11 @@ import java.util.TimeZone
 /** Seam between the notification listener and the work-cue staging store; set in `HakuApplication.onCreate`. */
 object WorkCueNotificationHooks {
   @Volatile var onCue: ((NotificationCueDraft) -> Unit)? = null
+}
+
+/** Seam between the notification listener and the important-mail store; set in `HakuApplication.onCreate`. */
+object ImportantMailHooks {
+  @Volatile var onMail: ((ImportantMailDraft) -> Unit)? = null
 }
 
 /**
@@ -50,9 +58,21 @@ class HakuNotificationListener : NotificationListenerService() {
     val tzOffsetMinutes = TimeZone.getDefault().getOffset(postedUtcMs) / 60_000
     val appMeta = NotificationApps.ALL.firstOrNull { it.packageName == sbn.packageName }
     val appName = appMeta?.name
-    if (appMeta?.isMail != true) {
-      TaskNotificationHooks.onNotification?.invoke(TaskNotificationInput(sbn.packageName, appName ?: sbn.packageName, title, body, postedUtcMs))
+    val bigText = if (appMeta?.isMail == true) {
+      extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+    } else {
+      null
     }
+    val taskBody = if (appMeta?.isMail == true) {
+      when {
+        bigText == null -> body
+        bigText.contains(body) -> bigText
+        else -> "$body\n$bigText"
+      }
+    } else {
+      body
+    }
+    TaskNotificationHooks.onNotification?.invoke(TaskNotificationInput(sbn.packageName, appName ?: sbn.packageName, title, taskBody, postedUtcMs))
     NotificationWorkRule.extract(
       packageName = sbn.packageName,
       appName = appName ?: sbn.packageName,
@@ -61,6 +81,19 @@ class HakuNotificationListener : NotificationListenerService() {
       postedUtcMs = postedUtcMs,
       tzOffsetMinutes = tzOffsetMinutes,
     )?.let { draft -> WorkCueNotificationHooks.onCue?.invoke(draft) }
+    if (appMeta?.isMail == true) {
+      ImportantMailRule.extract(
+        ImportantMailInput(
+          packageName = sbn.packageName,
+          appName = appName ?: sbn.packageName,
+          sender = title,
+          subject = body,
+          preview = bigText,
+          postedUtcMs = postedUtcMs,
+          tzOffsetMinutes = tzOffsetMinutes,
+        ),
+      )?.let { draft -> ImportantMailHooks.onMail?.invoke(draft) }
+    }
     if (appMeta?.isMail != true) {
       rule.offer(event, tzOffsetMinutes)?.let { AppointmentOfferHooks.onOffer?.invoke(it, appName) }
     }
