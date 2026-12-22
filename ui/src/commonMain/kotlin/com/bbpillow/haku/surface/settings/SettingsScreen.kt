@@ -93,9 +93,9 @@ fun SettingsScreen(
     )
     // P5.8: the reason is on screen before the system page opens (Play prominent disclosure, PDPA s.23)
     NavRow(
-      HakuIcons.File, "อ่านนัดจากแจ้งเตือนแชท",
+      HakuIcons.File, "อ่านนัดและเมลจากแจ้งเตือน",
       (if (notificationAccessOn) "สิทธิ์ระบบเปิดอยู่ · " else "สิทธิ์ระบบปิดอยู่ · ") +
-        "เลือกได้ทีละแอป อ่านเฉพาะข้อความที่ดูเหมือนนัด กรองในเครื่อง ไม่เก็บข้อความแชท · งานที่มอบหมายเก็บเฉพาะคำตอบที่มี #งาน หรือชื่อผู้รับ",
+        "เลือกได้ทีละแอป อ่านเฉพาะข้อความที่ดูเหมือนนัด กรองในเครื่อง ไม่เก็บข้อความแชท · เมลเก็บหัวเรื่องและช่วงต้นไม่เกิน 7 วัน · งานที่มอบหมายเก็บเฉพาะคำตอบที่มี #งาน หรือชื่อผู้รับ",
       onOpenNotificationAccess,
     )
     NavRow(HakuIcons.Spark, "ความพร้อม (Health Connect)", "ปิดไว้ทั้งหมดจนกว่าคุณจะเปิดทีละชนิด", onOpenHealth)

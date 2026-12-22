@@ -97,5 +97,10 @@
       android:name=".McpDebugReceiver"
       android:exported="true"
       android:permission="android.permission.DUMP" />
+    <!-- Made-up mails: seed, report, clean, logcat tag HakuMailTest -->
+    <receiver
+      android:name=".MailDebugReceiver"
+      android:exported="true"
+      android:permission="android.permission.DUMP" />
   </application>
 </manifest>

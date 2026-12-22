@@ -53,7 +53,7 @@ fun NotificationAppsScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackTitle("แจ้งเตือนจากแอปแชท", onBack)
+    BackTitle("แจ้งเตือนจากแชทและเมล", onBack)
 
     SurfaceCard(Modifier.fillMaxWidth()) {
       Row(
