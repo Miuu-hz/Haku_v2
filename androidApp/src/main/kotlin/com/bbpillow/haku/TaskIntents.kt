@@ -52,7 +52,8 @@ internal fun readPickedContact(context: Context, uri: Uri?): Pair<String, String
 /** Name and email address of the contact email the picker returned; null when it cannot be read. Never logged. */
 internal fun readPickedEmail(context: Context, uri: Uri?): Pair<String, String?>? {
   uri ?: return null
-  val columns = arrayOf(ContactsContract.CommonDataKinds.Email.DISPLAY_NAME, ContactsContract.CommonDataKinds.Email.ADDRESS)
+  // Email.DISPLAY_NAME is data4 (the label inside "Name <addr>"), usually empty: read the contact's name instead
+  val columns = arrayOf(ContactsContract.Contacts.DISPLAY_NAME, ContactsContract.CommonDataKinds.Email.ADDRESS)
   return runCatching {
     context.contentResolver.query(uri, columns, null, null, null)?.use { c ->
       if (c.moveToFirst()) (c.getString(0) ?: "") to c.getString(1) else null
