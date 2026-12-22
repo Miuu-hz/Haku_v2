@@ -46,6 +46,7 @@ object CalendarWriter {
     startUtcMs: Long,
     endUtcMs: Long,
     allDay: Boolean = false,
+    location: String? = null,
   ): Long? {
     if (!canWrite(context)) return null
     return try {
@@ -79,6 +80,10 @@ object CalendarWriter {
       val eventValues = ContentValues().apply {
         put(CalendarContract.Events.CALENDAR_ID, calendarId)
         put(CalendarContract.Events.TITLE, title)
+        val cleanLocation = location?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanLocation != null) {
+          put(CalendarContract.Events.EVENT_LOCATION, cleanLocation)
+        }
         if (allDay) {
           val tz = TimeZone.getDefault()
           val startOffset = tz.getOffset(startUtcMs)

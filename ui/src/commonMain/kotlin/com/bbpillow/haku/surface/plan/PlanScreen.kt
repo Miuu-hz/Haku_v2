@@ -85,6 +85,7 @@ fun PlanScreen(
   onToggleDone: (String) -> Unit,
   onOpenTask: (String) -> Unit,
   onAddTask: () -> Unit,
+  onAddAppointment: () -> Unit = {},
   onChangeWeek: (Int) -> Unit,
   modifier: Modifier = Modifier,
   initialView: PlanView = PlanView.TABLE,
@@ -159,15 +160,26 @@ fun PlanScreen(
               modifier = Modifier.widthIn(max = 360.dp),
             )
           }
-          CapsuleButton("+ เพิ่มงาน", onAddTask)
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            if (view == PlanView.CALENDAR) {
+              CapsuleButton("+ เพิ่มนัด", onAddAppointment, outline = true)
+            }
+            CapsuleButton("+ เพิ่มงาน", onAddTask)
+          }
         }
       } else {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           ScreenTitle("แผน", Modifier.weight(1f))
+          if (view == PlanView.CALENDAR) {
+            CapsuleButton("+ เพิ่มนัด", onAddAppointment, outline = true)
+          }
           CapsuleButton("+ เพิ่มงาน", onAddTask)
         }
 

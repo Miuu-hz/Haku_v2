@@ -1,6 +1,9 @@
 package com.bbpillow.haku
 
+import android.Manifest
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
@@ -20,6 +23,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.bbpillow.haku.goal.HabitDay
 import com.bbpillow.haku.goal.HabitOfDay
 import com.bbpillow.haku.platform.signals.CalendarReader
+import com.bbpillow.haku.platform.signals.CalendarWriter
+import com.bbpillow.haku.surface.plan.AddAppointmentDialog
+import com.bbpillow.haku.surface.plan.AppointmentImportance
+import com.bbpillow.haku.surface.plan.NewAppointment
+import com.bbpillow.haku.surface.plan.NewAppointmentDraft
 import com.bbpillow.haku.surface.plan.PlanCalendarMode
 import com.bbpillow.haku.surface.plan.PlanMonthUiState
 import com.bbpillow.haku.surface.plan.PlanScreen
@@ -64,6 +72,11 @@ internal fun PlanTab(
   val decisionsHandler = rememberOfferDecisionHandler(graph)
   var snoozeVersion by remember { mutableIntStateOf(0) }
   var habitsVersion by remember { mutableIntStateOf(0) }
+  var calendarVersion by remember { mutableIntStateOf(0) }
+  var addDraft by remember { mutableStateOf<NewAppointmentDraft?>(null) }
+  var addConflict by remember { mutableStateOf<String?>(null) }
+  var savingAppointment by remember { mutableStateOf(false) }
+  var pendingSaveAfterPermission by remember { mutableStateOf(false) }
   var resumes by remember { mutableIntStateOf(0) }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   DisposableEffect(lifecycle) {
@@ -79,7 +92,7 @@ internal fun PlanTab(
     decisionsHandler.message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
   }
 
-  LaunchedEffect(tasksVersion, weekOffset, monthOffset, calendarMode, offersVersion, snoozeVersion, habitsVersion, resumes) {
+  LaunchedEffect(tasksVersion, weekOffset, monthOffset, calendarMode, offersVersion, snoozeVersion, habitsVersion, calendarVersion, resumes) {
     val now = System.currentTimeMillis()
     val today = graph.today(now)
     val loaded = graph.safeIo {
@@ -95,6 +108,77 @@ internal fun PlanTab(
     weekState = loaded.week
     monthState = loaded.month
     todayHabits = loaded.todayHabits
+  }
+
+  val activeDraft = addDraft
+  LaunchedEffect(activeDraft?.day, activeDraft?.allDay, activeDraft?.startMinute, activeDraft?.endMinute) {
+    if (activeDraft == null || activeDraft.allDay || activeDraft.endMinute <= activeDraft.startMinute) {
+      addConflict = null
+      return@LaunchedEffect
+    }
+    val range = NewAppointment.toUtcRange(activeDraft, graph.tzOffsetMinutes)
+    if (range == null) {
+      addConflict = null
+      return@LaunchedEffect
+    }
+    addConflict = withContext(Dispatchers.IO) {
+      runCatching { CalendarWriter.conflictLine(
+        context = appContext,
+        startUtcMs = range.startUtcMs,
+        endUtcMs = range.endUtcMs,
+        tzOffsetMinutes = graph.tzOffsetMinutes,
+        allDay = false,
+      ) }.getOrNull()
+    }
+  }
+
+  val performSaveAppointment: (NewAppointmentDraft) -> Unit = { draft ->
+    if (!savingAppointment) {
+      val range = NewAppointment.toUtcRange(draft, graph.tzOffsetMinutes)
+      if (range != null) {
+        val cleanTitle = draft.title.trim()
+        val cleanLocation = draft.location.trim().takeIf { it.isNotEmpty() }
+        savingAppointment = true
+        scope.launch {
+          try {
+            val eventId = withContext(Dispatchers.IO) {
+              CalendarWriter.insert(
+                context = appContext,
+                title = cleanTitle,
+                startUtcMs = range.startUtcMs,
+                endUtcMs = range.endUtcMs,
+                allDay = draft.allDay,
+                location = cleanLocation,
+              )
+            }
+            if (eventId == null) {
+              Toast.makeText(context, "เพิ่มนัดไม่สำเร็จ ไม่พบปฏิทินที่เขียนได้", Toast.LENGTH_SHORT).show()
+            } else {
+              if (draft.importance != AppointmentImportance.NORMAL) {
+                graph.safeIo { appointmentImportance.set(eventId.toString(), draft.importance) }
+              }
+              addDraft = null
+              addConflict = null
+              calendarVersion++
+              Toast.makeText(context, "เพิ่มนัดแล้ว", Toast.LENGTH_SHORT).show()
+            }
+          } finally {
+            savingAppointment = false
+          }
+        }
+      }
+    }
+  }
+
+  val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    if (!pendingSaveAfterPermission) return@rememberLauncherForActivityResult
+    pendingSaveAfterPermission = false
+    val draft = addDraft
+    if (CalendarWriter.canWrite(context) && draft != null) {
+      performSaveAppointment(draft)
+    } else {
+      Toast.makeText(context, "ต้องอนุญาตปฏิทินก่อนจึงเพิ่มนัดได้", Toast.LENGTH_SHORT).show()
+    }
   }
 
   val toggleHabit: (String, String) -> Unit = { habitId, day ->
@@ -122,6 +206,13 @@ internal fun PlanTab(
     },
     onOpenTask = onOpenTask,
     onAddTask = onAddTask,
+    onAddAppointment = {
+      val now = System.currentTimeMillis()
+      val today = graph.today(now)
+      val defaultDay = NewAppointment.defaultDay(ws.days.map { it.day }, today)
+      addConflict = null
+      addDraft = NewAppointment.defaultDraft(defaultDay, today, now, graph.tzOffsetMinutes)
+    },
     onChangeWeek = { next ->
       focusedDay = null
       weekOffset = next
@@ -187,4 +278,27 @@ internal fun PlanTab(
     },
     contentPadding = contentPadding,
   )
+
+  addDraft?.let { draft ->
+    AddAppointmentDialog(
+      draft = draft,
+      onDraftChange = { addDraft = it },
+      conflictText = addConflict,
+      saving = savingAppointment,
+      onSave = {
+        if (CalendarWriter.canWrite(context)) {
+          performSaveAppointment(draft)
+        } else {
+          pendingSaveAfterPermission = true
+          calendarPermission.launch(
+            arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR),
+          )
+        }
+      },
+      onDismiss = {
+        addDraft = null
+        addConflict = null
+      },
+    )
+  }
 }
