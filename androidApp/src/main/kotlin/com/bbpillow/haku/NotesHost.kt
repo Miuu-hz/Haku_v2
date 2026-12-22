@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,8 +83,13 @@ internal fun NotesTab(
   meetingState: MeetingRecorderUiState? = null,
 ) {
   var returnToDiaryDays by rememberSaveable { mutableStateOf(false) }
+  // the menu and the day list keep their scroll (and open categories) while a sub-page covers them
+  val subPages = rememberSaveableStateHolder()
   LaunchedEffect(sub) {
-    if (sub == null) returnToDiaryDays = false
+    if (sub == null) {
+      returnToDiaryDays = false
+      subPages.removeState(NotesSub.DIARY_DAYS)
+    }
   }
   val closeTimeline: () -> Unit = {
     if (returnToDiaryDays) {
@@ -172,16 +178,18 @@ internal fun NotesTab(
   when (sub) {
     NotesSub.DIARY_DAYS -> {
       val ds = diaryDaysState ?: return
-      DiaryDaysScreen(
-        days = ds.days,
-        onOpenDay = { day ->
-          returnToDiaryDays = true
-          onTimelineDay(day)
-          onOpenSub(NotesSub.TIMELINE)
-        },
-        onBack = onCloseSub,
-        contentPadding = contentPadding,
-      )
+      subPages.SaveableStateProvider(NotesSub.DIARY_DAYS) {
+        DiaryDaysScreen(
+          days = ds.days,
+          onOpenDay = { day ->
+            returnToDiaryDays = true
+            onTimelineDay(day)
+            onOpenSub(NotesSub.TIMELINE)
+          },
+          onBack = onCloseSub,
+          contentPadding = contentPadding,
+        )
+      }
       return
     }
     NotesSub.TIMELINE -> {
@@ -236,64 +244,66 @@ internal fun NotesTab(
     }
   }
   Box(Modifier.fillMaxSize()) {
-  WorkspaceScreen(
-    state = s,
-    query = query,
-    onQueryChange = { query = it },
-    contentMatchIds = contentMatchIds,
-    // today = the JOURNAL page (one per day, made on first open); the diary timeline stays under "บันทึกประจำวัน"
-    onOpenTodayTimeline = {
-      scope.launch {
-        val now = System.currentTimeMillis()
-        val id = graph.safeIo { HakuBlocks.openJournal(pages, graph.today(now), now) { UUID.randomUUID().toString() }.id }
-        if (id == null) context.toastNotSaved() else onOpenPage(id)
-      }
-    },
-    onOpenDiaryList = { onOpenSub(NotesSub.DIARY_DAYS) },
-    onOpenPage = onOpenPage,
-    onNewPage = onNewPage,
-    onNewPageInCategory = { categoryId ->
-      scope.launch {
-        val created = graph.safeIo { workspace.createPageInCategory(categoryId, System.currentTimeMillis()) }
-        if (created == null) context.toastNotSaved() else onOpenPage(created.id)
-      }
-    },
-    onCreateCategory = { name ->
-      scope.launch {
-        val created = graph.safeIo { workspace.createCategory(name, System.currentTimeMillis()) }
-        if (created == null) context.toastNotSaved() else reload++
-      }
-    },
-    onRenameCategory = { categoryId, newName ->
-      scope.launch {
-        // the index text of every page below the category holds its name, so those pages are reindexed
-        val affected = graph.safeIo { if (workspace.renameCategory(categoryId, newName)) workspace.pageIdsUnderCategory(categoryId) else null }
-        if (affected == null) context.toastNotSaved() else {
-          affected.forEach(graph::schedulePageReindex)
-          reload++
+  subPages.SaveableStateProvider("menu") {
+    WorkspaceScreen(
+      state = s,
+      query = query,
+      onQueryChange = { query = it },
+      contentMatchIds = contentMatchIds,
+      // today = the JOURNAL page (one per day, made on first open); the diary timeline stays under "บันทึกประจำวัน"
+      onOpenTodayTimeline = {
+        scope.launch {
+          val now = System.currentTimeMillis()
+          val id = graph.safeIo { HakuBlocks.openJournal(pages, graph.today(now), now) { UUID.randomUUID().toString() }.id }
+          if (id == null) context.toastNotSaved() else onOpenPage(id)
         }
-      }
-    },
-    onDeleteCategory = { categoryId ->
-      scope.launch {
-        val ok = graph.safeIo { workspace.deleteCategory(categoryId) } == true
-        if (!ok) context.toastNotSaved() else reload++
-      }
-    },
-    onOpenTasks = onOpenTasks,
-    onOpenPlan = onOpenPlan,
-    onOpenMemory = { onOpenSub(NotesSub.MEMORY) },
-    onOpenPlaces = { onOpenSub(NotesSub.PLACES) },
-    onOpenStats = { onOpenSub(NotesSub.STATS) },
-    onOpenSettings = onOpenSettings,
-    contentPadding = contentPadding,
-    onOpenMeeting = onOpenMeeting,
-    meetingState = meetingState,
-    onAddFilesToCategory = { categoryId ->
-      pendingImportCategoryId = categoryId
-      pickCategoryFiles.launch(CATEGORY_IMPORT_TYPES)
-    },
-  )
+      },
+      onOpenDiaryList = { onOpenSub(NotesSub.DIARY_DAYS) },
+      onOpenPage = onOpenPage,
+      onNewPage = onNewPage,
+      onNewPageInCategory = { categoryId ->
+        scope.launch {
+          val created = graph.safeIo { workspace.createPageInCategory(categoryId, System.currentTimeMillis()) }
+          if (created == null) context.toastNotSaved() else onOpenPage(created.id)
+        }
+      },
+      onCreateCategory = { name ->
+        scope.launch {
+          val created = graph.safeIo { workspace.createCategory(name, System.currentTimeMillis()) }
+          if (created == null) context.toastNotSaved() else reload++
+        }
+      },
+      onRenameCategory = { categoryId, newName ->
+        scope.launch {
+          // the index text of every page below the category holds its name, so those pages are reindexed
+          val affected = graph.safeIo { if (workspace.renameCategory(categoryId, newName)) workspace.pageIdsUnderCategory(categoryId) else null }
+          if (affected == null) context.toastNotSaved() else {
+            affected.forEach(graph::schedulePageReindex)
+            reload++
+          }
+        }
+      },
+      onDeleteCategory = { categoryId ->
+        scope.launch {
+          val ok = graph.safeIo { workspace.deleteCategory(categoryId) } == true
+          if (!ok) context.toastNotSaved() else reload++
+        }
+      },
+      onOpenTasks = onOpenTasks,
+      onOpenPlan = onOpenPlan,
+      onOpenMemory = { onOpenSub(NotesSub.MEMORY) },
+      onOpenPlaces = { onOpenSub(NotesSub.PLACES) },
+      onOpenStats = { onOpenSub(NotesSub.STATS) },
+      onOpenSettings = onOpenSettings,
+      contentPadding = contentPadding,
+      onOpenMeeting = onOpenMeeting,
+      meetingState = meetingState,
+      onAddFilesToCategory = { categoryId ->
+        pendingImportCategoryId = categoryId
+        pickCategoryFiles.launch(CATEGORY_IMPORT_TYPES)
+      },
+    )
+  }
   undoSnapshot?.let {
     UndoBar(
       message = "ลบหน้าแล้ว",

@@ -33,28 +33,38 @@ import kotlinx.coroutines.launch
 private const val DAY_MS = 86_400_000L
 private const val MAX_DAY_OFFSET = 7
 
-/** Loads today's mails and wires user actions and foreground Nano classification on Home. */
+/** What the Home mail card shows; [hasHistory] keeps its link when only earlier days have mail. */
+internal data class TodayMail(val mails: List<ImportantMailRecord>, val hasHistory: Boolean)
+
+/** Null until first read. Home waits for it, so the card's height is there when the list restores its scroll position. */
+@Composable
+internal fun rememberTodayMail(graph: AppGraph, version: Int): TodayMail? {
+  val mailsVersion by graph.mailsVersion.collectAsState()
+  var loaded by remember { mutableStateOf<TodayMail?>(null) }
+  LaunchedEffect(version, mailsVersion) {
+    val now = System.currentTimeMillis()
+    val startUtc = graph.dayStartUtcMs(now)
+    val fresh = graph.safeIo {
+      importantMails.purgeExpired(now)
+      TodayMail(importantMails.ofDay(startUtc, startUtc + DAY_MS), importantMails.active(now).isNotEmpty())
+    }
+    loaded = fresh ?: loaded ?: TodayMail(emptyList(), false) // a failed read must not hold Home back
+  }
+  return loaded
+}
+
+/** Wires user actions and foreground Nano classification on Home. */
 @Composable
 internal fun MailCard(
   graph: AppGraph,
+  today: TodayMail,
   version: Int,
   onOpenAll: () -> Unit,
   onOpenTask: (String) -> Unit,
   onTasksChanged: () -> Unit,
 ) {
-  val mailsVersion by graph.mailsVersion.collectAsState()
-  var mails by remember { mutableStateOf<List<ImportantMailRecord>>(emptyList()) }
-  var hasHistory by remember { mutableStateOf(false) }
+  val (mails, hasHistory) = today
   val actions = rememberMailActions(graph, onOpenTask, onTasksChanged)
-
-  LaunchedEffect(version, mailsVersion) {
-    val now = System.currentTimeMillis()
-    val startUtc = graph.dayStartUtcMs(now)
-    graph.safeIo {
-      importantMails.purgeExpired(now)
-      importantMails.ofDay(startUtc, startUtc + DAY_MS) to importantMails.active(now).isNotEmpty()
-    }?.let { (today, any) -> mails = today; hasHistory = any }
-  }
 
   // keyed on the newest mail, not on what is pending: storing one batch must not cancel the next
   LaunchedEffect(version, mails.maxOfOrNull { it.capturedUtcMs }) {

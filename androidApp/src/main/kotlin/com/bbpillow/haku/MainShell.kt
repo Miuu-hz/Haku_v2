@@ -201,6 +201,7 @@ internal const val TAB_NOTES = 0
 internal const val TAB_TODAY = 1
 internal const val TAB_PLAN = 2
 internal const val TAB_FOLLOW = 3
+private const val SETTINGS_STATE = "settings"
 private const val NEW_TASK = "new"
 
 private const val DAY_MS = 86_400_000L
@@ -260,6 +261,7 @@ fun MainShell(
     llmFromChat = false
     habitsFromPlan = false
     settingsPage.value = SettingsPage.MAIN
+    tabStateHolder.removeState(SETTINGS_STATE) // opened anew it starts at the top
   }
   // the conversation lives as long as the shell, so opening/closing chat or switching tabs keeps it
   var chatTurns by remember { mutableStateOf(listOf<ChatTurn>()) }
@@ -531,18 +533,20 @@ fun MainShell(
       when {
         plusOpen -> PlusTab(graph, activity) { plusOpen = false }
         modelsOpen -> ModelManagerTab(graph, activity, onProfileChanged) { modelsOpen = false }
-        settingsOpen -> SettingsTab(
-          settingsPage,
-          graph,
-          activity,
-          { modelsOpen = true },
-          onProfileChanged,
-          onLlmBack = { if (llmFromChat) closeSettings() else settingsPage.value = SettingsPage.MAIN },
-          onHabitsBack = { if (habitsFromPlan) closeSettings() else settingsPage.value = SettingsPage.MAIN },
-          onClose = closeSettings,
-          onOpenMyData = { closeSettings(); switchTab(TAB_NOTES); notesSub = NotesSub.MEMORY },
-          onOpenPlus = { plusOpen = true },
-        )
+        settingsOpen -> tabStateHolder.SaveableStateProvider(SETTINGS_STATE) {
+          SettingsTab(
+            settingsPage,
+            graph,
+            activity,
+            { modelsOpen = true },
+            onProfileChanged,
+            onLlmBack = { if (llmFromChat) closeSettings() else settingsPage.value = SettingsPage.MAIN },
+            onHabitsBack = { if (habitsFromPlan) closeSettings() else settingsPage.value = SettingsPage.MAIN },
+            onClose = closeSettings,
+            onOpenMyData = { closeSettings(); switchTab(TAB_NOTES); notesSub = NotesSub.MEMORY },
+            onOpenPlus = { plusOpen = true },
+          )
+        }
         a2aOpen -> if (pcState.pairedDesktopName != null) {
           A2aTaskHost(
             graph = graph,
@@ -679,24 +683,29 @@ fun MainShell(
                 onOpenMeeting = { meetingOpen = true },
                 meetingState = meetingState,
               )
-              TAB_TODAY -> if (homeStatsOpen) {
-                StatsTab(graph, { plusOpen = true }, onBack = { homeStatsOpen = false }, contentPadding = TabPadding)
-              } else {
-                HomeTab(
-                  graph = graph,
-                  isCapturing = CaptureController.isEnabled(activity),
-                  tasksVersion = tasksVersion,
-                  onProfileChanged = onProfileChanged,
-                  onOpenDay = openDay,
-                  onOpenPlus = { plusOpen = true },
-                  onOpenStats = { homeStatsOpen = true },
-                  onOpenTasks = { planView = PlanView.TABLE.name; switchTab(TAB_PLAN) },
-                  onOpenBoard = { switchTab(TAB_FOLLOW) },
-                  onOpenCalendar = { planView = PlanView.CALENDAR.name; switchTab(TAB_PLAN) },
-                  onOpenTask = { editingTaskId = it },
-                  onOpenMail = { mailOpen = true },
-                  onTasksChanged = { tasksVersion++ },
-                )
+              TAB_TODAY -> {
+                val homePages = rememberSaveableStateHolder()
+                if (homeStatsOpen) {
+                  StatsTab(graph, { plusOpen = true }, onBack = { homeStatsOpen = false }, contentPadding = TabPadding)
+                } else {
+                  homePages.SaveableStateProvider("home") {
+                    HomeTab(
+                      graph = graph,
+                      isCapturing = CaptureController.isEnabled(activity),
+                      tasksVersion = tasksVersion,
+                      onProfileChanged = onProfileChanged,
+                      onOpenDay = openDay,
+                      onOpenPlus = { plusOpen = true },
+                      onOpenStats = { homeStatsOpen = true },
+                      onOpenTasks = { planView = PlanView.TABLE.name; switchTab(TAB_PLAN) },
+                      onOpenBoard = { switchTab(TAB_FOLLOW) },
+                      onOpenCalendar = { planView = PlanView.CALENDAR.name; switchTab(TAB_PLAN) },
+                      onOpenTask = { editingTaskId = it },
+                      onOpenMail = { mailOpen = true },
+                      onTasksChanged = { tasksVersion++ },
+                    )
+                  }
+                }
               }
               TAB_PLAN -> PlanTab(
                 initialView = PlanView.valueOf(planView),
@@ -879,6 +888,7 @@ private fun SettingsTab(
   }
   val capturePermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { startCapture() }
   var page by pageState
+  val subPages = rememberSaveableStateHolder() // back from a sub-page lands where the list was, not at its top
   BackHandler(enabled = page != SettingsPage.MAIN) {
     when (page) {
       SettingsPage.LLM -> onLlmBack()
@@ -950,50 +960,52 @@ private fun SettingsTab(
     else -> Unit
   }
   val entitlements by graph.billing.entitlements.collectAsState()
-  SettingsScreen(
-    state = s,
-    notificationAccessOn = notifOn,
-    onOpenNotificationAccess = { page = SettingsPage.NOTIFICATION_APPS },
-    onOpenExtensions = { page = SettingsPage.EXTENSIONS },
-    onOpenAudit = { page = SettingsPage.AUDIT },
-    onOpenInspector = { page = SettingsPage.INSPECTOR },
-    onOpenExternalAi = { page = SettingsPage.EXTERNAL_AI },
-    pcConnectOn = graph.pcConnect.state.collectAsState().value.enabled ||
-      graph.aiChatConnect.state.collectAsState().value.enabled,
-    onOpenPcConnect = { page = SettingsPage.PC_CONNECT },
-    onOpenHealth = { page = SettingsPage.HEALTH },
-    onOpenPrivacyNotice = { page = SettingsPage.PRIVACY },
-    onOpenLicenses = { page = SettingsPage.LICENSES },
-    onOpenStyle = { page = SettingsPage.STYLE },
-    onOpenBrief = { page = SettingsPage.BRIEF },
-    onOpenHabits = { page = SettingsPage.HABITS },
-    onOpenMyData = onOpenMyData,
-    onOpenBackup = { page = SettingsPage.BACKUP },
-    onOpenPlus = onOpenPlus,
-    planLabel = if (entitlements.plan == com.bbpillow.haku.capture.stats.Plan.PLUS) "Plus" else "ระดับฟรี",
-    onBack = onClose,
-    onOpenLlmSettings = { page = SettingsPage.LLM },
-    onToggleLock = { enabled ->
-      if (enabled) {
-        if (!BiometricLock.available(activity)) {
-          Toast.makeText(activity, "ตั้งล็อกหน้าจอหรือสแกนนิ้วในการตั้งค่าเครื่องก่อน", Toast.LENGTH_LONG).show()
+  subPages.SaveableStateProvider("main") {
+    SettingsScreen(
+      state = s,
+      notificationAccessOn = notifOn,
+      onOpenNotificationAccess = { page = SettingsPage.NOTIFICATION_APPS },
+      onOpenExtensions = { page = SettingsPage.EXTENSIONS },
+      onOpenAudit = { page = SettingsPage.AUDIT },
+      onOpenInspector = { page = SettingsPage.INSPECTOR },
+      onOpenExternalAi = { page = SettingsPage.EXTERNAL_AI },
+      pcConnectOn = graph.pcConnect.state.collectAsState().value.enabled ||
+        graph.aiChatConnect.state.collectAsState().value.enabled,
+      onOpenPcConnect = { page = SettingsPage.PC_CONNECT },
+      onOpenHealth = { page = SettingsPage.HEALTH },
+      onOpenPrivacyNotice = { page = SettingsPage.PRIVACY },
+      onOpenLicenses = { page = SettingsPage.LICENSES },
+      onOpenStyle = { page = SettingsPage.STYLE },
+      onOpenBrief = { page = SettingsPage.BRIEF },
+      onOpenHabits = { page = SettingsPage.HABITS },
+      onOpenMyData = onOpenMyData,
+      onOpenBackup = { page = SettingsPage.BACKUP },
+      onOpenPlus = onOpenPlus,
+      planLabel = if (entitlements.plan == com.bbpillow.haku.capture.stats.Plan.PLUS) "Plus" else "ระดับฟรี",
+      onBack = onClose,
+      onOpenLlmSettings = { page = SettingsPage.LLM },
+      onToggleLock = { enabled ->
+        if (enabled) {
+          if (!BiometricLock.available(activity)) {
+            Toast.makeText(activity, "ตั้งล็อกหน้าจอหรือสแกนนิ้วในการตั้งค่าเครื่องก่อน", Toast.LENGTH_LONG).show()
+          } else {
+            BiometricLock.prompt(activity, "เปิดล็อก Haku") { ok -> if (ok) update { installed, nano -> setLock(true, installed, nano) } }
+          }
         } else {
-          BiometricLock.prompt(activity, "เปิดล็อก Haku") { ok -> if (ok) update { installed, nano -> setLock(true, installed, nano) } }
+          update { installed, nano -> setLock(false, installed, nano) }
         }
-      } else {
-        update { installed, nano -> setLock(false, installed, nano) }
-      }
-    },
-    captureOn = capturing,
-    onToggleCapture = { on ->
-      when {
-        !on -> { CaptureController.stop(activity); capturing = false }
-        AppStart.shouldStartCapture(grantedKinds(activity)) -> startCapture()
-        else -> capturePermissions.launch(CAPTURE_KINDS.flatMap(::manifestNames).toTypedArray())
-      }
-    },
-    contentPadding = FullScreenPadding,
-  )
+      },
+      captureOn = capturing,
+      onToggleCapture = { on ->
+        when {
+          !on -> { CaptureController.stop(activity); capturing = false }
+          AppStart.shouldStartCapture(grantedKinds(activity)) -> startCapture()
+          else -> capturePermissions.launch(CAPTURE_KINDS.flatMap(::manifestNames).toTypedArray())
+        }
+      },
+      contentPadding = FullScreenPadding,
+    )
+  }
 }
 
 private val CAPTURE_KINDS = listOf(PermissionKind.LOCATION, PermissionKind.ACTIVITY, PermissionKind.CALENDAR)
@@ -1583,7 +1595,9 @@ private fun HomeTab(
       home.load(now, p.style, showAfternoonInvite = showInvite)
     }
   }
+  val todayMail = rememberTodayMail(graph, resumes)
   val s = state ?: return
+  val mail = todayMail ?: return
   HomeBriefScreen(
     s,
     isCapturing = isCapturing,
@@ -1614,7 +1628,7 @@ private fun HomeTab(
         inviteVersion++
       }
     },
-    mailCard = { MailCard(graph, resumes, onOpenAll = onOpenMail, onOpenTask = onOpenTask, onTasksChanged = onTasksChanged) },
+    mailCard = { MailCard(graph, mail, resumes, onOpenAll = onOpenMail, onOpenTask = onOpenTask, onTasksChanged = onTasksChanged) },
   )
 }
 
