@@ -99,6 +99,20 @@ private class FakePlanGoals(
   }
 }
 
+private class FakeAppointmentImportance : AppointmentImportanceRepository {
+  private val rows = linkedMapOf<String, AppointmentImportance>()
+  var allCalls = 0
+  override fun set(eventKey: String, importance: AppointmentImportance) {
+    if (importance == AppointmentImportance.NORMAL) rows.remove(eventKey) else rows[eventKey] = importance
+  }
+  override fun get(eventKey: String): AppointmentImportance? = rows[eventKey]
+  override fun all(): Map<String, AppointmentImportance> {
+    allCalls++
+    return rows.toMap()
+  }
+  override fun clear() { rows.clear() }
+}
+
 class PlanWeekPresenterTest {
   private val tz = 420 // UTC+7
   // Wednesday 2026-11-18 12:00:00 +07:00 (week Mon 2026-11-16 .. Sun 2026-11-22)
@@ -136,7 +150,8 @@ class PlanWeekPresenterTest {
     offers: List<PendingOfferRecord> = emptyList(),
     calendar: List<CalendarRowInput> = emptyList(),
     goals: GoalRepository? = null,
-  ) = PlanWeekPresenter(FakeEvents(events), FakePlanTasks(tasks), FakePlanOffers(offers), tz, goals = goals) { from, to ->
+    importance: AppointmentImportanceRepository? = null,
+  ) = PlanWeekPresenter(FakeEvents(events), FakePlanTasks(tasks), FakePlanOffers(offers), tz, goals = goals, importance = importance) { from, to ->
     calendar.filter { it.beginUtcMs < to && it.endUtcMs > from }
   }
 
@@ -603,5 +618,88 @@ class PlanWeekPresenterTest {
     // Month view excludes habit items completely.
     val month = withGoals.loadMonth(wednesdayNoon)
     assertTrue(month.cells.all { cell -> cell.items.none { it.kind == PlanItemKind.HABIT } })
+  }
+
+  @Test fun appointmentImportanceMapsOntoFutureAllDayAndPastMatchedAppointmentsWithCountsAndOneLookup() {
+    val store = FakeAppointmentImportance()
+    val p = presenter(
+      events = listOf(
+        appt("past-matched", "2026-11-17T02:00:00.000Z", "นัดเก่าที่ตรงปฏิทิน"),
+        appt("past-unmatched", "2026-11-17T05:00:00.000Z", "นัดเก่าไม่มีในเครื่อง"),
+      ),
+      calendar = listOf(
+        row(10, "2026-11-17T02:00:00.000Z", "2026-11-17T03:00:00.000Z", "นัดเก่าที่ตรงปฏิทิน"),
+        row(20, "2026-11-18T07:00:00.000Z", "2026-11-18T08:00:00.000Z", "ประชุมวันนี้"),
+        row(30, "2026-11-20T00:00:00.000Z", "2026-11-21T00:00:00.000Z", "วันสำคัญทั้งวัน", allDay = true),
+        row(40, "2026-11-21T03:00:00.000Z", "2026-11-21T04:00:00.000Z", "นัดปกติ"),
+      ),
+      importance = store,
+    )
+
+    assertTrue(p.setAppointmentImportance(10L, AppointmentImportance.URGENT))
+    assertTrue(p.setAppointmentImportance(20L, AppointmentImportance.IMPORTANT))
+    assertTrue(p.setAppointmentImportance(30L, AppointmentImportance.URGENT))
+
+    val week = p.load(wednesdayNoon)
+    assertEquals(1, store.allCalls)
+
+    val tueItems = week.days.single { it.day == "2026-11-17" }.items
+    val pastMatched = tueItems.single { it.id == "past-matched" }
+    val pastUnmatched = tueItems.single { it.id == "past-unmatched" }
+    assertEquals(10L, pastMatched.eventId)
+    assertEquals(PlanItemTone.URGENT, pastMatched.tone)
+    assertNull(pastUnmatched.eventId)
+    assertEquals(PlanItemTone.NORMAL, pastUnmatched.tone)
+
+    val wedItem = week.days.single { it.day == "2026-11-18" }.items.single()
+    assertEquals(PlanItemTone.IMPORTANT, wedItem.tone)
+
+    val friItem = week.days.single { it.day == "2026-11-20" }.items.single()
+    assertEquals(PlanItemTone.URGENT, friItem.tone)
+
+    val satItem = week.days.single { it.day == "2026-11-21" }.items.single()
+    assertEquals(PlanItemTone.NORMAL, satItem.tone)
+
+    assertEquals(PlanWeekCounts(urgent = 2, important = 1, normal = 2, offered = 0), week.counts)
+
+    val month = p.loadMonth(wednesdayNoon)
+    assertEquals(2, store.allCalls)
+    assertEquals(PlanItemTone.URGENT, month.cells.single { it.day == "2026-11-17" }.items.single { it.id == "past-matched" }.tone)
+    assertEquals(PlanItemTone.NORMAL, month.cells.single { it.day == "2026-11-17" }.items.single { it.id == "past-unmatched" }.tone)
+    assertEquals(PlanItemTone.IMPORTANT, month.cells.single { it.day == "2026-11-18" }.items.single().tone)
+    assertEquals(PlanItemTone.URGENT, month.cells.single { it.day == "2026-11-20" }.items.single().tone)
+    assertEquals(PlanWeekCounts(urgent = 2, important = 1, normal = 2, offered = 0), month.counts)
+  }
+
+  @Test fun repeatingOccurrencesShareImportanceAndNormalRevertsAll() {
+    val store = FakeAppointmentImportance()
+    val p = presenter(
+      calendar = listOf(
+        row(77L, "2026-11-18T02:00:00.000Z", "2026-11-18T03:00:00.000Z", "standup"),
+        row(77L, "2026-11-19T02:00:00.000Z", "2026-11-19T03:00:00.000Z", "standup"),
+        row(77L, "2026-11-25T02:00:00.000Z", "2026-11-25T03:00:00.000Z", "standup"),
+      ),
+      importance = store,
+    )
+
+    p.setAppointmentImportance(77L, AppointmentImportance.IMPORTANT)
+
+    val week0 = p.load(wednesdayNoon, weekOffset = 0)
+    assertEquals(PlanItemTone.IMPORTANT, week0.days.single { it.day == "2026-11-18" }.items.single().tone)
+    assertEquals(PlanItemTone.IMPORTANT, week0.days.single { it.day == "2026-11-19" }.items.single().tone)
+    assertEquals(PlanWeekCounts(important = 2), week0.counts)
+
+    val week1 = p.load(wednesdayNoon, weekOffset = 1)
+    assertEquals(PlanItemTone.IMPORTANT, week1.days.single { it.day == "2026-11-25" }.items.single().tone)
+    assertEquals(PlanWeekCounts(important = 1), week1.counts)
+
+    // Reverting to NORMAL removes the stored entry and resets every occurrence
+    p.setAppointmentImportance(77L, AppointmentImportance.NORMAL)
+    assertNull(store.get("77"))
+
+    val reverted0 = p.load(wednesdayNoon, weekOffset = 0)
+    assertEquals(PlanItemTone.NORMAL, reverted0.days.single { it.day == "2026-11-18" }.items.single().tone)
+    assertEquals(PlanItemTone.NORMAL, reverted0.days.single { it.day == "2026-11-19" }.items.single().tone)
+    assertEquals(PlanWeekCounts(normal = 2), reverted0.counts)
   }
 }

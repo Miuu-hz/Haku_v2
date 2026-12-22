@@ -176,6 +176,15 @@ internal fun PlanTab(
     onToggleTodayHabit = { id -> toggleHabit(id, graph.today(System.currentTimeMillis())) },
     onToggleCalendarHabit = toggleHabit,
     onOpenHabitSetup = onOpenHabitSetup,
+    onSetAppointmentImportance = { eventId, importance ->
+      scope.launch {
+        if (graph.safeIo { planWeek.setAppointmentImportance(eventId, importance) } == true) {
+          snoozeVersion++
+        } else {
+          context.toastNotSaved()
+        }
+      }
+    },
     contentPadding = contentPadding,
   )
 }

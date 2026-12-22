@@ -103,6 +103,7 @@ fun PlanScreen(
   onToggleTodayHabit: (String) -> Unit = {},
   onToggleCalendarHabit: (habitId: String, day: String) -> Unit = { _, _ -> },
   onOpenHabitSetup: () -> Unit = {},
+  onSetAppointmentImportance: (Long, AppointmentImportance) -> Unit = { _, _ -> },
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
   var viewName by rememberSaveable { mutableStateOf(initialView.name) }
@@ -222,6 +223,7 @@ fun PlanScreen(
           onDeclineOffer = onDeclineOffer,
           onToggleCalendarHabit = onToggleCalendarHabit,
           onOpenHabitSetup = onOpenHabitSetup,
+          onSetAppointmentImportance = onSetAppointmentImportance,
         )
       }
     }
@@ -493,6 +495,7 @@ private fun ColumnScope.PlanCalendarContent(
   onDeclineOffer: (String) -> Unit,
   onToggleCalendarHabit: (habitId: String, day: String) -> Unit,
   onOpenHabitSetup: () -> Unit,
+  onSetAppointmentImportance: (Long, AppointmentImportance) -> Unit,
 ) {
   val showTodayButton = (calendarMode == PlanCalendarMode.WEEK && weekState.weekOffset != 0) ||
     (calendarMode == PlanCalendarMode.MONTH && monthState.monthOffset != 0)
@@ -608,6 +611,7 @@ private fun ColumnScope.PlanCalendarContent(
       onDeclineOffer = onDeclineOffer,
       onToggleHabit = onToggleCalendarHabit,
       onEditHabits = onOpenHabitSetup,
+      onSetAppointmentImportance = onSetAppointmentImportance,
       modifier = Modifier.weight(1f).fillMaxWidth(),
     )
     PlanCalendarMode.MONTH -> {

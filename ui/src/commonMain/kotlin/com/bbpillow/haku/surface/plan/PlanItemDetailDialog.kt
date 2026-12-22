@@ -1,6 +1,7 @@
 package com.bbpillow.haku.surface.plan
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,11 +14,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
@@ -57,6 +61,7 @@ internal fun PlanItemDetailDialog(
   canToggleHabit: Boolean = false,
   onToggleHabit: (habitId: String, day: String) -> Unit = { _, _ -> },
   onEditHabits: () -> Unit = {},
+  onSetAppointmentImportance: (Long, AppointmentImportance) -> Unit = { _, _ -> },
   onDismiss: () -> Unit,
 ) {
   when (item.kind) {
@@ -66,6 +71,7 @@ internal fun PlanItemDetailDialog(
       tzOffsetMinutes = tzOffsetMinutes,
       loadDetail = loadDetail,
       openEvent = openEvent,
+      onSetImportance = onSetAppointmentImportance,
       onDismiss = onDismiss,
     )
     PlanItemKind.SUGGESTION -> SuggestionDetailDialog(
@@ -295,12 +301,14 @@ private fun AppointmentDetailDialog(
   tzOffsetMinutes: Int,
   loadDetail: suspend (Long) -> CalendarEventDetail?,
   openEvent: (Long, Long?, Long?) -> Unit,
+  onSetImportance: (Long, AppointmentImportance) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val uriHandler = LocalUriHandler.current
   val eventId = item.eventId
   var detail by remember(item.id, eventId) { mutableStateOf<CalendarEventDetail?>(null) }
   var loading by remember(item.id, eventId) { mutableStateOf(eventId != null) }
+  var selectedImportance by remember(item.id, eventId) { mutableStateOf(importanceOf(item.tone)) }
 
   LaunchedEffect(item.id, eventId) {
     if (eventId == null) {
@@ -313,7 +321,8 @@ private fun AppointmentDetailDialog(
     loading = false
   }
 
-  val colors = itemColors(item, toneOf(item.tone))
+  val displayTone = toneForImportance(selectedImportance)
+  val colors = itemColors(item.copy(tone = displayTone), toneOf(displayTone))
   val calendarLabel = detail?.calendarName?.takeIf { it.isNotBlank() } ?: "นัดในปฏิทินเครื่อง"
 
   AlertDialog(
@@ -349,6 +358,15 @@ private fun AppointmentDetailDialog(
         location = (detail?.location ?: item.location)?.trim()?.takeIf { it.isNotEmpty() },
         detail = detail,
         loading = loading,
+        selectedImportance = if (eventId != null) selectedImportance else null,
+        onSelectImportance = eventId?.let { id ->
+          { value ->
+            if (value != selectedImportance) {
+              selectedImportance = value
+              onSetImportance(id, value)
+            }
+          }
+        },
         onOpenUri = { uri -> runCatching { uriHandler.openUri(uri) } },
       )
     },
@@ -384,6 +402,8 @@ private fun AppointmentDetailBody(
   location: String?,
   detail: CalendarEventDetail?,
   loading: Boolean,
+  selectedImportance: AppointmentImportance?,
+  onSelectImportance: ((AppointmentImportance) -> Unit)?,
   onOpenUri: (String) -> Unit,
 ) {
   val meetingUrl = detail?.meetingUrl ?: findMeetingUrl(location)
@@ -400,6 +420,14 @@ private fun AppointmentDetailBody(
 
     if (location != null) {
       LocationRow(location = location, onOpen = { onOpenUri("geo:0,0?q=${encodeUriQueryComponent(location)}") })
+    }
+
+    if (selectedImportance != null && onSelectImportance != null) {
+      AppointmentImportanceSection(
+        selected = selectedImportance,
+        isRecurring = detail?.isRecurring == true,
+        onSelect = onSelectImportance,
+      )
     }
 
     if (meetingUrl != null) {
@@ -537,6 +565,113 @@ private fun DescriptionSection(description: String) {
       }
     }
   }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppointmentImportanceSection(
+  selected: AppointmentImportance,
+  isRecurring: Boolean,
+  onSelect: (AppointmentImportance) -> Unit,
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text(
+      text = "ความสำคัญ",
+      style = MaterialTheme.typography.bodySmall,
+      color = HakuColors.Muted,
+    )
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      AppointmentImportanceChip(
+        label = "ด่วน",
+        tone = SemanticTone.RED,
+        selected = selected == AppointmentImportance.URGENT,
+        onClick = { onSelect(AppointmentImportance.URGENT) },
+      )
+      AppointmentImportanceChip(
+        label = "สำคัญ",
+        tone = SemanticTone.BLUE,
+        selected = selected == AppointmentImportance.IMPORTANT,
+        onClick = { onSelect(AppointmentImportance.IMPORTANT) },
+      )
+      AppointmentImportanceChip(
+        label = "ปกติ",
+        tone = SemanticTone.GREY,
+        selected = selected == AppointmentImportance.NORMAL,
+        onClick = { onSelect(AppointmentImportance.NORMAL) },
+      )
+    }
+    Text(
+      text = "เก็บใน Haku เท่านั้น ไม่แก้ปฏิทินเครื่อง",
+      style = MaterialTheme.typography.bodySmall,
+      color = HakuColors.Muted,
+    )
+    if (isRecurring) {
+      Text(
+        text = "ใช้กับนัดนี้ทุกครั้งที่ซ้ำ",
+        style = MaterialTheme.typography.bodySmall,
+        color = HakuColors.Muted,
+      )
+    }
+  }
+}
+
+@Composable
+private fun AppointmentImportanceChip(
+  label: String,
+  tone: SemanticTone,
+  selected: Boolean,
+  onClick: () -> Unit,
+) {
+  val shape = HakuRadius.Button
+  val bg = if (selected) tone.soft else HakuColors.Surface
+  val borderColor = if (selected) {
+    if (tone == SemanticTone.GREY) HakuColors.Ink else tone.strong
+  } else {
+    HakuColors.LineStrong
+  }
+  val borderWidth = if (selected) 1.5.dp else 1.dp
+  Row(
+    modifier = Modifier
+      .defaultMinSize(minHeight = 44.dp)
+      .clip(shape)
+      .background(bg, shape)
+      .border(borderWidth, borderColor, shape)
+      .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+      .padding(horizontal = 12.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    if (selected) {
+      Icon(
+        imageVector = HakuIcons.Check,
+        contentDescription = null,
+        tint = tone.ink,
+        modifier = Modifier.size(14.dp),
+      )
+    }
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelLarge,
+      color = if (selected) tone.ink else HakuColors.Ink,
+      maxLines = 1,
+      softWrap = false,
+    )
+  }
+}
+
+private fun importanceOf(tone: PlanItemTone): AppointmentImportance = when (tone) {
+  PlanItemTone.URGENT -> AppointmentImportance.URGENT
+  PlanItemTone.IMPORTANT -> AppointmentImportance.IMPORTANT
+  PlanItemTone.NORMAL, PlanItemTone.OFFERED -> AppointmentImportance.NORMAL
+}
+
+private fun toneForImportance(importance: AppointmentImportance): PlanItemTone = when (importance) {
+  AppointmentImportance.URGENT -> PlanItemTone.URGENT
+  AppointmentImportance.IMPORTANT -> PlanItemTone.IMPORTANT
+  AppointmentImportance.NORMAL -> PlanItemTone.NORMAL
 }
 
 private fun selfStatusTone(status: SelfStatus): SemanticTone = when (status) {

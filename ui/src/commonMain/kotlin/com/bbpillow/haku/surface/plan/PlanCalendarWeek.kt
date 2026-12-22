@@ -151,6 +151,7 @@ internal fun PlanCalendarWeekSection(
   onDeclineOffer: (String) -> Unit = {},
   onToggleHabit: (habitId: String, day: String) -> Unit = { _, _ -> },
   onEditHabits: () -> Unit = {},
+  onSetAppointmentImportance: (Long, AppointmentImportance) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   var detail by remember { mutableStateOf<Pair<PlanDayUi, PlanCalendarItem>?>(null) }
@@ -214,6 +215,7 @@ internal fun PlanCalendarWeekSection(
       canToggleHabit = weekState.weekOffset == 0 && todayDay != null && day.day <= todayDay,
       onToggleHabit = onToggleHabit,
       onEditHabits = onEditHabits,
+      onSetAppointmentImportance = onSetAppointmentImportance,
       onDismiss = { detail = null },
     )
   }
@@ -670,7 +672,7 @@ private fun PlanCalendarItemBlock(
 ) {
   when (item.kind) {
     PlanItemKind.APPOINTMENT -> {
-      val colors = itemColors(item, SemanticTone.GREY)
+      val colors = itemColors(item, toneOf(item.tone))
       LeftBarBlock(
         bg = colors.soft,
         bar = colors.strong,
@@ -880,7 +882,8 @@ private fun DashedOfferLegendItem(label: String) {
 internal data class ItemColors(val strong: Color, val soft: Color, val ink: Color)
 
 /**
- * Appointments take the colour the device calendar app gives them (change it there);
+ * Appointments with URGENT/IMPORTANT tone use semantic colours (red/blue);
+ * NORMAL appointments take the colour the device calendar app gives them;
  * tasks keep their meaning colours (red urgent, blue important, grey normal).
  */
 @Composable
@@ -889,6 +892,12 @@ internal fun itemColors(item: PlanCalendarItem, tone: SemanticTone): ItemColors 
   if (item.kind == PlanItemKind.HABIT) {
     val habitTone = if (item.habitDone) SemanticTone.GREY else SemanticTone.GREEN
     return ItemColors(habitTone.strong, habitTone.soft, habitTone.ink)
+  }
+  if (item.kind == PlanItemKind.APPOINTMENT &&
+    (item.tone == PlanItemTone.URGENT || item.tone == PlanItemTone.IMPORTANT)
+  ) {
+    val semantic = toneOf(item.tone)
+    return ItemColors(semantic.strong, semantic.soft, semantic.ink)
   }
   val argb = item.colorArgb
   if (item.kind != PlanItemKind.APPOINTMENT || argb == null) return ItemColors(tone.strong, tone.soft, tone.ink)

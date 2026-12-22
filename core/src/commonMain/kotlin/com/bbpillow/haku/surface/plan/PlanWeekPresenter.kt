@@ -118,6 +118,7 @@ class PlanWeekPresenter(
   private val tzOffsetMinutes: Int,
   private val snoozes: SuggestionSnoozeRepository? = null,
   private val goals: GoalRepository? = null,
+  private val importance: AppointmentImportanceRepository? = null,
   /** The phone calendar between two UTC times; empty when the user has not allowed it or turned capture off. */
   private val calendar: (fromUtcMs: Long, toUtcMs: Long) -> List<CalendarRowInput> = { _, _ -> emptyList() },
 ) {
@@ -215,6 +216,12 @@ class PlanWeekPresenter(
     return true
   }
 
+  fun setAppointmentImportance(eventId: Long, value: AppointmentImportance): Boolean {
+    val store = importance ?: return false
+    store.set(eventId.toString(), value)
+    return true
+  }
+
   fun scheduleSuggestion(item: PlanCalendarItem, nowUtcMs: Long, id: String): PendingOfferRecord? {
     if (item.kind != PlanItemKind.SUGGESTION) return null
     val start = item.beginUtcMs ?: return null
@@ -270,6 +277,7 @@ class PlanWeekPresenter(
       .groupBy { MemoryFormat.dayOf(it.timeUtcMs + tzOffsetMinutes * MIN_MS) }
 
     val rawCalendarRows = calendar(rangeStartUtc, rangeEndUtc)
+    val importanceByKey = importance?.all().orEmpty()
     val rowsByDay = rawCalendarRows
       .filter { !it.canceled && !it.declined && !it.title.isNullOrBlank() }
       .flatMap { row -> daysOf(row).map { it to row } }
@@ -322,6 +330,7 @@ class PlanWeekPresenter(
           id = "cal-${it.eventId}-$day",
           title = it.title!!.trim(),
           timeText = ALL_DAY,
+          tone = appointmentTone(it.eventId, importanceByKey),
           colorArgb = it.colorArgb,
           eventId = it.eventId,
           beginUtcMs = it.beginUtcMs,
@@ -335,6 +344,7 @@ class PlanWeekPresenter(
           id = entry.id,
           title = entry.title,
           timeText = hhmm(entry.startUtcMs),
+          tone = appointmentTone(entry.eventId, importanceByKey),
           startMinuteOfDay = startMin,
           endMinuteOfDay = endMin,
           colorArgb = entry.colorArgb,
@@ -555,10 +565,20 @@ class PlanWeekPresenter(
     )
   }
 
+  private fun appointmentTone(
+    eventId: Long?,
+    importanceByKey: Map<String, AppointmentImportance>,
+  ): PlanItemTone = when (eventId?.let { importanceByKey[it.toString()] }) {
+    AppointmentImportance.URGENT -> PlanItemTone.URGENT
+    AppointmentImportance.IMPORTANT -> PlanItemTone.IMPORTANT
+    AppointmentImportance.NORMAL, null -> PlanItemTone.NORMAL
+  }
+
   private fun appointment(
     id: String,
     title: String,
     timeText: String,
+    tone: PlanItemTone = PlanItemTone.NORMAL,
     startMinuteOfDay: Int? = null,
     endMinuteOfDay: Int? = null,
     colorArgb: Int? = null,
@@ -572,7 +592,7 @@ class PlanWeekPresenter(
     kind = PlanItemKind.APPOINTMENT,
     title = title,
     timeText = timeText,
-    tone = PlanItemTone.NORMAL,
+    tone = tone,
     startMinuteOfDay = startMinuteOfDay,
     endMinuteOfDay = endMinuteOfDay,
     colorArgb = colorArgb,
