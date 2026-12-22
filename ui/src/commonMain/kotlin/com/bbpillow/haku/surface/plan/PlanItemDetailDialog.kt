@@ -53,6 +53,7 @@ internal fun PlanItemDetailDialog(
   item: PlanCalendarItem,
   tzOffsetMinutes: Int = 0,
   loadDetail: suspend (Long) -> CalendarEventDetail? = { null },
+  loadInvites: suspend (Long) -> List<AppointmentInviteUi> = { emptyList() },
   openEvent: (Long, Long?, Long?) -> Unit = { _, _, _ -> },
   onAcceptSuggestion: (PlanCalendarItem) -> Unit = {},
   onSnoozeSuggestion: (PlanCalendarItem) -> Unit = {},
@@ -62,6 +63,7 @@ internal fun PlanItemDetailDialog(
   onToggleHabit: (habitId: String, day: String) -> Unit = { _, _ -> },
   onEditHabits: () -> Unit = {},
   onSetAppointmentImportance: (Long, AppointmentImportance) -> Unit = { _, _ -> },
+  onOpenInviteTask: (String) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   when (item.kind) {
@@ -70,8 +72,10 @@ internal fun PlanItemDetailDialog(
       item = item,
       tzOffsetMinutes = tzOffsetMinutes,
       loadDetail = loadDetail,
+      loadInvites = loadInvites,
       openEvent = openEvent,
       onSetImportance = onSetAppointmentImportance,
+      onOpenInviteTask = onOpenInviteTask,
       onDismiss = onDismiss,
     )
     PlanItemKind.SUGGESTION -> SuggestionDetailDialog(
@@ -300,23 +304,28 @@ private fun AppointmentDetailDialog(
   item: PlanCalendarItem,
   tzOffsetMinutes: Int,
   loadDetail: suspend (Long) -> CalendarEventDetail?,
+  loadInvites: suspend (Long) -> List<AppointmentInviteUi>,
   openEvent: (Long, Long?, Long?) -> Unit,
   onSetImportance: (Long, AppointmentImportance) -> Unit,
+  onOpenInviteTask: (String) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val uriHandler = LocalUriHandler.current
   val eventId = item.eventId
   var detail by remember(item.id, eventId) { mutableStateOf<CalendarEventDetail?>(null) }
+  var invites by remember(item.id, eventId) { mutableStateOf<List<AppointmentInviteUi>>(emptyList()) }
   var loading by remember(item.id, eventId) { mutableStateOf(eventId != null) }
   var selectedImportance by remember(item.id, eventId) { mutableStateOf(importanceOf(item.tone)) }
 
   LaunchedEffect(item.id, eventId) {
     if (eventId == null) {
       detail = null
+      invites = emptyList()
       loading = false
       return@LaunchedEffect
     }
     loading = true
+    invites = runCatching { loadInvites(eventId) }.getOrDefault(emptyList())
     detail = runCatching { loadDetail(eventId) }.getOrNull()
     loading = false
   }
@@ -368,6 +377,11 @@ private fun AppointmentDetailDialog(
           }
         },
         onOpenUri = { uri -> runCatching { uriHandler.openUri(uri) } },
+        invites = invites,
+        onOpenInviteTask = { taskId ->
+          onDismiss()
+          onOpenInviteTask(taskId)
+        },
       )
     },
     dismissButton = if (eventId != null) {
@@ -405,6 +419,8 @@ private fun AppointmentDetailBody(
   selectedImportance: AppointmentImportance?,
   onSelectImportance: ((AppointmentImportance) -> Unit)?,
   onOpenUri: (String) -> Unit,
+  invites: List<AppointmentInviteUi> = emptyList(),
+  onOpenInviteTask: (String) -> Unit = {},
 ) {
   val meetingUrl = detail?.meetingUrl ?: findMeetingUrl(location)
   Column(
@@ -446,6 +462,69 @@ private fun AppointmentDetailBody(
       DetailMetadataSection(detail = detail)
       detail.description?.takeIf { it.isNotBlank() }?.let { description ->
         DescriptionSection(description = description)
+      }
+    }
+
+    if (invites.isNotEmpty()) {
+      AppointmentInvitesSection(invites = invites, onOpenTask = onOpenInviteTask)
+    }
+  }
+}
+
+@Composable
+private fun AppointmentInvitesSection(
+  invites: List<AppointmentInviteUi>,
+  onOpenTask: (String) -> Unit,
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    HorizontalDivider(color = HakuColors.Line)
+    Text(
+      text = "คนที่ชวน",
+      style = MaterialTheme.typography.bodySmall,
+      color = HakuColors.Muted,
+      modifier = Modifier.padding(top = 6.dp),
+    )
+    invites.forEachIndexed { index, invite ->
+      val statusColor = when {
+        invite.statusText.startsWith("ตอบแล้ว") -> HakuColors.GreenInk
+        invite.statusText == "ส่งแล้ว รอตอบ" -> HakuColors.OrangeInk
+        else -> HakuColors.Muted
+      }
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .defaultMinSize(minHeight = 44.dp)
+          .clip(HakuRadius.Small)
+          .clickable(role = Role.Button, onClick = { onOpenTask(invite.taskId) })
+          .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = invite.assigneeName,
+            style = MaterialTheme.typography.bodyMedium,
+            color = HakuColors.Ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = invite.statusText,
+            style = MaterialTheme.typography.bodySmall,
+            color = statusColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Icon(
+          imageVector = HakuIcons.Chevron,
+          contentDescription = null,
+          tint = HakuColors.Muted,
+          modifier = Modifier.size(16.dp),
+        )
+      }
+      if (index < invites.lastIndex) {
+        HorizontalDivider(color = HakuColors.Line)
       }
     }
   }

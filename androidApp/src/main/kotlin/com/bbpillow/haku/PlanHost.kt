@@ -22,10 +22,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.bbpillow.haku.goal.HabitDay
 import com.bbpillow.haku.goal.HabitOfDay
+import com.bbpillow.haku.platform.notify.TaskReminderWorker
 import com.bbpillow.haku.platform.signals.CalendarReader
 import com.bbpillow.haku.platform.signals.CalendarWriter
 import com.bbpillow.haku.surface.plan.AddAppointmentDialog
 import com.bbpillow.haku.surface.plan.AppointmentImportance
+import com.bbpillow.haku.surface.plan.AppointmentInviteUi
 import com.bbpillow.haku.surface.plan.NewAppointment
 import com.bbpillow.haku.surface.plan.NewAppointmentDraft
 import com.bbpillow.haku.surface.plan.PlanCalendarMode
@@ -34,7 +36,9 @@ import com.bbpillow.haku.surface.plan.PlanScreen
 import com.bbpillow.haku.surface.plan.PlanView
 import com.bbpillow.haku.surface.plan.PlanWeekPresenter
 import com.bbpillow.haku.surface.plan.PlanWeekUiState
+import com.bbpillow.haku.surface.tasks.TaskDraft
 import com.bbpillow.haku.surface.tasks.TasksUiState
+import com.bbpillow.haku.task.normalized
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
@@ -58,6 +62,7 @@ internal fun PlanTab(
   contentPadding: PaddingValues,
   initialView: PlanView = PlanView.TABLE,
   onOpenHabitSetup: () -> Unit = {},
+  onEditTask: (String) -> Unit = onOpenTask,
 ) {
   var calendarModeName by rememberSaveable { mutableStateOf(PlanCalendarMode.WEEK.name) }
   val calendarMode = PlanCalendarMode.entries.firstOrNull { it.name == calendarModeName } ?: PlanCalendarMode.WEEK
@@ -133,11 +138,12 @@ internal fun PlanTab(
   }
 
   val performSaveAppointment: (NewAppointmentDraft) -> Unit = { draft ->
-    if (!savingAppointment) {
+    if (!savingAppointment && NewAppointment.canSave(draft)) {
       val range = NewAppointment.toUtcRange(draft, graph.tzOffsetMinutes)
       if (range != null) {
         val cleanTitle = draft.title.trim()
         val cleanLocation = draft.location.trim().takeIf { it.isNotEmpty() }
+        val rrule = NewAppointment.rrule(draft, graph.tzOffsetMinutes)
         savingAppointment = true
         scope.launch {
           try {
@@ -149,24 +155,67 @@ internal fun PlanTab(
                 endUtcMs = range.endUtcMs,
                 allDay = draft.allDay,
                 location = cleanLocation,
+                rrule = rrule,
+                reminderMinutes = draft.reminderMinutes,
               )
             }
             if (eventId == null) {
               Toast.makeText(context, "เพิ่มนัดไม่สำเร็จ ไม่พบปฏิทินที่เขียนได้", Toast.LENGTH_SHORT).show()
             } else {
-              if (draft.importance != AppointmentImportance.NORMAL) {
-                graph.safeIo { appointmentImportance.set(eventId.toString(), draft.importance) }
+              val createdInvites = graph.safeIo {
+                if (draft.importance != AppointmentImportance.NORMAL) {
+                  appointmentImportance.set(eventId.toString(), draft.importance)
+                }
+                var count = 0
+                if (draft.invitees.isNotEmpty()) {
+                  val taskTitle = NewAppointment.inviteTaskTitle(draft)
+                  val taskImportant = draft.importance != AppointmentImportance.NORMAL
+                  val taskDueMinute = if (draft.allDay) null else draft.startMinute
+                  for (invitee in draft.invitees) {
+                    val taskDraft = TaskDraft(
+                      title = taskTitle,
+                      dueDay = draft.day,
+                      important = taskImportant,
+                      dueMinuteOfDay = taskDueMinute,
+                      assigneeName = invitee.name,
+                      assigneePhone = invitee.phone,
+                    )
+                    val saved = tasksPresenter.saveAndGet(null, taskDraft)
+                    if (saved != null) {
+                      appointmentInvites.add(eventId.toString(), saved.id)
+                      count++
+                    }
+                  }
+                }
+                count
+              } ?: 0
+              if (createdInvites > 0) {
+                TaskReminderWorker.sync(context)
+                onTasksChanged()
               }
               addDraft = null
               addConflict = null
               calendarVersion++
-              Toast.makeText(context, "เพิ่มนัดแล้ว", Toast.LENGTH_SHORT).show()
+              val message = if (createdInvites > 0) {
+                "เพิ่มนัดแล้ว · สร้างงานชวน $createdInvites คน"
+              } else {
+                "เพิ่มนัดแล้ว"
+              }
+              Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
           } finally {
             savingAppointment = false
           }
         }
       }
+    }
+  }
+
+  val contactPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    val uri = result.data?.data ?: return@rememberLauncherForActivityResult
+    scope.launch {
+      val picked = withContext(Dispatchers.IO) { readPickedContact(context, uri) } ?: return@launch
+      addDraft = addDraft?.let { NewAppointment.addInvitee(it, picked.first, picked.second) }
     }
   }
 
@@ -233,6 +282,22 @@ internal fun PlanTab(
       calendarModeName = PlanCalendarMode.WEEK.name
     },
     loadDetail = { eventId -> withContext(Dispatchers.IO) { CalendarReader.readDetail(appContext, eventId) } },
+    loadInvites = { eventId ->
+      graph.safeIo {
+        appointmentInvites.taskIdsFor(eventId.toString()).mapNotNull { taskId ->
+          val task = tasks.find(taskId)?.normalized() ?: return@mapNotNull null
+          val name = task.assigneeName?.takeIf { it.isNotBlank() }
+            ?: task.assigneePhone?.takeIf { it.isNotBlank() }
+            ?: "ผู้รับ"
+          AppointmentInviteUi(
+            taskId = task.id,
+            assigneeName = name,
+            statusText = NewAppointment.inviteStatusText(task),
+          )
+        }
+      }.orEmpty()
+    },
+    onOpenInviteTask = onEditTask,
     openEvent = { eventId, beginUtcMs, endUtcMs ->
       // Samsung Calendar ignores a bare events/<id> view and lands on the month: the begin/end extras open the event,
       // and CLEAR_TASK is needed when the calendar is already open (it otherwise resumes its old screen).
@@ -298,6 +363,10 @@ internal fun PlanTab(
       onDismiss = {
         addDraft = null
         addConflict = null
+      },
+      onPickInvitee = {
+        runCatching { contactPicker.launch(pickContactIntent()) }
+          .onFailure { Toast.makeText(context, "ไม่พบแอปรายชื่อ", Toast.LENGTH_SHORT).show() }
       },
     )
   }

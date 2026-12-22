@@ -1,6 +1,8 @@
 package com.bbpillow.haku.surface.plan
 
 import com.bbpillow.haku.memory.MemoryFormat
+import com.bbpillow.haku.task.TaskRecord
+import com.bbpillow.haku.task.TaskStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -110,5 +112,125 @@ class NewAppointmentTest {
     assertEquals("00:00", NewAppointment.formatMinute(0))
     assertEquals("09:00", NewAppointment.formatMinute(9 * 60))
     assertEquals("24:00", NewAppointment.formatMinute(24 * 60))
+  }
+
+  @Test
+  fun rruleCoversEachRepeatWithAndWithoutUntilPlusSeven() {
+    val base = NewAppointmentDraft(title = "ประชุม", day = today)
+    assertNull(NewAppointment.rrule(base, tz))
+    assertNull(NewAppointment.rrule(base.copy(repeat = AppointmentRepeat.NONE, repeatUntilDay = "2026-12-31"), tz))
+
+    for (repeat in listOf(
+      AppointmentRepeat.DAILY,
+      AppointmentRepeat.WEEKLY,
+      AppointmentRepeat.MONTHLY,
+      AppointmentRepeat.YEARLY,
+    )) {
+      assertEquals("FREQ=${repeat.name}", NewAppointment.rrule(base.copy(repeat = repeat), tz))
+      assertEquals(
+        "FREQ=${repeat.name};UNTIL=20261231T165959Z",
+        NewAppointment.rrule(base.copy(repeat = repeat, repeatUntilDay = "2026-12-31"), tz),
+      )
+    }
+
+    assertEquals(
+      "FREQ=WEEKLY;UNTIL=20261222T165959Z",
+      NewAppointment.rrule(base.copy(repeat = AppointmentRepeat.WEEKLY, repeatUntilDay = today), tz),
+    )
+    assertNull(NewAppointment.rrule(base.copy(repeat = AppointmentRepeat.DAILY, repeatUntilDay = "bad-date"), tz))
+  }
+
+  @Test
+  fun durationHelperHandlesAllDayAndTimed() {
+    val start = requireNotNull(MemoryFormat.parseUtc("2026-12-22T02:00:00.000Z"))
+    assertEquals("P1D", NewAppointment.duration(start, start + 86_400_000L, allDay = true))
+    assertEquals("PT60M", NewAppointment.duration(start, start + 60 * 60_000L, allDay = false))
+    assertEquals("PT90M", NewAppointment.duration(start, start + 90 * 60_000L, allDay = false))
+    assertEquals("PT15M", NewAppointment.duration(start, start + 15 * 60_000L, allDay = false))
+    assertEquals("PT1M", NewAppointment.duration(start, start, allDay = false))
+  }
+
+  @Test
+  fun untilBeforeDayBlocksSaveOnlyWhenRepeating() {
+    val base = NewAppointmentDraft(
+      title = "ออกกำลัง",
+      day = "2026-12-25",
+      startMinute = 7 * 60,
+      endMinute = 8 * 60,
+    )
+    assertTrue(NewAppointment.canSave(base.copy(repeat = AppointmentRepeat.NONE, repeatUntilDay = "2026-12-20")))
+    assertFalse(NewAppointment.isUntilBeforeDay(base.copy(repeat = AppointmentRepeat.NONE, repeatUntilDay = "2026-12-20")))
+
+    assertFalse(NewAppointment.canSave(base.copy(repeat = AppointmentRepeat.WEEKLY, repeatUntilDay = "2026-12-24")))
+    assertTrue(NewAppointment.isUntilBeforeDay(base.copy(repeat = AppointmentRepeat.WEEKLY, repeatUntilDay = "2026-12-24")))
+
+    assertTrue(NewAppointment.canSave(base.copy(repeat = AppointmentRepeat.WEEKLY, repeatUntilDay = "2026-12-25")))
+    assertTrue(NewAppointment.canSave(base.copy(repeat = AppointmentRepeat.WEEKLY, repeatUntilDay = "2026-12-31")))
+    assertTrue(NewAppointment.canSave(base.copy(repeat = AppointmentRepeat.WEEKLY, repeatUntilDay = null)))
+    assertFalse(NewAppointment.canSave(base.copy(repeat = AppointmentRepeat.DAILY, repeatUntilDay = "invalid")))
+  }
+
+  @Test
+  fun inviteTaskTitleFormatsTimedAllDayAndLocation() {
+    val friday = "2026-12-25"
+    val timed = NewAppointmentDraft(
+      title = "ประชุมทีม",
+      day = friday,
+      allDay = false,
+      startMinute = 14 * 60 + 30,
+      endMinute = 15 * 60 + 30,
+    )
+    assertEquals("ไปนัด: ประชุมทีม · ศ 25 ธ.ค. 14:30", NewAppointment.inviteTaskTitle(timed))
+    assertEquals(
+      "ไปนัด: ประชุมทีม · ศ 25 ธ.ค. 14:30 · ห้อง 3A",
+      NewAppointment.inviteTaskTitle(timed.copy(location = "  ห้อง 3A  ")),
+    )
+
+    val allDay = timed.copy(allDay = true)
+    assertEquals("ไปนัด: ประชุมทีม · ศ 25 ธ.ค. ทั้งวัน", NewAppointment.inviteTaskTitle(allDay))
+    assertEquals(
+      "ไปนัด: ประชุมทีม · ศ 25 ธ.ค. ทั้งวัน · เขาใหญ่",
+      NewAppointment.inviteTaskTitle(allDay.copy(location = "เขาใหญ่")),
+    )
+  }
+
+  @Test
+  fun addInviteeDeduplicatesNormalizedPhoneAndAllowsNullPhones() {
+    var draft = NewAppointmentDraft(title = "กินข้าว", day = today)
+    draft = NewAppointment.addInvitee(draft, "สมชาย", "081-234-5678")
+    draft = NewAppointment.addInvitee(draft, "สมชาย ซ้ำ", "081 234 5678")
+    assertEquals(1, draft.invitees.size)
+    assertEquals("สมชาย", draft.invitees.first().name)
+
+    draft = NewAppointment.addInvitee(draft, "สมหญิง", null)
+    draft = NewAppointment.addInvitee(draft, "สมศักดิ์", null)
+    assertEquals(3, draft.invitees.size)
+
+    draft = NewAppointment.addInvitee(draft, "   ", "   ")
+    assertEquals(3, draft.invitees.size)
+
+    draft = NewAppointment.addInvitee(draft, "", "0890001111")
+    assertEquals(4, draft.invitees.size)
+    assertEquals("0890001111", draft.invitees.last().name)
+  }
+
+  @Test
+  fun inviteStatusTextCoversUnsentWaitingAndReplyPreview() {
+    val base = TaskRecord(
+      id = "t1",
+      title = "ไปนัด",
+      dueUtcMs = null,
+      important = false,
+      createdUtcMs = 0L,
+    )
+    assertEquals("ยังไม่ส่ง", NewAppointment.inviteStatusText(base))
+    assertEquals("ส่งแล้ว รอตอบ", NewAppointment.inviteStatusText(base.copy(sentUtcMs = 100L, status = TaskStatus.WAITING_REPLY)))
+    assertEquals("ตอบแล้ว", NewAppointment.inviteStatusText(base.copy(sentUtcMs = 100L, status = TaskStatus.ACCEPTED)))
+
+    val longReply = "ได้เลยครับ เดี๋ยวผมไปถึงก่อนเวลาสักสิบห้านาทีนะครับเจอกันที่หน้าห้อง"
+    assertEquals(
+      "ตอบแล้ว: ${longReply.take(40)}",
+      NewAppointment.inviteStatusText(base.copy(sentUtcMs = 100L, status = TaskStatus.ACCEPTED, replyText = longReply)),
+    )
   }
 }

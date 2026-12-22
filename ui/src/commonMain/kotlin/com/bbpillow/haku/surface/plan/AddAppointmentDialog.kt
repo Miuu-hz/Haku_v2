@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -33,10 +34,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.HakuSwitch
 import com.bbpillow.haku.surface.tasks.DueDatePickerDialog
@@ -53,12 +58,15 @@ fun AddAppointmentDialog(
   saving: Boolean,
   onSave: () -> Unit,
   onDismiss: () -> Unit,
+  onPickInvitee: () -> Unit = {},
 ) {
   var showDatePicker by remember { mutableStateOf(false) }
+  var showUntilDatePicker by remember { mutableStateOf(false) }
   var showStartPicker by remember { mutableStateOf(false) }
   var showEndPicker by remember { mutableStateOf(false) }
 
   val invalidTimeRange = !draft.allDay && draft.endMinute <= draft.startMinute
+  val invalidUntilDay = NewAppointment.isUntilBeforeDay(draft)
   val fieldColors = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = HakuColors.Ink,
     unfocusedBorderColor = HakuColors.Line,
@@ -229,6 +237,202 @@ fun AddAppointmentDialog(
             )
           }
         }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "ทำซ้ำ",
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.Muted,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            REPEAT_OPTIONS.forEach { (repeat, label) ->
+              FilterChip(
+                text = label,
+                selected = draft.repeat == repeat,
+                enabled = !saving,
+                role = Role.RadioButton,
+                onClick = {
+                  val nextUntil = if (repeat == AppointmentRepeat.NONE) null else draft.repeatUntilDay
+                  onDraftChange(draft.copy(repeat = repeat, repeatUntilDay = nextUntil))
+                },
+              )
+            }
+          }
+          if (draft.repeat != AppointmentRepeat.NONE) {
+            Text(
+              text = "สิ้นสุด",
+              style = MaterialTheme.typography.bodySmall,
+              color = HakuColors.Muted,
+            )
+            val untilDay = draft.repeatUntilDay
+            val untilLabel = untilDay?.let { day ->
+              runCatching { ThaiDateFormat.dayHeader(day) }.getOrElse { day }
+            } ?: "ไม่มีวันสิ้นสุด"
+            val untilBorder = if (invalidUntilDay) HakuColors.Red else HakuColors.LineStrong
+            val untilColor = when {
+              invalidUntilDay -> HakuColors.RedInk
+              untilDay != null -> HakuColors.Ink
+              else -> HakuColors.Muted
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Row(
+                modifier = Modifier
+                  .weight(1f)
+                  .defaultMinSize(minHeight = 44.dp)
+                  .clip(HakuRadius.Button)
+                  .background(HakuColors.Surface, HakuRadius.Button)
+                  .border(1.dp, untilBorder, HakuRadius.Button)
+                  .clickable(enabled = !saving, role = Role.Button, onClick = { showUntilDatePicker = true })
+                  .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = HakuIcons.Calendar,
+                  contentDescription = null,
+                  tint = HakuColors.Muted,
+                  modifier = Modifier.size(16.dp),
+                )
+                Text(
+                  text = untilLabel,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = untilColor,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              if (untilDay != null) {
+                Box(
+                  modifier = Modifier
+                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                    .clip(HakuRadius.Button)
+                    .clickable(
+                      enabled = !saving,
+                      role = Role.Button,
+                      onClick = { onDraftChange(draft.copy(repeatUntilDay = null)) },
+                    )
+                    .padding(horizontal = 8.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    text = "ล้าง",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = HakuColors.Muted,
+                  )
+                }
+              }
+            }
+            if (invalidUntilDay) {
+              Text(
+                text = "วันสิ้นสุดต้องไม่ก่อนวันนัด",
+                style = MaterialTheme.typography.bodySmall,
+                color = HakuColors.RedInk,
+              )
+            }
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "เตือน",
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.Muted,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            REMINDER_OPTIONS.forEach { (minutes, label) ->
+              FilterChip(
+                text = label,
+                selected = draft.reminderMinutes == minutes,
+                enabled = !saving,
+                role = Role.RadioButton,
+                onClick = { onDraftChange(draft.copy(reminderMinutes = minutes)) },
+              )
+            }
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "ชวนคน",
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.Muted,
+          )
+          draft.invitees.forEachIndexed { index, invitee ->
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 44.dp)
+                .clip(HakuRadius.Small)
+                .background(HakuColors.SurfaceSubtle, HakuRadius.Small)
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = invitee.name,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = HakuColors.Ink,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                invitee.phone?.takeIf { it.isNotBlank() }?.let { phone ->
+                  Text(
+                    text = phone,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HakuColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+              Box(
+                modifier = Modifier
+                  .size(44.dp)
+                  .clip(HakuRadius.Button)
+                  .semantics { contentDescription = "เอาออก" }
+                  .clickable(
+                    enabled = !saving,
+                    role = Role.Button,
+                    onClick = {
+                      onDraftChange(
+                        draft.copy(invitees = draft.invitees.filterIndexed { i, _ -> i != index }),
+                      )
+                    },
+                  ),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                  text = "×",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = HakuColors.Muted,
+                  modifier = Modifier.clearAndSetSemantics {},
+                )
+              }
+            }
+          }
+          CapsuleButton(
+            text = "+ เลือกจากรายชื่อ",
+            onClick = onPickInvitee,
+            outline = true,
+            enabled = !saving,
+          )
+          Text(
+            text = "บันทึกแล้วจะสร้างงานส่งคำชวนให้แต่ละคน ส่งทาง SMS/LINE ได้ที่ตามงาน",
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.Muted,
+          )
+        }
       }
     },
     dismissButton = {
@@ -258,6 +462,14 @@ fun AddAppointmentDialog(
     )
   }
 
+  if (showUntilDatePicker) {
+    DueDatePickerDialog(
+      initialDay = draft.repeatUntilDay ?: draft.day,
+      onSelectDay = { selectedDay -> onDraftChange(draft.copy(repeatUntilDay = selectedDay)) },
+      onDismiss = { showUntilDatePicker = false },
+    )
+  }
+
   if (showStartPicker) {
     AppointmentTimePickerDialog(
       initialMinute = draft.startMinute,
@@ -278,6 +490,23 @@ fun AddAppointmentDialog(
     )
   }
 }
+
+private val REPEAT_OPTIONS = listOf(
+  AppointmentRepeat.NONE to "ไม่ซ้ำ",
+  AppointmentRepeat.DAILY to "ทุกวัน",
+  AppointmentRepeat.WEEKLY to "ทุกสัปดาห์",
+  AppointmentRepeat.MONTHLY to "ทุกเดือน",
+  AppointmentRepeat.YEARLY to "ทุกปี",
+)
+
+private val REMINDER_OPTIONS = listOf(
+  null to "ไม่เตือน",
+  0 to "ตอนเริ่ม",
+  10 to "10 นาที",
+  30 to "30 นาที",
+  60 to "1 ชม.",
+  1440 to "1 วัน",
+)
 
 @Composable
 private fun TimeFieldButton(

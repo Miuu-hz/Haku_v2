@@ -688,6 +688,7 @@ fun MainShell(
                   }
                 },
                 onAddTask = { editingTaskId = NEW_TASK },
+                onEditTask = { editingTaskId = it },
                 onTasksChanged = { tasksVersion++ },
                 onOpenHabitSetup = {
                   habitsFromPlan = true

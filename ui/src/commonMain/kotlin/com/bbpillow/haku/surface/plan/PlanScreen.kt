@@ -95,6 +95,7 @@ fun PlanScreen(
   onChangeMonth: (Int) -> Unit = {},
   onSelectMonthDay: (String) -> Unit = {},
   loadDetail: suspend (Long) -> CalendarEventDetail? = { null },
+  loadInvites: suspend (Long) -> List<AppointmentInviteUi> = { emptyList() },
   openEvent: (Long, Long?, Long?) -> Unit = { _, _, _ -> },
   onAcceptSuggestion: (PlanCalendarItem) -> Unit = {},
   onSnoozeSuggestion: (PlanCalendarItem) -> Unit = {},
@@ -105,6 +106,7 @@ fun PlanScreen(
   onToggleCalendarHabit: (habitId: String, day: String) -> Unit = { _, _ -> },
   onOpenHabitSetup: () -> Unit = {},
   onSetAppointmentImportance: (Long, AppointmentImportance) -> Unit = { _, _ -> },
+  onOpenInviteTask: (String) -> Unit = onOpenTask,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
   var viewName by rememberSaveable { mutableStateOf(initialView.name) }
@@ -228,6 +230,7 @@ fun PlanScreen(
           onChangeMonth = onChangeMonth,
           onSelectMonthDay = onSelectMonthDay,
           loadDetail = loadDetail,
+          loadInvites = loadInvites,
           openEvent = openEvent,
           onAcceptSuggestion = onAcceptSuggestion,
           onSnoozeSuggestion = onSnoozeSuggestion,
@@ -236,6 +239,7 @@ fun PlanScreen(
           onToggleCalendarHabit = onToggleCalendarHabit,
           onOpenHabitSetup = onOpenHabitSetup,
           onSetAppointmentImportance = onSetAppointmentImportance,
+          onOpenInviteTask = onOpenInviteTask,
         )
       }
     }
@@ -500,6 +504,7 @@ private fun ColumnScope.PlanCalendarContent(
   onChangeMonth: (Int) -> Unit,
   onSelectMonthDay: (String) -> Unit,
   loadDetail: suspend (Long) -> CalendarEventDetail?,
+  loadInvites: suspend (Long) -> List<AppointmentInviteUi>,
   openEvent: (Long, Long?, Long?) -> Unit,
   onAcceptSuggestion: (PlanCalendarItem) -> Unit,
   onSnoozeSuggestion: (PlanCalendarItem) -> Unit,
@@ -508,6 +513,7 @@ private fun ColumnScope.PlanCalendarContent(
   onToggleCalendarHabit: (habitId: String, day: String) -> Unit,
   onOpenHabitSetup: () -> Unit,
   onSetAppointmentImportance: (Long, AppointmentImportance) -> Unit,
+  onOpenInviteTask: (String) -> Unit,
 ) {
   val showTodayButton = (calendarMode == PlanCalendarMode.WEEK && weekState.weekOffset != 0) ||
     (calendarMode == PlanCalendarMode.MONTH && monthState.monthOffset != 0)
@@ -616,6 +622,7 @@ private fun ColumnScope.PlanCalendarContent(
       bottomScrollPadding = bottomScrollPadding,
       showHeader = !isWideHeader,
       loadDetail = loadDetail,
+      loadInvites = loadInvites,
       openEvent = openEvent,
       onAcceptSuggestion = onAcceptSuggestion,
       onSnoozeSuggestion = onSnoozeSuggestion,
@@ -624,6 +631,7 @@ private fun ColumnScope.PlanCalendarContent(
       onToggleHabit = onToggleCalendarHabit,
       onEditHabits = onOpenHabitSetup,
       onSetAppointmentImportance = onSetAppointmentImportance,
+      onOpenInviteTask = onOpenInviteTask,
       modifier = Modifier.weight(1f).fillMaxWidth(),
     )
     PlanCalendarMode.MONTH -> {

@@ -39,6 +39,7 @@ import com.bbpillow.haku.surface.onboarding.ProfileRecord
 import com.bbpillow.haku.surface.onboarding.ProfileStore
 import com.bbpillow.haku.surface.plan.AppointmentImportance
 import com.bbpillow.haku.surface.plan.AppointmentImportanceStore
+import com.bbpillow.haku.surface.plan.AppointmentInviteStore
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskRepository
 import com.bbpillow.haku.thinking.summary.EveningSummaryRecord
@@ -109,7 +110,8 @@ class ForgetTest {
   private val toolMemory = com.bbpillow.haku.skill.ToolMemoryStore(db)
   private val tasks = com.bbpillow.haku.task.TaskStore(db)
   private val appointmentImportance = AppointmentImportanceStore(db)
-  private val forgetAll = ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chats, toolMemory, tasks = tasks, appointmentImportance = appointmentImportance)
+  private val appointmentInvites = AppointmentInviteStore(db)
+  private val forgetAll = ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chats, toolMemory, tasks = tasks, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites)
   private val presenter = TransparencyPresenter(memory, forgetAll, connections, tz, diary, places, tasks) { at }
 
   @AfterTest fun close() = db.close()
@@ -144,6 +146,7 @@ class ForgetTest {
     memory.writeDreamReport("2026-09-23", "coffee dream")
     memory.writeDreamReport(DREAM_LEDGER_DAY, "P	key	you	f1")
     appointmentImportance.set("42", AppointmentImportance.URGENT)
+    appointmentInvites.add("42", "task-invite-1")
   }
 
   private fun assertNothingLeft() {
@@ -160,6 +163,7 @@ class ForgetTest {
     assertEquals(0, index.count())
     assertNull(summaries.find("2026-09-08"))
     assertTrue(appointmentImportance.all().isEmpty())
+    assertTrue(appointmentInvites.taskIdsFor("42").isEmpty())
   }
 
   @Test fun theDatabaseIsCompactedAfterEveryStoreIsEmptied() {

@@ -144,6 +144,7 @@ internal fun PlanCalendarWeekSection(
   bottomScrollPadding: Dp = 0.dp,
   showHeader: Boolean = true,
   loadDetail: suspend (Long) -> CalendarEventDetail? = { null },
+  loadInvites: suspend (Long) -> List<AppointmentInviteUi> = { emptyList() },
   openEvent: (Long, Long?, Long?) -> Unit = { _, _, _ -> },
   onAcceptSuggestion: (PlanCalendarItem) -> Unit = {},
   onSnoozeSuggestion: (PlanCalendarItem) -> Unit = {},
@@ -152,6 +153,7 @@ internal fun PlanCalendarWeekSection(
   onToggleHabit: (habitId: String, day: String) -> Unit = { _, _ -> },
   onEditHabits: () -> Unit = {},
   onSetAppointmentImportance: (Long, AppointmentImportance) -> Unit = { _, _ -> },
+  onOpenInviteTask: (String) -> Unit = onOpenTask,
   modifier: Modifier = Modifier,
 ) {
   var detail by remember { mutableStateOf<Pair<PlanDayUi, PlanCalendarItem>?>(null) }
@@ -207,6 +209,7 @@ internal fun PlanCalendarWeekSection(
       item = item,
       tzOffsetMinutes = weekState.tzOffsetMinutes,
       loadDetail = loadDetail,
+      loadInvites = loadInvites,
       openEvent = openEvent,
       onAcceptSuggestion = onAcceptSuggestion,
       onSnoozeSuggestion = onSnoozeSuggestion,
@@ -216,6 +219,7 @@ internal fun PlanCalendarWeekSection(
       onToggleHabit = onToggleHabit,
       onEditHabits = onEditHabits,
       onSetAppointmentImportance = onSetAppointmentImportance,
+      onOpenInviteTask = onOpenInviteTask,
       onDismiss = { detail = null },
     )
   }
