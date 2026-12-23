@@ -44,6 +44,8 @@ import com.bbpillow.haku.surface.keylost.KeyLostScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.bbpillow.haku.platform.NightlyWorker
+import com.bbpillow.haku.platform.notify.A2aApprovalNotifier
+import com.bbpillow.haku.platform.notify.A2aQuestionNotifier
 import com.bbpillow.haku.platform.notify.BriefWorker
 import com.bbpillow.haku.platform.notify.TaskReminderWorker
 import com.bbpillow.haku.platform.widget.HakuWidget
@@ -79,6 +81,15 @@ class MainActivity : FragmentActivity() {
         }
       }
     }
+  }
+
+  /** A tap on a notification group only launches the app and clears it: an approval or question still counting down opens itself. */
+  override fun onResume() {
+    super.onResume()
+    val now = SystemClock.elapsedRealtime()
+    val approval = A2aApprovalNotifier.pending.takeDue(now)
+    val question = A2aQuestionNotifier.pending.takeDue(now) // both, so neither opens the screen a second time
+    if (approval || question) (application as HakuApplication).graph.openA2aScreen.value = true
   }
 
   override fun onNewIntent(intent: Intent) {

@@ -10,6 +10,9 @@ import okio.ByteString.Companion.encodeUtf8
 enum class A2aTaskMode(val wire: String) {
   THINK("think"),
   WORKSPACE("workspace"),
+
+  /** The PC folder, but the PC only lists, reads and searches it. Booked jobs use it. */
+  READ("read"),
   ;
 
   companion object {

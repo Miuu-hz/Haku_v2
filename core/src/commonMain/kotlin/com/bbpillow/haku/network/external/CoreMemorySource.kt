@@ -17,6 +17,10 @@ import com.bbpillow.haku.page.PageRepository
 import com.bbpillow.haku.page.attachment.AttachmentMeta
 import com.bbpillow.haku.page.attachment.attachmentMeta
 import com.bbpillow.haku.page.editor.GraphemeBoundary
+import com.bbpillow.haku.page.summary.LayeredSummaries
+import com.bbpillow.haku.page.summary.SummaryBlocks
+import com.bbpillow.haku.page.summary.SummaryMeta
+import com.bbpillow.haku.page.summary.SummaryStatus
 
 /**
  * What an outside AI may see: either scoped CORE facts in [categories] (legacy per-project mode)
@@ -371,6 +375,7 @@ class CoreMemorySource(
     val pageCtx = PageContextSource(pages, ExternalProjectRecord.unlockedPageIds(categories))
     val q = query?.trim()?.takeIf { it.isNotEmpty() }
     val effLimit = limit.coerceIn(1, MAX_LOCKED_TITLES_LIMIT)
+    val layered = LayeredSummaries(pages).takeIf { ExternalProjectRecord.HIDE_LOCKED_SUMMARIES !in categories }
     val items = pages.pages(null)
       .asSequence()
       .filter { !it.aiExternal && !it.hideTitle && it.kind != PageKind.SUMMARY && !pageCtx.mayLeave(it) }
@@ -385,10 +390,25 @@ class CoreMemorySource(
           title = pageTitle(p),
           kind = p.kind.name,
           updatedEpochMs = p.updatedUtcMs,
+          summary = layered?.let { lockedSummary(it, p.id) },
         )
       }
       .toList()
     return ExternalLockedTitlesOutput(items = items, enabled = true, explanation = null)
+  }
+
+  /**
+   * Haku's own summary of a locked page, enough to know what the page is about. Null when it no longer matches the page,
+   * or when the page is so short that a summary would give most of it away. Digits (PINs, amounts, phones) are masked.
+   */
+  private fun lockedSummary(layered: LayeredSummaries, pageId: String): String? {
+    val block = pages?.blocks(pageId)?.let(SummaryBlocks::summaryBlock) ?: return null
+    val meta = SummaryMeta.decode(block.props) ?: return null
+    if (meta.status != SummaryStatus.FRESH || SummaryBlocks.isUserEdited(block, meta)) return null
+    if (meta.sources.singleOrNull()?.fingerprint != layered.fingerprintOf(pageId)) return null
+    val text = block.text.trim().ifEmpty { return null }
+    if (layered.sourceText(pageId).orEmpty().length < text.length * MIN_PAGE_TO_SUMMARY_RATIO) return null
+    return text.replace(DIGITS, "•")
   }
 
   override fun resolveLockedPageForUnlock(
@@ -569,6 +589,8 @@ class CoreMemorySource(
     const val TITLE_PREVIEW_CHARS = 80
     const val SEARCH_POOL = 200
     const val MAX_LOCKED_TITLES_LIMIT = 100
+    private const val MIN_PAGE_TO_SUMMARY_RATIO = 3
+    private val DIGITS = Regex("""\p{Nd}+""")
     const val LOCKED_TITLES_DISABLED_EXPLANATION =
       "Locked page titles are hidden because the 'Locked page titles' setting is turned off in Haku on the user's phone."
 

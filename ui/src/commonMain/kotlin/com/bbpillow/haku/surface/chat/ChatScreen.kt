@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -102,8 +103,8 @@ import kotlinx.coroutines.delay
 /** One question and its answer; [answer] = null while Haku is still looking, [partial] is the text so far while [answer] == null. */
 data class ChatTurn(val question: String, val answer: ChatAnswerOutput?, val partial: String = "", val progress: String = "")
 
-/** Questions offered on an empty chat: each one is answerable from the diary alone. */
-val ChatSuggestions = listOf("ครั้งล่าสุดที่ไปร้านกาแฟคือเมื่อไร", "เมื่อวานไปไหนมา", "อาทิตย์ที่แล้วไปไหนบ้าง")
+/** Offered on an empty chat: what the chat can do, then questions the diary alone can answer. */
+val ChatSuggestions = listOf("/help วิธีใช้", "ครั้งล่าสุดที่ไปร้านกาแฟคือเมื่อไร", "เมื่อวานไปไหนมา", "อาทิตย์ที่แล้วไปไหนบ้าง")
 
 /** "ลองถาม" for a chat pinned to one page: questions about the page, not the diary. */
 val PageChatSuggestions = listOf("สรุปหน้านี้", "มีงานอะไรค้างบ้าง", "ใครต้องทำอะไร")
@@ -165,9 +166,13 @@ fun ChatScreen(
   /** Folders the user added (built-ins cannot be deleted); the switcher offers "ลบแฟ้มนี้" on the current one. */
   deletableFolders: Set<String> = emptySet(),
   onDeleteFolder: (String) -> Unit = {},
+  /** "งานที่จองให้ AI": after the last turn, or above the suggestions of a new chat; null hides it. */
+  jobCard: (@Composable () -> Unit)? = null,
   replyingToPreview: String? = null,
   onReplyToTurn: (ChatTurn) -> Unit = {},
   onCancelReply: () -> Unit = {},
+  /** A tutorial page id picked on the /help card. */
+  onTutorial: (String) -> Unit = {},
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
   onBack: () -> Unit,
@@ -193,7 +198,11 @@ fun ChatScreen(
     }
   }
   LaunchedEffect(turns.lastOrNull()?.partial, turns.lastOrNull()?.answer) {
-    if (turns.isNotEmpty() && following) list.scrollToItem(turns.lastIndex, Int.MAX_VALUE)
+    if (turns.isNotEmpty() && following) {
+      // /help is a tall card read from its first topic: show its top, not the end like a streaming answer
+      val offset = if (ChatHelp.query(turns.last().question) != null) 0 else Int.MAX_VALUE
+      list.scrollToItem(turns.lastIndex, offset)
+    }
   }
 
   // Keyboard open: lift the input above it; the nav padding counts as already-consumed space so there is no double gap.
@@ -247,6 +256,7 @@ fun ChatScreen(
               }
             }
           }
+          if (jobCard != null) item { jobCard() }
           if (suggestions.isNotEmpty()) item { Suggestions(suggestions) { if (!busy) onAsk(it) } }
           if (hasHistory) {
             item {
@@ -309,7 +319,10 @@ fun ChatScreen(
             }
             val appointment = turn.answer?.appointment
             val replyAction: (() -> Unit)? = if (turn.answer?.turnId != null && turn.answer.hasRefs) { { onReplyToTurn(turn) } } else null
-            if (appointment != null) {
+            val help = ChatHelp.query(turn.question)
+            if (help != null && turn.answer != null) {
+              HelpCard(ChatHelp.find(help), onPick = { draft = TextFieldValue(it, TextRange(it.length)) }, onTutorial = onTutorial)
+            } else if (appointment != null) {
               if (turn.answer?.text?.isNotBlank() == true) {
                 AnswerCard(turn.answer, "", onOpenDay, onOpenPage, onOpenAttachment, onReply = replyAction)
               }
@@ -334,11 +347,12 @@ fun ChatScreen(
                 nowUtcMs = nowUtcMs,
               )
             }
-            if (i == turns.lastIndex && turn.answer != null && turn.answer.appointment == null && turn.answer.actionId == null) {
+            if (i == turns.lastIndex && help == null && turn.question.isNotBlank() && turn.answer != null && turn.answer.appointment == null && turn.answer.actionId == null) {
               TurnActionsRow(turn.question, turn.answer.alternateRoute, onAsk, onSwitchRoute)
             }
           }
         }
+        if (turns.isNotEmpty() && jobCard != null) item { jobCard() }
       }
       MentionPopup(mentions, Modifier.align(Alignment.BottomStart)) { option ->
         val trigger = if (draft.text.trimStart().startsWith(MentionParser.SKILL)) MentionParser.SKILL else MentionParser.SERVICE
@@ -644,10 +658,37 @@ private fun MarkdownText(text: String, modifier: Modifier = Modifier, streaming:
             color = HakuColors.Line,
           )
         }
+        is MdBlock.Table -> MarkdownTable(block, codeBg)
       }
     }
   }
 }
+
+/** Up to 3 columns share the width and wrap; wider tables keep fixed columns and scroll sideways. */
+@Composable
+private fun MarkdownTable(table: MdBlock.Table, codeBg: Color) {
+  val columns = table.header.size
+  val width = if (columns > 3) Modifier.horizontalScroll(rememberScrollState()).width(TABLE_COLUMN_WIDTH * columns) else Modifier.fillMaxWidth()
+  Column(width) {
+    (listOf(table.header) + table.rows).forEachIndexed { r, cells ->
+      if (r > 0) HorizontalDivider(color = HakuColors.Line)
+      // merged: a screen reader reads one row at a time
+      Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+        cells.forEach { spans ->
+          Text(
+            text = buildSpansAnnotatedString(spans, codeBg),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (r == 0) FontWeight.SemiBold else null,
+            color = HakuColors.Ink,
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 8.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+private val TABLE_COLUMN_WIDTH = 120.dp
 
 private fun buildSpansAnnotatedString(spans: List<MdSpan>, codeBg: Color): AnnotatedString = buildAnnotatedString {
   spans.forEach { span ->

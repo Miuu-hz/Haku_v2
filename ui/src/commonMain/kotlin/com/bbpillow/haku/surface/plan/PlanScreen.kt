@@ -449,6 +449,7 @@ private fun PlanTableRow(
             quadrant = row.quadrant,
             isDone = row.isDone,
             showNormalChip = true,
+            aiRunning = row.aiRunning,
           )
         }
       }
@@ -487,6 +488,7 @@ private fun PlanTableRow(
               quadrant = row.quadrant,
               isDone = row.isDone,
               showNormalChip = true,
+              aiRunning = row.aiRunning,
             )
           }
         }

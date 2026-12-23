@@ -1,5 +1,9 @@
 package com.bbpillow.haku
 
+import com.bbpillow.haku.job.AiJobRules
+import com.bbpillow.haku.job.AiJobSuggestion
+import com.bbpillow.haku.surface.chat.BookJobDialog
+import com.bbpillow.haku.surface.chat.JobCard
 import com.bbpillow.haku.page.CategoryRecord
 import com.bbpillow.haku.agent.AgentFolder
 import com.bbpillow.haku.agent.AgentFormat
@@ -97,6 +101,10 @@ import com.bbpillow.haku.platform.signals.CalendarWriter
 import com.bbpillow.haku.skill.McpServerRecord
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
+import androidx.compose.runtime.snapshotFlow
+import com.bbpillow.haku.surface.chat.ChatHelp
+import com.bbpillow.haku.surface.chat.ChatHistoryStore
+import com.bbpillow.haku.action.PcTaskArgs
 import com.bbpillow.haku.network.external.A2aPageAttachmentOutput
 import com.bbpillow.haku.network.external.A2aTaskRules
 import com.bbpillow.haku.surface.chat.A2aIntroScreen
@@ -109,7 +117,12 @@ import com.bbpillow.haku.surface.chat.ChatModes
 import com.bbpillow.haku.surface.chat.ChatPresenter
 import com.bbpillow.haku.surface.chat.ChatQuestionInput
 import com.bbpillow.haku.surface.chat.ChatHistoryScreen
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.bbpillow.haku.surface.components.ScreenBackdrop
 import com.bbpillow.haku.surface.chat.ChatScreen
+import com.bbpillow.haku.surface.chat.ChatTutorial
+import com.bbpillow.haku.surface.chat.TutorialScreen
 import com.bbpillow.haku.surface.chat.ChatSessionState
 import com.bbpillow.haku.surface.chat.ChatSessionSummary
 import com.bbpillow.haku.surface.chat.toSession
@@ -178,6 +191,7 @@ import com.bbpillow.haku.thinking.LocalModel
 import com.bbpillow.haku.thinking.LocalModelClient
 import com.bbpillow.haku.thinking.ModelLoadPolicy
 import com.bbpillow.haku.thinking.ModelConfig
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -490,7 +504,9 @@ fun MainShell(
     askPage = null
     val answers = graph.safeIo {
       agents.select(AgentStore.DIARY)
-      briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.OPENED)
+      // a chat of another folder reopens under that folder's own permissions (stays on DIARY when the folder is gone)
+      chatHistory.sessions().firstOrNull { it.id == sessionId }?.let { agents.select(it.folderId) }
+      if (sessionId == ChatHistoryStore.PROACTIVE_PREP_SESSION_ID) briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.OPENED)
       chatHistory.answers(sessionId)
     }.orEmpty()
     chatTurns = answers.map { ChatTurn(it.question, it) }
@@ -499,6 +515,18 @@ fun MainShell(
     chatOpen = true
     // cleared last: clearing the key before the safeIo suspension cancelled this effect and the chat never opened (Fold5 19 Dec)
     graph.openChatSessionId.value = null
+  }
+  LaunchedEffect(Unit) { graph.bookedJobs.start() }
+  LaunchedEffect(Unit) { graph.bookedJobs.version.drop(1).collect { tasksVersion++ } } // a job is also a task on the to-do list
+  // `@pc` results land in the chat that asked, live when it is the one on screen (they are already saved)
+  LaunchedEffect(Unit) {
+    graph.pcTasks.finished.collect { done ->
+      snapshotFlow { chatTurns.lastOrNull()?.let { it.answer == null } != true }.first { it } // a question being answered keeps its place
+      val shown = chatTurns.any { it.answer?.turnId == done.answer.turnId } // reopened from history meanwhile
+      if (chatSession.id != done.sessionId || shown) return@collect
+      chatTurns = chatTurns + ChatTurn("", done.answer)
+      chatSession = chatSession.copy(lastAtMs = System.currentTimeMillis())
+    }
   }
   val meetingState by graph.meetingRecorder.state.collectAsState()
   val pcState by graph.pcConnect.state.collectAsState()
@@ -1710,6 +1738,7 @@ private fun TaskEditTab(graph: AppGraph, id: String, onClosed: () -> Unit, onBac
     onDelete = if (isNew) null else ({
       scope.launch {
         if (graph.safeIo { tasksPresenter.delete(id) } != null) {
+          graph.bookedJobs.cancelForTask(id)
           TaskReminderWorker.cancelFor(context, id)
           syncReminders()
           onClosed()
@@ -1908,8 +1937,9 @@ private fun ChatTab(
     if (proactiveOpenVersion > 0) {
       historyOpen = false
       if (foldersLoaded) {
-        folderId = AgentStore.DIARY
-        askScope = folderScope(folders.firstOrNull { it.id == AgentStore.DIARY })
+        val selected = graph.safeIo { agents.selectedId() } ?: AgentStore.DIARY // the shell just selected the chat's folder
+        folderId = selected
+        askScope = folderScope(folders.firstOrNull { it.id == selected })
         replyingTo = null
       }
     }
@@ -2030,6 +2060,19 @@ private fun ChatTab(
     )
     return
   }
+  // here and not in the shell: past this line the chat itself is on screen, not its history or a page over the sheet
+  DisposableEffect(lifecycle, session.id) {
+    fun update() {
+      graph.pcTasks.visibleSessionId = session.id.takeIf { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+    }
+    val observer = LifecycleEventObserver { _, _ -> update() }
+    lifecycle.addObserver(observer)
+    update()
+    onDispose {
+      lifecycle.removeObserver(observer)
+      graph.pcTasks.visibleSessionId = null
+    }
+  }
   /** One question and its answer; [answerOf] gets the fitted session and where to show progress and partial text. */
   fun submit(q: String, answerOf: suspend (ChatSessionState, (String) -> Unit, (String) -> Unit) -> ChatAnswerOutput?) {
       val activeFolderId = folderId
@@ -2040,7 +2083,7 @@ private fun ChatTab(
       // text. A smaller list means the screen has not caught up with `asked` yet (a rule answer can arrive within a frame).
       fun show(turn: ChatTurn) = onTurns((if (latestTurns.size == asked.size) latestTurns else asked).dropLast(1) + turn)
       scope.launch {
-        val fitted = compactChat(graph, session, contextTokens)
+        val fitted = if (ChatHelp.query(q) != null || AiJobRules.isRunNow(q)) session else compactChat(graph, session, contextTokens) // help never loads a model
         val answer = answerOf(
           fitted,
           { if (!chatStop.discarded) show(ChatTurn(q, null, progress = it)) },
@@ -2060,17 +2103,64 @@ private fun ChatTab(
     graph.sharedIn.value = null
     submit(s.label) { _, progress, _ -> progress("กำลังอ่านสิ่งที่แชร์มา"); answerShared(graph, s) }
   }
+  // jobs for a big AI: offered in a new chat and in the 14:00 one; never on a page-pinned sheet
+  val jobsVersion by graph.bookedJobs.version.collectAsState()
+  var bookedJobs by remember { mutableStateOf<BookedJobsView?>(null) }
+  var booking by remember { mutableStateOf<Pair<String, AiJobSuggestion?>?>(null) } // the text to start from, and its suggestion
+  val showJobs = pinnedPage == null && allowDiary && (turns.isEmpty() || session.id == ChatHistoryStore.PROACTIVE_PREP_SESSION_ID)
+  LaunchedEffect(jobsVersion, showJobs, booking) { if (showJobs || booking != null) bookedJobs = graph.bookedJobs.load() }
+  booking?.let { (prompt, from) ->
+    BookJobDialog(
+      initialPrompt = prompt,
+      categories = bookedJobs?.categories.orEmpty(),
+      preview = { text, categories -> graph.bookedJobs.preview(text, categories) },
+      onBook = { text, categories ->
+        scope.launch {
+          val problem = graph.bookedJobs.book(text, categories, from)
+          if (problem == null) booking = null // on a problem the text stays, so nothing typed is lost
+          Toast.makeText(context, problem ?: "จองแล้ว ดูสถานะได้ในรายการงาน ผลจะมาเป็นแชทใหม่", Toast.LENGTH_LONG).show()
+        }
+      },
+      onDismiss = { booking = null },
+    )
+  }
+  var tutorialPage by rememberSaveable { mutableStateOf<String?>(null) }
+  tutorialPage?.let { page ->
+    Dialog(onDismissRequest = { tutorialPage = null }, DialogProperties(usePlatformDefaultWidth = false)) {
+      ScreenBackdrop(Modifier.fillMaxSize()) {
+        TutorialScreen(ChatTutorial.indexOf(page), clip = { id, playing, modifier -> TutorialClip(id, playing, modifier) }, onClose = { tutorialPage = null }, onSystemBack = { enabled, back -> BackHandler(enabled, back) })
+      }
+    }
+  }
   ChatScreen(
     turns,
+    onTutorial = { tutorialPage = it },
     engineLabel = modelLabel,
-    onAsk = { q ->
+    jobCard = bookedJobs?.takeIf { showJobs }?.let { view ->
+      {
+        JobCard(
+          view.suggestions, view.jobs, System.currentTimeMillis(),
+          onBook = { booking = it?.prompt.orEmpty() to it },
+          onSnooze = { scope.launch { graph.bookedJobs.snooze(it) } },
+          onCancel = { scope.launch { graph.bookedJobs.cancel(it) } },
+        )
+      }
+    },
+    onAsk = ask@{ q ->
+      if (pinnedPage == null && AiJobRules.isRunNow(q)) {
+        submit(q) { _, _, _ -> ChatAnswerOutput(q, graph.bookedJobs.runNow(), emptyList(), ChatAnswerSource.MODEL) }
+        return@ask
+      }
+      if (pinnedPage == null) AiJobRules.query(q)?.let { booking = it to null; return@ask }
       val chosen = askScope
       val activeFolder = folder
       val diaryAllowed = allowDiary
       val replyTurnId = replyingTo?.answer?.takeIf { it.hasRefs }?.turnId
       replyingTo = null
       submit(q) { fitted, progress, partial ->
-        if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, projectId = activeFolder?.takeIf { folderScope(it) == chosen }?.id, onPartial = partial)
+        val help = ChatHelp.query(q)
+        if (help != null) ChatAnswerOutput(q, ChatHelp.asText(ChatHelp.find(help)), emptyList(), ChatAnswerSource.MODEL)
+        else if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, projectId = activeFolder?.takeIf { folderScope(it) == chosen }?.id, onPartial = partial)
         // no chip: a question the notes clearly hold goes to all note pages, not to the diary or general knowledge (E2E 18 Dec)
         else if (pinnedPage == null && folderScope(activeFolder).isEmpty() && replyTurnId == null && graph.safeIo { categoryAsk.notesFirst(q) } == true) askCategories(graph, q, setOf(CategoryAsk.ALL_PAGES), contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, onPartial = partial)
         else {
@@ -2120,6 +2210,7 @@ private fun ChatTab(
     },
     actions = proposals.associateBy { it.id },
     onConfirmAction = { id ->
+      val cardSessionId = session.id // the user may open another chat while the PC answers
       scope.launch {
         // read live, and true only after a real prompt: a card this screen does not know must not count as scanned
         val needsScan = graph.actionGate.proposals.value.firstOrNull { it.id == id }?.level == PermissionLevel.BIOMETRIC
@@ -2127,6 +2218,7 @@ private fun ChatTab(
         if (needsScan && !scanned) return@launch // the card stays, the user can try again
         val record = graph.confirmAction(id, biometricPassed = scanned) ?: return@launch
         if (record.status != ActionStatus.DONE) return@launch
+        if (record.request.action == PcTaskArgs.ACTION) graph.pcTasks.follow(record, cardSessionId)
         // re-read each time: the summary takes seconds and a question asked meanwhile must be kept
         fun update(change: (ChatAnswerOutput) -> ChatAnswerOutput) {
           val i = latestTurns.indexOfFirst { it.answer?.actionId == id }.takeIf { it >= 0 } ?: return
@@ -2169,7 +2261,7 @@ private fun ChatTab(
     },
     tzOffsetMinutes = graph.tzOffsetMinutes,
     nowUtcMs = System::currentTimeMillis,
-    mentionSkills = mentionSkills,
+    mentionSkills = if (pinnedPage == null) mentionSkills + ChatHelp.MENTION + AiJobRules.MENTION else mentionSkills,
     mentionServiceNames = mentionServiceNames,
     contextLabel = contextLabel,
     // the examples are diary questions: a folder that cannot read the diary would only get the gated notice
@@ -2511,9 +2603,10 @@ private fun directArguments(skill: SkillRecord, rest: String): Map<String, Strin
   NotesSearchActionHandler.ACTION, WikipediaActionHandler.ACTION -> mapOf("query" to rest)
   SummarizeTextActionHandler.ACTION -> mapOf("text" to rest)
   ExternalAiArgs.ACTION -> mapOf(ExternalAiArgs.KEY_PROMPT to rest)
+  PcTaskArgs.ACTION -> mapOf(PcTaskArgs.KEY_PROMPT to rest)
   ExpenseAddActionHandler.ACTION -> mapOf("amount" to rest, "label" to rest.replace(MONEY_WORDS, " ").trim().ifEmpty { "ไม่ระบุ" })
   else -> null
-}?.takeIf { rest.isNotBlank() || skill.action == FollowUpListActionHandler.ACTION || skill.action == ExternalAiArgs.ACTION }
+}?.takeIf { rest.isNotBlank() || skill.action == FollowUpListActionHandler.ACTION || skill.action == ExternalAiArgs.ACTION || skill.action == PcTaskArgs.ACTION }
 
 private val MONEY_WORDS = Regex("""[+]?[\d๐-๙][\d๐-๙,.]*\s*(?:บาท|฿)?""")
 
@@ -2523,6 +2616,11 @@ internal suspend fun runDirect(graph: AppGraph, question: String, skill: SkillRe
     if (arguments.getValue(ExternalAiArgs.KEY_PROMPT).isBlank()) return answer("พิมพ์ข้อความที่จะส่งต่อท้าย @ai")
     val config = withContext(Dispatchers.IO) { graph.externalAiConfig.load() } ?: return answer("ยังไม่ได้ตั้งค่า AI ภายนอก (ตั้งค่า → AI ภายนอก)")
     SkillCall.Propose(ExternalAiArgs.toRequest(ExternalAiUrls.hostOf(config.baseUrl), config.model, arguments.getValue(ExternalAiArgs.KEY_PROMPT), ActionOrigin.CHAT_RULE))
+  } else if (skill.action == PcTaskArgs.ACTION) {
+    val prompt = arguments.getValue(PcTaskArgs.KEY_PROMPT)
+    val desktop = graph.pcConnect.state.value.pairedDesktopName ?: return answer("ยังไม่ได้เชื่อมคอม เปิดตั้งค่า → เชื่อมคอม แล้วสั่งใหม่ได้เลย")
+    if (prompt.isBlank()) return answer("พิมพ์งานที่จะให้คอมทำต่อท้าย @${skill.name} เช่น @${skill.name} ร่างอีเมลขอเลื่อนประชุม")
+    SkillCall.Propose(PcTaskArgs.toRequest(prompt, desktop, java.util.UUID.randomUUID().toString()))
   } else {
     SkillActions.prepare(skill, arguments, System.currentTimeMillis(), graph.tzOffsetMinutes)
   }
@@ -2636,7 +2734,7 @@ private suspend fun proposeAppointment(graph: AppGraph, text: String): ChatAnswe
 
 /** Built-ins plus the MCP tools the user turned on (Settings → ความสามารถเสริม). */
 private suspend fun availableSkills(graph: AppGraph): List<SkillRecord> =
-  BuiltInSkills.ALL + listOfNotNull(EXTERNAL_AI_SKILL.takeIf { withContext(Dispatchers.IO) { graph.externalAiConfig.load()?.enabled == true } }) +
+  BuiltInSkills.ALL + listOfNotNull(EXTERNAL_AI_SKILL.takeIf { withContext(Dispatchers.IO) { graph.externalAiConfig.load()?.enabled == true } }) + PC_SKILLS +
     (graph.safeIo { skills.all().filter { it.enabled } } ?: emptyList()) +
     (graph.safeIo { mcpServers.all().flatMap { it.tools }.filter { it.enabled } } ?: emptyList())
 

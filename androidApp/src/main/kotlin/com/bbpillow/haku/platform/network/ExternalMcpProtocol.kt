@@ -61,6 +61,8 @@ internal object ExternalMcpProtocol {
       title = args.optStringField("title", errors),
       editOps = args.optEditOpsField("ops", errors),
       reason = args.optStringField("reason", errors),
+      itemIds = args.optStringListField("item_ids", errors),
+      jobId = args.optStringField("job_id", errors),
     )
     return if (errors.isEmpty()) ToolArgsParseResult.Ok(parsed) else ToolArgsParseResult.Invalid(errors.first())
   }
@@ -118,7 +120,10 @@ internal object ExternalMcpProtocol {
       "tools/list" -> {
         val result = buildJsonObject {
           put("tools", buildJsonArray {
-            for (tool in ExternalTool.entries) add(describe(tool))
+            for (tool in ExternalTool.entries) {
+              // requireClient = the AI chat link, which may never call check_items
+              if (!requireClient || tool != ExternalTool.CHECK_ITEMS) add(describe(tool))
+            }
           })
         }
         rpcResult(id, result)
@@ -156,7 +161,7 @@ internal object ExternalMcpProtocol {
         val out = callTool(name, (parsed as ToolArgsParseResult.Ok).args.copy(client = client))
         val text = if (out.outcome == ExternalOutcome.OK) out.text else "${out.outcome.name}: ${out.text}"
         onToolCallLogged(name, out.outcome, out.text.length)
-        rpcResult(id, toolCallResult(text, isError = out.outcome != ExternalOutcome.OK))
+        rpcResult(id, toolCallResult(text, isError = out.outcome != ExternalOutcome.OK, itemIds = out.itemIds))
       }
       else -> rpcError(id, -32601, "method not found")
     }
@@ -181,6 +186,7 @@ internal object ExternalMcpProtocol {
           put(p.name, buildJsonObject {
             put("type", p.type)
             put("description", p.description)
+            p.itemsType?.let { type -> put("items", buildJsonObject { put("type", type) }) }
           })
         }
       })
@@ -195,7 +201,7 @@ internal object ExternalMcpProtocol {
     })
   }
 
-  private fun toolCallResult(text: String, isError: Boolean): JsonObject = buildJsonObject {
+  private fun toolCallResult(text: String, isError: Boolean, itemIds: List<String>? = null): JsonObject = buildJsonObject {
     put("content", buildJsonArray {
       add(buildJsonObject {
         put("type", "text")
@@ -203,6 +209,9 @@ internal object ExternalMcpProtocol {
       })
     })
     put("isError", isError)
+    if (!isError && itemIds != null) {
+      put("_meta", buildJsonObject { put("haku/item_ids", JsonArray(itemIds.map { JsonPrimitive(it) })) })
+    }
   }
 
   private fun rpcResult(
@@ -292,6 +301,16 @@ internal object ExternalMcpProtocol {
       return null
     }
     return el.content
+  }
+
+  private fun JsonObject.optStringListField(key: String, errors: MutableList<String>): List<String>? {
+    val el = this[key] ?: return null
+    if (el is JsonNull) return null
+    if (el !is JsonArray || el.any { it !is JsonPrimitive || !it.isString }) {
+      errors += "$key must be an array of strings"
+      return null
+    }
+    return el.map { (it as JsonPrimitive).content }
   }
 
   private fun JsonObject.optEditOpsField(key: String, errors: MutableList<String>): List<ExternalBlockEditOp>? {

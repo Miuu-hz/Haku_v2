@@ -208,6 +208,8 @@ class A2aTaskController internal constructor(
     input: A2aTaskStartInput,
     attachmentPageId: String? = null,
     onAttachmentRejected: ((A2aPageAttachmentOutput) -> Unit)? = null,
+    /** False = [input] carries its own attachment: the page waiting on the A2A page must not take its place. */
+    attachmentFromDraft: Boolean = true,
   ): A2aTaskSummaryRecord? = withContext(mainDispatcher) {
     val opGen = generation.get()
     if (_state.value.starting || startBusy) return@withContext null
@@ -216,7 +218,7 @@ class A2aTaskController internal constructor(
     try {
 
     val pageIdToVerify = attachmentPageId
-      ?: if (input.attachment != null) _state.value.draftAttachment?.pageId else null
+      ?: if (attachmentFromDraft && input.attachment != null) _state.value.draftAttachment?.pageId else null
 
     val effectiveInput = if (pageIdToVerify != null && preparePageAttachment != null) {
       val verified = preparePageAttachment.invoke(pageIdToVerify)
@@ -270,9 +272,11 @@ class A2aTaskController internal constructor(
           stateStore.mergeTask(decoded.task)
           log("task.start ok taskId=${decoded.task.taskId} state=${decoded.task.state}")
           _state.update {
+            // a task sent from chat or the job queue must not wipe what the user is writing on the A2A page
+            val sentDraft = it.draftPrompt.trim() == effectiveInput.prompt.trim()
             it.copy(
-              draftPrompt = "",
-              draftAttachment = null,
+              draftPrompt = if (sentDraft) "" else it.draftPrompt,
+              draftAttachment = if (sentDraft) null else it.draftAttachment,
               tasks = stateStore.tasks(),
               results = mergedResultsLocked(),
               activeApprovalDetail = stateStore.activeApprovalDetail(),

@@ -9,6 +9,8 @@ sealed interface MdBlock {
   data class ListItem(val marker: String, val depth: Int, val spans: List<MdSpan>) : MdBlock
   data class Code(val text: String) : MdBlock
   data object Divider : MdBlock
+  /** A GitHub pipe table; every row has exactly as many cells as [header]. */
+  data class Table(val header: List<List<MdSpan>>, val rows: List<List<List<MdSpan>>>) : MdBlock
 }
 
 object ChatMarkdown {
@@ -16,6 +18,7 @@ object ChatMarkdown {
   private val DIVIDER = Regex("""^\s*([-_*])(?:\s*\1){2,}\s*$""")
   private val BULLET = Regex("""^( *)([-*+]) +(.*)$""")
   private val NUMBERED = Regex("""^( *)(\d+\.) +(.*)$""")
+  private val DELIMITER_CELL = Regex("""^:?-+:?$""")
   private val MATH_CMD = Regex("""\\[a-zA-Z%]""")
   private val DIGIT_OP = Regex("""\d\s*[*\/]|[*\/]\s*\d""")
   private val MATH_REPLACEMENTS = listOf(
@@ -55,7 +58,9 @@ object ChatMarkdown {
     }
 
     val lines = text.lines()
+    var tableEnd = 0 // lines below this index were already consumed by a table
     for ((idx, line) in lines.withIndex()) {
+      if (idx < tableEnd) continue
       val open = partial && idx == lines.lastIndex
       if (inFence) {
         if (line.trimStart().startsWith("```")) {
@@ -96,12 +101,72 @@ object ChatMarkdown {
             val depth = if (n.groupValues[1].length >= 2) 1 else 0
             blocks += MdBlock.ListItem(n.groupValues[2], depth, parseSpans(n.groupValues[3], open))
           }
-          else -> para += line
+          else -> {
+            val header = tableHeader(line, lines.getOrNull(idx + 1))
+            if (header == null) {
+              para += line
+            } else {
+              flushPara()
+              var end = idx + 2
+              val rows = mutableListOf<List<List<MdSpan>>>()
+              while (end < lines.size && '|' in lines[end] && !lines[end].trimStart().startsWith("```")) {
+                val cells = splitRow(lines[end])
+                val openRow = partial && end == lines.lastIndex
+                rows += List(header.size) { c -> parseSpans(cells.getOrElse(c) { "" }, openRow && c == cells.lastIndex) }
+                end++
+              }
+              blocks += MdBlock.Table(header.map { parseSpans(it) }, rows)
+              tableEnd = end
+            }
+          }
         }
       }
     }
     if (inFence) blocks += MdBlock.Code(fence.joinToString("\n")) else flushPara(partial)
     return blocks
+  }
+
+  /** The header cells when [line] and the delimiter row [next] under it start a table, else null. */
+  private fun tableHeader(line: String, next: String?): List<String>? {
+    if (next == null || '|' !in line || '|' !in next) return null
+    val header = splitRow(line)
+    val delimiter = splitRow(next)
+    return header.takeIf { it.isNotEmpty() && it.size == delimiter.size && delimiter.all(DELIMITER_CELL::matches) }
+  }
+
+  /** Cells of one table row. `\|` is a literal pipe and a pipe inside `code` does not split. */
+  private fun splitRow(line: String): List<String> {
+    val row = line.trim()
+    val cells = mutableListOf<String>()
+    val cell = StringBuilder()
+    var i = 0
+    while (i < row.length) {
+      if (row.startsWith("\\|", i)) {
+        cell.append('|')
+        i += 2
+        continue
+      }
+      if (row[i] == '`') {
+        val close = row.indexOf('`', i + 1)
+        if (close != -1) {
+          cell.append(row.substring(i, close + 1).replace("\\|", "|"))
+          i = close + 1
+          continue
+        }
+      }
+      if (row[i] == '|') {
+        cells += cell.toString().trim()
+        cell.clear()
+      } else {
+        cell.append(row[i])
+      }
+      i++
+    }
+    cells += cell.toString().trim()
+    // the optional outer pipes leave an empty cell at either end
+    if (row.startsWith("|")) cells.removeAt(0)
+    if (row.endsWith("|") && cells.lastOrNull()?.isEmpty() == true) cells.removeAt(cells.lastIndex)
+    return cells
   }
 
   private fun parseSpans(raw: String, partial: Boolean = false): List<MdSpan> {

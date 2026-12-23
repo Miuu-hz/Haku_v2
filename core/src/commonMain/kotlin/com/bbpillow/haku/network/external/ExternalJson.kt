@@ -52,6 +52,7 @@ internal object ExternalJson {
     append(",\"title\":").append(quote(item.title))
     append(",\"kind\":").append(quote(item.kind))
     append(",\"updatedMs\":").append(item.updatedEpochMs)
+    if (item.summary != null) append(",\"summary\":").append(quote(item.summary))
     append('}')
   }
 

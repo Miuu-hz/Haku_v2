@@ -183,6 +183,7 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
       core = KEY_CLOUD_CORE in on,
       daily = KEY_CLOUD_DAILY in on,
       lockedTitles = KEY_CLOUD_LOCKED_TITLES in on,
+      lockedSummaries = KEY_LOCKED_SUMMARIES in on,
     )
   }
 
@@ -191,6 +192,7 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
       KEY_CLOUD_CORE to options.core,
       KEY_CLOUD_DAILY to options.daily,
       KEY_CLOUD_LOCKED_TITLES to options.lockedTitles,
+      KEY_LOCKED_SUMMARIES to options.lockedSummaries,
     )) {
       exec("INSERT OR REPLACE INTO ext_settings(key, value) VALUES(?, ?)", listOf(key, on))
     }
@@ -319,6 +321,7 @@ class ExternalMemoryStore(private val db: SQLiteConnection) : ExternalMemoryRepo
     private const val KEY_CLOUD_CORE = "cloud_core"
     private const val KEY_CLOUD_DAILY = "cloud_daily"
     private const val KEY_CLOUD_LOCKED_TITLES = "cloud_locked_titles"
+    private const val KEY_LOCKED_SUMMARIES = "locked_summaries"
     private const val CREATE_EXT_GRANTS_SQL =
       "CREATE TABLE IF NOT EXISTS ext_grants(connection_id TEXT NOT NULL, project_id TEXT NOT NULL, " +
         "scope TEXT NOT NULL DEFAULT 'read', allowed_tool TEXT, until_ms INTEGER NOT NULL, once INTEGER NOT NULL, " +

@@ -14,6 +14,7 @@ import com.bbpillow.haku.BuildConfig
 import com.bbpillow.haku.HakuApplication
 import com.bbpillow.haku.capture.CaptureIds
 import com.bbpillow.haku.goal.HabitDay
+import com.bbpillow.haku.job.AiJobRules
 import com.bbpillow.haku.mail.MailDay
 import com.bbpillow.haku.platform.widget.HakuWidget
 import com.bbpillow.haku.readinessOf
@@ -171,7 +172,7 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             nowUtcMs = now,
             tzOffsetMinutes = graph.tzOffsetMinutes,
             calendar = calendarRows,
-            tasks = tasks.all(),
+            tasks = AiJobRules.userTasks(tasks.all(), aiJobs.all()),
             offers = pendingOffers.active(now),
             intentions = intents.all().mapNotNull { it.second },
             cues = notificationCues.recent(now),
@@ -186,7 +187,9 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
       if (!BriefNotifier.canPost(context)) return "notifications off".also(::log)
       val output = TomorrowPrepComposer.compose(plan, loadedProfile.style)
       val mailLine = graph.io { MailDay.briefLine(importantMails.ofDay(todayStartUtc, todayEndUtc)) }
-      val body = if (mailLine != null) "${output.body}\n\n$mailLine" else output.body
+      val offered = graph.bookedJobs.load()?.suggestions?.size ?: 0
+      val jobLine = if (offered > 0) "มี $offered งานที่ให้ AI ช่วยทำได้ เลือกได้จากการ์ดใต้ข้อความนี้" else null
+      val body = listOfNotNull(output.body, mailLine, jobLine).joinToString("\n\n")
       val refs = output.refs.map { TurnSourceRef(it.kind, it.refId, it.label, it.summary, it.day) }
       val answer = ChatAnswerOutput(
         question = "",

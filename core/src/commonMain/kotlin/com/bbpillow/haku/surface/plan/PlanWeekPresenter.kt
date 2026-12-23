@@ -11,6 +11,8 @@ import com.bbpillow.haku.capture.CaptureSource
 import com.bbpillow.haku.capture.CaptureTypes
 import com.bbpillow.haku.capture.appointmentTitle
 import com.bbpillow.haku.goal.GoalRepository
+import com.bbpillow.haku.job.AiJobRepository
+import com.bbpillow.haku.job.AiJobRules
 import com.bbpillow.haku.goal.HabitCue
 import com.bbpillow.haku.goal.HabitDay
 import com.bbpillow.haku.goal.HabitOfDay
@@ -119,6 +121,7 @@ class PlanWeekPresenter(
   private val snoozes: SuggestionSnoozeRepository? = null,
   private val goals: GoalRepository? = null,
   private val importance: AppointmentImportanceRepository? = null,
+  private val aiJobs: AiJobRepository? = null,
   /** The phone calendar between two UTC times; empty when the user has not allowed it or turned capture off. */
   private val calendar: (fromUtcMs: Long, toUtcMs: Long) -> List<CalendarRowInput> = { _, _ -> emptyList() },
 ) {
@@ -424,7 +427,8 @@ class PlanWeekPresenter(
     rawCalendarRows: List<CalendarRowInput>,
     storedEvents: List<CaptureEvent>,
   ): Map<String, List<PlanCalendarItem>> {
-    if (openTasks.isEmpty()) return emptyMap()
+    val userTasks = AiJobRules.userTasks(openTasks, aiJobs?.all().orEmpty())
+    if (userTasks.isEmpty()) return emptyMap()
     val liveKeys = rawCalendarRows
       .filter { !it.canceled && !it.declined && !it.allDay && !it.title.isNullOrBlank() }
       .map { it.beginUtcMs to it.title!!.trim() }
@@ -452,7 +456,7 @@ class PlanWeekPresenter(
         )
         val picked = FreeTimeSuggester.suggest(
           freeDay = freeDay,
-          tasks = openTasks,
+          tasks = userTasks,
           nowUtcMs = nowUtcMs,
           tzOffsetMinutes = tzOffsetMinutes,
           snoozedKeys = usedKeys,

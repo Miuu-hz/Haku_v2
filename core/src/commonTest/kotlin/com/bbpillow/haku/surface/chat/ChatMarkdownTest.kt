@@ -129,6 +129,7 @@ class ChatMarkdownTest {
         is MdBlock.ListItem -> block.spans.joinToString("") { it.text }
         is MdBlock.Code -> block.text
         is MdBlock.Divider -> ""
+        is MdBlock.Table -> (listOf(block.header) + block.rows).flatten().flatten().joinToString(" ") { it.text }
       }
     }
     val words = listOf("แนะนำเมนู", "วันนี้มีอาหารพิเศษ", "ต้มยำกุ้ง", "รสจัดจ้านและ", "สลัดผัก", "สดใหม่", "HAKU20", "20:00", "จัดส่งฟรีเมื่อสั่งครบ 500 บาท")
@@ -295,5 +296,65 @@ class ChatMarkdownTest {
   fun testPartialBalancedEqualsFinal() {
     val t = "สวัสดี **ตัวหนา** และ *เอียง* กับ `โค้ด`\n- ข้อ\n\n1. หนึ่ง"
     assertEquals(ChatMarkdown.parse(t), ChatMarkdown.parse(t, partial = true))
+  }
+
+  private fun row(vararg cells: String) = cells.map { if (it.isEmpty()) emptyList() else listOf(MdSpan(it)) }
+
+  private fun table(header: List<List<MdSpan>>, vararg rows: List<List<MdSpan>>): MdBlock = MdBlock.Table(header, rows.toList())
+
+  @Test
+  fun testTable() {
+    assertEquals(
+      listOf(table(row("เมนู", "ราคา"), row("กุ้ง", "50"), listOf(listOf(MdSpan("ปลา", bold = true)), listOf(MdSpan("60"))))),
+      ChatMarkdown.parse("| เมนู | ราคา |\n|---|:--:|\n| กุ้ง | 50 |\n| **ปลา** | 60 |"),
+    )
+  }
+
+  @Test
+  fun testTableWithoutOuterPipes() {
+    assertEquals(listOf(table(row("a", "b"), row("1", "2"))), ChatMarkdown.parse("a | b\n--- | ---\n1 | 2"))
+  }
+
+  @Test
+  fun testTableEscapedPipeAndCodePipe() {
+    assertEquals(
+      listOf(table(row("a", "b"), listOf(listOf(MdSpan("x|y")), listOf(MdSpan("p|q", code = true))))),
+      ChatMarkdown.parse("|a|b|\n|-|-|\n| x\\|y | `p|q` |"),
+    )
+  }
+
+  @Test
+  fun testTableShortAndLongRows() {
+    assertEquals(
+      listOf(table(row("a", "b"), row("1", ""), row("1", "2"), row("", "2"))),
+      ChatMarkdown.parse("|a|b|\n|-|-|\n|1|\n|1|2|3|\n||2|"),
+    )
+  }
+
+  @Test
+  fun testPipeWithoutDelimiterStaysParagraph() {
+    assertEquals(listOf<MdBlock>(MdBlock.Paragraph(listOf(MdSpan("a | b\nc")))), ChatMarkdown.parse("a | b\nc"))
+    // a delimiter with a different cell count does not start a table either
+    assertEquals(listOf<MdBlock>(MdBlock.Paragraph(listOf(MdSpan("a | b\n|---|")))), ChatMarkdown.parse("a | b\n|---|"))
+    assertEquals(listOf(MdBlock.Paragraph(listOf(MdSpan("a | b"))), MdBlock.Divider), ChatMarkdown.parse("a | b\n---"))
+  }
+
+  @Test
+  fun testTextAroundTable() {
+    val before = MdBlock.Paragraph(listOf(MdSpan("ก่อน")))
+    val after = MdBlock.Paragraph(listOf(MdSpan("หลัง")))
+    val t = table(row("a", "b"), row("1", "2"))
+    assertEquals(listOf(before, t, after), ChatMarkdown.parse("ก่อน\n|a|b|\n|-|-|\n|1|2|\n\nหลัง"))
+    assertEquals(listOf(before, t, after), ChatMarkdown.parse("ก่อน\n|a|b|\n|-|-|\n|1|2|\nหลัง"))
+    assertEquals(listOf(t, MdBlock.Code("x|y")), ChatMarkdown.parse("|a|b|\n|-|-|\n|1|2|\n```\nx|y\n```"))
+    assertEquals(listOf<MdBlock>(MdBlock.Code("|a|b|\n|-|-|")), ChatMarkdown.parse("```\n|a|b|\n|-|-|\n```"))
+  }
+
+  @Test
+  fun testPartialEveryTablePrefixKeepsText() {
+    val text = "ก่อน\n| เมนู | ราคา |\n|---|---|\n| **กุ้ง** | `50` |"
+    for (end in 0..text.length) para(text.substring(0, end))
+    assertEquals(ChatMarkdown.parse(text), para(text))
+    assertEquals(listOf(table(row("a", "b"), listOf(listOf(MdSpan("1")), listOf(MdSpan("ค", bold = true))))), para("|a|b|\n|-|-|\n|1|**ค"))
   }
 }

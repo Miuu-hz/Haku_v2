@@ -207,6 +207,10 @@ class ExternalMemoryGatewayTest {
         "edit_page",
         "list_locked_titles",
         "request_unlock",
+        "check_items",
+        "list_jobs",
+        "take_job",
+        "finish_job",
       ),
       ExternalTool.entries.map { it.toolName },
     )

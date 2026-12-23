@@ -20,7 +20,7 @@
 | `NTaskDb.dc.html` | `DkTaskDb.dc.html` | `TaskBoardContent.kt#TaskDatabaseTable` | ต่างจากแบบ | อยู่ที่แท็บแผน > บอร์ด > ชิปตาราง ไม่ใช่หน้า ฐานข้อมูล · ไม่มีชิปเป้าฤดูนี้ บรรทัดเป้าใต้ชื่อ แถว Haku เสนอช่องว่าง |
 | `NCalendarDb.dc.html` | `DkPlan.dc.html` | `PlanScreen.kt`, `PlanCalendarWeek.kt`, `PlanHost.kt` | ต่างจากแบบ | แท็บย่อยเป็น ตาราง บอร์ด ปฏิทิน (แบบ: ปฏิทิน งาน เวลาตรงเป้า) · เปิดแท็บแผนเจอตารางก่อน · ไม่มีแถบเป้า รายการเสนอใต้ตาราง ปุ่มมอบ · มีมุมมองเดือนและ + เพิ่มนัด |
 | `NFollowBoard.dc.html` | `DkFollow.dc.html` | แท็บตามงาน: `FollowScreen.kt`, `FollowHost.kt` | ต่างจากแบบ | โครงและการ์ดตรง · เพิ่มปุ่ม เสร็จ บนการ์ด, ข้อเสนองาน, รอคุณตัดสิน, Haku ตามให้ |
-| `NAskSheet.dc.html` | `DkAskSheet.dc.html` | `AskHakuSheet.kt`, `ChatScreen.kt`, `AskSheetHeader.kt` | ต่างจากแบบ | ไม่มีปุ่ม แทรกลงหน้า, สร้างงาน, ส่งให้ Claude ช่วยต่อ และปุ่มพูด · มีแฟ้ม ประวัติแชท chip หมวดเพิ่ม |
+| `NAskSheet.dc.html` | `DkAskSheet.dc.html` | `AskHakuSheet.kt`, `ChatScreen.kt`, `AskSheetHeader.kt`, `TutorialScreen.kt` (หน้าสอนจาก `/help` ไม่มีในแบบ) | ต่างจากแบบ | ไม่มีปุ่ม แทรกลงหน้า, สร้างงาน, ส่งให้ Claude ช่วยต่อ และปุ่มพูด · มีแฟ้ม ประวัติแชท chip หมวดเพิ่ม |
 
 ### เป้าและนิสัย
 

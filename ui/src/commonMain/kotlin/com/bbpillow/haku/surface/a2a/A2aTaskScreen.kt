@@ -654,7 +654,7 @@ private fun A2aTaskCard(
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         StatusChip(text = stateLabel, tone = stateTone, showCheck = stateCheck)
-        if (task.mode == A2aTaskMode.WORKSPACE) {
+        if (task.mode != A2aTaskMode.THINK) {
           val wsChip = task.workspaceName?.takeIf { it.isNotBlank() }?.let { "โฟลเดอร์: $it" } ?: "โฟลเดอร์บนคอม"
           StatusChip(text = wsChip, tone = SemanticTone.GREY)
         }

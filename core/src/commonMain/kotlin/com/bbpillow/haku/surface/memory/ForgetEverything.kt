@@ -29,6 +29,7 @@ import com.bbpillow.haku.thinking.prep.SuggestionSnoozeRepository
 import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 import com.bbpillow.haku.capture.EventMarkRepository
 import com.bbpillow.haku.goal.GoalRepository
+import com.bbpillow.haku.job.AiJobRepository
 import com.bbpillow.haku.mail.ImportantMailRepository
 import com.bbpillow.haku.page.PageRepository
 import com.bbpillow.haku.page.chunk.PageChunkRepository
@@ -97,6 +98,8 @@ class ForgetEverything(
   private val appointmentNotes: AppointmentNoteRepository? = null,
   /** Important mails caught from mail notifications; null only in older tests. */
   private val importantMails: ImportantMailRepository? = null,
+  /** Work booked for a big AI; null only in older tests. */
+  private val aiJobs: AiJobRepository? = null,
 ) {
   /** Returns how many capture events were erased. */
   fun run(): Int {
@@ -130,6 +133,7 @@ class ForgetEverything(
     appointmentInvites?.clear()
     appointmentNotes?.clear()
     importantMails?.clear()
+    aiJobs?.clear()
     memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
     val cleared = p.copy(

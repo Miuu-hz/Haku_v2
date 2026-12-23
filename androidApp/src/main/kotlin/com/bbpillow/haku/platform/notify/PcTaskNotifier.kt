@@ -1,0 +1,45 @@
+package com.bbpillow.haku.platform.notify
+
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.net.Uri
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.bbpillow.haku.MainActivity
+import com.bbpillow.haku.R
+
+/** "Your PC task ended": a tap opens the chat that asked. Never carries the task or its result. */
+object PcTaskNotifier {
+  private const val CHANNEL_ID = "pc_task_done"
+  private const val CHANNEL_NAME = "งานบนคอมเสร็จ"
+  private const val NOTIFICATION_ID = 7962
+
+  @SuppressLint("MissingPermission") // checked just above
+  fun show(context: Context, taskId: String, sessionId: Long, title: String = "งานบนคอมจบแล้ว") {
+    context.getSystemService(NotificationManager::class.java)
+      .createNotificationChannel(NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT))
+    if (!NotifyAccess.canPost(context, CHANNEL_ID)) return
+    val open = PendingIntent.getActivity(
+      context,
+      NOTIFICATION_ID,
+      MainActivity.chatIntent(context, sessionId).apply { data = Uri.fromParts("haku-pc-task", taskId, null) }, // one intent per task
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+      .setSmallIcon(R.drawable.ic_stat_haku)
+      .setContentTitle(title)
+      .setContentText("แตะเพื่อดูผลในแชท")
+      .setContentIntent(open)
+      .setAutoCancel(true)
+      .build()
+    NotificationManagerCompat.from(context).notify(taskId, NOTIFICATION_ID, notification)
+  }
+
+  fun cancelAll(context: Context) {
+    val nm = NotificationManagerCompat.from(context)
+    nm.activeNotifications.filter { it.id == NOTIFICATION_ID }.forEach { nm.cancel(it.tag, it.id) }
+  }
+}

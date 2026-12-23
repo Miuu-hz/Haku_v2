@@ -297,6 +297,28 @@ class A2aTaskControllerTest {
   }
 
   @Test
+  fun aBookedJobKeepsItsOwnAttachmentAndTheUsersDraftPage() = runBlocking {
+    val draft = A2aPageAttachmentOutput.Ready("page-1", A2aTaskAttachmentInput(title = "หน้าในหน้า A2A", text = "DRAFTmk"))
+    var body = ""
+    val controller = A2aTaskController(
+      sendRpc = { body = String(it, Charsets.UTF_8); PcLinkTaskRpcResult.Ok(taskResponseJson("t-1", "queued").toByteArray(Charsets.UTF_8)) },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      preparePageAttachment = { draft },
+      mainDispatcher = testMainDispatcher,
+    )
+    controller.setDraftAttachment(draft)
+    withContext(testMainDispatcher) {}
+    controller.startTask(
+      A2aTaskStartInput(clientTaskId = "job", prompt = "งาน", attachment = A2aTaskAttachmentInput(text = "JOBmk")),
+      attachmentFromDraft = false,
+    )
+    assertTrue("JOBmk" in body && "DRAFTmk" !in body)
+    assertNotNull(controller.state.value.draftAttachment)
+    Unit
+  }
+
+  @Test
   fun revalidateDraftAttachmentClearsDraftOnLockedNotFoundEmptyAndKeepsOnReady() = runBlocking {
     var nextOutcome: A2aPageAttachmentOutput? = null
     val controller = A2aTaskController(
