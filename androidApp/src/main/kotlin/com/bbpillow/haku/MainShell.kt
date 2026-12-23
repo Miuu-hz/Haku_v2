@@ -86,7 +86,6 @@ import androidx.fragment.app.FragmentActivity
 import com.bbpillow.haku.platform.notify.BriefWorker
 import com.bbpillow.haku.platform.notify.NotifyAccess
 import com.bbpillow.haku.surface.settings.BriefKind
-import com.bbpillow.haku.thinking.prep.BriefMetric
 import com.bbpillow.haku.surface.chat.IntentCommand
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -506,7 +505,6 @@ fun MainShell(
       agents.select(AgentStore.DIARY)
       // a chat of another folder reopens under that folder's own permissions (stays on DIARY when the folder is gone)
       chatHistory.sessions().firstOrNull { it.id == sessionId }?.let { agents.select(it.folderId) }
-      if (sessionId == ChatHistoryStore.PROACTIVE_PREP_SESSION_ID) briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.OPENED)
       chatHistory.answers(sessionId)
     }.orEmpty()
     chatTurns = answers.map { ChatTurn(it.question, it) }

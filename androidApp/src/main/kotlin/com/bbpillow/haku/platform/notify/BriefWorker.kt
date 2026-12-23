@@ -129,10 +129,16 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         } else null
         DailyBrief.compose(kind, homeState, style, DailyBrief.readinessLine(readinessOf(graph, today), tasks.all(), now), mailLine)
       } ?: return "nothing to say".also(::log)
-      graph.io { briefMetrics.increment(kind, BriefMetric.GENERATED) }
+      if (!BriefNotifier.canPost(context)) return "notifications off".also(::log)
+      graph.io {
+        // no notice title: a greeting of that hour reads wrong when the chat is opened later
+        val answer = ChatAnswerOutput("", DailyBrief.chatText(kind, notice), emptyList(), ChatAnswerSource.RETRIEVAL)
+        chatHistory.appendProactive(atMs = now, answer = answer, refs = emptyList())
+        briefMetrics.increment(kind, BriefMetric.GENERATED)
+      }
+      markPosted(prefs, kind, dueDay, today) // as soon as it is in the chat: a second run must not repeat it there
       if (!BriefNotifier.post(context, kind, notice)) return "notifications off".also(::log)
       graph.io { briefMetrics.increment(kind, BriefMetric.POSTED) }
-      markPosted(prefs, kind, dueDay, today)
       return "posted".also { log("$kind $it") }
     }
 
@@ -149,10 +155,7 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
       val todayStartUtc = graph.dayStartUtcMs(now)
       val todayEndUtc = todayStartUtc + DAY_MS
       val postedDayInPrefs = synchronized(prefsLock) { prefs.getString(BriefKind.AFTERNOON.name, null) }
-      val hasTurnToday = graph.io { chatHistory.hasProactiveTurnInWindow(todayStartUtc, todayEndUtc) }
-      if (shouldSkipAfternoon(postedDayInPrefs, dueDay, hasTurnToday, force)) {
-        return "already posted today".also(::log)
-      }
+      if (!force && postedDayInPrefs == dueDay) return "already posted today".also(::log)
       val postedTodayCount = synchronized(prefsLock) { postedCountForDay(prefs, today) }
       if (!force && !NudgeBudget.canPost(loadedProfile, BriefKind.AFTERNOON, now, graph.tzOffsetMinutes, postedTodayCount)) {
         graph.io { briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.SUPPRESSED) }
@@ -206,20 +209,13 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         )
         briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.GENERATED)
       }
+      markPosted(prefs, BriefKind.AFTERNOON, dueDay, today) // the chat also holds the other briefs, so its turns cannot tell
       if (!BriefNotifier.postAfternoon(context, output.title, body)) {
         return "notifications off".also(::log)
       }
       graph.io { briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.POSTED) }
-      markPosted(prefs, BriefKind.AFTERNOON, dueDay, today)
       return "posted".also { log("${BriefKind.AFTERNOON} $it") }
     }
-
-    internal fun shouldSkipAfternoon(
-      postedDayInPrefs: String?,
-      dueDay: String,
-      hasTurnToday: Boolean,
-      force: Boolean,
-    ): Boolean = !force && (postedDayInPrefs == dueDay || hasTurnToday)
 
     internal fun lookaheadWindowUtc(todayStartUtcMs: Long): Pair<Long, Long> =
       (todayStartUtcMs + DAY_MS) to (todayStartUtcMs + LOOKAHEAD_DAYS * DAY_MS)

@@ -99,6 +99,12 @@ object DailyBrief {
     return BriefNoticeOutput(home.greeting, text)
   }
 
+  /** The same brief as a chat message: without the line that asks for a tap, and named so the day's messages are easy to tell apart. */
+  fun chatText(kind: BriefKind, notice: BriefNoticeOutput): String {
+    val lines = notice.text.lines().filter { it != EVENING_INVITE }
+    return (listOf(if (kind == BriefKind.MORNING) "## สรุปเช้า" else "## สรุปเย็น") + lines).joinToString("\n")
+  }
+
   /**
    * P2.9 the morning's one line: the score with its main reason, and on a low day one task of the "สักวันหนึ่ง" box that can wait
    * (the soonest due). Text only: the user moves it. Null without a score.

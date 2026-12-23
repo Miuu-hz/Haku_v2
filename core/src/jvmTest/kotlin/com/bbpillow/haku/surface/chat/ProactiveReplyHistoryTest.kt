@@ -90,7 +90,7 @@ class ProactiveReplyHistoryTest {
     return TextPipeline(seg)
   }
 
-  @Test fun appendProactivePinsSessionStoresRefsAtomicallyDeletesCuesTracksHasRefsAndChecksWindow() {
+  @Test fun appendProactivePinsSessionStoresRefsAtomicallyDeletesCuesAndTracksHasRefs() {
     val db = openDb()
     val store = ChatHistoryStore(db)
     val cues = NotificationCueStore(db)
@@ -131,10 +131,6 @@ class ProactiveReplyHistoryTest {
 
     // Also append a turn with NO refs in the same session to verify hasRefs = false vs true
     store.append(ChatHistoryStore.PROACTIVE_PREP_SESSION_ID, t1 + 1000L, ChatAnswerOutput("ถามทั่วไป", "คำตอบทั่วไปครับ", emptyList(), ChatAnswerSource.GENERAL))
-
-    // hasProactiveTurnInWindow checks [fromUtcMs, toUtcMs)
-    assertTrue(store.hasProactiveTurnInWindow(t1, t1 + 1L))
-    assertFalse(store.hasProactiveTurnInWindow(t1 - 1000L, t1))
 
     // Pinned so purge far in the future never deletes proactive session
     assertEquals(0, store.purge(t1 + 30L * ChatHistoryStore.RETENTION_MS))

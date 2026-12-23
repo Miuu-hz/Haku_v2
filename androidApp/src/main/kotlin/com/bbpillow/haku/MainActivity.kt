@@ -46,19 +46,23 @@ import kotlinx.coroutines.withContext
 import com.bbpillow.haku.platform.NightlyWorker
 import com.bbpillow.haku.platform.notify.A2aApprovalNotifier
 import com.bbpillow.haku.platform.notify.A2aQuestionNotifier
+import com.bbpillow.haku.platform.notify.BriefDismissReceiver
 import com.bbpillow.haku.platform.notify.BriefWorker
 import com.bbpillow.haku.platform.notify.TaskReminderWorker
 import com.bbpillow.haku.platform.widget.HakuWidget
 import androidx.work.ExistingWorkPolicy
 import com.bbpillow.haku.platform.capture.CaptureController
+import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.ScreenBackdrop
 import com.bbpillow.haku.surface.onboarding.ActiveModel
 import com.bbpillow.haku.surface.onboarding.AppStart
 import com.bbpillow.haku.surface.onboarding.ProfileRecord
 import com.bbpillow.haku.surface.onboarding.StartScreen
+import com.bbpillow.haku.surface.settings.BriefKind
 import com.bbpillow.haku.surface.theme.HakuTheme
 import com.bbpillow.haku.thinking.ModelLoadPolicy
+import com.bbpillow.haku.thinking.prep.BriefMetric
 import androidx.compose.material3.Text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -123,6 +127,8 @@ class MainActivity : FragmentActivity() {
     if (pageId != null) graph.openPageId.value = pageId
     val chatSessionId = validChatSessionId(runCatching { intent.getLongExtra(EXTRA_CHAT_SESSION_ID, NO_CHAT_SESSION) }.getOrDefault(NO_CHAT_SESSION))
     if (chatSessionId != null) graph.openChatSessionId.value = chatSessionId
+    val brief = BriefDismissReceiver.parseKind(runCatching { intent.getStringExtra(EXTRA_BRIEF_KIND) }.getOrNull())
+    if (brief != null) graph.scope.launch { graph.safeIo { briefMetrics.increment(brief, BriefMetric.OPENED) } }
   }
 
   /** P4.7 share sheet. Untrusted: text is capped, a picture is decoded here while its read grant lasts; the chat shows it after the app lock. */
@@ -175,6 +181,7 @@ class MainActivity : FragmentActivity() {
     private const val EXTRA_PAGE_ID = "page_id"
     private const val MAX_PAGE_ID_CHARS = 64
     private const val EXTRA_CHAT_SESSION_ID = "chat_session_id"
+    private const val EXTRA_BRIEF_KIND = "brief_kind"
     private const val NO_CHAT_SESSION = -1L
     private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
 
@@ -207,6 +214,10 @@ class MainActivity : FragmentActivity() {
     fun chatIntent(context: Context, sessionId: Long): Intent = Intent(context, MainActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .putExtra(EXTRA_CHAT_SESSION_ID, sessionId)
+
+    /** Tap on a daily brief: the chat where Haku speaks first. The kind is only for counting opens. */
+    fun briefIntent(context: Context, kind: BriefKind): Intent =
+      chatIntent(context, ChatHistoryStore.PROACTIVE_PREP_SESSION_ID).putExtra(EXTRA_BRIEF_KIND, kind.name)
 
     /** PC-connect notification tap: brings up [MainActivity] and routes to Settings -> เชื่อมคอม. */
     fun pcConnectIntent(context: Context): Intent = Intent(context, MainActivity::class.java)

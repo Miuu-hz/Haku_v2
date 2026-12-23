@@ -79,15 +79,6 @@ class AfternoonPrepWiringTest {
   }
 
   @Test
-  fun briefWorkerShouldSkipAfternoonRespectsPrefsDbGuardAndForce() {
-    assertFalse(BriefWorker.shouldSkipAfternoon(postedDayInPrefs = null, dueDay = "2026-12-19", hasTurnToday = false, force = false))
-    assertFalse(BriefWorker.shouldSkipAfternoon(postedDayInPrefs = "2026-12-18", dueDay = "2026-12-19", hasTurnToday = false, force = false))
-    assertTrue(BriefWorker.shouldSkipAfternoon(postedDayInPrefs = "2026-12-19", dueDay = "2026-12-19", hasTurnToday = false, force = false))
-    assertTrue(BriefWorker.shouldSkipAfternoon(postedDayInPrefs = null, dueDay = "2026-12-19", hasTurnToday = true, force = false))
-    assertFalse(BriefWorker.shouldSkipAfternoon(postedDayInPrefs = "2026-12-19", dueDay = "2026-12-19", hasTurnToday = true, force = true))
-  }
-
-  @Test
   fun briefDismissReceiverParsesKindAndIncrementsDismissedMetric() {
     assertEquals(BriefKind.AFTERNOON, BriefDismissReceiver.parseKind("AFTERNOON"))
     assertEquals(BriefKind.MORNING, BriefDismissReceiver.parseKind("morning"))

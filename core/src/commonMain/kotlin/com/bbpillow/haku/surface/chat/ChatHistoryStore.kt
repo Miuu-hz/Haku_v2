@@ -146,11 +146,6 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
     return turnId
   }
 
-  fun hasProactiveTurnInWindow(fromUtcMs: Long, toUtcMs: Long): Boolean = query(
-    "SELECT 1 FROM chat_turns WHERE session_id = ? AND at_ms >= ? AND at_ms < ? LIMIT 1",
-    listOf(PROACTIVE_PREP_SESSION_ID, fromUtcMs, toUtcMs),
-  ) { 1L }.isNotEmpty()
-
   private fun insertTurn(sessionId: Long, atMs: Long, answer: ChatAnswerOutput): Long {
     exec(
       "INSERT INTO chat_turns(session_id, at_ms, question, answer, source, stopped) VALUES(?, ?, ?, ?, ?, ?)",
