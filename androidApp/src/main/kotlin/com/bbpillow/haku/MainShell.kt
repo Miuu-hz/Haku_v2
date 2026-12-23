@@ -404,7 +404,6 @@ fun MainShell(
   val requestedPageId by graph.openPageId.collectAsState()
   LaunchedEffect(requestedPageId) {
     val id = requestedPageId ?: return@LaunchedEffect
-    graph.openPageId.value = null
     plusOpen = false
     modelsOpen = false
     closeSettings()
@@ -420,6 +419,7 @@ fun MainShell(
       openPageIsNew = false
       openPageId = id
     }
+    graph.openPageId.value = null // cleared last: clearing the key before safeIo cancelled this effect
   }
   val requestedPcConnect by graph.openPcConnect.collectAsState()
   LaunchedEffect(requestedPcConnect) {
@@ -453,7 +453,7 @@ fun MainShell(
     meetingOpen = false
     mailOpen = false
     chatOpen = false
-    graph.pcConnect.refreshState()
+    // no suspend call before a2aOpen: resetting the key above cancels this effect; the a2aOpen effect refreshes the state
     graph.a2aTasks.requestApprovalOpen(target.taskId, target.approvalId)
     a2aOpen = true
   }
@@ -471,7 +471,7 @@ fun MainShell(
     meetingOpen = false
     mailOpen = false
     chatOpen = false
-    graph.pcConnect.refreshState()
+    // no suspend call before a2aOpen: resetting the key above cancels this effect; the a2aOpen effect refreshes the state
     a2aOpen = true
   }
   val requestedChatSessionId by graph.openChatSessionId.collectAsState()
