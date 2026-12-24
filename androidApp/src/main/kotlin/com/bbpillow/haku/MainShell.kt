@@ -452,6 +452,20 @@ fun MainShell(
     settingsPage.value = SettingsPage.PC_CONNECT
     settingsOpen = true
   }
+  /** The PC waits for the user: the chat that sent the task, else the ordinary chat as it is. The card shows in either. */
+  fun openPromptChat() {
+    val asking = graph.a2aTasks.state.value.tasks.filter { it.pendingQuestion != null || it.pendingApproval != null }
+    val owner = asking.firstNotNullOfOrNull { graph.pcTasks.sessionOf(it.taskId) }
+    if (owner != null && (owner != chatSession.id || askPage != null)) {
+      graph.openChatSessionId.value = owner
+      return
+    }
+    if (askPage != null) { // a page-pinned chat is not the ordinary one
+      askPage = null
+      resetChat()
+    }
+    chatOpen = true
+  }
   val requestedA2aApproval by graph.openA2aApproval.collectAsState()
   LaunchedEffect(requestedA2aApproval) {
     val target = requestedA2aApproval ?: return@LaunchedEffect
@@ -465,10 +479,10 @@ fun MainShell(
     openAttachment = null
     meetingOpen = false
     mailOpen = false
-    chatOpen = false
-    // no suspend call before a2aOpen: resetting the key above cancels this effect; the a2aOpen effect refreshes the state
+    a2aOpen = false
+    // no suspend call here: resetting the key above cancels this effect; the chat's prompt card loads the rest
     graph.a2aTasks.requestApprovalOpen(target.taskId, target.approvalId)
-    a2aOpen = true
+    openPromptChat()
   }
   val requestedA2aScreen by graph.openA2aScreen.collectAsState()
   LaunchedEffect(requestedA2aScreen) {
@@ -483,9 +497,8 @@ fun MainShell(
     openAttachment = null
     meetingOpen = false
     mailOpen = false
-    chatOpen = false
-    // no suspend call before a2aOpen: resetting the key above cancels this effect; the a2aOpen effect refreshes the state
-    a2aOpen = true
+    a2aOpen = false
+    openPromptChat()
   }
   val requestedChatSessionId by graph.openChatSessionId.collectAsState()
   LaunchedEffect(requestedChatSessionId) {
@@ -808,6 +821,7 @@ fun MainShell(
         AskHakuSheet(onClose = { chatOpen = false }) {
           ChatTab(
             graph = graph,
+            activity = activity,
             scope = shellScope,
             turns = chatTurns,
             onTurns = { chatTurns = it },
@@ -1833,6 +1847,8 @@ internal fun StatsTab(
 @Composable
 private fun ChatTab(
   graph: AppGraph,
+  /** Not LocalContext: inside the bottom sheet that is a theme wrapper, and casting it crashes. */
+  activity: FragmentActivity,
   scope: CoroutineScope,
   turns: List<ChatTurn>,
   onTurns: (List<ChatTurn>) -> Unit,
@@ -2132,6 +2148,7 @@ private fun ChatTab(
   }
   ChatScreen(
     turns,
+    pcPrompt = if (pinnedPage == null) rememberPcChatPrompt(graph, activity) else null,
     onTutorial = { tutorialPage = it },
     engineLabel = modelLabel,
     jobCard = bookedJobs?.takeIf { showJobs }?.let { view ->
@@ -2212,7 +2229,7 @@ private fun ChatTab(
       scope.launch {
         // read live, and true only after a real prompt: a card this screen does not know must not count as scanned
         val needsScan = graph.actionGate.proposals.value.firstOrNull { it.id == id }?.level == PermissionLevel.BIOMETRIC
-        val scanned = needsScan && askBiometric(context as FragmentActivity)
+        val scanned = needsScan && askBiometric(activity)
         if (needsScan && !scanned) return@launch // the card stays, the user can try again
         val record = graph.confirmAction(id, biometricPassed = scanned) ?: return@launch
         if (record.status != ActionStatus.DONE) return@launch
@@ -2618,7 +2635,7 @@ internal suspend fun runDirect(graph: AppGraph, question: String, skill: SkillRe
     val prompt = arguments.getValue(PcTaskArgs.KEY_PROMPT)
     val desktop = graph.pcConnect.state.value.pairedDesktopName ?: return answer("ยังไม่ได้เชื่อมคอม เปิดตั้งค่า → เชื่อมคอม แล้วสั่งใหม่ได้เลย")
     if (prompt.isBlank()) return answer("พิมพ์งานที่จะให้คอมทำต่อท้าย @${skill.name} เช่น @${skill.name} ร่างอีเมลขอเลื่อนประชุม")
-    SkillCall.Propose(PcTaskArgs.toRequest(prompt, desktop, java.util.UUID.randomUUID().toString()))
+    SkillCall.Propose(PcTaskArgs.toRequest(prompt, desktop, java.util.UUID.randomUUID().toString(), continueTaskId = graph.pcTasks.visibleSessionId?.let(graph.pcTasks.threads::taskIdFor)))
   } else {
     SkillActions.prepare(skill, arguments, System.currentTimeMillis(), graph.tzOffsetMinutes)
   }

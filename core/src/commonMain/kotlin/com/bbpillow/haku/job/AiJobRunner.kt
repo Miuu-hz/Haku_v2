@@ -19,8 +19,8 @@ class AiJobRunner(
   private val start: suspend (A2aTaskStartInput) -> String?,
   private val refresh: suspend (taskId: String) -> A2aTaskSummaryRecord?,
   private val resultText: suspend (taskId: String) -> String?,
-  /** Saves the result as a chat and drops the job. */
-  private val deliver: suspend (AiJobRecord, String) -> Unit,
+  /** Saves the result as a chat and drops the job. [taskId] lets that chat carry the PC task on. */
+  private val deliver: suspend (AiJobRecord, text: String, taskId: String) -> Unit,
   private val clock: () -> Long,
 ) {
   /** Runs the next job to its end. False = nothing to do for the PC now. Call it from one coroutine only. */
@@ -43,7 +43,7 @@ class AiJobRunner(
     if (taskId == null) return back(job, pcFailed = false).let { false }
     val end = PcTaskFollow.awaitEnd(taskId, refresh) ?: return back(job, pcFailed = false).let { false }
     val text = if (end.state == A2aTaskState.DONE) resultText(taskId)?.trim().orEmpty() else ""
-    if (text.isEmpty()) back(job, pcFailed = true) else deliver(job, text)
+    if (text.isEmpty()) back(job, pcFailed = true) else deliver(job, text, taskId)
     return true
   }
 

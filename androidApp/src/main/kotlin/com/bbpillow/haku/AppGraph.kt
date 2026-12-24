@@ -241,9 +241,9 @@ class AppGraph(val app: Application) {
   val openPageId = MutableStateFlow<String?>(null)
   /** PC-connect notification tap: opens Settings -> เชื่อมคอม once on screen (after the app lock). */
   val openPcConnect = MutableStateFlow(false)
-  /** A2A approval notification tap: opens [A2aTaskHost] and loads that approval once on screen (after the app lock). */
+  /** A2A approval notification tap: opens the chat that sent the task and loads that approval once on screen (after the app lock). */
   val openA2aApproval = MutableStateFlow<A2aApprovalNavTarget?>(null)
-  /** A2A question tap, or a prompt still waiting on resume: opens [A2aTaskHost] (it loads the pending item itself). */
+  /** A2A question tap, or a prompt still waiting on resume: opens the chat that sent the task (it loads the pending item itself). */
   val openA2aScreen = MutableStateFlow(false)
   /** Brief notification tap: opens Chat directly to this saved session id once on screen (after the app lock). */
   val openChatSessionId = MutableStateFlow<Long?>(null)

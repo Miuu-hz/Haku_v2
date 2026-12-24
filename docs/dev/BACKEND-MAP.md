@@ -108,7 +108,7 @@ path ใน core/src/commonMain/kotlin/com/bbpillow/haku/
 | `RecoveryCodeStore.kt` | noBackupFilesDir/backup.code | |
 
 ไม่เข้ารหัส: ไฟล์โมเดล, แผนที่ offline (`OfflineDayMap.kt`), เสียงประชุมค้างถอด (noBackupFilesDir/meetings, `MeetingRecorderController.kt`), สำเนาแชร์ใน cache/shared_attachments, SharedPreferences
-SharedPreferences: capture, haku-brief, haku-habit-nudges, pc_connect, pc_connect_ai_chat, llm_settings, notification_apps (`NotificationAppsPrefs.kt`), actions (`ActionStopPrefs.kt`)
+SharedPreferences: capture, haku-brief, haku-habit-nudges, pc_connect, pc_connect_ai_chat, llm_settings, notification_apps (`NotificationAppsPrefs.kt`), actions (`ActionStopPrefs.kt`), pc_chat_threads (`PcChatThreads.kt` แชทไหนต่อจากงานคอมไหน เก็บแค่ id สูงสุด 20)
 
 ## ชั้นโมเดล
 

@@ -36,6 +36,21 @@ class A2aTaskControllerTest {
   }
 
   @Test
+  fun aForgottenEarlierTaskGivesTheFixedMessageWhateverThePcSays() = runBlocking {
+    val controller = A2aTaskController(
+      sendRpc = {
+        val reply = """{"v":1,"ok":false,"error":{"code":"continue_not_found","message":"no such task"}}"""
+        PcLinkTaskRpcResult.Ok(reply.toByteArray(Charsets.UTF_8))
+      },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      mainDispatcher = testMainDispatcher,
+    )
+    assertNull(controller.startTask(A2aTaskStartInput(clientTaskId = "c-1", prompt = "ต่อ", continueTaskId = "a".repeat(32))))
+    assertEquals(A2aTaskController.MSG_CONTINUE_NOT_FOUND, controller.state.value.error)
+  }
+
+  @Test
   fun clearDuringInFlightReplyDropsReply() = runBlocking {
     val store = A2aTaskStateStore()
     val rpcEntered = CompletableDeferred<Unit>()

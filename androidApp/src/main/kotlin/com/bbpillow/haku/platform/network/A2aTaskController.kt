@@ -288,7 +288,10 @@ class A2aTaskController internal constructor(
         }
         is A2aTaskRpcOutput.Error -> {
           log("task.start error code=${decoded.error.code}")
-          _state.update { it.copy(error = decoded.error.message.ifBlank { mapRpcErrorCode(decoded.error.code) }) }
+          // the fixed text is what the chat matches on, so the PC's own wording must not replace it
+          val msg = if (decoded.error.code == A2aTaskLimits.ERROR_CONTINUE_NOT_FOUND) MSG_CONTINUE_NOT_FOUND
+          else decoded.error.message.ifBlank { mapRpcErrorCode(decoded.error.code) }
+          _state.update { it.copy(error = msg) }
           null
         }
         else -> {
@@ -1041,11 +1044,13 @@ class A2aTaskController internal constructor(
     "approval_expired" -> "คำขออนุมัตินี้หมดเวลาหรือถูกดำเนินการไปแล้ว"
     "approval_not_found" -> "ไม่พบคำขออนุมัตินี้บนคอม"
     "question_expired" -> "คำถามนี้หมดเวลาหรือถูกตอบไปแล้ว"
+    A2aTaskLimits.ERROR_CONTINUE_NOT_FOUND -> MSG_CONTINUE_NOT_FOUND
     else -> "คอมทำงานไม่สำเร็จ"
   }
 
   internal companion object {
     private const val TAG = "HakuA2aTask"
+    internal const val MSG_CONTINUE_NOT_FOUND = "คอมจำงานก่อนหน้าไม่ได้แล้ว พิมพ์ @pc อีกครั้งเพื่อเริ่มใหม่"
     private const val SESSION_REOPEN_WAIT_MS = 2_500L
     private const val SESSION_REOPEN_POLL_MS = 50L
     private const val MSG_BAD_REPLY = "คำตอบจากคอมไม่ถูกต้อง"

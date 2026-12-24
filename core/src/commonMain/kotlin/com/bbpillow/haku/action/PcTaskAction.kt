@@ -13,14 +13,27 @@ object PcTaskArgs {
   /** Made once per card: "ลองอีกครั้ง" after a lost reply finds the task the PC already has instead of starting a second one. */
   const val KEY_CLIENT_TASK_ID = "clientTaskId"
 
-  fun toRequest(prompt: String, desktopName: String, clientTaskId: String) = ActionRequestInput(
+  /** The finished PC task this one carries on from; absent = a fresh task. */
+  const val KEY_CONTINUE_TASK_ID = "continueTaskId"
+
+  fun toRequest(prompt: String, desktopName: String, clientTaskId: String, continueTaskId: String? = null) = ActionRequestInput(
     action = ACTION,
-    arguments = mapOf(KEY_PROMPT to prompt, KEY_CLIENT_TASK_ID to clientTaskId),
-    title = "สั่งคอม · $desktopName",
+    arguments = listOfNotNull(
+      KEY_PROMPT to prompt,
+      KEY_CLIENT_TASK_ID to clientTaskId,
+      continueTaskId?.let { KEY_CONTINUE_TASK_ID to it },
+    ).toMap(),
+    title = if (continueTaskId == null) "สั่งคอม · $desktopName" else "คุยต่อกับคอม · $desktopName",
     detail = prompt,
     origin = ActionOrigin.CHAT_RULE,
-    warning = "ข้อความด้านบนจะส่งไปให้ Claude ที่ $desktopName ไม่แนบบันทึกหรือความจำ",
-    dedupeKey = "$ACTION:$prompt",
+    warning = if (continueTaskId == null) {
+      "ข้อความด้านบนจะส่งไปให้ Claude ที่ $desktopName ไม่แนบบันทึกหรือความจำ"
+    } else {
+      // Claude carries the earlier turns along, so the card must say so
+      "ข้อความด้านบนจะส่งไปให้ Claude ที่ $desktopName และ Claude ยังเห็นข้อความที่เคยส่งกับผลจากงานบนคอมก่อนหน้าในแชทนี้ " +
+        "ไม่แนบบันทึกหรือความจำ กด “เรื่องใหม่” ถ้าต้องการเริ่มใหม่"
+    },
+    dedupeKey = if (continueTaskId == null) "$ACTION:$prompt" else "$ACTION:continue:$continueTaskId:$prompt",
   )
 }
 
@@ -35,7 +48,13 @@ class PcTaskActionHandler(
     val prompt = arguments[PcTaskArgs.KEY_PROMPT]?.takeIf { it.isNotBlank() }
     val clientTaskId = arguments[PcTaskArgs.KEY_CLIENT_TASK_ID]
     if (prompt == null || clientTaskId == null) return ActionResultOutput(ok = false, message = "ไม่มีข้อความสำหรับสั่งคอม")
-    val error = start(A2aTaskStartInput(clientTaskId = clientTaskId, prompt = prompt, mode = A2aTaskMode.THINK))
+    val input = A2aTaskStartInput(
+      clientTaskId = clientTaskId,
+      prompt = prompt,
+      mode = A2aTaskMode.THINK,
+      continueTaskId = arguments[PcTaskArgs.KEY_CONTINUE_TASK_ID],
+    )
+    val error = start(input)
     return if (error == null) ActionResultOutput(ok = true, message = SENT_MESSAGE) else ActionResultOutput(ok = false, message = error)
   }
 

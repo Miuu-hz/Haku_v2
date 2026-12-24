@@ -15,7 +15,7 @@ import com.bbpillow.haku.MainActivity
 import com.bbpillow.haku.R
 import com.bbpillow.haku.network.external.A2aApprovalKind
 
-/** A2A prompts still waiting for the owner; each may open the A2A screen by itself once. Times are elapsedRealtime. */
+/** A2A prompts still waiting for the owner; each may open the chat by itself once. Times are elapsedRealtime. */
 internal class PendingPrompts(private val timeoutMs: Long) {
   private val deadlines = HashMap<String, Long>() // 0 = already opened
 

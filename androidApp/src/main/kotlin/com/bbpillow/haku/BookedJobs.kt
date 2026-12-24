@@ -46,10 +46,10 @@ class BookedJobs(private val graph: AppGraph) {
     start = { graph.a2aTasks.startTask(it, attachmentFromDraft = false)?.taskId },
     refresh = { graph.a2aTasks.refreshTask(it) },
     resultText = { id -> if (graph.a2aTasks.fetchResult(id) == null) null else graph.a2aTasks.state.value.results[id] },
-    deliver = { job, text ->
+    deliver = { job, text, taskId ->
       graph.safeIo {
         if (aiJobs.find(job.id) != null) { // cancelled or forgotten meanwhile: nothing is written
-          saveResult(this, job, text)
+          saveResult(this, job, text, taskId)
           aiJobs.delete(job.id)
         }
       }
@@ -144,10 +144,11 @@ class BookedJobs(private val graph: AppGraph) {
     version.update { it + 1 }
   }
 
-  /** On the DB thread. A new chat per job, so a result never counts as a message in the 14:00 chat. */
-  fun saveResult(data: AppGraph.Data, job: AiJobRecord, text: String) {
+  /** On the DB thread. A new chat per job, so a result never counts as a message in the 14:00 chat. [taskId] = the PC task, null for an AI chat. */
+  fun saveResult(data: AppGraph.Data, job: AiJobRecord, text: String, taskId: String? = null) {
     val sessionId = System.currentTimeMillis()
     data.chatHistory.append(sessionId, sessionId, ChatAnswerOutput(job.prompt, text, emptyList(), ChatAnswerSource.MODEL))
+    taskId?.let { graph.pcTasks.threads.remember(sessionId, it) }
     // work the user wrote for the AI is done with its result; their own task may need more than the AI's draft, so it stays open
     if (job.ownsTask) job.taskId?.let(data.tasks::find)?.let { data.tasks.put(it.copy(doneUtcMs = sessionId, status = TaskStatus.DONE)) }
     PcTaskNotifier.show(graph.app, job.id, sessionId, "งานที่จองไว้เสร็จแล้ว")

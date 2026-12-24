@@ -22,6 +22,7 @@ class AiJobTest {
   private var now = 1_000L
   private var online = true
   private val delivered = mutableListOf<Pair<String, String>>()
+  private val deliveredTasks = mutableListOf<String>()
   private var end = A2aTaskState.DONE
   private var starts = 0
   private var canRead = true
@@ -37,7 +38,7 @@ class AiJobTest {
     start = { sent += it; if (it.mode == A2aTaskMode.READ && !canRead) null else { starts++; it.clientTaskId } },
     refresh = { id -> whileRunning(); A2aTaskSummaryRecord(taskId = id, state = end, title = "t", createdAtMs = 0L) },
     resultText = { "ผล $it" },
-    deliver = { j, text -> if (store.find(j.id) != null) { delivered += j.id to text; store.delete(j.id) } },
+    deliver = { j, text, taskId -> if (store.find(j.id) != null) { delivered += j.id to text; deliveredTasks += taskId; store.delete(j.id) } },
     clock = { now },
   )
 
@@ -60,6 +61,7 @@ class AiJobTest {
     whileRunning = { assertEquals(AiJobState.ON_PC, store.all().first().state) }
     assertTrue(runner.runNext()); assertTrue(runner.runNext()); assertFalse(runner.runNext())
     assertEquals(listOf("a" to "ผล a", "b" to "ผล b"), delivered)
+    assertEquals(listOf("a", "b"), deliveredTasks) // the fake PC names a task after its clientTaskId
     assertTrue(store.all().isEmpty())
   }
 

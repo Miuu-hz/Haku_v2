@@ -4,6 +4,8 @@ import com.bbpillow.haku.action.ActionProposalRecord
 import com.bbpillow.haku.action.PcTaskActionHandler
 import com.bbpillow.haku.action.PcTaskArgs
 import com.bbpillow.haku.action.PcTaskFollow
+import com.bbpillow.haku.network.external.A2aTaskState
+import com.bbpillow.haku.platform.network.A2aTaskController
 import com.bbpillow.haku.platform.notify.PcTaskNotifier
 import com.bbpillow.haku.skill.SkillRecord
 import com.bbpillow.haku.skill.SkillSlot
@@ -41,10 +43,22 @@ class PcChatTasks(private val graph: AppGraph) {
   /** The chat on screen right now, null when none is. */
   @Volatile var visibleSessionId: Long? = null
 
-  private val jobs = ConcurrentHashMap<String, Job>()
+  /** Which PC task each chat can carry on. */
+  val threads = PcChatThreads(graph.app)
+
+  private class Followed(val sessionId: Long, val job: Job)
+
+  private val jobs = ConcurrentHashMap<String, Followed>()
+
+  /** The chat of a task being followed now, null for any other task. */
+  fun sessionOf(taskId: String): Long? = jobs[taskId]?.sessionId
 
   fun handler() = PcTaskActionHandler { input ->
-    if (graph.a2aTasks.startTask(input) != null) null else graph.a2aTasks.state.value.error ?: "กำลังส่งงานอื่นอยู่ ลองอีกครั้ง"
+    if (graph.a2aTasks.startTask(input) != null) return@PcTaskActionHandler null
+    val error = graph.a2aTasks.state.value.error
+    // the PC forgot it (restarted): the next @pc in that chat starts fresh
+    if (error == A2aTaskController.MSG_CONTINUE_NOT_FOUND) input.continueTaskId?.let(threads::forgetTask)
+    error ?: "กำลังส่งงานอื่นอยู่ ลองอีกครั้ง"
   }
 
   /** Call once the card [record] is DONE; [sessionId] = the chat that holds the card. */
@@ -54,15 +68,21 @@ class PcChatTasks(private val graph: AppGraph) {
     graph.needNotifications.value = true
     val job = graph.scope.launch(start = CoroutineStart.LAZY) {
       val tasks = graph.a2aTasks
-      val text = PcTaskFollow.await(taskId, tasks::refreshTask) { id -> if (tasks.fetchResult(id) == null) null else tasks.state.value.results[id] }
-      deliver(sessionId, taskId, text)
+      var end: A2aTaskState? = null
+      val text = PcTaskFollow.await(
+        taskId,
+        refresh = { id -> tasks.refreshTask(id)?.also { end = it.state } },
+        resultText = { id -> if (tasks.fetchResult(id) == null) null else tasks.state.value.results[id] },
+      )
+      deliver(sessionId, taskId, text, done = end == A2aTaskState.DONE)
     }
-    if (jobs.putIfAbsent(taskId, job) != null) return
-    job.invokeOnCompletion { jobs.remove(taskId, job) }
+    val followed = Followed(sessionId, job)
+    if (jobs.putIfAbsent(taskId, followed) != null) return
+    job.invokeOnCompletion { jobs.remove(taskId, followed) }
     job.start()
   }
 
-  private suspend fun deliver(sessionId: Long, taskId: String, text: String) {
+  private suspend fun deliver(sessionId: Long, taskId: String, text: String, done: Boolean) {
     // an unpair from the service thread can slip in before [follow] has registered its job, so [cancelAll] alone is not enough
     if (graph.pcConnect.state.value.pairedDesktopName == null) return
     val saved = graph.safeIo {
@@ -71,13 +91,16 @@ class PcChatTasks(private val graph: AppGraph) {
       chatHistory.append(sessionId, System.currentTimeMillis(), ChatAnswerOutput("", text, emptyList(), ChatAnswerSource.MODEL))
       chatHistory.answers(sessionId).lastOrNull() // read back for its turnId
     } ?: return
+    // a failed, stopped or lost task keeps the earlier thread
+    if (done) threads.remember(sessionId, taskId)
     finished.emit(PcTaskFinished(sessionId, saved))
     if (visibleSessionId != sessionId) PcTaskNotifier.show(graph.app, taskId, sessionId)
   }
 
   /** Forget everything / unpaired: a late result must not write a chat again. */
   fun cancelAll() {
-    jobs.values.forEach { it.cancel() }
+    jobs.values.forEach { it.job.cancel() }
+    threads.clear()
     PcTaskNotifier.cancelAll(graph.app)
   }
 }

@@ -102,6 +102,8 @@ data class A2aTaskStartInput(
   val project: String = A2aTaskLimits.DEFAULT_PROJECT,
   val attachment: A2aTaskAttachmentInput? = null,
   val mode: A2aTaskMode = A2aTaskMode.THINK,
+  /** A finished task the PC should carry on from; the PC keeps these in RAM only. */
+  val continueTaskId: String? = null,
 )
 
 /** Compact approval metadata embedded in [A2aTaskSummaryRecord] while `state == WAITING_APPROVAL`. */
@@ -244,6 +246,8 @@ object A2aTaskLimits {
   const val OP_QUESTION_ANSWER = "question.answer"
 
   const val ERROR_QUESTION_EXPIRED = "question_expired"
+  /** The PC no longer remembers [A2aTaskStartInput.continueTaskId]. */
+  const val ERROR_CONTINUE_NOT_FOUND = "continue_not_found"
 
   const val DEFAULT_PROJECT = "all"
 
@@ -309,6 +313,9 @@ object A2aTaskRules {
   fun validateInput(input: A2aTaskStartInput): String? {
     if (!CLIENT_TASK_ID_REGEX.matches(input.clientTaskId)) {
       return "Invalid clientTaskId format."
+    }
+    if (input.continueTaskId != null && !isHex32(input.continueTaskId)) {
+      return "Invalid continueTaskId format."
     }
     if (input.project.isBlank()) {
       return "Project must not be blank."

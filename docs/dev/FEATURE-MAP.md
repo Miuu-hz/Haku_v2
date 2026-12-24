@@ -100,7 +100,7 @@
 | คำสั่งเครื่อง: ไฟฉาย ปลุก จับเวลา เสียง เปิดแอป โทร SMS ลิงก์ ตั้งค่า เช็คอิน ผู้ติดต่อ อีเมล แผนที่ | แชท | `DeviceCommand.kt`, `DeviceActionHandlers.kt` | `DeviceCommandParserTest.kt`, `DeviceCommandTest.kt` | ใช้งานได้ |
 | การ์ดยืนยันก่อนทำแทน, ประวัติการทำงาน, หยุดทั้งหมด | `ActionCard.kt`, `AuditScreen.kt` | `DefaultActionGate.kt`, `AuditStore.kt` | `DefaultActionGateTest.kt`, `AuditStoreTest.kt` | ใช้งานได้ |
 | AI ภายนอกด้วยกุญแจของผู้ใช้ (`@ai`) ยืนยันทุกครั้ง | ตั้งค่า > AI ภายนอก, `ExternalAiScreen.kt` | `KtorExternalAiClient.kt`, `ExternalAiActionHandler.kt` | `ExternalAiActionHandlerTest.kt`, `ExternalAiStoreTest.kt` | ใช้งานได้ |
-| สั่งคอมจากแชท (`@pc`) ยืนยันทุกครั้ง ผลกลับมาในแชทเดิม | แชท, `ActionCard.kt` | `PcTaskAction.kt`, `PcChatTasks.kt` | `PcTaskActionTest.kt` | ใช้งานได้ (Fold5) |
+| สั่งคอมจากแชท (`@pc`) ยืนยันทุกครั้ง ผลกลับมาในแชทเดิม · `@pc` ในแชทที่มีผลแล้ว = คุยต่อ คอมปิดไปแล้วต้องเริ่มใหม่ | แชท, `ActionCard.kt` | `PcTaskAction.kt`, `PcChatTasks.kt`, `PcChatThreads.kt` | `PcTaskActionTest.kt`, `PcThreadListTest.kt` | ใช้งานได้ (Fold5) |
 | Haku เสนองานค้าง ผู้ใช้จองให้ AI ทำไม่เกิน 5 งาน (`@job`, `@จอง`) คอมทำก่อน ไม่ได้ก็แชท AI · งานขึ้นในรายการงานเป็น "AI ทำ" รอดำเนินการ/กำลังดำเนินการ · `@job ทำงานที่จองไว้ใน Haku` เริ่มคิวและบอกสถานะ | แชทใหม่และแชท 14:00, `JobCard.kt`, `TaskBoardContent.kt` | `AiJob.kt`, `BookedJobs.kt`, `ExternalJobTools.kt` | `AiJobTest.kt`, `ExternalJobToolsTest.kt` | บางส่วน: ทางคอมใช้งานได้บน Fold5 · ข้อเสนอผ่านบนเครื่องจำลอง · ทางแชท AI รอทดสอบ |
 | `/help` หัวข้อและตัวอย่างคำสั่ง แตะแล้วใส่ช่องพิมพ์ · หน้าสอน 7 หน้าพร้อมคลิป | `HelpCard.kt`, `TutorialScreen.kt` | `ChatHelp.kt`, `ChatTutorial.kt`, `TutorialClip.kt`, `assets/tutorial/` | `ChatHelpTest.kt`, `ChatTutorialTest.kt` | ใช้งานได้ (Fold5) |
 | ตรวจบริบทล่าสุดที่ส่งให้โมเดล | ตั้งค่า, `ContextInspectorScreen.kt` | `ContextInspector.kt` | `ContextInspectorTest.kt` | ใช้งานได้ |
@@ -117,7 +117,7 @@
 | เพิ่มแชท AI ผ่าน MCP, อนุญาตทุกคำขอ, ปลดล็อกชั่วคราว, ถอนสิทธิ์ | หน้าเดียวกัน, `AiChatSetupDialog.kt` | `ExternalMemoryGateway.kt`, `ExternalConsentNotifier.kt` | `ExternalMemoryGatewayTest.kt`, `ExternalConsentWiringTest.kt` | รอทดสอบบนเครื่อง |
 | รับหรือไม่รับข้อเสนอโน้ต/แก้หน้าจากคอม | หน้าเดียวกัน | `ExternalNoteAcceptor.kt`, `ExternalPageEditor.kt` | `ExternalNoteAcceptorTest.kt`, `ExternalPageEditTest.kt` | รอทดสอบบนเครื่อง |
 | A2A: ส่งงานให้คอมทำ หยุดได้ ส่งหน้าจากเมนูหน้า | `A2aTaskScreen.kt`, `A2aIntroScreen.kt` | `A2aTaskController.kt` | `A2aTaskControllerTest.kt` | รอทดสอบบนเครื่อง |
-| คำถามและคำขออนุมัติจากคอม (ปลดล็อกก่อนอนุมัติ · เปิดแอปตอนยังไม่หมดเวลา จะเปิดหน้า A2A เองครั้งเดียว) | `A2aQuestionSheet.kt`, `A2aApprovalSheet.kt` | `A2aQuestionNotifier.kt`, `A2aApprovalNotifier.kt` | `A2aQuestionControllerTest.kt`, `A2aApprovalControllerTest.kt` | รอทดสอบบนเครื่อง |
+| คำถามและคำขออนุมัติจากคอม (ปลดล็อกก่อนอนุมัติ · เปิดแอปตอนยังไม่หมดเวลา จะเปิดแชทที่สั่งเองครั้งเดียว) เป็นการ์ดในแชท หน้า A2A ยังเป็นแผ่น | `PcPromptCard.kt`, `A2aQuestionSheet.kt`, `A2aApprovalSheet.kt` | `PcPromptHost.kt`, `A2aQuestionNotifier.kt`, `A2aApprovalNotifier.kt` | `A2aQuestionControllerTest.kt`, `A2aApprovalControllerTest.kt` | คำถามใช้งานได้ (Fold5) · อนุมัติด้วยการปลดล็อกรอทดสอบ |
 | รายงานการเชื่อมต่อออกนอกเครื่อง 30 วัน | ความจำของ Haku | `ConnectionStore.kt` | `ConnectionStoreTest.kt` | ใช้งานได้ |
 
 จะแก้เรื่องนี้เริ่มที่: `PcConnectHost.kt` (ตั้งค่า), `A2aTaskHost.kt` (A2A)

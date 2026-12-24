@@ -16,7 +16,7 @@ import com.bbpillow.haku.R
 
 /**
  * Private wake-up notification for "Claude asks the owner". Carries no question text and no action buttons;
- * a tap opens the A2A screen where the question sheet shows. Auto-dismisses after the 5 minute question timeout.
+ * a tap opens the chat that sent the task, where the question card shows. Auto-dismisses after the 5 minute question timeout.
  */
 object A2aQuestionNotifier {
   const val CHANNEL_ID = "a2a_question"

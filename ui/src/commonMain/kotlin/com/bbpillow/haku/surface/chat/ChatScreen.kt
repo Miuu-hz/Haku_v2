@@ -1,5 +1,7 @@
 package com.bbpillow.haku.surface.chat
 
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -15,11 +17,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -168,6 +172,8 @@ fun ChatScreen(
   onDeleteFolder: (String) -> Unit = {},
   /** "งานที่จองให้ AI": after the last turn, or above the suggestions of a new chat; null hides it. */
   jobCard: (@Composable () -> Unit)? = null,
+  /** The PC's question or approval request: at the end of the conversation, above the suggestions of a new chat; null hides it. */
+  pcPrompt: (@Composable () -> Unit)? = null,
   replyingToPreview: String? = null,
   onReplyToTurn: (ChatTurn) -> Unit = {},
   onCancelReply: () -> Unit = {},
@@ -204,6 +210,14 @@ fun ChatScreen(
       list.scrollToItem(turns.lastIndex, offset)
     }
   }
+  // To the top of the prompt, not its end: a tall card would hide the question itself. It sits after the turns and the job card.
+  LaunchedEffect(pcPrompt != null, turns.size) {
+    if (pcPrompt != null && turns.isNotEmpty() && following) list.scrollToItem(turns.size + if (jobCard != null) 1 else 0)
+  }
+
+  // Typing an answer on the prompt card: the chat's own input makes room, or the keyboard squeezes the card to nothing.
+  var promptFocused by remember { mutableStateOf(false) }
+  val answeringPrompt = pcPrompt != null && promptFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
   // Keyboard open: lift the input above it; the nav padding counts as already-consumed space so there is no double gap.
   Column(modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(contentPadding).imePadding()) {
@@ -256,6 +270,8 @@ fun ChatScreen(
               }
             }
           }
+          // before the job card: a new chat opens at the top, and the prompt is on a countdown
+          if (pcPrompt != null) item(key = PC_PROMPT_KEY) { Box(Modifier.onFocusChanged { promptFocused = it.hasFocus }) { pcPrompt() } }
           if (jobCard != null) item { jobCard() }
           if (suggestions.isNotEmpty()) item { Suggestions(suggestions) { if (!busy) onAsk(it) } }
           if (hasHistory) {
@@ -353,6 +369,7 @@ fun ChatScreen(
           }
         }
         if (turns.isNotEmpty() && jobCard != null) item { jobCard() }
+        if (turns.isNotEmpty() && pcPrompt != null) item(key = PC_PROMPT_KEY) { Box(Modifier.onFocusChanged { promptFocused = it.hasFocus }) { pcPrompt() } }
       }
       MentionPopup(mentions, Modifier.align(Alignment.BottomStart)) { option ->
         val trigger = if (draft.text.trimStart().startsWith(MentionParser.SKILL)) MentionParser.SKILL else MentionParser.SERVICE
@@ -360,6 +377,7 @@ fun ChatScreen(
         draft = TextFieldValue(filled, TextRange(filled.length))
       }
     }
+    if (answeringPrompt) return@Column
     if (scopeOptions.isNotEmpty()) ScopeRow(scopeOptions, scope, onToggleScope, Modifier.padding(top = 10.dp))
     if (replyingToPreview != null) {
       ReplyQuoteBar(
@@ -444,6 +462,8 @@ private fun MentionPopup(options: List<MentionOption>, modifier: Modifier = Modi
     }
   }
 }
+
+private const val PC_PROMPT_KEY = "pcPrompt"
 
 // ponytail: ~6.5 rows of 60dp so the half row hints at scrolling
 private val MENTION_POPUP_MAX = 400.dp

@@ -34,6 +34,23 @@ class PcTaskActionTest {
   }
 
   @Test
+  fun aContinuedTaskSaysSoOnTheCardAndPassesTheEarlierId() = runTest {
+    val earlier = "a".repeat(32)
+    val fresh = PcTaskArgs.toRequest("ต่อเลย", "PC บ้าน", "c-1")
+    val next = PcTaskArgs.toRequest("ต่อเลย", "PC บ้าน", "c-2", earlier)
+    assertEquals("ต่อเลย", next.detail)
+    assertEquals("คุยต่อกับคอม · PC บ้าน", next.title)
+    assertTrue("เรื่องใหม่" in next.warning.orEmpty())
+    assertTrue(fresh.dedupeKey != next.dedupeKey)
+
+    val sent = mutableListOf<A2aTaskStartInput>()
+    val handler = PcTaskActionHandler { sent += it; null }
+    handler.run(fresh.arguments)
+    handler.run(next.arguments)
+    assertEquals(listOf(null, earlier), sent.map { it.continueTaskId })
+  }
+
+  @Test
   fun blankPromptIsRefused() = runTest {
     val handler = PcTaskActionHandler { error("must not start") }
     assertFalse(handler.run(mapOf(PcTaskArgs.KEY_PROMPT to " ", PcTaskArgs.KEY_CLIENT_TASK_ID to "c")).ok)

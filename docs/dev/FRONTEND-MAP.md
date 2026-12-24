@@ -49,7 +49,7 @@
 |---|---|---|---|---|
 | `NConnect.dc.html` | `DkConnect.dc.html` | `PcConnectScreen.kt`, `PcConnectHost.kt`, `ExternalAiScreen.kt` | ต่างจากแบบ | ไม่มีรายชื่อคนและ AI ของเขา · AI ภายนอกแยกเป็นอีกจอ · มี Haku ID, คำขอรออนุญาต, ข้อเสนอรอรับ, ประวัติการเข้าถึง |
 | `NPair.dc.html` | `DkPair.dc.html` | `PcConnectScreen.kt` | ต่างจากแบบ | พิมพ์รหัส 8 ตัวแล้วเทียบ 6 หลัก ไม่สแกน QR · ไม่มีสวิตช์เลือกว่าคอมทำอะไรได้ |
-| `NPcTask.dc.html` | `DkPcTask.dc.html` | `A2aTaskScreen.kt`, `A2aApprovalSheet.kt`, `A2aTaskHost.kt` | ต่างจากแบบ | ช่องสั่งงานมีขั้นตรวจก่อนส่ง · คำขออนุมัติเป็น sheet สำหรับไฟล์ (อนุมัติ, ปฏิเสธ) ไม่ใช่การ์ดคำสั่งในรายการ · ไม่มี log ทีละขั้น |
+| `NPcTask.dc.html` | `DkPcTask.dc.html` | `A2aTaskScreen.kt`, `A2aApprovalSheet.kt`, `A2aTaskHost.kt`, `PcPromptHost.kt` | ต่างจากแบบ | ช่องสั่งงานมีขั้นตรวจก่อนส่ง · คำขออนุมัติเป็น sheet สำหรับไฟล์ (อนุมัติ, ปฏิเสธ) ไม่ใช่การ์ดคำสั่งในรายการ · ไม่มี log ทีละขั้น |
 | `NA2A.dc.html` | `DkA2A.dc.html` | ไม่มี (`A2aIntroScreen.kt` เขียนว่าเป็นระยะถัดไป) | ยังไม่มีในแอป | |
 
 ### วิดเจ็ต (ไม่มีหน้า Dk แบบวาดเป็นพื้นเข้มอยู่แล้ว)
@@ -76,7 +76,7 @@
 | เริ่มใช้และล็อก | `OnboardingScreen.kt` + `OnboardingHost.kt` · LockGate ใน `MainActivity.kt` · `KeyLostScreen.kt` · `DownloadConfirm.kt` (ยืนยันโหลดโมเดล) |
 | ใต้แท็บโน้ต | `DiaryDaysScreen.kt` · `TransparencyScreen.kt` (ความจำ) · `IntentListScreen.kt` · `HomeNodeScreen.kt` · `PlacesScreen.kt` · `StatsScreen.kt` · `AttachmentReaderScreen.kt` + `AttachmentReaderHost.kt` |
 | ประชุมและอีเมล | `MeetingRecordScreen.kt` + `MeetingHost.kt` · `MailDayScreen.kt`, `MailDraftSheet.kt`, `ImportantMailCard.kt` + `MailHost.kt` |
-| แชท | `ChatHistoryScreen.kt` · `A2aQuestionSheet.kt` · การ์ด `ActionCard.kt`, `AppointmentCard.kt`, `ScriptChart.kt` |
+| แชท | `ChatHistoryScreen.kt` · `A2aQuestionSheet.kt` · การ์ด `PcPromptCard.kt`, `ActionCard.kt`, `AppointmentCard.kt`, `ScriptChart.kt` |
 | แผน | `AddAppointmentDialog.kt` · `PlanCalendarMonth.kt` · บอร์ด 4 ช่องใน `TaskBoardContent.kt` |
 | ตั้งค่า | `SettingsScreen.kt` · `StyleSettingsScreen.kt` · `BriefSettingsScreen.kt` · `LlmSettingsScreen.kt` · `ModelManagerScreen.kt` · `ExtensionsScreen.kt` · `AuditScreen.kt` · `ContextInspectorScreen.kt` · `ExternalAiScreen.kt` · `HealthConsentScreen.kt` · `PrivacyNoticeScreen.kt` · `LicensesScreen.kt` · `NotificationAppsScreen.kt` · `BackupScreen.kt` + `BackupHost.kt` · `AiChatSetupDialog.kt` |
 | อื่น | `PlusScreen.kt` · `ReadinessCard.kt` (ใน `StatsExtras.kt`) · `QuickNoteActivity.kt` · `WidgetConfigActivity.kt` · `ComponentShowcase.kt` (debug เท่านั้น) |
