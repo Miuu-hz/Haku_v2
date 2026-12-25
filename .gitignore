@@ -9,3 +9,7 @@ local.properties
 *.task
 .kotlin/
 host/haku-host.exe
+
+# แผนและคำสั่งภายใน เก็บในเครื่องเท่านั้น (repo เป็นสาธารณะ)
+/CLAUDE.md
+/docs/dev/ROADMAP.md

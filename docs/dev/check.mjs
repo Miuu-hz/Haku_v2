@@ -68,7 +68,8 @@ function check() {
   const drift = findDrift({
     docs: Object.fromEntries(readdirSync(here).filter(f => f.endsWith('.md')).map(f => [f, readFileSync(join(here, f), 'utf8')])),
     files: execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 })
-      .split('\n').filter(f => f && existsSync(join(root, f))),
+      .split('\n').filter(f => f && existsSync(join(root, f)))
+      .concat('CLAUDE.md', 'docs/dev/ROADMAP.md'), // gitignored on purpose, git ls-files does not list them
     read: f => readFileSync(join(root, f), 'utf8'),
     pages: Object.keys(map.artifact.pages),
     cover: map.cover,
