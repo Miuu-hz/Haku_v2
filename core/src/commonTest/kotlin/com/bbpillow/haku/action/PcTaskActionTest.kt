@@ -71,6 +71,6 @@ class PcTaskActionTest {
   @Test
   fun aFailureSaysWhyAndACutResultSaysWhereTheRestIs() {
     assertTrue("หมดโควตา" in PcTaskFollow.message(task(A2aTaskState.FAILED, error = "หมดโควตา"), null))
-    assertTrue("หน้า A2A" in PcTaskFollow.message(task(A2aTaskState.DONE, preview = "ต้น", chars = 900), null))
+    assertTrue("หน้างานบนคอม" in PcTaskFollow.message(task(A2aTaskState.DONE, preview = "ต้น", chars = 900), null))
   }
 }

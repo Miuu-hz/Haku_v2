@@ -99,6 +99,10 @@ fun ExtensionsScreen(
   importSkillError: String? = null,
   onDismissImportSkill: () -> Unit = {},
   onToggleAlwaysAllow: (url: String, tool: String, allow: Boolean) -> Unit = { _, _, _ -> },
+  /** Haku may pick a tool without an `@name`. [picksToolsBlocked] says why it cannot be on right now. */
+  picksTools: Boolean = false,
+  picksToolsBlocked: String? = null,
+  onTogglePicksTools: (Boolean) -> Unit = {},
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
   var expandedUrls by remember { mutableStateOf(setOf<String>()) }
@@ -120,6 +124,20 @@ fun ExtensionsScreen(
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     BackTitle("ความสามารถเสริม", onBack, eyebrow = "ทักษะในเครื่องและบริการภายนอก (MCP)")
+
+    SurfaceCard(Modifier.fillMaxWidth()) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+          Text("ให้ Haku เลือกเครื่องมือเอง", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+          Text(
+            picksToolsBlocked ?: "ปิดอยู่ Haku ใช้เครื่องมือเมื่อคุณพิมพ์ @ชื่อ เท่านั้น เปิดแล้ว Haku เลือกให้จากคำถาม คำสั่งที่ต้องยืนยันยังถามก่อนเหมือนเดิม",
+            style = MaterialTheme.typography.bodySmall,
+            color = HakuColors.Muted,
+          )
+        }
+        HakuSwitch(checked = picksTools, onCheckedChange = onTogglePicksTools, enabled = picksToolsBlocked == null)
+      }
+    }
 
     SectionLabel("ทักษะ")
     SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 6.dp)) {

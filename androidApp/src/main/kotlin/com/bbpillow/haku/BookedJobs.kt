@@ -10,6 +10,8 @@ import com.bbpillow.haku.page.CategoryRecord
 import com.bbpillow.haku.platform.notify.PcTaskNotifier
 import com.bbpillow.haku.surface.chat.ChatAnswerOutput
 import com.bbpillow.haku.surface.chat.ChatAnswerSource
+import com.bbpillow.haku.surface.chat.ChatHistoryStore
+import com.bbpillow.haku.surface.chat.ChatTarget
 import com.bbpillow.haku.task.TaskRecord
 import com.bbpillow.haku.task.TaskStatus
 import java.util.UUID
@@ -98,7 +100,7 @@ class BookedJobs(private val graph: AppGraph) {
     version.update { it + 1 }
     wake.trySend(Unit)
     val now = System.currentTimeMillis()
-    val head = if (graph.pcConnect.hasActiveSession()) "คอมจะทำทีละงาน ผลมาเป็นแชทใหม่"
+    val head = if (graph.pcConnect.hasActiveSession()) "คอมจะทำทีละงาน ผลจะมาในแชทนี้"
     else "คอมยังไม่ได้เชื่อมต่อ เปิด Haku Desktop หรือเปิดแชท AI ที่เชื่อมไว้แล้วพิมพ์ “${AiJobRules.RUN_COMMAND}”"
     return (listOf(head) + jobs.map { "- ${it.title}: ${AiJobRules.statusLabel(running = !it.isFree(now))}" }).joinToString("\n")
   }
@@ -144,14 +146,17 @@ class BookedJobs(private val graph: AppGraph) {
     version.update { it + 1 }
   }
 
-  /** On the DB thread. A new chat per job, so a result never counts as a message in the 14:00 chat. [taskId] = the PC task, null for an AI chat. */
+  /** On the DB thread. In the main chat, like everything else. [taskId] = the PC task, null for an AI chat. */
   fun saveResult(data: AppGraph.Data, job: AiJobRecord, text: String, taskId: String? = null) {
-    val sessionId = System.currentTimeMillis()
-    data.chatHistory.append(sessionId, sessionId, ChatAnswerOutput(job.prompt, text, emptyList(), ChatAnswerSource.MODEL))
-    taskId?.let { graph.pcTasks.threads.remember(sessionId, it) }
+    val now = System.currentTimeMillis()
+    val sessionId = ChatHistoryStore.MAIN_SESSION_ID
+    val source = if (taskId != null) ChatAnswerSource.PC else ChatAnswerSource.CHAT_AI
+    data.chatHistory.append(sessionId, now, ChatAnswerOutput(ChatTarget.JOB.prefix + job.prompt, text, emptyList(), source))
+    graph.mainChatVersion.update { it + 1 }
+    // not remembered as the chat's PC thread: a job in the background must not take over what the user is discussing with the PC
     // work the user wrote for the AI is done with its result; their own task may need more than the AI's draft, so it stays open
-    if (job.ownsTask) job.taskId?.let(data.tasks::find)?.let { data.tasks.put(it.copy(doneUtcMs = sessionId, status = TaskStatus.DONE)) }
-    PcTaskNotifier.show(graph.app, job.id, sessionId, "งานที่จองไว้เสร็จแล้ว")
+    if (job.ownsTask) job.taskId?.let(data.tasks::find)?.let { data.tasks.put(it.copy(doneUtcMs = now, status = TaskStatus.DONE)) }
+    if (graph.pcTasks.visibleSessionId != sessionId) PcTaskNotifier.show(graph.app, job.id, sessionId, "งานที่จองไว้เสร็จแล้ว")
   }
 
   private companion object {

@@ -28,6 +28,14 @@ class RestoreApplierTest {
     override fun replaceAll(storeName: String, values: Map<String, BackupPrefValue>) {
       stores[storeName] = values.toMap()
     }
+
+    override fun setPhoneIdIfUnpaired(phoneId: String) {
+      val current = stores[BackupPaths.PC_CONNECT_STORE].orEmpty()
+      val localId = (current[BackupPaths.PC_CONNECT_PHONE_ID_KEY] as? BackupPrefValue.Str)?.value
+      val enabled = (current["enabled"] as? BackupPrefValue.Bool)?.value
+      if (BackupPaths.shouldKeepLocalPhoneId(localId, enabled, current.keys)) return
+      stores[BackupPaths.PC_CONNECT_STORE] = current + (BackupPaths.PC_CONNECT_PHONE_ID_KEY to BackupPrefValue.Str(phoneId))
+    }
   }
 
   private class SimulatedCrashException(step: RestoreStep) : RuntimeException("Simulated crash at $step")
@@ -425,5 +433,76 @@ class RestoreApplierTest {
     assertEquals(RestoreApplyResult.APPLIED, result)
     assertFullyRestored(env)
     assertContentEquals(attBytes, env.sealedFs.readPlainBytes(env.filesDir / "attachments/p2/att.bin"))
+  }
+
+  @Test
+  fun oldBackupWithoutPhoneIdLeavesPcConnectUntouched() {
+    val env = createEnvWithLiveData()
+    populateFullStage(env)
+    val localPcConnect = mapOf(
+      "phone_id" to BackupPrefValue.Str("local-id"),
+      "enabled" to BackupPrefValue.Bool(true),
+      "pairing_secret" to BackupPrefValue.Str("keep-secret"),
+    )
+    env.prefsApplier.stores["pc_connect"] = localPcConnect
+
+    val result = RestoreApplier.applyPendingIfAny(env.rawFs, env.sealedFs, env.noBackupDir, env.filesDir, env.prefsApplier)
+    assertEquals(RestoreApplyResult.APPLIED, result)
+    assertEquals(localPcConnect, env.prefsApplier.stores["pc_connect"])
+  }
+
+  @Test
+  fun backupWithPhoneIdSetsOnlyIdWhenUnpairedAndKeepsLocalIdWhenPaired() {
+    // 1) Unpaired phone with enabled=false: sets phone_id without wiping other keys, and restores haku-habit-nudges
+    val unpairedEnv = createEnvWithLiveData()
+    populateFullStage(unpairedEnv)
+    unpairedEnv.prefsApplier.stores["pc_connect"] = mapOf("enabled" to BackupPrefValue.Bool(false))
+    unpairedEnv.sealedFs.write(unpairedEnv.stageDir / RestoreApplier.FILE_PREFS) {
+      write(
+        BackupArchive.encodePrefs(
+          mapOf(
+            "pc_connect" to mapOf("phone_id" to BackupPrefValue.Str("restored-id-1")),
+            "haku-habit-nudges" to mapOf("missed-keys" to BackupPrefValue.StrSet(setOf("m1:2026-12-24"))),
+          ),
+        ),
+      )
+    }
+    assertEquals(
+      RestoreApplyResult.APPLIED,
+      RestoreApplier.applyPendingIfAny(unpairedEnv.rawFs, unpairedEnv.sealedFs, unpairedEnv.noBackupDir, unpairedEnv.filesDir, unpairedEnv.prefsApplier),
+    )
+    assertEquals(
+      mapOf(
+        "enabled" to BackupPrefValue.Bool(false),
+        "phone_id" to BackupPrefValue.Str("restored-id-1"),
+      ),
+      unpairedEnv.prefsApplier.stores["pc_connect"],
+    )
+    assertEquals(
+      mapOf("missed-keys" to BackupPrefValue.StrSet(setOf("m1:2026-12-24"))),
+      unpairedEnv.prefsApplier.stores["haku-habit-nudges"],
+    )
+
+    // 2) Already paired phone (enabled=true or pairing secret present): keeps local phone_id and all other keys
+    val pairedEnv = createEnvWithLiveData()
+    populateFullStage(pairedEnv)
+    val pairedStore = mapOf(
+      "phone_id" to BackupPrefValue.Str("local-paired-id"),
+      "enabled" to BackupPrefValue.Bool(true),
+      "pairing_secret" to BackupPrefValue.Str("secret"),
+    )
+    pairedEnv.prefsApplier.stores["pc_connect"] = pairedStore
+    pairedEnv.sealedFs.write(pairedEnv.stageDir / RestoreApplier.FILE_PREFS) {
+      write(
+        BackupArchive.encodePrefs(
+          mapOf("pc_connect" to mapOf("phone_id" to BackupPrefValue.Str("other-phone-id"))),
+        ),
+      )
+    }
+    assertEquals(
+      RestoreApplyResult.APPLIED,
+      RestoreApplier.applyPendingIfAny(pairedEnv.rawFs, pairedEnv.sealedFs, pairedEnv.noBackupDir, pairedEnv.filesDir, pairedEnv.prefsApplier),
+    )
+    assertEquals(pairedStore, pairedEnv.prefsApplier.stores["pc_connect"])
   }
 }

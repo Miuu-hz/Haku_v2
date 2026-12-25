@@ -59,7 +59,7 @@ class PcTaskActionHandler(
   }
 
   companion object {
-    const val SENT_MESSAGE = "ส่งให้คอมแล้ว ผลจะกลับมาในแชทนี้ ดูความคืบหน้าหรือหยุดได้ที่หน้า A2A"
+    const val SENT_MESSAGE = "ส่งให้คอมแล้ว ผลจะกลับมาในแชทนี้ ดูความคืบหน้าหรือหยุดได้ที่หน้างานบนคอม"
   }
 }
 
@@ -68,7 +68,7 @@ object PcTaskFollow {
   const val POLL_MS = 3_000L
   /** About 10 minutes without any answer from the PC. */
   const val MAX_MISSES = 200
-  const val LOST_MESSAGE = "ติดต่อคอมไม่ได้ จึงยังไม่รู้ผลของงานนี้ เปิดหน้า A2A เพื่อดูอีกครั้งเมื่อคอมกลับมาออนไลน์"
+  const val LOST_MESSAGE = "ติดต่อคอมไม่ได้ จึงยังไม่รู้ผลของงานนี้ เปิดหน้างานบนคอม เพื่อดูอีกครั้งเมื่อคอมกลับมาออนไลน์"
 
   /** [refresh] null = no answer this time. [resultText] = the full text, null when it cannot be read. */
   suspend fun await(
@@ -100,7 +100,7 @@ object PcTaskFollow {
       else -> "งานบนคอมไม่สำเร็จ · ${task.title}"
     }
     val reason = task.errorMessage?.takeIf { it.isNotBlank() && task.state != A2aTaskState.DONE }
-    val cut = "ข้อความเต็มอยู่ที่หน้า A2A".takeIf { fullText == null && task.outputChars > task.preview.length }
+    val cut = "ข้อความเต็มอยู่ที่หน้างานบนคอม".takeIf { fullText == null && task.outputChars > task.preview.length }
     return listOfNotNull("**$head**", reason, text.ifEmpty { null }, cut).joinToString("\n\n")
   }
 }

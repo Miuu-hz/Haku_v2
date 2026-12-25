@@ -54,7 +54,8 @@ data class ChatCitation(val label: String, val day: String?, val text: String, v
  * RETRIEVAL = the cited lines as a template answer (no model); MODEL = the on-device model's words, checked against them;
  * GENERAL = the model's own knowledge with no records behind it, so the UI labels it as possibly wrong.
  */
-enum class ChatAnswerSource { RETRIEVAL, MODEL, GENERAL }
+/** [PC] and [CHAT_AI]: the result of a task the user sent out, saved in the chat; never part of the on-device model's conversation. */
+enum class ChatAnswerSource { RETRIEVAL, MODEL, GENERAL, PC, CHAT_AI }
 
 data class ChatAnswerOutput(
   val question: String,

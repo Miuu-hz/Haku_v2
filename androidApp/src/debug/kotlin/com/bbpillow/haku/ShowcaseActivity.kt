@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -27,6 +28,10 @@ import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.capture.PlaceRepository
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.Provenance
+import com.bbpillow.haku.surface.chat.ChatAnswerOutput
+import com.bbpillow.haku.surface.chat.ChatAnswerSource
+import com.bbpillow.haku.surface.chat.ChatScreen
+import com.bbpillow.haku.surface.chat.ChatTurn
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.ScreenBackdrop
 import com.bbpillow.haku.surface.home.BriefPeriod
@@ -53,7 +58,7 @@ import com.bbpillow.haku.surface.timeline.TimelineUiState
 /**
  * Debug screen for eyeballing the UI kit and the P3.1/P3.2/P3.4/P3.6 screens against haku-mockup.html, with fake data.
  * Tabs at the top: kit, timeline, memory, home, onboarding. Open straight on a tab with `--ei tab N` (1 timeline,
- * 2 memory, 3 home, 4 onboarding).
+ * 2 memory, 3 home, 4 onboarding, 5 the one chat, 6 screens in development; `--es soon TALK` opens one of those).
  */
 // ponytail: fake in-memory state only; the real screens over real data are in MainActivity (MainShell / OnboardingHost).
 class ShowcaseActivity : ComponentActivity() {
@@ -61,14 +66,16 @@ class ShowcaseActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     val start = intent.getIntExtra("tab", 0)
-    setContent { HakuTheme { ShowcaseTabs(start) } }
+    val soon = intent.getStringExtra("soon")
+    setContent { HakuTheme { ShowcaseTabs(start, soon) } }
   }
 }
 
-private val Tabs = listOf("ชุดคอมโพเนนต์", "ไทม์ไลน์", "ความจำ", "หน้าแรก", "เริ่มใช้งาน")
+private val Tabs = listOf("ชุดคอมโพเนนต์", "ไทม์ไลน์", "ความจำ", "หน้าแรก", "เริ่มใช้งาน", "แชท", "กำลังพัฒนา")
 
 @Composable
-private fun ShowcaseTabs(start: Int) {
+private fun ShowcaseTabs(start: Int, soon: String?) {
+  var soonPath by remember { mutableStateOf(listOfNotNull(SOON_LIST, soon)) }
   var tab by remember { mutableIntStateOf(start.coerceIn(0, Tabs.lastIndex)) }
   var timeline by remember { mutableStateOf(fakeTimeline(FAKE_TODAY)) }
   var memory by remember { mutableStateOf(fakeMemory()) }
@@ -107,6 +114,8 @@ private fun ShowcaseTabs(start: Int) {
             )
           }
           4 -> FakeOnboarding()
+          5 -> ChatScreen(FakeChat, engineLabel = "Gemma 4", onAsk = {}, onOpenDay = {}, showTargets = true, hasHistory = true, topicStart = 3, onBack = { tab = 0 })
+          6 -> SoonHost(soonPath, { soonPath = it.ifEmpty { listOf(SOON_LIST) } }, PaddingValues(horizontal = 20.dp, vertical = 16.dp))
           else -> TransparencyScreen(
             memory,
             onForget = { f ->
@@ -119,6 +128,13 @@ private fun ShowcaseTabs(start: Int) {
     }
   }
 }
+
+private val FakeChat = listOf(
+  ChatAnswerOutput("", "พรุ่งนี้มีนัดคุยเรื่องป้ายหน้าร้าน 10:00 เตรียมขนาดป้ายไว้ก่อนไหม", emptyList(), ChatAnswerSource.RETRIEVAL),
+  ChatAnswerOutput("@pc ร่างอีเมลถามขนาดป้ายจากฝ่ายอาคาร", "ส่งให้คอมแล้ว ผลจะกลับมาในแชทนี้", emptyList(), ChatAnswerSource.MODEL),
+  ChatAnswerOutput("", "เรียนฝ่ายอาคาร ขอทราบขนาดป้ายหน้าร้านที่ติดตั้งได้ และวันที่เข้าติดตั้งได้ครับ", emptyList(), ChatAnswerSource.PC),
+  ChatAnswerOutput("เมื่อวานไปไหนมา", "เมื่อวานอยู่ร้านช่วงเช้า แล้วไปพบบัญชีตอนบ่าย", emptyList(), ChatAnswerSource.MODEL),
+).map { ChatTurn(it.question, it) }
 
 private const val FAKE_TODAY = "2026-09-24"
 

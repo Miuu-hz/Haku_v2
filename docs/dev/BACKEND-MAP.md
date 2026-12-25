@@ -107,7 +107,7 @@ path ใน core/src/commonMain/kotlin/com/bbpillow/haku/
 | `EntitlementStore.kt` | entitlement.txt | สถานะซื้อ |
 | `RecoveryCodeStore.kt` | noBackupFilesDir/backup.code | |
 
-ไม่เข้ารหัส: ไฟล์โมเดล, แผนที่ offline (`OfflineDayMap.kt`), เสียงประชุมค้างถอด (noBackupFilesDir/meetings, `MeetingRecorderController.kt`), สำเนาแชร์ใน cache/shared_attachments, SharedPreferences
+ไม่เข้ารหัส: ไฟล์โมเดล, แผนที่ offline (`OfflineDayMap.kt`), เสียงประชุมค้างถอด (noBackupFilesDir/meetings, `MeetingRecorderController.kt`, ลบเองราว 24 ชม. ไม่พบเสียงพูดลบทันที), สำเนาแชร์ใน cache/shared_attachments, SharedPreferences
 SharedPreferences: capture, haku-brief, haku-habit-nudges, pc_connect, pc_connect_ai_chat, llm_settings, notification_apps (`NotificationAppsPrefs.kt`), actions (`ActionStopPrefs.kt`), pc_chat_threads (`PcChatThreads.kt` แชทไหนต่อจากงานคอมไหน เก็บแค่ id สูงสุด 20)
 
 ## ชั้นโมเดล
@@ -135,6 +135,7 @@ engine ถูกปล่อยเมื่อ idle หรือ onTrimMemory (`
 | `BriefWorker.kt` | one-time ตามเวลาของแต่ละ brief แล้วตั้งรอบถัดไปเอง | แจ้งสรุปเช้า/เย็น |
 | `HabitReminderWorker.kt` | one-time ที่เวลาเตือนถัดไป · sync จาก AppGraph, `HabitActionReceiver.kt`, BriefWorker | เตือนนิสัย |
 | `TaskReminderWorker.kt` | one-time ตามงานที่ใกล้สุด · sync เมื่อเปิดแอปหรืองานเปลี่ยน | เตือนงาน |
+| `PendingAudioPurgeWorker.kt` | one-time 24 ชม. + 5 นาทีหลังเริ่มอัดประชุม ไม่มีเงื่อนไข · ตั้งจาก `MeetingRecorderController.kt` | ลบเสียงประชุมที่ค้างถอดความ แม้ไม่เปิดแอป |
 | `PcConnectService.kt` | foreground connectedDevice เมื่อเปิดใช้และจับคู่แล้ว · START_NOT_STICKY · มีคลาสลูกสำหรับ AI chat ในไฟล์เดียวกัน | long poll relay/gateway |
 | `MeetingRecorderService.kt` | foreground microphone เมื่อผู้ใช้กดอัด | อัด แล้วถอดเสียงหลังปิด engine แชท |
 | `ModelDownloadService.kt` | foreground dataSync + wake lock | ดาวน์โหลดโมเดล |
@@ -203,6 +204,8 @@ intention ที่ตั้งไว้ถูกเช็กเมื่อม�
 
 ## Backup, restore, ลืมทั้งหมด
 
+Haku ID: สำรองเฉพาะคีย์ `phone_id` ของ `pc_connect` ไม่รวมกุญแจจับคู่ เครื่องที่จับคู่อยู่แล้วคง ID เดิม (`BackupArchive.kt#ALLOWED_PREF_KEYS`)
+
 สถานะ backup: รอทดสอบบนเครื่อง (สำรองผ่านหน้าจอ และกู้คืนตอนพื้นที่เต็ม)
 
 | เรื่อง | ข้อเท็จจริง | ที่ |
@@ -213,7 +216,7 @@ intention ที่ตั้งไว้ถูกเช็กเมื่อม�
 | ไม่มี | mcp-keys, external-ai/key, entitlement, โมเดล | `BackupArchive.kt#EXCLUDED_PREFIXES` |
 | สร้าง/ตรวจ | อ่านกลับยืนยันก่อนถือว่าสำเร็จ | `BackupManager.kt` |
 | กู้คืน | stage ก่อน แล้ว apply ตอน process เริ่มใหม่ · ไม่รับไฟล์จากรุ่นใหม่กว่า | `BackupManager.kt#applyPendingRestore`, `RestoreApplier.kt` |
-| ลืมทั้งหมด | ล้างข้อมูลผู้ใช้ทุก store, คู่จับ, เสียงค้าง, แจ้งเตือน · คง skills, agents, MCP, external AI ไว้ | `ForgetEverything.kt`, `AppGraph.kt#forgetEverything` |
+| ลืมทั้งหมด | ปิดการจับข้อมูล การอ่านแจ้งเตือน และสรุปเช้า/บ่าย/เย็น แล้วล้างข้อมูลผู้ใช้ทุก store, คู่จับ, เสียงค้าง, สำเนาแชร์, แจ้งเตือน · คง skills, agents, MCP, external AI ไว้ | `ForgetEverything.kt`, `AppGraph.kt#forgetEverything` |
 
 ## Go host: ไม่ได้ใช้แล้ว
 

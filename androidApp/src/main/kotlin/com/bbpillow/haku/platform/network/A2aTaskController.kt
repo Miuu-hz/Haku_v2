@@ -1025,7 +1025,7 @@ class A2aTaskController internal constructor(
 
   private fun mapTransportError(result: PcLinkTaskRpcResult): String = when (result) {
     is PcLinkTaskRpcResult.Ok -> ""
-    PcLinkTaskRpcResult.NotConnected -> "ยังไม่ได้เชื่อมคอม กรุณาเปิดเชื่อมคอมก่อน"
+    PcLinkTaskRpcResult.NotConnected -> "ต่อคอมไม่ได้ ตรวจว่าเปิด Haku Desktop บนคอมอยู่ และเปิดเชื่อมคอมในตั้งค่าแล้ว"
     PcLinkTaskRpcResult.PcOffline -> "คอมออฟไลน์หรือไม่ตอบสนอง กรุณาลองใหม่"
     PcLinkTaskRpcResult.SessionExpired -> "กำลังเชื่อมต่อคอมใหม่ ลองอีกครั้ง"
     PcLinkTaskRpcResult.Unpaired -> "ยกเลิกการจับคู่กับคอมแล้ว"

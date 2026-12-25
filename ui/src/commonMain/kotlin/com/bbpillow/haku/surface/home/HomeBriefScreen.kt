@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.capture.stats.PLUS_FOR_SALE
 import com.bbpillow.haku.surface.components.AccentRow
 import com.bbpillow.haku.surface.components.BarSegment
 import com.bbpillow.haku.surface.components.CapsuleButton
@@ -197,7 +198,9 @@ private fun HomePageMenu(onOpenStats: () -> Unit, onOpenPlus: () -> Unit) {
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
       DropdownMenuItem(text = { Text("สถิติสัปดาห์นี้") }, onClick = { open = false; onOpenStats() })
-      DropdownMenuItem(text = { Text("เทียบกับสัปดาห์ก่อน · Haku Plus") }, onClick = { open = false; onOpenPlus() })
+      if (PLUS_FOR_SALE) {
+        DropdownMenuItem(text = { Text("เทียบกับสัปดาห์ก่อน · Haku Plus") }, onClick = { open = false; onOpenPlus() })
+      }
     }
   }
 }

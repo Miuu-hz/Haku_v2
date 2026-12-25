@@ -70,7 +70,7 @@ object BriefNotifier {
     return true
   }
 
-  /** Posts the afternoon prep brief that opens Chat directly to [ChatHistoryStore.PROACTIVE_PREP_SESSION_ID] after unlock. */
+  /** Posts the afternoon prep brief that opens Chat directly to [ChatHistoryStore.MAIN_SESSION_ID] after unlock. */
   @SuppressLint("MissingPermission") // checked by canPost
   fun postAfternoon(
     context: Context,

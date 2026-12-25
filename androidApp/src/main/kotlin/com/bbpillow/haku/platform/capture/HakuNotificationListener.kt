@@ -37,7 +37,8 @@ object ImportantMailHooks {
  * [TaskNotificationHooks]. Nothing else is stored and nothing is logged: no text, titles, names, numbers or package
  * names, in any build type.
  *
- * Reads just EXTRA_TITLE + the last message (or EXTRA_TEXT).
+ * Reads just EXTRA_TITLE + the last message (and its sender name, for task matching) or EXTRA_TEXT, plus
+ * EXTRA_BIG_TEXT for mail.
  */
 class HakuNotificationListener : NotificationListenerService() {
   private val apps by lazy { NotificationAppsPrefs(this) }
@@ -72,7 +73,8 @@ class HakuNotificationListener : NotificationListenerService() {
     } else {
       body
     }
-    TaskNotificationHooks.onNotification?.invoke(TaskNotificationInput(sbn.packageName, appName ?: sbn.packageName, title, taskBody, postedUtcMs))
+    val taskSender = resolveTaskSender(last?.person?.name, title)
+    TaskNotificationHooks.onNotification?.invoke(TaskNotificationInput(sbn.packageName, appName ?: sbn.packageName, taskSender, taskBody, postedUtcMs))
     NotificationWorkRule.extract(
       packageName = sbn.packageName,
       appName = appName ?: sbn.packageName,
@@ -99,8 +101,11 @@ class HakuNotificationListener : NotificationListenerService() {
     }
   }
 
-  private companion object {
+  internal companion object {
     // One rule for the process so the re-post guard survives the system rebinding the service. Callbacks arrive on the main thread.
     val rule = NotificationAppointmentRule { System.currentTimeMillis() }
+
+    internal fun resolveTaskSender(personName: CharSequence?, title: String): String =
+      personName?.toString()?.takeIf { it.isNotBlank() } ?: title
   }
 }

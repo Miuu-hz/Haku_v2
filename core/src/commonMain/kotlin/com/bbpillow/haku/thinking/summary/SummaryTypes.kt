@@ -42,6 +42,7 @@ data class EveningSummaryRecord(
 
 interface EveningSummaryRepository {
   fun find(day: String): EveningSummaryRecord?
+  fun all(): List<EveningSummaryRecord>
   fun save(record: EveningSummaryRecord)
 
   /** Drop one day's summary (its source diary line was deleted or edited); the nightly job writes a fresh one. */

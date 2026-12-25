@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.bbpillow.haku.surface.meeting.MeetingPhase
 import com.bbpillow.haku.surface.meeting.MeetingRecorderUiState
+import com.bbpillow.haku.voice.isPendingAudioExpired
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -31,14 +32,53 @@ class MeetingRecorderController(private val app: Application) {
   /** True only while the audio Gemma engine is loading, open, or unloading. */
   val isAudioModelBusy: Boolean get() = audioModelBusy.get()
 
-  /** Checks `noBackupFilesDir/meetings/pending.pcm` and updates pending flags if currently [MeetingPhase.IDLE]. */
+  /** Purges pending audio older than 24 h when idle or failed, then updates pending flags. */
   fun refreshPending() {
+    purgeExpiredPending()
     val hasPending = hasPendingPcm()
     _state.update { current ->
-      if (current.phase == MeetingPhase.IDLE) {
-        current.copy(hasPendingRecording = hasPending, canRetry = hasPending)
-      } else {
-        current
+      when (current.phase) {
+        MeetingPhase.IDLE -> current.copy(hasPendingRecording = hasPending, canRetry = hasPending)
+        MeetingPhase.FAILED -> if (!hasPending) current.copy(hasPendingRecording = false, canRetry = false) else current
+        else -> current
+      }
+    }
+  }
+
+  /** Deletes pending audio left by a failure, crash, or kill once 24 h have elapsed since recording started. */
+  fun purgeExpiredPending() {
+    purgeExpiredPendingAt(System.currentTimeMillis())
+  }
+
+  internal fun purgeExpiredPendingAt(nowUtcMs: Long) {
+    synchronized(startLock) {
+      val phase = _state.value.phase
+      if (phase != MeetingPhase.IDLE && phase != MeetingPhase.FAILED) return
+      val expiredDeleted = synchronized(fileLock) {
+        val pcm = pendingPcmFile()
+        val meta = pendingMetaFile()
+        if (!pcm.exists() && !meta.exists()) return@synchronized false
+        val startedUtcMs = meta.takeIf { it.isFile }
+          ?.runCatching { readText(Charsets.UTF_8).trim().toLongOrNull() }
+          ?.getOrNull()
+        val fileModifiedUtcMs = pcm.takeIf { it.isFile }?.lastModified()?.takeIf { it > 0L }
+          ?: meta.takeIf { it.isFile }?.lastModified()?.takeIf { it > 0L }
+          ?: return@synchronized false
+        if (isPendingAudioExpired(startedUtcMs, fileModifiedUtcMs, nowUtcMs)) {
+          deletePendingFiles()
+          true
+        } else {
+          false
+        }
+      }
+      if (expiredDeleted) {
+        _state.update { current ->
+          when (current.phase) {
+            MeetingPhase.IDLE -> current.copy(hasPendingRecording = false, canRetry = false)
+            MeetingPhase.FAILED -> if (current.hasPendingRecording) MeetingRecorderUiState() else current.copy(canRetry = false)
+            else -> current
+          }
+        }
       }
     }
   }
@@ -111,7 +151,8 @@ class MeetingRecorderController(private val app: Application) {
     if (!isCurrentEpoch(epoch)) return null
     ensureMeetingsDir()
     pendingMetaFile().writeText(startedUtcMs.toString(), Charsets.UTF_8)
-    BufferedOutputStream(FileOutputStream(pendingPcmFile(), false))
+    // Schedule only once the old audio is replaced: a failed start must not push back its deletion.
+    BufferedOutputStream(FileOutputStream(pendingPcmFile(), false)).also { PendingAudioPurgeWorker.schedule(app) }
   }
 
   internal fun deletePendingFilesIfEpoch(epoch: Long) {

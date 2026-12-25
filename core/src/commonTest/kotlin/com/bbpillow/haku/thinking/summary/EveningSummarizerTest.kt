@@ -25,6 +25,7 @@ private class MemSummaries : EveningSummaryRepository {
   val rows = mutableMapOf<String, EveningSummaryRecord>()
   var saves = 0
   override fun find(day: String) = rows[day]
+  override fun all(): List<EveningSummaryRecord> = rows.values.sortedBy { it.day }
   override fun save(record: EveningSummaryRecord) { rows[record.day] = record; saves++ }
   override fun delete(day: String) = rows.remove(day) != null
   override fun clear() = rows.clear()

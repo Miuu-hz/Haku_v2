@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.capture.diary.AddressForm
 import com.bbpillow.haku.capture.diary.EndingParticle
+import com.bbpillow.haku.capture.stats.PLUS_FOR_SALE
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuIcons
@@ -64,6 +65,7 @@ fun SettingsScreen(
   onToggleCapture: (Boolean) -> Unit = {},
   pcConnectOn: Boolean = false,
   onOpenPcConnect: () -> Unit = {},
+  onOpenSoon: () -> Unit = {},
   contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
 ) {
   Column(
@@ -72,7 +74,7 @@ fun SettingsScreen(
   ) {
     BackTitle("ตั้งค่า", onBack)
 
-    SectionLabel("AI และเอเจนต์")
+    SectionLabel("AI และการเชื่อมต่อ")
     NavRow(HakuIcons.Box, "AI ในเครื่อง", state.activeModelLabel, onOpenLlmSettings)
     NavRow(HakuIcons.Spark, "ความสามารถเสริม", "ทักษะในเครื่องและบริการภายนอก (MCP)", onOpenExtensions)
     NavRow(HakuIcons.Spark, "AI ภายนอก (กุญแจของคุณเอง)", "ส่งเฉพาะข้อความที่คุณกดยืนยันทีละครั้ง", onOpenExternalAi)
@@ -118,10 +120,13 @@ fun SettingsScreen(
     NavRow(HakuIcons.File, "ข้อมูลของฉัน", "ส่งออกและลืมทุกอย่าง", onOpenMyData)
     NavRow(HakuIcons.Lock, "สำรองและกู้คืน", "ไฟล์สำรองเข้ารหัสด้วยรหัสกู้คืน", onOpenBackup)
 
-    SectionLabel("Haku Plus", Modifier.padding(top = 4.dp))
-    NavRow(HakuIcons.Spark, "Haku Plus", planLabel, onOpenPlus)
+    if (PLUS_FOR_SALE) {
+      SectionLabel("Haku Plus", Modifier.padding(top = 4.dp))
+      NavRow(HakuIcons.Spark, "Haku Plus", planLabel, onOpenPlus)
+    }
 
     SectionLabel("เกี่ยวกับ", Modifier.padding(top = 4.dp))
+    NavRow(HakuIcons.Spark, "ฟีเจอร์ที่กำลังพัฒนา", "ดูหน้าตาก่อนได้ ยังใช้งานจริงไม่ได้", onOpenSoon)
     NavRow(HakuIcons.Lock, "ประกาศความเป็นส่วนตัว", "เก็บอะไร ไว้ที่ไหน นานเท่าไร และสิทธิ์ของคุณ", onOpenPrivacyNotice)
     NavRow(HakuIcons.Grid, "สัญญาอนุญาต", "ไลบรารีและข้อมูลแผนที่ที่ Haku ใช้", onOpenLicenses)
 

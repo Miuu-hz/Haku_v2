@@ -35,6 +35,15 @@ class PcChatThreads(context: Context) {
   @Synchronized
   fun forgetTask(taskId: String) = write(PcThreadList.forget(read(), taskId))
 
+  /** "เรื่องใหม่": the next `@pc` of that chat starts fresh. */
+  @Synchronized
+  fun forgetChat(sessionId: Long) = write(read().filter { it.first != sessionId })
+
+  /** When "เรื่องใหม่" was last pressed in the main chat: turns before it never go back to the model, also after a restart. */
+  var topicSinceMs: Long
+    get() = prefs.getLong(TOPIC_SINCE, 0L)
+    set(value) = prefs.edit().putLong(TOPIC_SINCE, value).apply()
+
   @Synchronized
   fun clear() = write(emptyList())
 
@@ -44,5 +53,6 @@ class PcChatThreads(context: Context) {
 
   private companion object {
     const val KEY = "threads"
+    const val TOPIC_SINCE = "topic_since_ms"
   }
 }

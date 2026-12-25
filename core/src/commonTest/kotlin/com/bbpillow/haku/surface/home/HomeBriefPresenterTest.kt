@@ -52,6 +52,7 @@ import okio.fakefilesystem.FakeFileSystem
 private class MemSummaries(vararg records: EveningSummaryRecord) : EveningSummaryRepository {
   private val byDay = records.associateBy { it.day }.toMutableMap()
   override fun find(day: String) = byDay[day]
+  override fun all(): List<EveningSummaryRecord> = byDay.values.sortedBy { it.day }
   override fun save(record: EveningSummaryRecord) { byDay[record.day] = record }
   override fun delete(day: String) = byDay.remove(day) != null
   override fun clear() = byDay.clear()
@@ -274,11 +275,10 @@ class HomeBriefPresenterTest {
     assertNull(presenter(compose = false, summaries = stored).load(at(1, 20)).storySummary)
   }
 
-  @Test fun freePlanGetsThisWeekWithoutComparison() {
+  @Test fun freePlanIsNotLockedWhilePlusIsNotForSale() {
     val card = assertNotNull(presenter().load(at(1, 20)).weekly)
-    assertTrue(card.comparisonLocked)
+    assertFalse(card.comparisonLocked)
     assertTrue(card.lines.first().startsWith("สัปดาห์นี้ มีข้อมูล 2 จาก 7 วัน"), card.lines.first())
-    assertTrue(card.lines.none { "สัปดาห์ก่อน" in it })
   }
 
   @Test fun plusPlanUnlocksTheComparison() {

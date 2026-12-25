@@ -4,8 +4,9 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.fragment.app.FragmentActivity
+import com.bbpillow.haku.platform.BiometricLock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuTheme
 import com.bbpillow.haku.surface.widget.WidgetBackground
 import com.bbpillow.haku.surface.widget.WidgetConfigRecord
+import com.bbpillow.haku.surface.widget.WidgetLockRule
 import com.bbpillow.haku.surface.widget.WidgetText
 import com.bbpillow.haku.task.TaskQuadrant
 import kotlin.coroutines.cancellation.CancellationException
@@ -48,7 +50,9 @@ import kotlinx.coroutines.launch
  * "ตั้งค่าวิดเจ็ต": shown by the launcher when a Haku widget is placed (and again on reconfigure). Saves one row of
  * [com.bbpillow.haku.surface.widget.WidgetConfigStore] per widget id. Holds no personal data. Backing out = no widget.
  */
-class WidgetConfigActivity : ComponentActivity() {
+class WidgetConfigActivity : FragmentActivity() {
+  private var promptPassed = false
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
@@ -57,21 +61,41 @@ class WidgetConfigActivity : ComponentActivity() {
     val isTasks = AppWidgetManager.getInstance(this).getAppWidgetInfo(id)?.provider?.className == TasksWidget::class.java.name
     val graph = (application as HakuApplication).graph
     lifecycleScope.launch {
-      val saved = try {
-        graph.io { widgetConfigs.get(id) }
+      val (saved, lockEnabled) = try {
+        graph.io { widgetConfigs.get(id) to profile.load().lockEnabled }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
         Log.e("WidgetConfig", "load failed: ${e::class.simpleName}")
-        WidgetConfigRecord(id)
+        WidgetConfigRecord(id) to true
       }
       setContent {
         HakuTheme {
           Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            ConfigScreen(saved, isTasks) { record ->
+            ConfigScreen(
+              saved = saved,
+              showFields = isTasks,
+              onEnableShowWhenLocked = { onDone ->
+                if (!WidgetLockRule.needsPromptToEnable(lockEnabled, BiometricLock.available(this@WidgetConfigActivity))) {
+                  onDone(true)
+                } else {
+                  BiometricLock.prompt(this@WidgetConfigActivity, "ปลดล็อก Haku") { ok ->
+                    if (ok) promptPassed = true
+                    onDone(ok)
+                  }
+                }
+              },
+            ) { record ->
               lifecycleScope.launch {
+                val safeShowWhenLocked = WidgetLockRule.resolveShowWhenLockedOnSave(
+                  initialShowWhenLocked = saved.showWhenLocked,
+                  requestedShowWhenLocked = record.showWhenLocked,
+                  lockEnabled = lockEnabled,
+                  biometricAvailable = BiometricLock.available(this@WidgetConfigActivity),
+                  promptPassed = promptPassed,
+                )
                 try {
-                  graph.io { widgetConfigs.put(record) }
+                  graph.io { widgetConfigs.put(record.copy(showWhenLocked = safeShowWhenLocked)) }
                   HakuWidget.update(applicationContext)
                   setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
                 } catch (e: CancellationException) {
@@ -102,11 +126,17 @@ private val BACKGROUND_CHOICES = listOf(
 )
 
 @Composable
-private fun ConfigScreen(saved: WidgetConfigRecord, showFields: Boolean, onPlace: (WidgetConfigRecord) -> Unit) {
+private fun ConfigScreen(
+  saved: WidgetConfigRecord,
+  showFields: Boolean,
+  onEnableShowWhenLocked: ((Boolean) -> Unit) -> Unit,
+  onPlace: (WidgetConfigRecord) -> Unit,
+) {
   var fields by remember { mutableStateOf(if (WidgetText.taskChoice(saved.fields) == com.bbpillow.haku.surface.widget.TaskWidgetChoice.All) WidgetText.ALL_FIELDS else saved.fields) }
   var background by remember { mutableStateOf(saved.background) }
   var opacity by remember { mutableStateOf(saved.opacityPct.toFloat()) }
   var showWhenLocked by remember { mutableStateOf(saved.showWhenLocked) }
+  var prompting by remember { mutableStateOf(false) }
   Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -123,7 +153,20 @@ private fun ConfigScreen(saved: WidgetConfigRecord, showFields: Boolean, onPlace
         Text("แสดงเนื้อหาตอนล็อกแอป")
         Text("ปิด = ขึ้นแค่ “Haku” และปุ่มจดเร็ว")
       }
-      Switch(showWhenLocked, { showWhenLocked = it })
+      Switch(
+        checked = showWhenLocked,
+        onCheckedChange = { checked ->
+          if (!checked) {
+            showWhenLocked = false
+          } else if (!prompting) {
+            prompting = true
+            onEnableShowWhenLocked { ok ->
+              prompting = false
+              if (ok) showWhenLocked = true
+            }
+          }
+        },
+      )
     }
     Button(
       onClick = { onPlace(WidgetConfigRecord(saved.widgetId, fields, background, opacity.toInt(), showWhenLocked)) },

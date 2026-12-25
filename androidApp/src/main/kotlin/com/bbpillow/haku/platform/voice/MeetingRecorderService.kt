@@ -90,6 +90,8 @@ class MeetingRecorderService : Service() {
 
   private val recordingStopRequested = AtomicBoolean(false)
   private val cancelRequested = AtomicBoolean(false)
+  @Volatile private var inProcessing = false
+  @Volatile private var activeClient: LocalModelClient? = null
 
   private val graph: AppGraph get() = (application as HakuApplication).graph
   private val controller: MeetingRecorderController get() = graph.meetingRecorder
@@ -128,12 +130,15 @@ class MeetingRecorderService : Service() {
         queuedAction = null
         cancelRequested.set(true)
         recordingStopRequested.set(true)
+        activeClient?.cancel()
         if (activeJob?.isActive != true) {
           val epoch = controller.currentEpoch()
           controller.deletePendingFilesIfEpoch(epoch)
           controller.setState(epoch, MeetingRecorderUiState())
           stopForegroundSafely()
           stopSelf(startId)
+        } else if (inProcessing) {
+          activeJob?.cancel()
         }
       }
       ACTION_RETRY -> {
@@ -212,6 +217,12 @@ class MeetingRecorderService : Service() {
       }
       processPending(epoch, startedUtcMs)
     } catch (ce: CancellationException) {
+      if (cancelRequested.get() && controller.isCurrentEpoch(epoch)) {
+        withContext(NonCancellable) {
+          controller.deletePendingFilesIfEpoch(epoch)
+          controller.setState(epoch, MeetingRecorderUiState())
+        }
+      }
       throw ce
     } catch (e: OutOfMemoryError) {
       handleFailure(epoch, e)
@@ -229,6 +240,12 @@ class MeetingRecorderService : Service() {
       val startedUtcMs = readStartedUtcMs()
       processPending(epoch, startedUtcMs)
     } catch (ce: CancellationException) {
+      if (cancelRequested.get() && controller.isCurrentEpoch(epoch)) {
+        withContext(NonCancellable) {
+          controller.deletePendingFilesIfEpoch(epoch)
+          controller.setState(epoch, MeetingRecorderUiState())
+        }
+      }
       throw ce
     } catch (e: OutOfMemoryError) {
       handleFailure(epoch, e)
@@ -343,11 +360,18 @@ class MeetingRecorderService : Service() {
   }
 
   private suspend fun processPending(epoch: Long, startedUtcMs: Long) {
+    if (cancelRequested.get()) throw CancellationException("cancelled by user")
+    if (!controller.isCurrentEpoch(epoch)) return
+    inProcessing = true
     acquireWakeLock() // a long recording may have used most of the first timeout
     val pcmFile = controller.pendingPcmFile()
     val hasAudio = withContext(Dispatchers.IO) { pcmFile.isFile && pcmFile.length() >= 2L }
     if (!hasAudio) {
-      if (controller.isCurrentEpoch(epoch)) {
+      inProcessing = false
+      if (cancelRequested.get() && controller.isCurrentEpoch(epoch)) {
+        controller.deletePendingFilesIfEpoch(epoch)
+        controller.setState(epoch, MeetingRecorderUiState())
+      } else if (controller.isCurrentEpoch(epoch)) {
         controller.deletePendingFilesIfEpoch(epoch)
         controller.setState(
           epoch,
@@ -375,18 +399,37 @@ class MeetingRecorderService : Service() {
 
     var client: LocalModelClient? = null
     var lastTotalClips = 0
+    var hadSpeechSpans = false
     val output = try {
       val pipeline = MeetingPipeline(
         transcribe = { wav ->
-          val activeClient = checkNotNull(client) { "audio model not loaded" }
-          generateWithTimeout(activeClient, GenerateInput(MeetingPipeline.TRANSCRIBE_PROMPT, audio = wav))
+          if (cancelRequested.get() || !controller.isCurrentEpoch(epoch)) {
+            throw CancellationException("cancelled by user")
+          }
+          val modelClient = checkNotNull(client) { "audio model not loaded" }
+          generateWithTimeout(modelClient, GenerateInput(MeetingPipeline.TRANSCRIBE_PROMPT, audio = wav)).also {
+            if (cancelRequested.get() || !controller.isCurrentEpoch(epoch)) {
+              throw CancellationException("cancelled by user")
+            }
+          }
         },
         generateText = { prompt ->
-          val activeClient = checkNotNull(client) { "audio model not loaded" }
-          generateWithTimeout(activeClient, GenerateInput(prompt))
+          if (cancelRequested.get() || !controller.isCurrentEpoch(epoch)) {
+            throw CancellationException("cancelled by user")
+          }
+          val modelClient = checkNotNull(client) { "audio model not loaded" }
+          generateWithTimeout(modelClient, GenerateInput(prompt)).also {
+            if (cancelRequested.get() || !controller.isCurrentEpoch(epoch)) {
+              throw CancellationException("cancelled by user")
+            }
+          }
         },
         newBlockId = { UUID.randomUUID().toString() },
         onBeforeTranscribe = {
+          if (cancelRequested.get() || !controller.isCurrentEpoch(epoch)) {
+            throw CancellationException("cancelled by user")
+          }
+          hadSpeechSpans = true
           updatePhaseState(
             epoch = epoch,
             state = MeetingRecorderUiState(phase = MeetingPhase.LOADING_MODEL, hasPendingRecording = true),
@@ -395,7 +438,12 @@ class MeetingRecorderService : Service() {
             total = 0,
             indeterminate = true,
           )
-          client = openAudioClient()
+          val opened = openAudioClient()
+          client = opened
+          activeClient = opened
+          if (cancelRequested.get() || !controller.isCurrentEpoch(epoch)) {
+            throw CancellationException("cancelled by user")
+          }
         },
       )
 
@@ -410,6 +458,9 @@ class MeetingRecorderService : Service() {
           createdUtcMs = System.currentTimeMillis(),
         ),
         onProgress = { event ->
+          if (cancelRequested.get() || !controller.isCurrentEpoch(epoch)) {
+            throw CancellationException("cancelled by user")
+          }
           when (event) {
             MeetingProgressEvent.Chunking -> {
               updatePhaseState(
@@ -458,34 +509,58 @@ class MeetingRecorderService : Service() {
     } finally {
       withContext(NonCancellable) {
         try {
+          activeClient = null
           runCatching { client?.unload() }
         } finally {
           controller.setAudioModelBusy(false)
+          inProcessing = false
         }
       }
     }
 
     currentCoroutineContext().ensureActive()
+    if (cancelRequested.get()) throw CancellationException("cancelled by user")
     if (!controller.isCurrentEpoch(epoch)) return
 
     when (output) {
       MeetingPipelineOutput.NoSpeech -> {
-        val message = "ไม่พบเสียงพูดในการบันทึก"
-        controller.setState(
-          epoch,
-          MeetingRecorderUiState(
-            phase = MeetingPhase.FAILED,
-            errorMessage = message,
-            canRetry = true,
-            hasPendingRecording = true,
-          ),
-        )
-        postResultNotification(
-          epoch = epoch,
-          title = "ไม่พบเสียงพูดในการบันทึก",
-          text = "แตะเพื่อลองถอดความอีกครั้งหรือลบไฟล์เสียง",
-          intent = MainActivity.meetingIntent(this),
-        )
+        if (hadSpeechSpans) {
+          val message = "ถอดความไม่สำเร็จทุกช่วง กรุณาลองใหม่อีกครั้ง"
+          val hasPending = controller.hasPendingPcm()
+          controller.setState(
+            epoch,
+            MeetingRecorderUiState(
+              phase = MeetingPhase.FAILED,
+              errorMessage = message,
+              canRetry = hasPending,
+              hasPendingRecording = hasPending,
+            ),
+          )
+          postResultNotification(
+            epoch = epoch,
+            title = "ถอดความประชุมไม่สำเร็จ",
+            text = message,
+            intent = MainActivity.meetingIntent(this),
+          )
+        } else {
+          controller.deletePendingFilesIfEpoch(epoch)
+          val message = "ไม่พบเสียงพูดในการบันทึก ลบไฟล์เสียงแล้ว"
+          controller.setState(
+            epoch,
+            MeetingRecorderUiState(
+              phase = MeetingPhase.FAILED,
+              errorMessage = message,
+              canRetry = false,
+              hasPendingRecording = false,
+            ),
+          )
+          postResultNotification(
+            epoch = epoch,
+            title = "ไม่พบเสียงพูดในการบันทึก",
+            text = "ลบไฟล์เสียงแล้ว",
+            intent = MainActivity.meetingIntent(this),
+          )
+        }
       }
       is MeetingPipelineOutput.Failed -> {
         val message = when (output.reason) {
@@ -523,7 +598,7 @@ class MeetingRecorderService : Service() {
           indeterminate = true,
         )
         val savedPage = graph.io {
-          if (!controller.isCurrentEpoch(epoch)) return@io null
+          if (cancelRequested.get() || !controller.isCurrentEpoch(epoch)) return@io null
           MeetingPageSaver.save(
             pages = pages,
             indexer = pageIndexer,
@@ -531,7 +606,19 @@ class MeetingRecorderService : Service() {
             nowUtcMs = System.currentTimeMillis(),
             newId = { UUID.randomUUID().toString() },
           )
-        } ?: return
+        } ?: run {
+          if (cancelRequested.get() && controller.isCurrentEpoch(epoch)) {
+            controller.deletePendingFilesIfEpoch(epoch)
+            controller.setState(epoch, MeetingRecorderUiState())
+          }
+          return
+        }
+        if (cancelRequested.get() && controller.isCurrentEpoch(epoch)) {
+          // Save already committed; still delete pending audio as requested.
+          controller.deletePendingFilesIfEpoch(epoch)
+          controller.setState(epoch, MeetingRecorderUiState())
+          return
+        }
         if (!controller.isCurrentEpoch(epoch)) return
         // Delete temporary audio only after PageStore + PageIndexer persistence succeeds.
         controller.deletePendingFilesIfEpoch(epoch)
@@ -607,6 +694,11 @@ class MeetingRecorderService : Service() {
     if (BuildConfig.DEBUG) Log.e(TAG, "meeting recorder failed", t)
     else Log.e(TAG, "meeting recorder failed: ${t::class.simpleName}")
     if (!controller.isCurrentEpoch(epoch)) return
+    if (cancelRequested.get()) {
+      controller.deletePendingFilesIfEpoch(epoch)
+      controller.setState(epoch, MeetingRecorderUiState())
+      return
+    }
     val hasPending = controller.hasPendingPcm()
     val message = when (t) {
       is MeetingUserException -> t.message

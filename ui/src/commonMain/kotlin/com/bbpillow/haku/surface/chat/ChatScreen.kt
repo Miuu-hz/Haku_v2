@@ -13,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -50,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -76,7 +78,6 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -92,6 +93,7 @@ import com.bbpillow.haku.skill.SkillRecord
 import com.bbpillow.haku.skill.ToolSource
 import com.bbpillow.haku.surface.action.ActionCard
 import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.components.DEVELOPING_LABEL
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
@@ -101,7 +103,6 @@ import com.bbpillow.haku.surface.components.hakuShadow
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
-import com.bbpillow.haku.thinking.LlmDefaults
 import kotlinx.coroutines.delay
 
 /** One question and its answer; [answer] = null while Haku is still looking, [partial] is the text so far while [answer] == null. */
@@ -132,9 +133,13 @@ fun ChatScreen(
   hasHistory: Boolean = false,
   onOpenHistory: () -> Unit = {},
   onOpenDay: (String) -> Unit,
-  mode: ChatMode = ChatMode.GENERAL,
-  modeOptions: List<ChatModeOption> = ChatModes.options(LlmDefaults.AGENT_MIN_CONTEXT),
-  onSelectMode: (ChatMode) -> Unit = {},
+  /** "ส่งถึง": the main chat only. A page-pinned sheet and another agent folder talk to Haku alone. */
+  showTargets: Boolean = false,
+  onOpenPcTasks: () -> Unit = {},
+  onOpenTalk: () -> Unit = {},
+  newTopicLabel: String = "เรื่องใหม่",
+  /** Index of the first turn Haku still has in mind; a line marks it. null = all of them. */
+  topicStart: Int? = null,
   onOpenLlmSettings: () -> Unit = {},
   onAddAppointment: (Int) -> Unit = {},
   onDismissAppointment: (Int) -> Unit = {},
@@ -189,7 +194,16 @@ fun ChatScreen(
   val busy = turns.lastOrNull()?.answer == null && turns.isNotEmpty()
   val keyboard = LocalSoftwareKeyboardController.current
   // keyboard closes on send: with it open the turn list is squeezed to nothing and the answer would stay hidden
-  val send = { if (draft.text.isNotBlank() && !busy) { keyboard?.hide(); onAsk(draft.text.trim()); draft = TextFieldValue("") } }
+  var target by rememberSaveable { mutableStateOf(ChatTarget.HAKU) }
+  val sendTo = if (showTargets) target else ChatTarget.HAKU
+  val send = {
+    if (draft.text.isNotBlank() && !busy) {
+      keyboard?.hide()
+      onAsk(ChatTargets.message(sendTo, draft.text.trim()))
+      draft = TextFieldValue("")
+      if (target == ChatTarget.JOB) target = ChatTarget.HAKU // one booking at a time; the PC stays picked for follow-ups
+    }
+  }
   val mentions = remember(draft.text, mentionSkills, mentionServiceNames) { MentionParser.options(draft.text, mentionSkills, mentionServiceNames) }
   val list = rememberLazyListState()
   // Follow the answer until the user scrolls away; reaching the end again, or asking again, resumes it. A long answer is
@@ -211,6 +225,10 @@ fun ChatScreen(
     }
   }
   // To the top of the prompt, not its end: a tall card would hide the question itself. It sits after the turns and the job card.
+  // "เรื่องใหม่" only draws a line below the last turn: bring it into view, or the button looks dead
+  LaunchedEffect(topicStart) {
+    if (topicStart == turns.size && turns.isNotEmpty()) list.scrollToItem(Int.MAX_VALUE)
+  }
   LaunchedEffect(pcPrompt != null, turns.size) {
     if (pcPrompt != null && turns.isNotEmpty() && following) list.scrollToItem(turns.size + if (jobCard != null) 1 else 0)
   }
@@ -234,12 +252,13 @@ fun ChatScreen(
         if (folders.isNotEmpty()) FolderPicker(folders, folderId, enabled = !busy, onSelect = onSelectFolder, onImport = onImportFolder, onExport = onExportFolder, canDelete = { it in deletableFolders }, onDelete = onDeleteFolder)
         if (turns.isNotEmpty() && !busy) {
           CapsuleButton(
-            text = "เรื่องใหม่",
+            text = newTopicLabel,
             onClick = onNewTopic,
             outline = true,
-            onClickLabel = "เริ่มเรื่องใหม่",
+            onClickLabel = newTopicLabel,
           )
         }
+        if (turns.isNotEmpty() && hasHistory && !busy) CapsuleButton(text = "แชทก่อนหน้า", onClick = onOpenHistory, outline = true)
         CapsuleButton(
           text = engineLabel,
           onClick = onOpenLlmSettings,
@@ -296,10 +315,13 @@ fun ChatScreen(
         items(turns.size) { i ->
           val turn = turns[i]
           Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (i > 0 && i == topicStart) TopicLine()
             if (turn.question.isNotBlank()) {
-              Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+              val (sentTo, asked) = remember(turn.question) { ChatTargets.read(turn.question) }
+              Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (sentTo != ChatTarget.HAKU) Text("คุณ → ${sentTo.label}", style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted)
                 Text(
-                  turn.question,
+                  asked,
                   style = MaterialTheme.typography.bodyMedium,
                   color = HakuColors.Ink,
                   modifier = Modifier
@@ -369,6 +391,7 @@ fun ChatScreen(
           }
         }
         if (turns.isNotEmpty() && jobCard != null) item { jobCard() }
+        if (turns.isNotEmpty() && topicStart == turns.size) item { TopicLine() }
         if (turns.isNotEmpty() && pcPrompt != null) item(key = PC_PROMPT_KEY) { Box(Modifier.onFocusChanged { promptFocused = it.hasFocus }) { pcPrompt() } }
       }
       MentionPopup(mentions, Modifier.align(Alignment.BottomStart)) { option ->
@@ -386,12 +409,11 @@ fun ChatScreen(
         modifier = Modifier.padding(top = 10.dp),
       )
     }
-    InputPill(draft, { draft = it }, send, busy, onStop, Modifier.padding(top = if (replyingToPreview != null) 6.dp else 12.dp))
-    ModeBar(
-      mode = mode,
-      options = modeOptions,
-      onSelectMode = onSelectMode,
-      modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp),
+    if (showTargets) TargetRow(target, { target = it }, onOpenPcTasks, onOpenTalk, Modifier.padding(top = 10.dp))
+    InputPill(
+      draft, { draft = it }, send, busy, onStop,
+      placeholder = if (showTargets) sendTo.placeholder else "ถามเกี่ยวกับหน้านี้หรือทั้งพื้นที่…",
+      modifier = Modifier.padding(top = if (replyingToPreview != null) 6.dp else 12.dp),
     )
   }
 }
@@ -492,6 +514,27 @@ private fun Suggestions(items: List<String>, onAsk: (String) -> Unit) {
   }
 }
 
+/** Haku speaks in the violet callout; a result from the user's PC or AI chat is a plain card, so the two are never mixed up. */
+@Composable
+private fun AnswerFrame(answer: ChatAnswerOutput?, content: @Composable ColumnScope.() -> Unit) {
+  val speaker = ChatTargets.speaker(answer)
+  if (!ChatTargets.isOutside(answer)) return HakuCallout(Modifier.fillMaxWidth(), label = speaker, content = content)
+  SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.LineStrong) {
+    Text(speaker, style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted, modifier = Modifier.padding(bottom = 4.dp))
+    content()
+  }
+}
+
+/** Where "เรื่องใหม่" was pressed, or the chat went quiet. */
+@Composable
+private fun TopicLine() {
+  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    HorizontalDivider(Modifier.weight(1f), color = HakuColors.Line)
+    Text("เรื่องใหม่ · Haku ไม่นำข้อความด้านบนมาคิด", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+    HorizontalDivider(Modifier.weight(1f), color = HakuColors.Line)
+  }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AnswerCard(
@@ -512,10 +555,7 @@ private fun AnswerCard(
     }
   }
 
-  HakuCallout(
-    modifier = Modifier.fillMaxWidth(),
-    label = "Haku",
-  ) {
+  AnswerFrame(answer) {
     if (answer == null) {
       if (partial.isBlank()) {
         Text("กำลังหาคำตอบ…", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
@@ -538,7 +578,7 @@ private fun AnswerCard(
       if (copied) {
         Text("คัดลอกแล้ว", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 8.dp))
       }
-      return@HakuCallout
+      return@AnswerFrame
     }
     Box {
       MarkdownText(
@@ -772,6 +812,7 @@ private fun InputPill(
   onSend: () -> Unit,
   busy: Boolean,
   onStop: () -> Unit,
+  placeholder: String,
   modifier: Modifier = Modifier,
 ) {
   val ink = HakuColors.Ink
@@ -786,7 +827,7 @@ private fun InputPill(
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Box(Modifier.weight(1f)) {
-      if (text.text.isEmpty()) Text("ถามเกี่ยวกับหน้านี้หรือทั้งพื้นที่…", style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
+      if (text.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
       BasicTextField(
         text,
         onText,
@@ -894,61 +935,18 @@ private fun ScopeRow(options: List<ChatScopeOption>, scope: Set<String>, onToggl
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** "ส่งถึง": one chat, several helpers. The last chip only opens a drawing of what is coming. */
 @Composable
-private fun ModeBar(
-  mode: ChatMode,
-  options: List<ChatModeOption>,
-  onSelectMode: (ChatMode) -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  var disabledReason by remember { mutableStateOf<String?>(null) }
-  Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-    FlowRow(
-      horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      options.forEach { option ->
-        val isSelected = option.mode == mode
-        if (option.enabled) {
-          FilterChip(
-            text = option.label,
-            selected = isSelected,
-            onClick = {
-              disabledReason = null
-              onSelectMode(option.mode)
-            },
-          )
-        } else {
-          Box(
-            modifier = Modifier
-              .defaultMinSize(minHeight = 44.dp)
-              .clip(HakuRadius.Button)
-              .background(HakuColors.Surface, HakuRadius.Button)
-              .border(1.dp, HakuColors.Line, HakuRadius.Button)
-              .semantics { selected = isSelected }
-              .clickable(role = Role.Tab) { disabledReason = option.disabledReason }
-              .padding(horizontal = 14.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(
-              text = option.label,
-              style = MaterialTheme.typography.labelLarge,
-              color = HakuColors.Muted,
-            )
-          }
-        }
-      }
-    }
-    if (disabledReason != null) {
-      Text(
-        text = disabledReason!!,
-        style = MaterialTheme.typography.bodySmall,
-        color = HakuColors.Muted,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.padding(top = 4.dp),
-      )
-    }
+private fun TargetRow(target: ChatTarget, onPick: (ChatTarget) -> Unit, onOpenPcTasks: () -> Unit, onOpenTalk: () -> Unit, modifier: Modifier = Modifier) {
+  Row(
+    modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text("ส่งถึง", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
+    ChatTarget.entries.forEach { FilterChip(text = it.label, selected = it == target, onClick = { onPick(it) }, role = Role.RadioButton) }
+    if (target == ChatTarget.PC) CapsuleButton(text = "ดูงานบนคอม", onClick = onOpenPcTasks, outline = true)
+    CapsuleButton(text = "AI ของคนอื่น · $DEVELOPING_LABEL", onClick = onOpenTalk, outline = true)
   }
 }
 

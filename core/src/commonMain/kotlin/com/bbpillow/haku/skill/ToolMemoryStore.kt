@@ -29,17 +29,25 @@ class ToolMemoryStore(private val db: SQLiteConnection) : ToolMemoryRepository {
     query(
       "SELECT key, service, tool, arguments, text, fetched_ms, fresh_until_ms FROM tool_results WHERE key = ?",
       listOf(key),
-    ) { st ->
-      ToolResultRecord(
-        key = st.getText(0),
-        service = st.getText(1),
-        tool = st.getText(2),
-        arguments = decodeArguments(st.getText(3)),
-        text = st.getText(4),
-        fetchedUtcMs = st.getLong(5),
-        freshUntilUtcMs = st.getLong(6),
-      )
-    }.firstOrNull()
+      ::mapRow,
+    ).firstOrNull()
+
+  override fun all(): List<ToolResultRecord> =
+    query(
+      "SELECT key, service, tool, arguments, text, fetched_ms, fresh_until_ms FROM tool_results ORDER BY fetched_ms DESC",
+      emptyList(),
+      ::mapRow,
+    )
+
+  private fun mapRow(st: SQLiteStatement) = ToolResultRecord(
+    key = st.getText(0),
+    service = st.getText(1),
+    tool = st.getText(2),
+    arguments = decodeArguments(st.getText(3)),
+    text = st.getText(4),
+    fetchedUtcMs = st.getLong(5),
+    freshUntilUtcMs = st.getLong(6),
+  )
 
   override fun put(record: ToolResultRecord) {
     exec(

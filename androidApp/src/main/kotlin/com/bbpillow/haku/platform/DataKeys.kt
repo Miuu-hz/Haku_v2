@@ -45,6 +45,7 @@ object DataKeys {
   private const val ALIAS = "haku-d11"
   internal const val DB_KEY_FILE = "haku.dbkey"
   private const val TAG = "HakuD11"
+  private val PAIRING_TABLES = listOf("ext_pc_link", "ext_chat_link")
 
   private val key: SecretKey by lazy {
     val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -195,6 +196,12 @@ object DataKeys {
       conn.execSQL("ATTACH DATABASE '${destFile.path.replace("'", "''")}' AS $alias KEY \"${passphrase.decodeToString()}\"")
       attached = true
       conn.prepare("SELECT sqlcipher_export('$alias')").use { it.step() }
+      // Pairing keys stay on this phone: a restored copy must be paired again. secure_delete zeroes the freed pages.
+      conn.prepare("PRAGMA $alias.secure_delete = ON").use { it.step() }
+      for (table in PAIRING_TABLES) {
+        val exists = conn.prepare("SELECT 1 FROM $alias.sqlite_master WHERE type = 'table' AND name = '$table'").use { it.step() }
+        if (exists) conn.execSQL("DELETE FROM $alias.$table")
+      }
       if (userVersion != 0L) {
         conn.execSQL("PRAGMA $alias.user_version = $userVersion")
       }

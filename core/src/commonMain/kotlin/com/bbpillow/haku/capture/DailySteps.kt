@@ -4,6 +4,9 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.execSQL
 
+/** One local day (`yyyy-MM-dd`) of recorded step count. */
+data class DailyStepRecord(val day: String, val steps: Long)
+
 /** Daily step totals derived from one-shot hardware step-counter snapshots. */
 interface DailyStepRepository {
   /**
@@ -13,6 +16,8 @@ interface DailyStepRepository {
   fun recordReading(day: String, dayStartUtcMs: Long, atUtcMs: Long, cumulativeSensorSteps: Long, bootCount: Long): Long
 
   fun forDay(day: String): Long
+
+  fun all(): List<DailyStepRecord>
 
   /** Retention: drops every day before [day]. */
   fun prune(day: String)
@@ -74,6 +79,15 @@ class DailyStepStore(private val db: SQLiteConnection) : DailyStepRepository {
     db.prepare("SELECT steps FROM daily_steps WHERE day = ?").use { st ->
       st.bindText(1, day)
       if (st.step()) st.getLong(0) else 0L
+    }
+
+  override fun all(): List<DailyStepRecord> =
+    db.prepare("SELECT day, steps FROM daily_steps ORDER BY day ASC").use { st ->
+      buildList {
+        while (st.step()) {
+          add(DailyStepRecord(st.getText(0), st.getLong(1)))
+        }
+      }
     }
 
   override fun prune(day: String) = run("DELETE FROM daily_steps WHERE day < ?") { it.bindText(1, day) }.let { }

@@ -362,11 +362,13 @@ class BackupManager(private val graph: AppGraph) {
 
   private fun readAllowedPrefs(context: Context): Map<String, Map<String, BackupPrefValue>> {
     val out = LinkedHashMap<String, Map<String, BackupPrefValue>>()
-    for (storeName in BackupPaths.ALLOWED_PREF_STORES) {
+    for (storeName in BackupPaths.ALL_BACKUP_PREF_STORES) {
       val entries = context.getSharedPreferences(storeName, Context.MODE_PRIVATE).all
       if (entries.isEmpty()) continue
       val mapped = LinkedHashMap<String, BackupPrefValue>()
       for ((key, rawVal) in entries) {
+        if (!BackupPaths.isAllowedPrefEntry(storeName, key)) continue
+        if (storeName == BackupPaths.PC_CONNECT_STORE && (rawVal as? String).isNullOrBlank()) continue
         val converted = when (rawVal) {
           is Boolean -> BackupPrefValue.Bool(rawVal)
           is Int -> BackupPrefValue.IntVal(rawVal)
@@ -428,6 +430,18 @@ class BackupManager(private val graph: AppGraph) {
         }
       }
       check(editor.commit()) { "Failed to commit restored prefs for $storeName" }
+    }
+
+    @SuppressLint("ApplySharedPref")
+    override fun setPhoneIdIfUnpaired(phoneId: String) {
+      val prefs = context.getSharedPreferences(BackupPaths.PC_CONNECT_STORE, Context.MODE_PRIVATE)
+      val all = prefs.all
+      val localId = all[BackupPaths.PC_CONNECT_PHONE_ID_KEY] as? String
+      val enabled = all["enabled"] as? Boolean
+      if (BackupPaths.shouldKeepLocalPhoneId(localId, enabled, all.keys)) return
+      check(prefs.edit().putString(BackupPaths.PC_CONNECT_PHONE_ID_KEY, phoneId).commit()) {
+        "Failed to commit restored phone_id for ${BackupPaths.PC_CONNECT_STORE}"
+      }
     }
   }
 

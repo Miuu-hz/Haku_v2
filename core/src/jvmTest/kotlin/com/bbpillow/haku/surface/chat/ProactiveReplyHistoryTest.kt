@@ -116,7 +116,7 @@ class ProactiveReplyHistoryTest {
       )
     }
     assertNotNull(cues.find("cue-1"))
-    assertTrue(store.answers(ChatHistoryStore.PROACTIVE_PREP_SESSION_ID).isEmpty())
+    assertTrue(store.answers(ChatHistoryStore.MAIN_SESSION_ID).isEmpty())
 
     // Normal atomic commit: turn + refs written AND cue-1 deleted in one transaction
     val turnId = store.appendProactive(
@@ -130,16 +130,16 @@ class ProactiveReplyHistoryTest {
     assertNotNull(cues.find("cue-keep"))
 
     // Also append a turn with NO refs in the same session to verify hasRefs = false vs true
-    store.append(ChatHistoryStore.PROACTIVE_PREP_SESSION_ID, t1 + 1000L, ChatAnswerOutput("ถามทั่วไป", "คำตอบทั่วไปครับ", emptyList(), ChatAnswerSource.GENERAL))
+    store.append(ChatHistoryStore.MAIN_SESSION_ID, t1 + 1000L, ChatAnswerOutput("ถามทั่วไป", "คำตอบทั่วไปครับ", emptyList(), ChatAnswerSource.GENERAL))
 
-    // Pinned so purge far in the future never deletes proactive session
+    // Pinned so purge far in the future never deletes the main chat
     assertEquals(0, store.purge(t1 + 30L * ChatHistoryStore.RETENTION_MS))
-    val session = store.sessions().single { it.id == ChatHistoryStore.PROACTIVE_PREP_SESSION_ID }
+    val session = store.sessions().single { it.id == ChatHistoryStore.MAIN_SESSION_ID }
     assertTrue(session.pinned)
-    assertEquals(ChatHistoryStore.PROACTIVE_PREP_TITLE, session.title)
+    assertEquals(ChatHistoryStore.MAIN_TITLE, session.title)
     assertEquals(AgentStore.DIARY, session.folderId)
 
-    val answers = store.answers(ChatHistoryStore.PROACTIVE_PREP_SESSION_ID)
+    val answers = store.answers(ChatHistoryStore.MAIN_SESSION_ID)
     assertEquals(2, answers.size)
     assertEquals(turnId, answers[0].turnId)
     assertTrue(answers[0].hasRefs)
@@ -147,7 +147,7 @@ class ProactiveReplyHistoryTest {
     assertEquals(refs, store.refsForTurn(turnId))
 
     // Delete cascades chat_turn_refs
-    store.delete(ChatHistoryStore.PROACTIVE_PREP_SESSION_ID)
+    store.delete(ChatHistoryStore.MAIN_SESSION_ID)
     assertTrue(store.refsForTurn(turnId).isEmpty())
     val remainingRefRows = db.prepare("SELECT count(*) FROM chat_turn_refs").use { it.step(); it.getLong(0) }
     assertEquals(0L, remainingRefRows)

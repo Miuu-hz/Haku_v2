@@ -46,12 +46,23 @@ class PcChatTasks(private val graph: AppGraph) {
   /** Which PC task each chat can carry on. */
   val threads = PcChatThreads(graph.app)
 
-  private class Followed(val sessionId: Long, val job: Job)
+  private class Followed(val sessionId: Long, val job: Job) {
+    /** False once the chat moved on to another topic while the PC was still working. */
+    @Volatile var carryOn = true
+    /** True once the user deleted the chat: the result must not turn up in a new one with the same id. */
+    @Volatile var dropped = false
+  }
 
   private val jobs = ConcurrentHashMap<String, Followed>()
 
   /** The chat of a task being followed now, null for any other task. */
   fun sessionOf(taskId: String): Long? = jobs[taskId]?.sessionId
+
+  /** The next `@pc` of this chat starts fresh, also when a task sent before is still running. */
+  fun forgetThread(sessionId: Long, chatDeleted: Boolean = false) {
+    jobs.values.filter { it.sessionId == sessionId }.forEach { it.carryOn = false; if (chatDeleted) it.dropped = true }
+    threads.forgetChat(sessionId)
+  }
 
   fun handler() = PcTaskActionHandler { input ->
     if (graph.a2aTasks.startTask(input) != null) return@PcTaskActionHandler null
@@ -85,14 +96,16 @@ class PcChatTasks(private val graph: AppGraph) {
   private suspend fun deliver(sessionId: Long, taskId: String, text: String, done: Boolean) {
     // an unpair from the service thread can slip in before [follow] has registered its job, so [cancelAll] alone is not enough
     if (graph.pcConnect.state.value.pairedDesktopName == null) return
+    val followed = jobs[taskId]
+    if (followed?.dropped == true) return
     val saved = graph.safeIo {
       // the user deleted that chat meanwhile: do not bring it back, the result is still on the A2A page
       if (chatHistory.answers(sessionId).isEmpty()) return@safeIo null
-      chatHistory.append(sessionId, System.currentTimeMillis(), ChatAnswerOutput("", text, emptyList(), ChatAnswerSource.MODEL))
+      chatHistory.append(sessionId, System.currentTimeMillis(), ChatAnswerOutput("", text, emptyList(), ChatAnswerSource.PC))
       chatHistory.answers(sessionId).lastOrNull() // read back for its turnId
     } ?: return
     // a failed, stopped or lost task keeps the earlier thread
-    if (done) threads.remember(sessionId, taskId)
+    if (done && followed?.carryOn != false) threads.remember(sessionId, taskId)
     finished.emit(PcTaskFinished(sessionId, saved))
     if (visibleSessionId != sessionId) PcTaskNotifier.show(graph.app, taskId, sessionId)
   }

@@ -34,4 +34,19 @@ class EveningSummaryStoreTest {
   @Test fun deleteRejectsBadDay() {
     assertFailsWith<IllegalArgumentException> { store.delete("../x") }
   }
+
+  @Test fun allReturnsAllDaysOldestFirstAndIgnoresNonSummaryFiles() {
+    assertTrue(store.all().isEmpty())
+    val r2 = rec("2026-09-09")
+    val r1 = rec("2026-09-07")
+    store.save(r2)
+    store.save(r1)
+    fs.write("/s/2026-09-08.tmp".toPath()) { writeUtf8("partial") }
+    fs.write("/s/notes.md".toPath()) { writeUtf8("ignored") }
+
+    assertEquals(listOf(r1, r2), store.all())
+
+    store.clear()
+    assertTrue(store.all().isEmpty())
+  }
 }

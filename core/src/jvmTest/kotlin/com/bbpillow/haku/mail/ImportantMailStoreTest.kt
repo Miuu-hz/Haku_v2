@@ -214,4 +214,66 @@ class ImportantMailStoreTest {
     assertEquals(listOf("new2", "new1"), store.unclassified(2).map { it.id })
     assertTrue(store.unclassified(0).isEmpty())
   }
+
+  @Test fun dismissErasesContentKeepsTombstoneExcludesFromAllAndRepostDoesNotRefill() {
+    val db = openDb()
+    val store = ImportantMailStore(db)
+    val t0 = 1_700_000_000_000L
+    val id = ImportantMailRule.mailId("com.google.android.gm", "Alice", "Secret contract", t0)
+    val kept = mail(id = "kept", sender = "Bob", subject = "Keep me", preview = "Body", capturedUtcMs = t0, expiresUtcMs = t0 - 1L)
+    val dismissed = mail(
+      id = id,
+      sender = "Alice",
+      subject = "Secret contract",
+      preview = "Confidential terms",
+      dueDay = "2026-12-30",
+      capturedUtcMs = t0 + 1L,
+      expiresUtcMs = t0 + 3L * 86_400_000L,
+    )
+    assertTrue(store.put(kept))
+    assertTrue(store.put(dismissed))
+
+    store.dismiss(id)
+
+    // all() excludes dismissed rows while still returning non-dismissed (even expired) rows for export
+    assertEquals(listOf("kept"), store.all().map { it.id })
+
+    // Raw DB tombstone keeps id, dismissed=1, expires_ms, but erases sender, subject, preview, due_day
+    val row = db.prepare("SELECT sender, subject, preview, due_day, dismissed, expires_ms FROM important_mails WHERE id = ?").use { st ->
+      st.bindText(1, id)
+      assertTrue(st.step())
+      listOf(st.getText(0), st.getText(1), st.getText(2), if (st.isNull(3)) null else st.getText(3), st.getLong(4), st.getLong(5))
+    }
+    assertEquals(listOf("", "", "", null, 1L, t0 + 3L * 86_400_000L), row)
+
+    // Repost with same deterministic id is rejected and never refills erased fields
+    assertFalse(store.put(dismissed.copy(preview = "Re-posted body")))
+    assertEquals(listOf("kept"), store.all().map { it.id })
+    val afterRepost = db.prepare("SELECT sender, subject, preview, due_day, dismissed FROM important_mails WHERE id = ?").use { st ->
+      st.bindText(1, id)
+      assertTrue(st.step())
+      listOf(st.getText(0), st.getText(1), st.getText(2), if (st.isNull(3)) null else st.getText(3), st.getLong(4))
+    }
+    assertEquals(listOf("", "", "", null, 1L), afterRepost)
+  }
+
+  @Test fun initErasesContentOfLegacyDismissedRowsIdempotently() {
+    val db = openDb()
+    val store1 = ImportantMailStore(db)
+    val t0 = 1_700_000_000_000L
+    store1.put(mail(id = "legacy-dismissed", sender = "Alice", subject = "Old subject", preview = "Old preview", dueDay = "2026-12-30", capturedUtcMs = t0))
+    store1.put(mail(id = "active-mail", sender = "Bob", subject = "Active", preview = "Keep", capturedUtcMs = t0 + 1L))
+    // Simulate a pre-fix dismissed row that still holds sender/subject/preview/due_day
+    db.prepare("UPDATE important_mails SET dismissed = 1 WHERE id = 'legacy-dismissed'").use { it.step() }
+
+    ImportantMailStore(db)
+    ImportantMailStore(db) // safe to run every start
+
+    val wiped = db.prepare("SELECT sender, subject, preview, due_day, dismissed FROM important_mails WHERE id = 'legacy-dismissed'").use { st ->
+      assertTrue(st.step())
+      listOf(st.getText(0), st.getText(1), st.getText(2), if (st.isNull(3)) null else st.getText(3), st.getLong(4))
+    }
+    assertEquals(listOf("", "", "", null, 1L), wiped)
+    assertEquals(listOf("active-mail"), store1.all().map { it.id })
+  }
 }

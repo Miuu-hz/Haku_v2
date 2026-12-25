@@ -1,10 +1,18 @@
 package com.bbpillow.haku.surface.memory
 
+import com.bbpillow.haku.skill.ToolMemoryRepository
+import com.bbpillow.haku.surface.onboarding.ProfileRepository
+import com.bbpillow.haku.thinking.prep.NotificationCueRepository
+import com.bbpillow.haku.action.AuditRepository
+import com.bbpillow.haku.action.PendingOfferRepository
 import com.bbpillow.haku.capture.ArrivalNudge
+import com.bbpillow.haku.capture.DailyStepRepository
 import com.bbpillow.haku.capture.PlaceRepository
+import com.bbpillow.haku.capture.ScreenTimeRepository
 import com.bbpillow.haku.capture.diary.DiaryComposer
 import com.bbpillow.haku.capture.diary.DiaryLineKind
 import com.bbpillow.haku.expense.ExpenseRepository
+import com.bbpillow.haku.health.HealthRepository
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.mail.ImportantMailRepository
 import com.bbpillow.haku.memory.CoreCategories
@@ -30,7 +38,9 @@ import com.bbpillow.haku.memory.NoteInput
 import com.bbpillow.haku.memory.Provenance
 import com.bbpillow.haku.network.ConnectionRecord
 import com.bbpillow.haku.network.ConnectionRepository
+import com.bbpillow.haku.network.external.ExternalAccessLogRecord
 import com.bbpillow.haku.network.external.ExternalMemoryRepository
+import com.bbpillow.haku.network.external.PcLinkSlot
 import com.bbpillow.haku.page.CategoryRecord
 import com.bbpillow.haku.page.PageRepository
 import com.bbpillow.haku.page.attachment.AttachmentLimits
@@ -39,8 +49,11 @@ import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import com.bbpillow.haku.surface.chat.ChatRoute
 import com.bbpillow.haku.surface.chat.RouteExampleRepository
 import com.bbpillow.haku.surface.note.QuickNote
+import com.bbpillow.haku.surface.plan.AppointmentInviteRepository
+import com.bbpillow.haku.surface.plan.AppointmentNoteRepository
 import com.bbpillow.haku.surface.settings.ModelManagerPresenter
 import com.bbpillow.haku.task.TaskRepository
+import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 
 /** One remembered fact. [date] is the local short Thai date it was recorded (`23 ก.ย.`). */
 data class MemoryFact(val category: String, val id: String, val text: String, val date: String, val provenance: Provenance)
@@ -84,9 +97,9 @@ data class DreamReportItem(val day: String, val title: String, val text: String)
 data class ConnectionItem(val time: String, val host: String, val purpose: String, val received: String?, val result: String)
 
 /**
- * Everything the Transparency screen draws. [egressToday] = connections today that carried personal data out (the
- * counter). [connections] = every connection in the last 30 days, newest first, with [connectionsTotal] as one line.
- * [dreamReports] = latest nights first (E4).
+ * Everything the Transparency screen draws. [egressToday] = connections today that carried personal data out plus
+ * external desktop/AI-chat reads today with charsSent > 0. [connections] = every connection and external read in the
+ * last 30 days, newest first, with [connectionsTotal] as one line. [dreamReports] = latest nights first (E4).
  */
 data class TransparencyUiState(
   val categories: List<MemoryCategoryItem>,
@@ -121,18 +134,48 @@ class TransparencyPresenter(
   /** Income/expense records and stored mail for the export; null only in older tests. */
   private val expenses: ExpenseRepository? = null,
   private val importantMails: ImportantMailRepository? = null,
+  private val summaries: EveningSummaryRepository? = null,
+  private val steps: DailyStepRepository? = null,
+  private val screenTime: ScreenTimeRepository? = null,
+  private val health: HealthRepository? = null,
+  private val offers: PendingOfferRepository? = null,
+  private val appointmentInvites: AppointmentInviteRepository? = null,
+  private val appointmentNotes: AppointmentNoteRepository? = null,
+  private val audit: AuditRepository? = null,
+  private val notificationCues: NotificationCueRepository? = null,
+  private val toolMemory: ToolMemoryRepository? = null,
+  private val profile: ProfileRepository? = null,
   private val nowMs: () -> Long,
 ) {
   fun load(): TransparencyUiState {
     val now = nowMs()
-    val log = connections.since(now - ConnectionRepository.RETENTION_MS)
+    val cutoff = now - ConnectionRepository.RETENTION_MS
+    val log = connections.since(cutoff)
     val today = localDay(now)
     val personal = log.filter { it.purpose.carriesPersonalData }
+    val externalReads = external?.log(Int.MAX_VALUE)
+      ?.filter { it.charsSent > 0 && it.atEpochMs >= cutoff }
+      .orEmpty()
+    val externalLabels = if (externalReads.isEmpty()) {
+      emptyMap()
+    } else {
+      external!!.connections().associate { it.id to it.label }
+    }
+    val mergedConnections = (
+      log.map { it.atEpochMs to item(it) } +
+        externalReads.map { it.atEpochMs to externalItem(it, externalLabels) }
+      ).sortedByDescending { it.first }.map { it.second }
+    val externalTotalPart = if (externalReads.isEmpty()) {
+      ""
+    } else {
+      " · คอมและแชท AI อ่าน ${externalReads.size} ครั้ง"
+    }
     return state(
-      egressToday = personal.count { localDay(it.atEpochMs) == today },
-      connections = log.map(::item),
+      egressToday = personal.count { localDay(it.atEpochMs) == today } +
+        externalReads.count { localDay(it.atEpochMs) == today },
+      connections = mergedConnections,
       connectionsTotal = "30 วันล่าสุด ${log.size} ครั้ง · รับเข้า ${bytes(log.sumOf { it.bytesIn ?: 0L })} · " +
-        "ข้อมูลส่วนตัวที่ส่งออก ${bytes(personal.sumOf { it.bytesOut ?: 0L })}",
+        "ข้อมูลส่วนตัวที่ส่งออก ${bytes(personal.sumOf { it.bytesOut ?: 0L })}$externalTotalPart",
     )
   }
 
@@ -177,13 +220,25 @@ class TransparencyPresenter(
 
   private fun localDay(ms: Long) = MemoryFormat.dayOf(ms + tzOffsetMinutes * 60_000L)
 
-  private fun item(r: ConnectionRecord): ConnectionItem {
-    val local = MemoryFormat.formatUtc(r.atEpochMs + tzOffsetMinutes * 60_000L)
-    val time = "${ThaiDateFormat.shortDate(local.substring(0, 10))} ${local.substring(11, 16)}"
-    return ConnectionItem(time, r.host, r.purpose.thai, r.bytesIn?.takeIf { it > 0 }?.let(::bytes), r.result)
+  private fun formatTime(epochMs: Long): String {
+    val local = MemoryFormat.formatUtc(epochMs + tzOffsetMinutes * 60_000L)
+    return "${ThaiDateFormat.shortDate(local.substring(0, 10))} ${local.substring(11, 16)}"
   }
 
-  private fun bytes(n: Long) = if (n <= 0L) "0 ไบต์" else ModelManagerPresenter.formatSize(n)
+  private fun item(r: ConnectionRecord): ConnectionItem =
+    ConnectionItem(formatTime(r.atEpochMs), r.host, r.purpose.thai, r.bytesIn?.takeIf { it > 0 }?.let(::bytes), r.result)
+
+  private fun externalItem(r: ExternalAccessLogRecord, labels: Map<String, String>): ConnectionItem {
+    val host = labels[r.connectionId] ?: PcLinkSlot.byConnectionId(r.connectionId)?.connectionLabel ?: r.connectionId
+    return ConnectionItem(formatTime(r.atEpochMs), host, EXTERNAL_READ_PURPOSE, null, "สำเร็จ (${r.charsSent} ตัวอักษร)")
+  }
+
+  // formatSize rounds up to 1 MB (model files); a few hundred bytes sent out must not read as a megabyte
+  private fun bytes(n: Long) = when {
+    n < 1_024L -> "${n.coerceAtLeast(0L)} ไบต์"
+    n < 1_048_576L -> "${n / 1_024L} KB"
+    else -> ModelManagerPresenter.formatSize(n)
+  }
 
   fun forget(fact: MemoryFact): TransparencyUiState {
     memory.deleteCoreFact(fact.category, fact.id)
@@ -242,20 +297,33 @@ class TransparencyPresenter(
     externalAccess = external?.let { e ->
       val labels = e.connections().associate { it.id to it.label }
       val names = e.projects().associate { it.id to it.name }
-      e.log(EXPORT_LOG_ROWS).map {
+      e.log(Int.MAX_VALUE).map {
         ExportExternalAccessRecord(it.atEpochMs, labels[it.connectionId] ?: it.connectionId, it.projectId?.let { p -> names[p] ?: p }, it.tool, it.outcome.name, it.charsSent)
       }
     }.orEmpty(),
     goals = exportGoals(),
     reviews = exportReviews(),
     lifeAreas = exportLifeAreas(),
-    // only places the user set a life area or nudge for: untouched places are location data the export does not list
-    places = places.list().filter { it.lifeArea != null || it.arrivalNudge != ArrivalNudge.OFF }.map { p ->
-      ExportPlaceRecord(p.label ?: p.autoName ?: UNNAMED_PLACE, p.lifeArea, p.arrivalNudge)
+    // every remembered place by name (user label, else auto name, else unnamed); coordinates stay out
+    places = places.list().map { p ->
+      val name = p.label?.takeIf { it.isNotBlank() } ?: p.autoName?.takeIf { it.isNotBlank() } ?: UNNAMED_PLACE
+      ExportPlaceRecord(name, p.lifeArea, p.arrivalNudge)
     },
     pages = exportPages(),
     mails = importantMails?.all().orEmpty(),
     expenses = expenses?.range(Long.MIN_VALUE, Long.MAX_VALUE).orEmpty(),
+    eveningSummaries = summaries?.all().orEmpty(),
+    dailySteps = steps?.all().orEmpty(),
+    screenTime = screenTime?.all().orEmpty(),
+    health = health?.range(MIN_DAY, MAX_DAY).orEmpty(),
+    offers = offers?.active(nowMs()).orEmpty(),
+    appointmentInvites = appointmentInvites?.all().orEmpty(),
+    appointmentNotes = appointmentNotes?.all().orEmpty(),
+    audit = audit?.recent(EXPORT_AUDIT_ROWS).orEmpty(),
+    connections = connections.since(0L),
+    nickname = profile?.load()?.style?.nickname.orEmpty(),
+    notificationCues = notificationCues?.recent(nowMs()).orEmpty(),
+    toolResults = toolMemory?.all().orEmpty(),
   )
 
   private fun exportPages(): List<ExportPageRecord> {
@@ -345,8 +413,11 @@ class TransparencyPresenter(
 
   private companion object {
     const val MAX_DREAM_REPORTS = 7
-    const val EXPORT_LOG_ROWS = 1_000
+    const val EXPORT_AUDIT_ROWS = 10_000
+    const val MIN_DAY = "0000-01-01"
+    const val MAX_DAY = "9999-12-31"
     const val UNNAMED_PLACE = "สถานที่ที่ยังไม่มีชื่อ"
+    const val EXTERNAL_READ_PURPOSE = "อ่านโดยคอมหรือแชท AI"
     const val ROLE_USER = "ผู้ใช้"
     const val ROLE_ASSISTANT = "Haku"
 

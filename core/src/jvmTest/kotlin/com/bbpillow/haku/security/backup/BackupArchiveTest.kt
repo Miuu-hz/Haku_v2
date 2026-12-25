@@ -14,6 +14,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import okio.Buffer
 import okio.BufferedSource
+import okio.ByteString.Companion.encodeUtf8
 import okio.Path.Companion.toPath
 import okio.Sink
 import okio.Timeout
@@ -485,6 +486,51 @@ class BackupArchiveTest {
     assertFailsWith<BackupFormatException> {
       BackupArchive.decodeManifest("${base}includesAttachments=maybe\n".encodeToByteArray())
     }
+  }
+
+  @Test
+  fun pcConnectFiltersByExplicitKeyAllowlistOnWriteAndDecodeAndHabitNudgesRoundTrips() {
+    assertTrue("haku-habit-nudges" in BackupPaths.ALLOWED_PREF_STORES)
+    val prefs = linkedMapOf(
+      "pc_connect" to linkedMapOf(
+        "phone_id" to BackupPrefValue.Str("0123456789abcdef0123456789abcdef"),
+        "enabled" to BackupPrefValue.Bool(true),
+        "pairing_secret" to BackupPrefValue.Str("super-secret-key"),
+        "token" to BackupPrefValue.Str("tok-123"),
+      ),
+      "haku-habit-nudges" to linkedMapOf(
+        "notified-2026-12-25" to BackupPrefValue.StrSet(setOf("m1", "m2")),
+        "missed-keys" to BackupPrefValue.StrSet(setOf("m1:2026-12-24")),
+        "celebrated-keys" to BackupPrefValue.StrSet(setOf("m1:DAYS:7")),
+      ),
+    )
+
+    val encoded = BackupArchive.encodePrefs(prefs)
+    val decoded = BackupArchive.decodePrefs(encoded)
+    assertEquals(
+      mapOf("phone_id" to BackupPrefValue.Str("0123456789abcdef0123456789abcdef")),
+      decoded["pc_connect"],
+    )
+    assertEquals(prefs["haku-habit-nudges"], decoded["haku-habit-nudges"])
+
+    // Even a raw crafted pref line for pc_connect with a non-allowlisted key is ignored on decode.
+    val secretKeyB64 = "pairing_secret".encodeUtf8().base64()
+    val secretValB64 = "leaked".encodeUtf8().base64()
+    val phoneKeyB64 = "phone_id".encodeUtf8().base64()
+    val phoneValB64 = "fedcba9876543210fedcba9876543210".encodeUtf8().base64()
+    val rawPrefs = (
+      "pref=pc_connect|$secretKeyB64|S|$secretValB64\n" +
+        "pref=pc_connect|$phoneKeyB64|S|$phoneValB64\n"
+      ).encodeToByteArray()
+    assertEquals(
+      mapOf("pc_connect" to mapOf("phone_id" to BackupPrefValue.Str("fedcba9876543210fedcba9876543210"))),
+      BackupArchive.decodePrefs(rawPrefs),
+    )
+
+    assertFalse(BackupPaths.shouldKeepLocalPhoneId(null, true, setOf("enabled")))
+    assertFalse(BackupPaths.shouldKeepLocalPhoneId("local", false, setOf("phone_id", "enabled")))
+    assertTrue(BackupPaths.shouldKeepLocalPhoneId("local", true, setOf("phone_id", "enabled")))
+    assertTrue(BackupPaths.shouldKeepLocalPhoneId("local", false, setOf("phone_id", "enabled", "pairing_secret")))
   }
 
   private fun buildRawArchiveWithFile(relPath: String): Buffer = Buffer().apply {

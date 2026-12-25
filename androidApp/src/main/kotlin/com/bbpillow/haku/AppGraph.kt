@@ -247,6 +247,8 @@ class AppGraph(val app: Application) {
   val openA2aScreen = MutableStateFlow(false)
   /** Brief notification tap: opens Chat directly to this saved session id once on screen (after the app lock). */
   val openChatSessionId = MutableStateFlow<Long?>(null)
+  /** Bumped after something other than the chat screen wrote to the main chat, so an open chat shows it. */
+  val mainChatVersion = MutableStateFlow(0)
 
   /** On-device meeting recording & transcription controller (foreground service + pending PCM state). */
   val meetingRecorder by lazy { MeetingRecorderController(app) }
@@ -554,7 +556,7 @@ class AppGraph(val app: Application) {
     val placeNames = PlacesPresenter(places, events, diary, tz)
     /** P5.3 standing intentions (INTENTIONS.md): chat adds them, capture and typed notes fire them. */
     val intents = IntentService(memory, places, pipeline)
-    val intentCommand = IntentCommand(intents)
+    val intentCommand = IntentCommand(intents, isStopped = { actionGate.stopped.value })
     val appointmentCommand = AppointmentCommand()
     val intentList = IntentListPresenter(intents, tz, System::currentTimeMillis)
     /** A line the user types (timeline edit, quick note) is a new note: it can set an intention off. */
@@ -570,7 +572,10 @@ class AppGraph(val app: Application) {
       memory,
       ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics, suggestionSnoozes = suggestionSnoozes, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes, importantMails = importantMails, aiJobs = aiJobs),
       connections, tz,
-      diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, expenses, importantMails, System::currentTimeMillis,
+      diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, expenses, importantMails,
+      summaries = summaries, steps = dailySteps, screenTime = screenTime, health = health, offers = pendingOffers,
+      appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes, audit = audit, notificationCues = notificationCues,
+      toolMemory = toolMemory, profile = profile, nowMs = System::currentTimeMillis,
     )
     val onboarding = OnboardingPresenter(profile, places)
     val modelManager = ModelManagerPresenter(profile)
@@ -809,6 +814,8 @@ class AppGraph(val app: Application) {
       pageReindexJobs.clear()
     }
     deletedPages.clear() // an undo must not bring a page back after "forget everything"
+    CaptureController.stop(app) // first: nothing new may be recorded while the stores empty; the user turns it on again in settings
+    com.bbpillow.haku.platform.NotificationAppsPrefs(app).clear() // the listener asks this on every notification
     meetingRecorder.purgeAllForForget()
     pcConnect.forgetAll()
     aiChatConnect.forgetAll()
@@ -824,6 +831,8 @@ class AppGraph(val app: Application) {
     clearRouteCache(all = false)
     com.bbpillow.haku.platform.notify.BriefNotifier.cancelAll(app)
     com.bbpillow.haku.platform.notify.BriefWorker.clearPrefs(app)
+    safeIo { profile.load() }?.let { com.bbpillow.haku.platform.notify.BriefWorker.sync(app, it) } // briefs are off now: cancels the pending runs
+    withContext(Dispatchers.IO) { com.bbpillow.haku.platform.AttachmentSharer.cleanupStale(app) }
     NotificationManagerCompat.from(app).cancelAll() // includes the "task-reminders" channel
     TaskReminderWorker.sync(app) // tasks are gone: cancels the pending reminder run
     com.bbpillow.haku.platform.notify.HabitReminderWorker.clearAndCancel(app)

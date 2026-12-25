@@ -64,13 +64,40 @@ object BackupPaths {
     "profileInstalled",
   )
 
+  const val PC_CONNECT_STORE = "pc_connect"
+  const val PC_CONNECT_PHONE_ID_KEY = "phone_id"
+
   val ALLOWED_PREF_STORES: List<String> = listOf(
     "llm_settings",
     "capture",
     "haku-brief",
     "notification_apps",
     "actions",
+    "haku-habit-nudges",
   )
+
+  /**
+   * Explicit per-store key allowlist for stores that must never be backed up or wiped wholesale (e.g. `pc_connect`,
+   * where pairing secrets and enabled flags live alongside the Haku ID).
+   */
+  val ALLOWED_PREF_KEYS: Map<String, Set<String>> = mapOf(
+    PC_CONNECT_STORE to setOf(PC_CONNECT_PHONE_ID_KEY),
+  )
+
+  val ALL_BACKUP_PREF_STORES: List<String> = ALLOWED_PREF_STORES + ALLOWED_PREF_KEYS.keys
+
+  fun isAllowedPrefEntry(storeName: String, key: String): Boolean {
+    val keyAllowlist = ALLOWED_PREF_KEYS[storeName]
+    if (keyAllowlist != null) return key in keyAllowlist
+    return storeName in ALLOWED_PREF_STORES
+  }
+
+  /** Keep the existing local Haku ID if this phone already has a pairing in `pc_connect`. */
+  fun shouldKeepLocalPhoneId(localPhoneId: String?, enabled: Boolean?, allKeys: Set<String>): Boolean {
+    if (localPhoneId.isNullOrBlank()) return false
+    if (enabled == true) return true
+    return allKeys.any { it != PC_CONNECT_PHONE_ID_KEY && it != "enabled" }
+  }
 
   private val EXACT_FILE_ROOTS = setOf("profile.txt", "external-ai/config")
   private val DIR_ROOTS = setOf("memory", "summaries", "agents", "skills", "mcp", ATTACHMENTS_ROOT)
@@ -200,6 +227,7 @@ object BackupArchive {
         throw BackupFormatException("Invalid pref store name")
       }
       for ((prefKey, prefVal) in entries) {
+        if (!BackupPaths.isAllowedPrefEntry(storeName, prefKey)) continue
         val keyB64 = prefKey.encodeUtf8().base64()
         val (typeTag, encoded) = when (prefVal) {
           is BackupPrefValue.Bool -> "B" to prefVal.value.toString()
@@ -218,8 +246,8 @@ object BackupArchive {
     val parts = raw.split('|', limit = 4)
     if (parts.size != 4) throw BackupFormatException("Malformed pref entry")
     val (storeName, keyB64, typeTag, encoded) = parts
-    if (storeName !in BackupPaths.ALLOWED_PREF_STORES) return
     val prefKey = keyB64.decodeBase64()?.utf8() ?: throw BackupFormatException("Invalid pref key base64")
+    if (!BackupPaths.isAllowedPrefEntry(storeName, prefKey)) return
     val value: BackupPrefValue = when (typeTag) {
       "B" -> when (encoded) {
         "true" -> BackupPrefValue.Bool(true)

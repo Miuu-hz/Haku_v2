@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.capture.stats.PLUS_FOR_SALE
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.ConfirmDialog
@@ -124,7 +125,17 @@ fun TransparencyScreen(
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = HakuColors.OrangeInk, modifier = Modifier.padding(start = 4.dp)) }
       }
     }
-    item { EgressCounter(state.egressToday) }
+    item {
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        EgressCounter(state.egressToday)
+        Text(
+          "นับรวมการเข้าถึงจากคอมพิวเตอร์ที่เชื่อมไว้ (Haku Desktop) และแชท AI ด้วย",
+          style = MaterialTheme.typography.bodySmall,
+          color = HakuColors.Muted,
+          modifier = Modifier.padding(horizontal = 4.dp),
+        )
+      }
+    }
     item {
       OutlinedTextField(
         value = query,
@@ -191,7 +202,9 @@ fun TransparencyScreen(
     item {
       SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 2.dp)) {
         ActionRow("ความตั้งใจค้างไว้", onOpenIntentions)
-        ActionRow("Haku Plus", onOpenPlus)
+        if (PLUS_FOR_SALE) {
+          ActionRow("Haku Plus", onOpenPlus)
+        }
         ActionRow("ส่งออกความจำทั้งหมดเป็นไฟล์", onExport)
         ActionRow("ลืมทุกอย่าง", { typed = ""; forgettingAll = true }, danger = true, divider = false)
       }
@@ -222,7 +235,8 @@ fun TransparencyScreen(
     ConfirmDialog(
       title = "ลืมทุกอย่าง?",
       message = "ความจำ บันทึกประจำวัน สถานที่ สรุปรายวัน ประวัติแชท และข้อมูลที่จับได้ทั้งหมดจะถูกลบจากเครื่องนี้ และเรียกคืนไม่ได้ " +
-        "(การตั้งค่าที่เลือกตอนเริ่มใช้ยังอยู่) พิมพ์ \"$FORGET_PHRASE\" เพื่อยืนยัน",
+        "การบันทึกอัตโนมัติและสรุปเช้า/บ่าย/เย็นจะถูกปิดด้วย (เปิดใหม่ได้ในตั้งค่า ส่วนการตั้งค่าอย่างรูปแบบคำพูด โมเดล และล็อกแอปยังอยู่) " +
+        "พิมพ์ \"$FORGET_PHRASE\" เพื่อยืนยัน",
       confirmText = "ลบทุกอย่าง",
       onConfirm = { if (typed.trim() == FORGET_PHRASE) { onForgetEverything(); forgettingAll = false } },
       onDismiss = { forgettingAll = false },
@@ -383,12 +397,14 @@ private fun ConnectionsCard(state: TransparencyUiState) {
         modifier = Modifier.padding(top = 2.dp),
       )
     }
-    Text(
-      "การซื้อ Haku Plus ทำผ่านแอป Google Play ซึ่งเชื่อมต่อแทน Haku จึงไม่แสดงที่นี่",
-      style = MaterialTheme.typography.labelSmall,
-      color = HakuColors.Muted,
-      modifier = Modifier.padding(top = 10.dp),
-    )
+    if (PLUS_FOR_SALE) {
+      Text(
+        "การซื้อ Haku Plus ทำผ่านแอป Google Play ซึ่งเชื่อมต่อแทน Haku จึงไม่แสดงที่นี่",
+        style = MaterialTheme.typography.labelSmall,
+        color = HakuColors.Muted,
+        modifier = Modifier.padding(top = 10.dp),
+      )
+    }
   }
 }
 
@@ -410,7 +426,7 @@ private fun WhereDataLivesCard(modifier: Modifier = Modifier) {
       StatusChip("ในเครื่อง", SemanticTone.GREEN)
     }
     Text(
-      "ทุกอย่างที่ Haku จำเก็บเป็นไฟล์ในเครื่องนี้เท่านั้น ไม่มีบัญชีออนไลน์ ไม่สำรองขึ้นคลาวด์ " +
+      "ทุกอย่างที่ Haku จำเก็บเป็นไฟล์ในเครื่องนี้ ไม่มีบัญชีออนไลน์ ไม่สำรองขึ้นคลาวด์อัตโนมัติ " +
         "และการคิดทำด้วยโมเดลในเครื่อง ถ้ามีข้อมูลออกนอกเครื่องเมื่อไร ตัวเลขด้านบนจะนับให้เห็น",
       style = MaterialTheme.typography.bodySmall,
       color = HakuColors.Muted,

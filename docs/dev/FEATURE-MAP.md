@@ -18,7 +18,7 @@
 | ทางเข้า | ไปที่ |
 |---|---|
 | แท็บ โน้ต (แท็บเริ่มต้น) | พื้นที่ของฉัน `WorkspaceScreen.kt`; เมนู: ความจำของ Haku, สถานที่ของคุณ, สรุปสัปดาห์, ตั้งค่า |
-| แท็บ วันนี้ | `HomeBriefScreen.kt`; เมนู: สถิติสัปดาห์นี้, Haku Plus |
+| แท็บ วันนี้ | `HomeBriefScreen.kt`; เมนู: สถิติสัปดาห์นี้ (รายการ Haku Plus ซ่อนอยู่หลัง `StatsTypes.kt#PLUS_FOR_SALE`) |
 | แท็บ แผน | `PlanScreen.kt` (ตาราง, บอร์ด, ปฏิทิน) |
 | แท็บ ตามงาน | `FollowScreen.kt` |
 | ปุ่มลอย ถาม Haku | sheet `ChatScreen.kt` |
@@ -43,7 +43,7 @@
 | แนบรูป/เอกสาร, อ่านเต็ม, แชร์ออก, เพิ่มหลายไฟล์เข้าหมวด | `PageAttachmentRow.kt`, `AttachmentReaderScreen.kt` | `AttachmentIntake.kt`, `AttachmentStore.kt` | `AttachmentTest.kt`, `OfficeTextExtractorsTest.kt` | รอทดสอบบนเครื่อง |
 | อัดประชุม ถอดความและสรุปในเครื่อง | โน้ต > อัดประชุม, `MeetingRecordScreen.kt` | `MeetingRecorderService.kt`, `MeetingPipeline.kt` | `MeetingPipelineTest.kt`, `SilenceChunkerTest.kt` | รอทดสอบบนเครื่อง (ยังไม่เคยอัดจริงด้วยไมค์) |
 | รายรับรายจ่าย: พิมพ์ หรือแชร์สลิป | แชท `@รายจ่าย`, share | `ExpenseStore.kt`, `SlipReader.kt` | `ExpenseStoreTest.kt`, `SlipTextTest.kt` | บางส่วน: บันทึกได้ ไม่มีหน้ารายการหรือยอดรวม |
-| สถิติสัปดาห์ (ฟรี), เดือน/ปี/เทียบ (Plus) | `StatsScreen.kt` | `StatsSummarizer.kt`, `StatsPresenter.kt` | `StatsTest.kt`, `StatsPresenterTest.kt` | ใช้งานได้ |
+| สถิติสัปดาห์ เดือน ปี และเทียบช่วงก่อน (ฟรีทั้งหมดจนกว่าจะเปิด `PLUS_FOR_SALE`) | `StatsScreen.kt` | `StatsSummarizer.kt`, `StatsPresenter.kt` | `StatsTest.kt`, `StatsPresenterTest.kt` | ใช้งานได้ |
 | ก้าวและเส้นทางประจำ | ส่วนท้ายหน้าสถิติ, `StatsExtras.kt` | `TripAnalyzer.kt`, `StepCounterSnapshot.kt` | `TripAnalyzerTest.kt` | ใช้งานได้ |
 | เวลาหน้าจอแยกหมวด | ส่วนท้ายหน้าสถิติ | `ScreenTimeReader.kt` | `ScreenTimeStoreTest.kt` | ยังไม่ทำ (รุ่น release): สิทธิ์ประกาศเฉพาะ debug |
 | ความพร้อมรายวันจาก Health Connect | ตั้งค่า > ความพร้อม, `ReadinessCard.kt` | `HealthConnectReader.kt`, `ReadinessCalculator.kt` | `ReadinessCalculatorTest.kt`, `HealthStoreTest.kt` | ใช้งานได้ |
@@ -89,7 +89,7 @@
 | ฟีเจอร์ | หน้าจอ | แกนโค้ด | เทสต์ | สถานะ |
 |---|---|---|---|---|
 | แชทถามเรื่องตัวเองหรือทั่วไป สตรีม หยุด ถามใหม่ ตอบกลับ คัดลอก | `ChatScreen.kt` | `ChatPresenter.kt`, `ChatRouter.kt` | `ChatPresenterTest.kt`, `ChatRouterTest.kt` | รอทดสอบบนเครื่อง (ประวัติ markdown router บางข้อ) |
-| โหมด ทั่วไป / เอเจนต์ / A2A | แถบใต้ช่องพิมพ์ | `ChatMode.kt` | `ChatModeTest.kt` | ใช้งานได้ (เอเจนต์ต้องบริบท 8K ขึ้นไป) |
+| แชทหลักอันเดียว: คำถาม Haku ทัก งานคอม งานที่จอง | แถว "ส่งถึง" เหนือช่องพิมพ์ · "เรื่องใหม่" ล้างบริบทแต่ข้อความยังอยู่ | `ChatTarget.kt`, `ChatHistoryStore.kt#MAIN_SESSION_ID`, `MainShell.kt` | `ChatTargetTest.kt`, `ChatHistoryStoreTest.kt` | รอทดสอบบนเครื่อง · ให้ Haku เลือกเครื่องมือเองอยู่ในตั้งค่า > ความสามารถเสริม (`ChatMode.kt`) |
 | ที่มาของคำตอบ แตะไปวัน หน้า หรือไฟล์แนบ | ใต้คำตอบ | `ContextAssembler.kt`, `ChunkRetriever.kt` | `ContextAssemblerTest.kt`, `ChunkRetrieverTest.kt` | รอทดสอบบนเครื่อง |
 | ประวัติแชทและต่อเรื่องเดิม | `ChatHistoryScreen.kt` | `ChatHistoryStore.kt`, `ChatSession.kt` | `ChatHistoryStoreTest.kt`, `ChatSessionTest.kt` | รอทดสอบบนเครื่อง |
 | ถามเกี่ยวกับหน้านี้ และถามจากหมวด | หน้าบล็อก, ชิปในแชท | `HakuBlocks.kt`, `CategoryAsk.kt` | `HakuBlocksTest.kt`, `CategoryAskTest.kt` | รอทดสอบบนเครื่อง (ระดับช่วง) |
@@ -136,7 +136,7 @@
 | ตั้งค่า LLM (บริบท ความเร็ว) | `LlmSettingsScreen.kt` | `LlmSettings.kt`, `LlmSettingsPresenter.kt` | `LlmSettingsTest.kt`, `LlmSettingsPresenterTest.kt` | รอทดสอบบนเครื่อง (จอนอก) |
 | คำลงท้ายและชื่อเรียก | `StyleSettingsScreen.kt` | `ProfileStore.kt` | `OnboardingPresenterTest.kt`, `EndingParticleTest.kt` | ใช้งานได้ |
 | เลือกแอปที่ให้อ่านแจ้งเตือน (รวมเมล) | `NotificationAppsScreen.kt` | `NotificationAppsPrefs.kt`, `NotificationApps.kt` | `NotificationAppsTest.kt` | ใช้งานได้ |
-| Haku Plus: ซื้อและกู้คืนการซื้อ | `PlusScreen.kt` | `PlayBilling.kt`, `Entitlement.kt` | `EntitlementTest.kt`, `PlusOffersTest.kt` | บางส่วน: การซื้อจริงกับ Play Console ไม่ยืนยัน |
+| Haku Plus: ซื้อและกู้คืนการซื้อ (ทางเข้าซ่อนอยู่ `StatsTypes.kt#PLUS_FOR_SALE` = false) | `PlusScreen.kt` | `PlayBilling.kt`, `Entitlement.kt` | `EntitlementTest.kt`, `PlusOffersTest.kt` | บางส่วน: การซื้อจริงกับ Play Console ไม่ยืนยัน |
 | ประกาศความเป็นส่วนตัว และสัญญาอนุญาต | `PrivacyNoticeScreen.kt`, `LicensesScreen.kt` | `OpenSourceNotices.kt` | ไม่พบ | ใช้งานได้ |
 | ธีมมืดตามเครื่อง | ทุกหน้า | `HakuTheme.kt` | ไม่พบ | รอทดสอบบนเครื่อง |
 
@@ -160,7 +160,7 @@
 
 | เรื่อง | สิ่งที่มี | หลักฐานว่าเข้าไม่ถึง |
 |---|---|---|
-| เป้าฤดูนี้ (P5.11, หน้าแบบ `NGoals.dc.html`, `NGoalSetup.dc.html`) | `GoalStore.kt#putGoal`, การ์ดใน `WorkspaceScreen.kt#onOpenGoals` และแถวในหน้าวันนี้ | ไม่มีโค้ดใน production เรียก putGoal; `NotesHost.kt` ไม่ส่ง onOpenGoals การ์ดจึงกดไปไหนไม่ได้ |
+| เป้าฤดูนี้ (P5.11, หน้าแบบ `NGoals.dc.html`, `NGoalSetup.dc.html`) | `GoalStore.kt#putGoal`, การ์ดใน `WorkspaceScreen.kt#onOpenGoals` และแถวในหน้าวันนี้ | หน้าจอเป็นตัวอย่าง (`GoalsScreen.kt`) · ไม่มีโค้ดใน production เรียก putGoal; `NotesHost.kt` ไม่ส่ง onOpenGoals การ์ดจึงกดไปไหนไม่ได้ |
 | ขั้นของเป้า และทบทวนสัปดาห์ (`NWeekReview.dc.html`) | `GoalStore.kt#putStep`, `GoalStore.kt#putReview` | ไม่มีผู้เรียกนอก store และเทสต์ |
 | เวลาตรงเป้า (เครื่องหมายทำแล้วของเหตุการณ์) | `EventMarkStore.kt`, `EventMarkRepository.kt#mark` | production เรียกแค่ลบของเก่าและล้างตอนลืม ไม่มีการ mark |
 | ทักเมื่อถึงสถานที่ (P5.4) | `PlaceStore.kt#setArrivalNudge`, ส่งออกใน `MemoryExport.kt` | ไม่มี UI เรียก setArrivalNudge และไม่พบตัวทักตอนถึง |

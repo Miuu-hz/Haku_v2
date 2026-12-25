@@ -179,8 +179,8 @@ private fun Welcome(logo: Painter?) {
 
 @Composable
 private fun Privacy() {
-  Hero(HakuIcons.Lock, "ข้อมูลของคุณอยู่ในเครื่องนี้เท่านั้น")
-  PromiseRow(HakuIcons.Box, "AI ทำงานในเครื่อง ไม่ส่งขึ้น cloud")
+  Hero(HakuIcons.Lock, "ข้อมูลของคุณเก็บไว้ในเครื่องนี้")
+  PromiseRow(HakuIcons.Box, "AI ทำงานในเครื่อง บันทึกของคุณออกจากเครื่องเมื่อคุณเลือกเชื่อมหรือส่งเอง")
   PromiseRow(HakuIcons.Grid, "เปิดดูได้ว่าระบบจำอะไร")
   PromiseRow(HakuIcons.File, "ลบได้ทุกบรรทัด ลบแล้วไม่กลับมา")
   // PDPA s.23: the full notice is one tap away before any data is collected (also in Settings)
@@ -253,7 +253,7 @@ private fun Permissions(state: OnboardingUiState, actions: OnboardingActions) {
       Text(item.ifDenied, style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(top = 4.dp))
     }
   }
-  Note("ไม่เปิด GPS ตลอดเวลา · ข้อมูลไม่ออกจากเครื่อง · ดูและลบได้ทุกรายการ")
+  Note("ไม่เปิด GPS ตลอดเวลา · พิกัดของที่ใหม่ส่งให้ Google ครั้งเดียวต่อแห่งเพื่อหาชื่อ · ดูและลบได้ทุกรายการ")
 }
 
 /** B4 (D15). The language-level row of the mockup is left out until something uses it. */

@@ -102,6 +102,7 @@ data class FollowTaskCardUi(
   val followUpBody: String,
   val replyHeaderText: String? = null,
   val historyLines: List<String> = emptyList(),
+  val isWaitingReply: Boolean = false,
 )
 
 /** Incoming unmatched `#tag` proposal shown at the top of the Follow Board. */
@@ -791,6 +792,7 @@ class TasksPresenter(
         followUpBody = followUpBody,
         replyHeaderText = replyHeaderText,
         historyLines = historyLines,
+        isWaitingReply = task.status == TaskStatus.WAITING_REPLY,
       )
     }
 

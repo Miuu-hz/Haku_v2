@@ -133,7 +133,7 @@ fun A2aTaskScreen(
     BackTitle(
       title = "ส่งงานให้คอม",
       onBack = onBack,
-      eyebrow = pairedDesktopName?.let { "Haku Desktop · $it" } ?: "A2A",
+      eyebrow = pairedDesktopName?.let { "Haku Desktop · $it" } ?: "งานบนคอม",
     )
 
     ConnectionStatusCard(
@@ -644,7 +644,7 @@ private fun A2aTaskCard(
   SurfaceCard(Modifier.fillMaxWidth()) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Text(
-        text = task.title.ifBlank { "งาน A2A" },
+        text = task.title.ifBlank { "งานบนคอม" },
         style = MaterialTheme.typography.titleSmall,
         color = HakuColors.Ink,
       )

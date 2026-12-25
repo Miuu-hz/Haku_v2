@@ -359,7 +359,8 @@ class TaskMessageMatcherTest {
       sentChannel = "LINE",
       sentAppPackage = "share",
     )
-    val groupReply = TaskMessageMatcher.match(
+    // share package must not match a suffixed sender; only exact normalized assignee matches.
+    val suffixedShareReply = TaskMessageMatcher.match(
       TaskNotificationInput(
         packageName = "com.facebook.orca",
         appName = "Messenger",
@@ -369,7 +370,37 @@ class TaskMessageMatcherTest {
       ),
       listOf(shareTask),
     )
-    assertEquals("t-share", assertIs<TaskMatchOutput.ReplyMatched>(groupReply).taskId)
+    assertEquals(TaskMatchOutput.Ignored, suffixedShareReply)
+
+    val exactShareReply = TaskMessageMatcher.match(
+      TaskNotificationInput(
+        packageName = "com.facebook.orca",
+        appName = "Messenger",
+        sender = "คุณน้องซี",
+        body = "รับทราบค่ะ",
+        postedUtcMs = baseTime,
+      ),
+      listOf(shareTask),
+    )
+    assertEquals("t-share", assertIs<TaskMatchOutput.ReplyMatched>(exactShareReply).taskId)
+
+    val knownPackageTask = delegatedTask(
+      id = "t-known",
+      assignee = "น้องซี",
+      sentChannel = "Messenger",
+      sentAppPackage = "com.facebook.orca",
+    )
+    val groupReply = TaskMessageMatcher.match(
+      TaskNotificationInput(
+        packageName = "com.facebook.orca",
+        appName = "Messenger",
+        sender = "คุณน้องซี (ร้านป้าย)",
+        body = "รับทราบค่ะ",
+        postedUtcMs = baseTime,
+      ),
+      listOf(knownPackageTask),
+    )
+    assertEquals("t-known", assertIs<TaskMatchOutput.ReplyMatched>(groupReply).taskId)
 
     val phoneOnlyTask = TaskRecord(
       id = "t-phone",
@@ -454,7 +485,185 @@ class TaskMessageMatcherTest {
   @Test fun ruleAHashCodeStillUpdatesAnAlreadyAnsweredOpenTask() {
     val answered = delegatedTask(status = TaskStatus.ACCEPTED).copy(replyText = "ได้ค่ะ")
     val out = TaskMessageMatcher.match(smsFrom("ใครก็ได้", "เลื่อนเป็นวันศุกร์ #H7K2"), listOf(answered))
-    assertIs<TaskMatchOutput.ReplyMatched>(out)
+    assertEquals(TaskMatchOutput.Ignored, out)
+
+    val waitingWithReply = delegatedTask(status = TaskStatus.WAITING_REPLY).copy(replyText = "ได้ค่ะ")
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(smsFrom("ใครก็ได้", "อีกข้อความ #H7K2"), listOf(waitingWithReply)),
+    )
+
+    val acceptedNoReply = delegatedTask(status = TaskStatus.ACCEPTED).copy(replyText = null)
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(smsFrom("ใครก็ได้", "อีกข้อความ #H7K2"), listOf(acceptedNoReply)),
+    )
+  }
+
+  @Test fun matchByCodeNeverOverwritesAnsweredOrNonWaitingMailTask() {
+    val mailAnswered = delegatedTask(
+      id = "m-ans",
+      code = "H7K2",
+      sentChannel = "MAIL",
+      sentAppPackage = "mail",
+      status = TaskStatus.WAITING_REPLY,
+    ).copy(replyText = "รับทราบแล้ว")
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("com.google.android.gm", "Gmail", "ใครก็ได้", "Re: งาน [H7K2]", baseTime),
+        listOf(mailAnswered),
+      ),
+    )
+
+    val mailAccepted = delegatedTask(
+      id = "m-acc",
+      code = "H7K2",
+      sentChannel = "MAIL",
+      sentAppPackage = "mail",
+      status = TaskStatus.ACCEPTED,
+    )
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("com.google.android.gm", "Gmail", "ใครก็ได้", "Re: งาน #H7K2", baseTime),
+        listOf(mailAccepted),
+      ),
+    )
+  }
+
+  @Test fun shareAndNoPackageRejectAmbiguousOrEqualCandidatesWhileCodeMatchesAnyKnownApp() {
+    val share1 = delegatedTask(
+      id = "s1",
+      assignee = "บี",
+      code = "A2B3",
+      sentChannel = "LINE",
+      sentAppPackage = "share",
+      sentUtcMs = baseTime - 10_000L,
+    )
+    val share2 = delegatedTask(
+      id = "s2",
+      assignee = "บี",
+      code = "C4D5",
+      sentChannel = "LINE",
+      sentAppPackage = "share",
+      sentUtcMs = baseTime - 5_000L,
+    )
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("jp.naver.line.android", "LINE", "บี", "ได้ค่ะ", baseTime),
+        listOf(share1, share2),
+      ),
+    )
+
+    val noPkg1 = delegatedTask(
+      id = "n1",
+      assignee = "บี",
+      code = "E6F7",
+      sentChannel = "LINE",
+      sentAppPackage = null,
+      sentUtcMs = baseTime - 10_000L,
+    )
+    val noPkg2 = delegatedTask(
+      id = "n2",
+      assignee = "บี",
+      code = "G8H9",
+      sentChannel = "LINE",
+      sentAppPackage = null,
+      sentUtcMs = baseTime - 5_000L,
+    )
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("com.facebook.orca", "Messenger", "บี", "ได้ค่ะ", baseTime),
+        listOf(noPkg1, noPkg2),
+      ),
+    )
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("com.facebook.orca", "Messenger", "บี (ร้านป้าย)", "ได้ค่ะ", baseTime),
+        listOf(noPkg1),
+      ),
+    )
+
+    // Two known-app tasks fitting equally (same priority & sentUtcMs) -> do not guess
+    val line1 = delegatedTask(
+      id = "l1",
+      assignee = "บี",
+      code = "J2K3",
+      sentChannel = "LINE",
+      sentAppPackage = "jp.naver.line.android",
+      sentUtcMs = baseTime - 5_000L,
+    )
+    val line2 = delegatedTask(
+      id = "l2",
+      assignee = "บี",
+      code = "L4M5",
+      sentChannel = "LINE",
+      sentAppPackage = "jp.naver.line.android",
+      sentUtcMs = baseTime - 5_000L,
+    )
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("jp.naver.line.android", "LINE", "บี", "ได้ค่ะ", baseTime),
+        listOf(line1, line2),
+      ),
+    )
+
+    // #code on share still matches from any known chat app
+    val codeMatch = TaskMessageMatcher.match(
+      TaskNotificationInput("com.whatsapp", "WhatsApp", "ใครก็ได้", "โอเค #A2B3", baseTime),
+      listOf(share1, share2),
+    )
+    assertEquals("s1", assertIs<TaskMatchOutput.ReplyMatched>(codeMatch).taskId)
+  }
+
+  @Test fun personMatchesRejectsPlainSpaceAndKeepsExplicitDelimitersForKnownEqualPackage() {
+    val lineTask = delegatedTask(
+      id = "t-line",
+      assignee = "บี",
+      sentChannel = "LINE",
+      sentAppPackage = "jp.naver.line.android",
+    )
+
+    // Plain space is no longer a suffix delimiter: "บี สมชาย" != "บี"
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("jp.naver.line.android", "LINE", "บี สมชาย", "รับทราบค่ะ", baseTime),
+        listOf(lineTask),
+      ),
+    )
+
+    // Explicit delimiters (with or without leading space) match when app package is known and equal
+    for (sender in listOf(
+      "บี (ร้านป้าย)",
+      "บี(ร้านป้าย)",
+      "บี [ฝ่ายขาย]",
+      "บี · ฝ่ายขาย",
+      "บี: ฝ่ายขาย",
+      "บี / ฝ่ายขาย",
+      "บี - ฝ่ายขาย",
+      "บี-ฝ่ายขาย",
+    )) {
+      val matched = TaskMessageMatcher.match(
+        TaskNotificationInput("jp.naver.line.android", "LINE", sender, "รับทราบค่ะ", baseTime),
+        listOf(lineTask),
+      )
+      assertEquals("t-line", assertIs<TaskMatchOutput.ReplyMatched>(matched).taskId, sender)
+    }
+
+    // Wrong app package still rejected
+    assertEquals(
+      TaskMatchOutput.Ignored,
+      TaskMessageMatcher.match(
+        TaskNotificationInput("com.facebook.orca", "Messenger", "บี (ร้านป้าย)", "รับทราบค่ะ", baseTime),
+        listOf(lineTask),
+      ),
+    )
   }
 
   @Test fun mailPackagesAreIgnoredEvenWithMatchingCodeOrAssignee() {

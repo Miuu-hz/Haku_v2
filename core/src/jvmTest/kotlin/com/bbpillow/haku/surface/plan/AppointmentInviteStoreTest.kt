@@ -110,4 +110,23 @@ class AppointmentInviteStoreTest {
     assertNull(store.emailFor("task-mail"))
     assertNull(store.emailFor("task-legacy"))
   }
+
+  @Test fun allReturnsAllLinksWithEmailAndClearEmptiesIt() {
+    val store = AppointmentInviteStore(openDb())
+    assertTrue(store.all().isEmpty())
+
+    store.add("event-1", "task-a", "alice@example.com")
+    store.add("event-2", "task-b", null)
+
+    assertEquals(
+      listOf(
+        AppointmentInviteRecord("event-1", "task-a", "alice@example.com"),
+        AppointmentInviteRecord("event-2", "task-b", null),
+      ),
+      store.all(),
+    )
+
+    store.clear()
+    assertTrue(store.all().isEmpty())
+  }
 }

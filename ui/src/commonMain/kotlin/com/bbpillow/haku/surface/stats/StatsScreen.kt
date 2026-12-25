@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.capture.stats.PLUS_FOR_SALE
 import com.bbpillow.haku.capture.stats.PeriodKind
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
@@ -59,7 +60,7 @@ fun StatsScreen(
     item { PeriodSegments(state, onSelect) }
     val lines = state.lines
     if (lines == null) {
-      item { LockedBoard(onOpenPlus) }
+      if (PLUS_FOR_SALE) item { LockedBoard(onOpenPlus) }
       extra?.let { item { it() } }
       return@LazyColumn
     }
@@ -92,7 +93,7 @@ fun StatsScreen(
         }
       }
     }
-    if (state.comparisonLocked) {
+    if (PLUS_FOR_SALE && state.comparisonLocked) {
       item {
         CapsuleButton("เทียบกับ${state.previousLabel}ใน Haku Plus", onOpenPlus, outline = true)
       }
@@ -121,7 +122,7 @@ private fun PeriodSegments(state: StatsUiState, onSelect: (PeriodKind) -> Unit) 
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(tab.label, style = MaterialTheme.typography.labelLarge, color = if (selected) HakuColors.Ink else HakuColors.Muted)
-        if (tab.locked) {
+        if (PLUS_FOR_SALE && tab.locked) {
           Icon(HakuIcons.Lock, contentDescription = "ต้องใช้ Haku Plus", tint = HakuColors.Muted, modifier = Modifier.padding(start = 4.dp).size(14.dp))
         }
       }

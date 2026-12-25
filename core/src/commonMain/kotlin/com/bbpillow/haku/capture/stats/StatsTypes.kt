@@ -10,6 +10,9 @@ import com.bbpillow.haku.capture.diary.PlaceRef
 /** Subscription tier (doc 01 section 9.2, P9.4). Only FREE and PLUS matter to statistics; the free tier never loses data, only views. */
 enum class Plan { FREE, PLUS }
 
+/** Owner decision 2026-12-25: every feature is free until the owner starts charging; flip to true to bring the locks and Plus entry points back. */
+const val PLUS_FOR_SALE = false
+
 /** What statistics can show. Which plan gets which is decided once, in [allows]. */
 enum class StatsFeature { WEEK_SUMMARY, MONTH_SUMMARY, YEAR_SUMMARY, PERIOD_COMPARISON }
 
@@ -18,11 +21,13 @@ interface Entitlements {
   val plan: Plan
 }
 
-/** P2.8 gating. The plan does not say: free = this week's own numbers, no history and no comparison; PLUS = everything. */
-fun Entitlements.allows(feature: StatsFeature): Boolean = when (feature) {
-  StatsFeature.WEEK_SUMMARY -> true
-  StatsFeature.MONTH_SUMMARY, StatsFeature.YEAR_SUMMARY, StatsFeature.PERIOD_COMPARISON -> plan == Plan.PLUS
-}
+/** P2.8 gating. Every feature is allowed while [PLUS_FOR_SALE] is false; otherwise free = this week's own numbers, no history and no comparison; PLUS = everything. */
+fun Entitlements.allows(feature: StatsFeature): Boolean =
+  if (!PLUS_FOR_SALE) true
+  else when (feature) {
+    StatsFeature.WEEK_SUMMARY -> true
+    StatsFeature.MONTH_SUMMARY, StatsFeature.YEAR_SUMMARY, StatsFeature.PERIOD_COMPARISON -> plan == Plan.PLUS
+  }
 
 enum class PeriodKind(val feature: StatsFeature) {
   WEEK(StatsFeature.WEEK_SUMMARY),

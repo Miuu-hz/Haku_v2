@@ -20,6 +20,9 @@ data class ToolSource(val key: String, val service: String, val fetchedUtcMs: Lo
 interface ToolMemoryRepository {
   fun find(key: String): ToolResultRecord?
 
+  /** Every kept result, newest first (export). */
+  fun all(): List<ToolResultRecord>
+
   /** Replaces any record with the same key. */
   fun put(record: ToolResultRecord)
 

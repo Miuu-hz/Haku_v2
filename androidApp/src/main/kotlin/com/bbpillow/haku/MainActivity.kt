@@ -217,7 +217,7 @@ class MainActivity : FragmentActivity() {
 
     /** Tap on a daily brief: the chat where Haku speaks first. The kind is only for counting opens. */
     fun briefIntent(context: Context, kind: BriefKind): Intent =
-      chatIntent(context, ChatHistoryStore.PROACTIVE_PREP_SESSION_ID).putExtra(EXTRA_BRIEF_KIND, kind.name)
+      chatIntent(context, ChatHistoryStore.MAIN_SESSION_ID).putExtra(EXTRA_BRIEF_KIND, kind.name)
 
     /** PC-connect notification tap: brings up [MainActivity] and routes to Settings -> เชื่อมคอม. */
     fun pcConnectIntent(context: Context): Intent = Intent(context, MainActivity::class.java)

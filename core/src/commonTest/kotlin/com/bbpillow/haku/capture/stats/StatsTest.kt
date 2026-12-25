@@ -11,6 +11,7 @@ import com.bbpillow.haku.capture.diary.DiaryStyle
 import com.bbpillow.haku.capture.diary.EndingParticle
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -171,15 +172,20 @@ internal class StatsSummarizerTest {
 
   @Test fun freeSeesThisWeekOnlyWithoutComparison() {
     val out = ready(StatsSummarizer(entitled(Plan.FREE)).summarize(weekInput(), monthData()))
-    assertNull(out.previous)
-    assertTrue(out.insights.isEmpty())
+    assertNotNull(out.previous)
+    assertEquals(7, out.previous!!.coveredDays)
     assertEquals("สัปดาห์นี้ มีข้อมูล 7 จาก 7 วัน", out.lines.first())
   }
 
   @Test fun freeIsLockedOutOfMonthAndYear() {
+    assertFalse(PLUS_FOR_SALE)
     val s = StatsSummarizer(entitled(Plan.FREE))
-    assertEquals(StatsResult.Locked(StatsFeature.MONTH_SUMMARY), s.summarize(monthInput, monthData()))
-    assertEquals(StatsResult.Locked(StatsFeature.YEAR_SUMMARY), s.summarize(monthInput.copy(kind = PeriodKind.YEAR), monthData()))
+    val month = ready(s.summarize(monthInput, monthData()))
+    assertNotNull(month.previous)
+    assertEquals(3, month.insights.size)
+    assertTrue(month.comparisonLines.isNotEmpty())
+    val year = ready(s.summarize(monthInput.copy(kind = PeriodKind.YEAR), monthData()))
+    assertNotNull(year.previous)
   }
 
   @Test fun plusGetsMonthComparisonAndPattern() {
@@ -222,9 +228,9 @@ internal class StatsSummarizerTest {
 
 internal class StatsEntitlementsTest {
   @Test fun freeGetsOnlyTheWeekPlusGetsAll() {
-    assertTrue(entitled(Plan.FREE).allows(StatsFeature.WEEK_SUMMARY))
-    for (f in StatsFeature.entries.filter { it != StatsFeature.WEEK_SUMMARY }) {
-      assertTrue(!entitled(Plan.FREE).allows(f))
+    assertFalse(PLUS_FOR_SALE)
+    for (f in StatsFeature.entries) {
+      assertTrue(entitled(Plan.FREE).allows(f))
       assertTrue(entitled(Plan.PLUS).allows(f))
     }
   }

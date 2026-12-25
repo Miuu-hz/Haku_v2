@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 class AfternoonPrepWiringTest {
   @Test
   fun validChatSessionIdRejectsInvalidAndAcceptsPositiveIds() {
-    assertEquals(ChatHistoryStore.PROACTIVE_PREP_SESSION_ID, MainActivity.validChatSessionId(ChatHistoryStore.PROACTIVE_PREP_SESSION_ID))
+    assertEquals(ChatHistoryStore.MAIN_SESSION_ID, MainActivity.validChatSessionId(ChatHistoryStore.MAIN_SESSION_ID))
     assertEquals(42L, MainActivity.validChatSessionId(42L))
     assertNull(MainActivity.validChatSessionId(0L))
     assertNull(MainActivity.validChatSessionId(-1L))

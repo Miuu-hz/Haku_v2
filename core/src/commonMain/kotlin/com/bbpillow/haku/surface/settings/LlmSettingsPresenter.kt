@@ -53,8 +53,8 @@ object LlmSettingsPresenter {
 
   // RAM is what Gemma 4 E2B on GPU reached on a Fold5, 2026-11-04. 32K was not measured, so it states no number.
   private fun contextNote(tokens: Int): String = when {
-    tokens < LlmDefaults.AGENT_MIN_CONTEXT && tokens <= 2048 -> "เบาสุด โหมดเอเจนต์ต้องการ 8K ขึ้นไป · แรมราว 2.1 GB"
-    tokens < LlmDefaults.AGENT_MIN_CONTEXT -> "โหมดทั่วไปลื่น โหมดเอเจนต์ต้องการ 8K ขึ้นไป · แรมราว 2.3 GB"
+    tokens < LlmDefaults.AGENT_MIN_CONTEXT && tokens <= 2048 -> "เบาสุด การเลือกเครื่องมือเองต้องการ 8K ขึ้นไป · แรมราว 2.1 GB"
+    tokens < LlmDefaults.AGENT_MIN_CONTEXT -> "คุยทั่วไปลื่น การเลือกเครื่องมือเองต้องการ 8K ขึ้นไป · แรมราว 2.3 GB"
     tokens <= 8192 -> "ใช้ได้ทุกโหมด · แรมราว 2.8 GB"
     tokens <= 16384 -> "ข้อความยาวได้มากขึ้น ข้อความยาวเริ่มตอบช้าลง · แรมราว 4 GB"
     else -> "สูงสุด เครื่องอาจโหลดไม่ขึ้น ถ้าไม่พอจะถอยลงขั้นเองและแจ้งให้ทราบ"

@@ -32,6 +32,7 @@ import com.bbpillow.haku.thinking.prep.TomorrowPrepInput
 import com.bbpillow.haku.thinking.prep.TomorrowPrepSelector
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -136,6 +137,7 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         chatHistory.appendProactive(atMs = now, answer = answer, refs = emptyList())
         briefMetrics.increment(kind, BriefMetric.GENERATED)
       }
+      graph.mainChatVersion.update { it + 1 }
       markPosted(prefs, kind, dueDay, today) // as soon as it is in the chat: a second run must not repeat it there
       if (!BriefNotifier.post(context, kind, notice)) return "notifications off".also(::log)
       graph.io { briefMetrics.increment(kind, BriefMetric.POSTED) }
@@ -209,6 +211,7 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         )
         briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.GENERATED)
       }
+      graph.mainChatVersion.update { it + 1 }
       markPosted(prefs, BriefKind.AFTERNOON, dueDay, today) // the chat also holds the other briefs, so its turns cannot tell
       if (!BriefNotifier.postAfternoon(context, output.title, body)) {
         return "notifications off".also(::log)
