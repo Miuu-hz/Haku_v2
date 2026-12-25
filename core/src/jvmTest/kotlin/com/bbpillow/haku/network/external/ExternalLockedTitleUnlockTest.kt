@@ -8,6 +8,7 @@ import com.bbpillow.haku.page.PageKind
 import com.bbpillow.haku.page.PageRecord
 import com.bbpillow.haku.page.attachment.AttachmentMeta
 import com.bbpillow.haku.page.attachment.SaveResult
+import com.bbpillow.haku.page.summary.LayeredSummaries
 import com.bbpillow.haku.page.summary.SummaryMeta
 import com.bbpillow.haku.page.summary.SummarySource
 import com.bbpillow.haku.page.summary.SummaryStatus
@@ -445,29 +446,73 @@ class ExternalLockedTitleUnlockTest {
     assertNull(store.activeGrant(chatConnA, "all", rig.now, ExternalGrantRecord.SCOPE_READ))
   }
 
-  @Test fun desktopLinkIsUnchangedRegardlessOfLockedTitlesSwitch() {
+  @Test fun desktopLinkFollowsTheLockedTitlesSwitch() {
     val prompts = mutableListOf<ExternalConsentPromptOutput>()
     val g = setupWorkspace { prompts += it }
-    store.putCloudMemory(CloudMemoryOptions(core = false, daily = false, lockedTitles = true))
     addPageWithBodyAndAttachment("p-locked", "หัวข้อลับ", "เนื้อหาลับ")
+    store.putGrant(ExternalGrantRecord(desktopId, "all", rig.now + hour, once = false, scope = ExternalGrantRecord.SCOPE_READ))
+    val item = "PAGE|p-locked|page"
+    fun desk(tool: String, args: ExternalToolArgs = ExternalToolArgs()) = g.call(desktopId, tool, args.copy(project = "all"))
 
-    // Desktop cannot call list_locked_titles or request_unlock
-    assertEquals(
-      ExternalOutcome.DENIED,
-      g.call(desktopId, "list_locked_titles", ExternalToolArgs(project = "all")).outcome,
-    )
-    assertEquals(
-      ExternalOutcome.DENIED,
-      g.call(desktopId, "request_unlock", ExternalToolArgs(project = "all", itemId = "PAGE|p-locked|page", reason = "ขออ่าน")).outcome,
-    )
+    // switch off: no title, no way to ask
+    assertFalse("หัวข้อลับ" in desk("list_locked_titles").text)
+    assertEquals(ExternalOutcome.DENIED, desk("request_unlock", ExternalToolArgs(itemId = item, reason = "ขออ่าน")).outcome)
     assertTrue(prompts.isEmpty())
 
-    // Desktop keeps full core/daily scope even when cloud options are off or lockedTitles is on
+    // switch on: title only, then ask, then 30 minutes of reading
+    store.putCloudMemory(CloudMemoryOptions(lockedTitles = true))
+    val listed = desk("list_locked_titles").text
+    assertTrue("หัวข้อลับ" in listed)
+    assertFalse("เนื้อหาลับ" in listed)
+    assertEquals(ExternalOutcome.NOT_FOUND, desk("read_item", ExternalToolArgs(itemId = item)).outcome)
+    assertEquals(ExternalOutcome.NEEDS_CONSENT, desk("request_unlock", ExternalToolArgs(itemId = item, reason = "ขออ่าน")).outcome)
+    assertFalse(prompts.single().cloud)
+    assertTrue(g.allowUnlock(prompts.single().requestId))
+    assertTrue("เนื้อหาลับ" in desk("read_item", ExternalToolArgs(itemId = item)).text)
+    assertTrue(item in desk("check_items", ExternalToolArgs(itemIds = listOf(item))).text)
+    // the desktop's unlock is not the chat's
+    assertFalse("เนื้อหาลับ" in callChat(g, "read_item", ExternalToolArgs(itemId = item)).text)
+    rig.now += thirtyMin
+    assertEquals(ExternalOutcome.NOT_FOUND, desk("read_item", ExternalToolArgs(itemId = item)).outcome)
+    assertFalse(item in desk("check_items", ExternalToolArgs(itemIds = listOf(item))).text)
+
+    // core memory stays visible to the desktop with the chat's switch off
     rig.memory.writeCoreFact(com.bbpillow.haku.memory.CoreFactInput("you", "ข้อเท็จจริงแกน", com.bbpillow.haku.memory.Provenance.USER_TYPED, 100L))
-    store.putGrant(ExternalGrantRecord(desktopId, "all", rig.now + hour, once = false, scope = ExternalGrantRecord.SCOPE_READ))
-    val search = g.call(desktopId, "search", ExternalToolArgs(project = "all", query = "ข้อเท็จจริงแกน"))
-    assertEquals(ExternalOutcome.OK, search.outcome)
-    assertTrue("ข้อเท็จจริงแกน" in search.text)
-    assertFalse("เนื้อหาลับ" in g.call(desktopId, "search", ExternalToolArgs(project = "all", query = "เนื้อหาลับ")).text)
+    assertTrue("ข้อเท็จจริงแกน" in desk("search", ExternalToolArgs(query = "ข้อเท็จจริงแกน")).text)
+  }
+
+  @Test fun lockedSummaryIsSentOnlyWhenAllowedCurrentAndMuchShorterThanThePage() {
+    val g = setupWorkspace()
+    val layered = LayeredSummaries(rig.pages)
+    val summary = "แผนงบโฆษณาไตรมาสแรก 45,000 บาท"
+    fun add(id: String, body: String, hideTitle: Boolean = false) {
+      addPageWithBodyAndAttachment(id, "หน้า $id", body, hideTitle = hideTitle)
+      layered.writePageSummary(id, layered.fingerprintOf(id)!!, summary, 100L) { "sum-$id" }
+    }
+    add("p-long", "รายละเอียดลับ ".repeat(40))
+    add("p-short", "งบ 45000")
+    add("p-hidden", "รายละเอียดลับ ".repeat(40), hideTitle = true)
+    store.putGrant(ExternalGrantRecord(chatConnA, "all", rig.now + hour, once = false, scope = ExternalGrantRecord.SCOPE_READ))
+    fun list() = callChat(g, "list_locked_titles", ExternalToolArgs()).text
+
+    store.putCloudMemory(CloudMemoryOptions(lockedTitles = true))
+    assertFalse("summary" in list())
+    store.putCloudMemory(CloudMemoryOptions(lockedSummaries = true))
+    assertFalse("งบโฆษณา" in list())
+
+    store.putCloudMemory(CloudMemoryOptions(lockedTitles = true, lockedSummaries = true))
+    assertEquals(CloudMemoryOptions(lockedTitles = true, lockedSummaries = true), store.cloudMemory())
+    val text = list()
+    assertEquals(1, Regex("\"summary\"").findAll(text).count())
+    assertTrue("แผนงบโฆษณาไตรมาสแรก •,• บาท" in text)
+    assertTrue("หน้า p-short" in text)
+    assertFalse("p-hidden" in text)
+    assertFalse("รายละเอียดลับ" in text)
+    // titles are searched, summaries are not
+    assertFalse("p-long" in callChat(g, "list_locked_titles", ExternalToolArgs(query = "งบโฆษณา")).text)
+
+    // edited after it was summarised: the old summary no longer leaves
+    addPageWithBodyAndAttachment("p-long", "หน้า p-long", "ข้อความใหม่ ".repeat(40))
+    assertFalse("summary" in list())
   }
 }

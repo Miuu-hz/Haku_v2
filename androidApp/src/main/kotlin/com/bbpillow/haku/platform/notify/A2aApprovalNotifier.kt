@@ -7,13 +7,40 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.bbpillow.haku.MainActivity
 import com.bbpillow.haku.R
 import com.bbpillow.haku.network.external.A2aApprovalKind
-import java.util.Collections
+
+/** A2A prompts still waiting for the owner; each may open the chat by itself once. Times are elapsedRealtime. */
+internal class PendingPrompts(private val timeoutMs: Long) {
+  private val deadlines = HashMap<String, Long>() // 0 = already opened
+
+  @Synchronized
+  fun add(id: String, nowMs: Long) {
+    deadlines.getOrPut(id) { nowMs + timeoutMs }
+  }
+
+  @Synchronized
+  fun remove(id: String) {
+    deadlines.remove(id)
+  }
+
+  /** Forgets everything and returns the ids it held. */
+  @Synchronized
+  fun clear(): List<String> = deadlines.keys.toList().also { deadlines.clear() }
+
+  /** True when an id not taken before is still inside its time; those are taken now. */
+  @Synchronized
+  fun takeDue(nowMs: Long): Boolean {
+    val due = deadlines.filterValues { nowMs < it }.keys
+    due.forEach { deadlines[it] = 0L }
+    return due.isNotEmpty()
+  }
+}
 
 /**
  * High-priority lock-screen-safe wake-up notification for PC workspace edit/write approval requests.
@@ -28,7 +55,7 @@ object A2aApprovalNotifier {
   private const val TAG = "HakuA2aNotify"
   private const val TIMEOUT_MS = 90_000L
 
-  private val activeApprovalIds: MutableSet<String> = Collections.synchronizedSet(HashSet())
+  internal val pending = PendingPrompts(TIMEOUT_MS)
 
   @SuppressLint("MissingPermission") // checked in canPost
   fun show(
@@ -38,6 +65,7 @@ object A2aApprovalNotifier {
     workspaceName: String? = null,
     kind: A2aApprovalKind? = null,
   ): Boolean {
+    pending.add(approvalId, SystemClock.elapsedRealtime()) // before the check: without a notification, opening the app still shows it
     if (!canPost(context)) {
       Log.w(TAG, "approval notification not shown: notifications not permitted or channel muted")
       return false
@@ -72,23 +100,19 @@ object A2aApprovalNotifier {
       .setGroup("a2a_approval:$approvalId")
       .build()
 
-    activeApprovalIds.add(approvalId)
     NotificationManagerCompat.from(context).notify(approvalId, NOTIFICATION_ID, notification)
     return true
   }
 
   fun cancel(context: Context, approvalId: String) {
     if (approvalId.isBlank()) return
-    activeApprovalIds.remove(approvalId)
+    pending.remove(approvalId)
     NotificationManagerCompat.from(context).cancel(approvalId, NOTIFICATION_ID)
   }
 
   fun cancelAll(context: Context) {
     val nmCompat = NotificationManagerCompat.from(context)
-    val snapshot = synchronized(activeApprovalIds) {
-      activeApprovalIds.toList().also { activeApprovalIds.clear() }
-    }
-    for (id in snapshot) {
+    for (id in pending.clear()) {
       nmCompat.cancel(id, NOTIFICATION_ID)
     }
     val nm = context.getSystemService(NotificationManager::class.java)

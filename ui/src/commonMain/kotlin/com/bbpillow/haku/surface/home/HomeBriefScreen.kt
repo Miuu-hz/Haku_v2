@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.capture.stats.PLUS_FOR_SALE
 import com.bbpillow.haku.surface.components.AccentRow
 import com.bbpillow.haku.surface.components.BarSegment
 import com.bbpillow.haku.surface.components.CapsuleButton
@@ -55,6 +56,7 @@ import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.ImportanceFlag
 import com.bbpillow.haku.surface.components.StackedBar
 import com.bbpillow.haku.surface.components.StatusChip
+import com.bbpillow.haku.surface.tasks.AiTaskBadge
 import com.bbpillow.haku.surface.tasks.FlatTaskRow
 import com.bbpillow.haku.surface.tasks.TaskDueText
 import com.bbpillow.haku.surface.tasks.TaskStatusBadge
@@ -196,7 +198,9 @@ private fun HomePageMenu(onOpenStats: () -> Unit, onOpenPlus: () -> Unit) {
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
       DropdownMenuItem(text = { Text("สถิติสัปดาห์นี้") }, onClick = { open = false; onOpenStats() })
-      DropdownMenuItem(text = { Text("เทียบกับสัปดาห์ก่อน · Haku Plus") }, onClick = { open = false; onOpenPlus() })
+      if (PLUS_FOR_SALE) {
+        DropdownMenuItem(text = { Text("เทียบกับสัปดาห์ก่อน · Haku Plus") }, onClick = { open = false; onOpenPlus() })
+      }
     }
   }
 }
@@ -361,7 +365,7 @@ private fun TaskViewTab(
 
 // width below this (outer screen about 344dp or narrower) drops ผู้รับ and ความสำคัญ
 private val FULL_TABLE_MIN_WIDTH = 520.dp
-private val StatusColWidth = 96.dp
+private val StatusColWidth = 108.dp
 private val AssigneeColWidth = 72.dp
 private val DueColWidth = 80.dp
 private val ImportanceColWidth = 76.dp
@@ -424,7 +428,12 @@ private fun HomeTopTaskRow(row: FlatTaskRow, full: Boolean, divider: Boolean, on
 /** "ร่าง" (grey: the user's own unsent task; violet is only Haku speaking) for a delegated task never sent, else the same badge the task table uses. */
 @Composable
 private fun RowStatusChip(row: FlatTaskRow) {
-  if (row.isDraft) StatusChip("ร่าง", SemanticTone.GREY) else TaskStatusBadge(row.status, row.isOverdue)
+  val aiRunning = row.aiRunning
+  when {
+    aiRunning != null -> AiTaskBadge(aiRunning)
+    row.isDraft -> StatusChip("ร่าง", SemanticTone.GREY)
+    else -> TaskStatusBadge(row.status, row.isOverdue)
+  }
 }
 
 @Composable

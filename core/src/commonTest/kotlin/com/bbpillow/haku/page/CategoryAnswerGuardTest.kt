@@ -26,13 +26,13 @@ class CategoryAnswerGuardTest {
     assertEquals("ราคา 1000 บาท [1]", stripped.text)
   }
 
-  @Test fun garbledCommaAndDigitCountsAreFlaggedWithWarningPrepended() {
+  @Test fun garbledCommaAndDigitCountsAreReplacedByTheWarning() {
     val c = ctx("[1] ราคา 1,000 บาท")
     for (bad in listOf("ราคา 1,00 บาท [1]", "ราคา 100 บาท [1]", "ราคา 1,0000 บาท [1]")) {
       val out = CategoryAsk.guardAnswer(bad, "ราคาเท่าไร", c)
       assertFalse(out.ok, "expected failure for: $bad")
       assertTrue("invented-number" in out.flaggedReasons, "got ${out.flaggedReasons}")
-      assertEquals("${CategoryAsk.NUMBER_WARNING}\n\n$bad", out.text)
+      assertEquals(CategoryAsk.NUMBER_WARNING, out.text)
     }
   }
 

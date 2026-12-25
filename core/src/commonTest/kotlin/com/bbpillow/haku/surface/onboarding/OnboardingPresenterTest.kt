@@ -186,4 +186,15 @@ class OnboardingPresenterTest {
     store.save(ProfileRecord(model = ActiveModel.None, onboarded = true))
     assertEquals(ActiveModel.None, store.load().model)
   }
+
+  @Test fun permissionsMatchActualCalendarRangeAndAvoidAbsoluteLocalOnlyClaims() {
+    val byKind = OnboardingPresenter.PERMISSIONS.associateBy { it.kind }
+    val cal = byKind.getValue(PermissionKind.CALENDAR)
+    assertFalse("อ่านนัดเมื่อวานถึงพรุ่งนี้อย่างเดียว" in cal.reason)
+    assertTrue("15" in cal.reason)
+    for (item in OnboardingPresenter.PERMISSIONS) {
+      assertFalse("ไม่ออกจากเครื่อง" in item.reason, "${item.kind}: ${item.reason}")
+      assertFalse("ไม่ส่งขึ้น cloud" in item.reason, "${item.kind}: ${item.reason}")
+    }
+  }
 }

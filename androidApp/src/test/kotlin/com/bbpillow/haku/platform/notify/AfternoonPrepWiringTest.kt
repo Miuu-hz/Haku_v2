@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 class AfternoonPrepWiringTest {
   @Test
   fun validChatSessionIdRejectsInvalidAndAcceptsPositiveIds() {
-    assertEquals(ChatHistoryStore.PROACTIVE_PREP_SESSION_ID, MainActivity.validChatSessionId(ChatHistoryStore.PROACTIVE_PREP_SESSION_ID))
+    assertEquals(ChatHistoryStore.MAIN_SESSION_ID, MainActivity.validChatSessionId(ChatHistoryStore.MAIN_SESSION_ID))
     assertEquals(42L, MainActivity.validChatSessionId(42L))
     assertNull(MainActivity.validChatSessionId(0L))
     assertNull(MainActivity.validChatSessionId(-1L))
@@ -76,15 +76,6 @@ class AfternoonPrepWiringTest {
     assertEquals(from, mapped[1].startUtcMs)
     assertEquals(from + 86_400_000L, mapped[1].endUtcMs)
     assertTrue(mapped[1].allDay)
-  }
-
-  @Test
-  fun briefWorkerShouldSkipAfternoonRespectsPrefsDbGuardAndForce() {
-    assertFalse(BriefWorker.shouldSkipAfternoon(postedDayInPrefs = null, dueDay = "2026-12-19", hasTurnToday = false, force = false))
-    assertFalse(BriefWorker.shouldSkipAfternoon(postedDayInPrefs = "2026-12-18", dueDay = "2026-12-19", hasTurnToday = false, force = false))
-    assertTrue(BriefWorker.shouldSkipAfternoon(postedDayInPrefs = "2026-12-19", dueDay = "2026-12-19", hasTurnToday = false, force = false))
-    assertTrue(BriefWorker.shouldSkipAfternoon(postedDayInPrefs = null, dueDay = "2026-12-19", hasTurnToday = true, force = false))
-    assertFalse(BriefWorker.shouldSkipAfternoon(postedDayInPrefs = "2026-12-19", dueDay = "2026-12-19", hasTurnToday = true, force = true))
   }
 
   @Test

@@ -90,4 +90,25 @@ class AppointmentNoteStoreTest {
     assertNull(pageStore.page("page-meeting"))
     assertTrue(pageStore.pages(null).isEmpty())
   }
+
+  @Test fun allReturnsAllLinksAndClearEmptiesIt() {
+    val store = AppointmentNoteStore(openDb())
+    assertTrue(store.all().isEmpty())
+
+    store.link("event-1", "page-1")
+    store.link("event-2", "page-2")
+    assertEquals(
+      listOf(
+        AppointmentNoteRecord("event-1", "page-1"),
+        AppointmentNoteRecord("event-2", "page-2"),
+      ),
+      store.all(),
+    )
+
+    store.unlink("event-1")
+    assertEquals(listOf(AppointmentNoteRecord("event-2", "page-2")), store.all())
+
+    store.clear()
+    assertTrue(store.all().isEmpty())
+  }
 }

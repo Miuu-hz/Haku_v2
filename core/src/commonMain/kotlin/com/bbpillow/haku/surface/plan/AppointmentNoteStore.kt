@@ -3,9 +3,13 @@ package com.bbpillow.haku.surface.plan
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 
+/** One link between a device-calendar appointment key and its MEETING note page. */
+data class AppointmentNoteRecord(val eventKey: String, val pageId: String)
+
 /** SQL lives in [AppointmentNoteStore]; [clear] is called by ForgetEverything. */
 interface AppointmentNoteRepository {
   fun pageIdFor(eventKey: String): String?
+  fun all(): List<AppointmentNoteRecord>
   fun link(eventKey: String, pageId: String)
   fun unlink(eventKey: String)
   fun clear()
@@ -30,6 +34,15 @@ class AppointmentNoteStore(private val db: SQLiteConnection) : AppointmentNoteRe
     db.prepare("SELECT page_id FROM appointment_notes WHERE event_key = ? LIMIT 1").use { st ->
       st.bindText(1, eventKey)
       if (st.step()) st.getText(0).takeIf { it.isNotBlank() } else null
+    }
+
+  override fun all(): List<AppointmentNoteRecord> =
+    db.prepare("SELECT event_key, page_id FROM appointment_notes ORDER BY rowid ASC").use { st ->
+      buildList {
+        while (st.step()) {
+          add(AppointmentNoteRecord(st.getText(0), st.getText(1)))
+        }
+      }
     }
 
   override fun link(eventKey: String, pageId: String) {

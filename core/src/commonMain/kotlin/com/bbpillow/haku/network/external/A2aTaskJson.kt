@@ -18,6 +18,7 @@ object A2aTaskJson {
     append(",\"project\":").append(ExternalJson.quote(cleanProject))
     append(",\"mode\":").append(ExternalJson.quote(input.mode.wire))
     append(",\"prompt\":").append(ExternalJson.quote(cleanPrompt))
+    input.continueTaskId?.let { append(",\"continueTaskId\":").append(ExternalJson.quote(it)) }
     val att = input.attachment
     if (att != null) {
       append(",\"attachment\":{")

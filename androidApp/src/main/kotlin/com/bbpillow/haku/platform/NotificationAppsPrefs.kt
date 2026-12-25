@@ -14,6 +14,11 @@ class NotificationAppsPrefs(context: Context) : NotificationAppsRepository {
     prefs.edit().putStringSet(ENABLED, next).apply()
   }
 
+  /** Forget everything: no app is read again until the user turns it on. */
+  fun clear() {
+    prefs.edit().clear().apply()
+  }
+
   private companion object {
     const val ENABLED = "enabled"
   }

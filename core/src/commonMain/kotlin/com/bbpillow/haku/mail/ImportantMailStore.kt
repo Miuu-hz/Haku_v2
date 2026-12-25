@@ -26,7 +26,7 @@ interface ImportantMailRepository {
   fun active(nowUtcMs: Long): List<ImportantMailRecord>
   fun ofDay(startUtcMs: Long, endUtcMs: Long): List<ImportantMailRecord>
   fun unclassified(limit: Int): List<ImportantMailRecord>
-  /** Every row still stored, dismissed and expired ones too, oldest first: for the user's own export. */
+  /** Every non-dismissed row still stored (including expired ones), oldest first: for the user's own export. */
   fun all(): List<ImportantMailRecord>
   fun setCategories(byId: Map<String, MailCategory>)
   fun dismiss(id: String)
@@ -42,6 +42,7 @@ interface ImportantMailRepository {
  */
 class ImportantMailStore(private val db: SQLiteConnection) : ImportantMailRepository {
   init {
+    db.execSQL("PRAGMA secure_delete=ON")
     db.execSQL(
       "CREATE TABLE IF NOT EXISTS important_mails(" +
         "id TEXT PRIMARY KEY, " +
@@ -60,6 +61,10 @@ class ImportantMailStore(private val db: SQLiteConnection) : ImportantMailReposi
     )
     db.execSQL("CREATE INDEX IF NOT EXISTS idx_important_mails_expires ON important_mails(expires_ms)")
     db.execSQL("CREATE INDEX IF NOT EXISTS idx_important_mails_captured ON important_mails(captured_ms DESC)")
+    db.execSQL(
+      "UPDATE important_mails SET sender = '', subject = '', preview = '', due_day = NULL " +
+        "WHERE dismissed != 0 AND (sender != '' OR subject != '' OR preview != '' OR due_day IS NOT NULL)",
+    )
   }
 
   override fun put(record: ImportantMailRecord): Boolean = inTransaction {
@@ -146,7 +151,7 @@ class ImportantMailStore(private val db: SQLiteConnection) : ImportantMailReposi
   }
 
   override fun all(): List<ImportantMailRecord> =
-    query("SELECT $COLUMNS FROM important_mails ORDER BY captured_ms, id", emptyList(), ::mapRow)
+    query("SELECT $COLUMNS FROM important_mails WHERE dismissed = 0 ORDER BY captured_ms, id", emptyList(), ::mapRow)
 
   override fun setCategories(byId: Map<String, MailCategory>) {
     if (byId.isEmpty()) return
@@ -161,7 +166,10 @@ class ImportantMailStore(private val db: SQLiteConnection) : ImportantMailReposi
   }
 
   override fun dismiss(id: String) = inTransaction {
-    exec("UPDATE important_mails SET dismissed = 1 WHERE id = ?", listOf(id))
+    exec(
+      "UPDATE important_mails SET dismissed = 1, sender = '', subject = '', preview = '', due_day = NULL WHERE id = ?",
+      listOf(id),
+    )
   }
 
   override fun purgeExpired(nowUtcMs: Long): Int = inTransaction {

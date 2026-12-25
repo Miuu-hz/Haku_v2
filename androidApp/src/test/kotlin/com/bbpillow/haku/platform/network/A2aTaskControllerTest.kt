@@ -36,6 +36,21 @@ class A2aTaskControllerTest {
   }
 
   @Test
+  fun aForgottenEarlierTaskGivesTheFixedMessageWhateverThePcSays() = runBlocking {
+    val controller = A2aTaskController(
+      sendRpc = {
+        val reply = """{"v":1,"ok":false,"error":{"code":"continue_not_found","message":"no such task"}}"""
+        PcLinkTaskRpcResult.Ok(reply.toByteArray(Charsets.UTF_8))
+      },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      mainDispatcher = testMainDispatcher,
+    )
+    assertNull(controller.startTask(A2aTaskStartInput(clientTaskId = "c-1", prompt = "ต่อ", continueTaskId = "a".repeat(32))))
+    assertEquals(A2aTaskController.MSG_CONTINUE_NOT_FOUND, controller.state.value.error)
+  }
+
+  @Test
   fun clearDuringInFlightReplyDropsReply() = runBlocking {
     val store = A2aTaskStateStore()
     val rpcEntered = CompletableDeferred<Unit>()
@@ -294,6 +309,28 @@ class A2aTaskControllerTest {
     releaseCheck.complete(Unit)
     first.join()
     assertEquals(1, rpcCalls.get())
+  }
+
+  @Test
+  fun aBookedJobKeepsItsOwnAttachmentAndTheUsersDraftPage() = runBlocking {
+    val draft = A2aPageAttachmentOutput.Ready("page-1", A2aTaskAttachmentInput(title = "หน้าในหน้า A2A", text = "DRAFTmk"))
+    var body = ""
+    val controller = A2aTaskController(
+      sendRpc = { body = String(it, Charsets.UTF_8); PcLinkTaskRpcResult.Ok(taskResponseJson("t-1", "queued").toByteArray(Charsets.UTF_8)) },
+      hasActiveSession = { true },
+      isConnectionEnabled = { true },
+      preparePageAttachment = { draft },
+      mainDispatcher = testMainDispatcher,
+    )
+    controller.setDraftAttachment(draft)
+    withContext(testMainDispatcher) {}
+    controller.startTask(
+      A2aTaskStartInput(clientTaskId = "job", prompt = "งาน", attachment = A2aTaskAttachmentInput(text = "JOBmk")),
+      attachmentFromDraft = false,
+    )
+    assertTrue("JOBmk" in body && "DRAFTmk" !in body)
+    assertNotNull(controller.state.value.draftAttachment)
+    Unit
   }
 
   @Test

@@ -29,6 +29,7 @@ import com.bbpillow.haku.thinking.prep.SuggestionSnoozeRepository
 import com.bbpillow.haku.thinking.summary.EveningSummaryRepository
 import com.bbpillow.haku.capture.EventMarkRepository
 import com.bbpillow.haku.goal.GoalRepository
+import com.bbpillow.haku.job.AiJobRepository
 import com.bbpillow.haku.mail.ImportantMailRepository
 import com.bbpillow.haku.page.PageRepository
 import com.bbpillow.haku.page.chunk.PageChunkRepository
@@ -38,7 +39,7 @@ import com.bbpillow.haku.security.backup.RecoveryCodeRepository
  * "Forget everything" (PDPA s.33). Order matters: capture events go first (tombstoned, so a calendar re-read cannot
  * refill them), then what was generated from them (places, ledger, summaries), then the memory files and index.
  * The onboarding profile keeps its choices (particle, address, model, lock) so the app still works, but the nickname
- * is personal data and is erased; the brief, quiet-hour and muted-kind settings go back to their defaults. The dreams level (reports and Dream's ledger day) goes with memory.deleteAll().
+ * is personal data and is erased; all daily brief switches (morning, afternoon, evening) are turned off and the brief, quiet-hour and muted-kind settings go back to their defaults. The dreams level (reports and Dream's ledger day) goes with memory.deleteAll().
  * The connection log (E3) goes too: its rows say when the user used the app. Pending offers, tasks, and block pages (pages, blocks, categories) are cleared too.
  * The memory is last because it compacts the database file.
  * Runs on the capture thread like every store call.
@@ -97,6 +98,8 @@ class ForgetEverything(
   private val appointmentNotes: AppointmentNoteRepository? = null,
   /** Important mails caught from mail notifications; null only in older tests. */
   private val importantMails: ImportantMailRepository? = null,
+  /** Work booked for a big AI; null only in older tests. */
+  private val aiJobs: AiJobRepository? = null,
 ) {
   /** Returns how many capture events were erased. */
   fun run(): Int {
@@ -130,10 +133,14 @@ class ForgetEverything(
     appointmentInvites?.clear()
     appointmentNotes?.clear()
     importantMails?.clear()
+    aiJobs?.clear()
     memory.deleteAll() // last: it ends by compacting the database, which erases the rows every store above just freed
     val p = profile.load()
     val cleared = p.copy(
       style = p.style.copy(nickname = ""),
+      morningBriefOn = false,
+      afternoonBriefOn = false,
+      eveningBriefOn = false,
       briefMaxPerDay = ProfileRecord.DEFAULT_BRIEF_MAX_PER_DAY,
       quietFromMinute = null,
       quietToMinute = null,

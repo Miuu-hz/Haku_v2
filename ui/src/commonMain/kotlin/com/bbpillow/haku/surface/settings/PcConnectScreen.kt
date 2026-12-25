@@ -317,9 +317,16 @@ private fun AiChatSeeCard(options: CloudMemoryOptions, onChange: (CloudMemoryOpt
       ) { onChange(options.copy(daily = it)) }
       SeeRow(
         "ชื่อหน้าที่ล็อก",
-        "AI เห็นแค่ชื่อ ไม่เห็นเนื้อหา และขอเปิดได้ทีละหน้า 30 นาที",
+        "AI เห็นแค่ชื่อ ไม่เห็นเนื้อหา และขอเปิดได้ทีละหน้า 30 นาที · ใช้กับ AI บนคอมที่เชื่อมไว้ด้วย",
         options.lockedTitles,
       ) { onChange(options.copy(lockedTitles = it)) }
+      if (options.lockedTitles) {
+        SeeRow(
+          "สรุปสั้นของหน้าที่ล็อก",
+          "ส่งสรุป 1-3 ประโยคที่ Haku เขียนในเครื่องไปพร้อมชื่อ ตัวเลขถูกปิดไว้ · หน้าที่สั้นมากหรือซ่อนหัวข้อไว้จะไม่ส่งสรุป",
+          options.lockedSummaries,
+        ) { onChange(options.copy(lockedSummaries = it)) }
+      }
     }
   }
 }
@@ -845,6 +852,10 @@ private fun String.thaiToolLabel(): String = when (this) {
   ExternalTool.EDIT_PAGE.toolName -> "แก้ไขหน้าบันทึก"
   ExternalTool.LIST_LOCKED_TITLES.toolName -> "ดูชื่อหน้าที่ล็อก"
   ExternalTool.REQUEST_UNLOCK.toolName -> "ขอเปิดหน้าที่ล็อก"
+  ExternalTool.CHECK_ITEMS.toolName -> "ตรวจว่าหน้ายังเปิดอยู่"
+  ExternalTool.LIST_JOBS.toolName -> "ดูงานที่จองไว้"
+  ExternalTool.TAKE_JOB.toolName -> "รับงานที่จองไว้"
+  ExternalTool.FINISH_JOB.toolName -> "ส่งผลงานที่จองไว้"
   else -> this
 }
 

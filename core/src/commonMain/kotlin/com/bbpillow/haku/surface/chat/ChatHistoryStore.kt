@@ -86,16 +86,18 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
     }
   }
 
-  /** Saves a finished answer under its chat; a chat is created by its first answer, titled from that question. Blank answers are not saved. Also runs [purge]. */
-  fun append(sessionId: Long, atMs: Long, answer: ChatAnswerOutput, folderId: String = AgentStore.DIARY) {
+  /** Saves a finished answer under its chat; a chat is created by its first answer, titled from that question. Blank answers are not saved. Also runs [purge]. Returns the turn id, or -1. */
+  fun append(sessionId: Long, atMs: Long, answer: ChatAnswerOutput, folderId: String = AgentStore.DIARY): Long {
+    var turnId = -1L
     if (answer.text.isNotBlank()) {
       inTransaction {
         val existingLast = query("SELECT last_at_ms FROM chat_sessions WHERE id = ?", listOf(sessionId)) { it.getLong(0) }.firstOrNull()
         if (existingLast == null) {
-          val title = answer.question.take(TITLE_CHARS)
+          val main = sessionId == MAIN_SESSION_ID
+          val title = if (main) MAIN_TITLE else answer.question.take(TITLE_CHARS)
           exec(
-            "INSERT INTO chat_sessions(id, title, last_at_ms, pinned, folder_id) VALUES(?, ?, ?, 0, ?)",
-            listOf(sessionId, title, atMs, folderId),
+            "INSERT INTO chat_sessions(id, title, last_at_ms, pinned, folder_id) VALUES(?, ?, ?, ?, ?)",
+            listOf(sessionId, title, atMs, if (main) 1L else 0L, folderId),
           )
         } else {
           // Keep the original folder_id on follow-up turns so a session never drifts between folders.
@@ -103,14 +105,15 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
           exec("UPDATE chat_sessions SET last_at_ms = ? WHERE id = ?", listOf(newest, sessionId))
         }
 
-        insertTurn(sessionId, atMs, answer)
+        turnId = insertTurn(sessionId, atMs, answer)
       }
     }
     purge(atMs)
+    return turnId
   }
 
   /**
-   * Appends a proactive brief turn on [PROACTIVE_PREP_SESSION_ID] (pinned so [purge] never removes it) along with its [TurnSourceRef]s.
+   * Appends a proactive brief turn on [MAIN_SESSION_ID] (pinned so [purge] never removes it) along with its [TurnSourceRef]s.
    * Executes [onWrittenInTx] inside the same transaction after inserting refs. Returns the created turn id, or `-1L` when blank.
    */
   fun appendProactive(
@@ -122,17 +125,17 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
     var turnId = -1L
     if (answer.text.isNotBlank()) {
       inTransaction {
-        val existingLast = query("SELECT last_at_ms FROM chat_sessions WHERE id = ?", listOf(PROACTIVE_PREP_SESSION_ID)) { it.getLong(0) }.firstOrNull()
+        val existingLast = query("SELECT last_at_ms FROM chat_sessions WHERE id = ?", listOf(MAIN_SESSION_ID)) { it.getLong(0) }.firstOrNull()
         if (existingLast == null) {
           exec(
             "INSERT INTO chat_sessions(id, title, last_at_ms, pinned, folder_id) VALUES(?, ?, ?, 1, ?)",
-            listOf(PROACTIVE_PREP_SESSION_ID, PROACTIVE_PREP_TITLE, atMs, AgentStore.DIARY),
+            listOf(MAIN_SESSION_ID, MAIN_TITLE, atMs, AgentStore.DIARY),
           )
         } else {
           val newest = maxOf(existingLast, atMs)
-          exec("UPDATE chat_sessions SET last_at_ms = ?, pinned = 1 WHERE id = ?", listOf(newest, PROACTIVE_PREP_SESSION_ID))
+          exec("UPDATE chat_sessions SET last_at_ms = ?, title = ?, pinned = 1 WHERE id = ?", listOf(newest, MAIN_TITLE, MAIN_SESSION_ID))
         }
-        turnId = insertTurn(PROACTIVE_PREP_SESSION_ID, atMs, answer)
+        turnId = insertTurn(MAIN_SESSION_ID, atMs, answer)
         refs.forEachIndexed { pos, r ->
           exec(
             "INSERT INTO chat_turn_refs(turn_id, position, kind, ref_id, label, summary, day) VALUES(?, ?, ?, ?, ?, ?, ?)",
@@ -145,11 +148,6 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
     purge(atMs)
     return turnId
   }
-
-  fun hasProactiveTurnInWindow(fromUtcMs: Long, toUtcMs: Long): Boolean = query(
-    "SELECT 1 FROM chat_turns WHERE session_id = ? AND at_ms >= ? AND at_ms < ? LIMIT 1",
-    listOf(PROACTIVE_PREP_SESSION_ID, fromUtcMs, toUtcMs),
-  ) { 1L }.isNotEmpty()
 
   private fun insertTurn(sessionId: Long, atMs: Long, answer: ChatAnswerOutput): Long {
     exec(
@@ -204,11 +202,11 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
     }
   }
 
-  /** Oldest first, with citations in their original order; empty for an unknown id. */
-  fun answers(sessionId: Long): List<ChatAnswerOutput> {
+  /** Oldest first, with citations in their original order; empty for an unknown id. [sinceMs] keeps only turns from then on. */
+  fun answers(sessionId: Long, sinceMs: Long = 0L): List<ChatAnswerOutput> {
     val turnRows = query(
-      "SELECT id, question, answer, source, stopped FROM chat_turns WHERE session_id = ? ORDER BY id ASC",
-      listOf(sessionId),
+      "SELECT id, question, answer, source, stopped FROM chat_turns WHERE session_id = ? AND at_ms >= ? ORDER BY id ASC",
+      listOf(sessionId, sinceMs),
     ) { st ->
       TurnRow(
         id = st.getLong(0),
@@ -298,7 +296,7 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
     ids.size
   }
 
-  /** Removes unpinned chats whose last activity is older than RETENTION_MS. Returns how many chats went. */
+  /** Removes unpinned chats whose last activity is older than RETENTION_MS. The main chat is pinned, so it stays. Returns how many chats went. */
   fun purge(nowMs: Long): Int = inTransaction {
     val cutoff = nowMs - RETENTION_MS
     val expiredIds = query("SELECT id FROM chat_sessions WHERE pinned = 0 AND last_at_ms < ?", listOf(cutoff)) { it.getLong(0) }
@@ -373,8 +371,15 @@ class ChatHistoryStore(private val db: SQLiteConnection) {
   )
 
   companion object {
-    const val PROACTIVE_PREP_SESSION_ID = 1L
-    const val PROACTIVE_PREP_TITLE = "เตรียมงานกับ Haku"
+    /** The [stored] turns missing from a screen that shows the turn ids [shown]: those that go before them, and those that go after. */
+    fun unseen(shown: Set<Long>, stored: List<ChatAnswerOutput>): Pair<List<ChatAnswerOutput>, List<ChatAnswerOutput>> {
+      val first = shown.minOrNull()
+      return stored.filter { it.turnId !in shown }.partition { first != null && (it.turnId ?: Long.MAX_VALUE) < first }
+    }
+
+    /** The one chat "ถาม Haku" opens: questions, Haku speaking first, and results from the PC and booked jobs. */
+    const val MAIN_SESSION_ID = 1L
+    const val MAIN_TITLE = "แชทกับ Haku"
     const val RETENTION_DAYS = 7L
     const val RETENTION_MS = RETENTION_DAYS * 86_400_000L
     const val TITLE_CHARS = 60

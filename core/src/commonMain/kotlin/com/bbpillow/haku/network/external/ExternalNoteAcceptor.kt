@@ -181,15 +181,10 @@ class ExternalNoteAcceptor(
 
   private fun pageContextFor(note: ExternalNoteRecord, now: Long): PageContextSource {
     val targetId = note.targetPageId ?: return PageContextSource(pages)
-    val cloud = PcLinkSlot.byConnectionId(note.connectionId)?.cloud == true
-    val titlesOn = if (!cloud) {
-      true
-    } else {
-      try {
-        externalRepo.cloudMemory().lockedTitles
-      } catch (_: Exception) {
-        false
-      }
+    val titlesOn = try {
+      externalRepo.cloudMemory().lockedTitles
+    } catch (_: Exception) {
+      false
     }
     val unlocked = if (
       titlesOn &&

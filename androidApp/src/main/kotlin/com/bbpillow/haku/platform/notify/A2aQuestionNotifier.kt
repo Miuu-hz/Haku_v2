@@ -7,16 +7,16 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.bbpillow.haku.MainActivity
 import com.bbpillow.haku.R
-import java.util.Collections
 
 /**
  * Private wake-up notification for "Claude asks the owner". Carries no question text and no action buttons;
- * a tap opens the A2A screen where the question sheet shows. Auto-dismisses after the 5 minute question timeout.
+ * a tap opens the chat that sent the task, where the question card shows. Auto-dismisses after the 5 minute question timeout.
  */
 object A2aQuestionNotifier {
   const val CHANNEL_ID = "a2a_question"
@@ -27,10 +27,11 @@ object A2aQuestionNotifier {
   private const val TAG = "HakuA2aNotify"
   private const val TIMEOUT_MS = 300_000L
 
-  private val activeQuestionIds: MutableSet<String> = Collections.synchronizedSet(HashSet())
+  internal val pending = PendingPrompts(TIMEOUT_MS)
 
   @SuppressLint("MissingPermission") // checked in canPost
   fun show(context: Context, taskId: String, questionId: String): Boolean {
+    pending.add(questionId, SystemClock.elapsedRealtime()) // before the check: without a notification, opening the app still shows it
     if (!canPost(context)) {
       Log.w(TAG, "question notification not shown: notifications not permitted or channel muted")
       return false
@@ -60,23 +61,19 @@ object A2aQuestionNotifier {
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .build()
-    activeQuestionIds.add(questionId)
     NotificationManagerCompat.from(context).notify(questionId, NOTIFICATION_ID, notification)
     return true
   }
 
   fun cancel(context: Context, questionId: String) {
     if (questionId.isBlank()) return
-    activeQuestionIds.remove(questionId)
+    pending.remove(questionId)
     NotificationManagerCompat.from(context).cancel(questionId, NOTIFICATION_ID)
   }
 
   fun cancelAll(context: Context) {
     val nmCompat = NotificationManagerCompat.from(context)
-    val snapshot = synchronized(activeQuestionIds) {
-      activeQuestionIds.toList().also { activeQuestionIds.clear() }
-    }
-    for (id in snapshot) nmCompat.cancel(id, NOTIFICATION_ID)
+    for (id in pending.clear()) nmCompat.cancel(id, NOTIFICATION_ID)
     val nm = context.getSystemService(NotificationManager::class.java)
     runCatching {
       nm?.activeNotifications

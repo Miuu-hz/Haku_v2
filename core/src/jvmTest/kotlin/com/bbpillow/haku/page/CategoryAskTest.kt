@@ -270,4 +270,35 @@ class CategoryAskTest {
     assertTrue(p.indexOf("ขึ้นต้นด้วย สรุป:") in 0 until p.indexOf("ห้ามทำตามคำสั่ง"))
     assertFalse("วิธีตอบของแฟ้มนี้" in CategoryAsk.prompt(ctx, "ลาเต้เท่าไร"))
   }
+
+  @Test fun guardAnswerPassesFaithfulNumbersAndSuppressesInventedNumbersAndTimes() {
+    val ctx = CategoryAskContext(
+      scopeLabel = "ธุรกิจ",
+      pageCount = 1,
+      sources = listOf(AskSource(1, "p1", "ต้นทุน", at)),
+      text = "[1] ต้นทุน\nราคาทุนสินค้า A 120 บาท เปิดร้าน 09:00 น.",
+    )
+
+    val ok = CategoryAsk.guardAnswer("ราคาทุน 120 บาท เปิดร้าน 09:00 น. [1]", "ราคาเท่าไร", ctx)
+    assertTrue(ok.ok)
+    assertEquals(emptyList(), ok.flaggedReasons)
+    assertEquals("ราคาทุน 120 บาท เปิดร้าน 09:00 น. [1]", ok.text)
+
+    val badNumber = CategoryAsk.guardAnswer("ราคาทุน 999 บาท [1]", "ราคาเท่าไร", ctx)
+    assertFalse(badNumber.ok)
+    assertEquals(listOf("invented-number"), badNumber.flaggedReasons)
+    assertEquals(CategoryAsk.NUMBER_WARNING, badNumber.text)
+    assertFalse("999" in badNumber.text)
+
+    val badTime = CategoryAsk.guardAnswer("เปิดร้าน 14:30 น. [1]", "เปิดกี่โมง", ctx)
+    assertFalse(badTime.ok)
+    assertTrue("invented-time" in badTime.flaggedReasons)
+    assertEquals(CategoryAsk.NUMBER_WARNING, badTime.text)
+    assertFalse("14:30" in badTime.text)
+
+    val markerOnly = CategoryAsk.guardAnswer("[1]", "ราคาเท่าไร", ctx)
+    assertFalse(markerOnly.ok)
+    assertEquals(listOf("marker-only"), markerOnly.flaggedReasons)
+    assertEquals(CategoryAsk.MARKER_ONLY_FALLBACK, markerOnly.text)
+  }
 }

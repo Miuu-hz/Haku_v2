@@ -29,6 +29,8 @@ import com.bbpillow.haku.network.external.ExternalMemoryStore
 import com.bbpillow.haku.network.external.ExternalNoteRecord
 import com.bbpillow.haku.network.external.ExternalOutcome
 import com.bbpillow.haku.network.external.ExternalProjectRecord
+import com.bbpillow.haku.skill.ToolMemoryStore
+import com.bbpillow.haku.skill.ToolResultRecord
 import com.bbpillow.haku.surface.chat.ChatAnswerOutput
 import com.bbpillow.haku.surface.chat.ChatAnswerSource
 import com.bbpillow.haku.surface.chat.ChatHistoryStore
@@ -37,6 +39,8 @@ import com.bbpillow.haku.surface.chat.RouteExampleRecord
 import com.bbpillow.haku.surface.chat.RouteExampleStore
 import com.bbpillow.haku.surface.onboarding.ProfileStore
 import com.bbpillow.haku.task.TaskStore
+import com.bbpillow.haku.thinking.prep.NotificationCueRecord
+import com.bbpillow.haku.thinking.prep.NotificationCueStore
 import com.bbpillow.haku.thinking.summary.EveningSummaryStore
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -66,6 +70,8 @@ class PdpaExportTest {
   private val external = ExternalMemoryStore(db)
   private val expenses = ExpenseStore(db)
   private val mails = ImportantMailStore(db)
+  private val cues = NotificationCueStore(db)
+  private val toolMemory = ToolMemoryStore(db)
   private val at = 1_790_121_600_000L
   private val forgetAll = ForgetEverything(
     events = events,
@@ -91,6 +97,9 @@ class PdpaExportTest {
     external = external,
     expenses = expenses,
     importantMails = mails,
+    notificationCues = cues,
+    toolMemory = toolMemory,
+    profile = profile,
   ) { at }
 
   @AfterTest fun close() = db.close()
@@ -145,14 +154,27 @@ class PdpaExportTest {
     expenses.add(ExpenseRecord("e2", ExpenseKind.INCOME, 100_000L, "ค่าจ้าง", at + 1_000L))
     mails.put(ImportantMailRecord("m1", "pkg", "Gmail", "คุณเอ", "ใบแจ้งหนี้", "กรุณาชำระ", "2026-12-25", false, at, at + 1_000L))
     mails.put(ImportantMailRecord("m2", "pkg", "Gmail", "คุณบี", "นัดส่งงาน", "พรุ่งนี้", null, false, at + 5L, at + 1_000L))
-    mails.dismiss("m2") // hidden from the app, still stored, so still the user's data
+    mails.dismiss("m2") // hidden: its content is erased, so there is nothing left to export
 
     val md = presenter.exportMarkdown()
 
     assertTrue(md.contains("## รายรับรายจ่าย\n- ${MemoryFormat.formatUtc(at)} · รายจ่าย 85.50 บาท · ค่ากาแฟ"), md)
     assertTrue(md.contains("· รายรับ 1000 บาท · ค่าจ้าง"), md)
     assertTrue(md.contains("### ใบแจ้งหนี้\n- ผู้ส่ง: คุณเอ (Gmail) · ${MemoryFormat.formatUtc(at)} · กำหนด 2026-12-25\n\nกรุณาชำระ"), md)
-    assertTrue(md.contains("### นัดส่งงาน"), md)
+    assertFalse(md.contains("นัดส่งงาน") || md.contains("พรุ่งนี้"), md)
+  }
+
+  @Test fun exportIncludesNicknameNotificationCuesAndKeptToolResults() {
+    profile.save(profile.load().let { it.copy(style = it.style.copy(nickname = "เอ")) })
+    cues.put(NotificationCueRecord("q1", "pkg", "LINE", "คุณบี", "ส่งใบเสนอราคา", "2026-12-25", at - 1_000L, at + 1_000L))
+    toolMemory.put(ToolResultRecord("k1", "erp.example.com", "stock", mapOf("sku" to "A1"), "เหลือ 12 ชิ้น", at, at + 1_000L))
+
+    val md = presenter.exportMarkdown()
+
+    assertTrue(md.contains("ชื่อที่ให้ Haku เรียก: เอ"), md)
+    assertTrue(md.contains("LINE · คุณบี: ส่งใบเสนอราคา · กำหนด 2026-12-25"), md)
+    assertTrue(md.contains("### erp.example.com · stock"), md)
+    assertTrue(md.contains("- คำขอ: sku=A1\nเหลือ 12 ชิ้น"), md)
   }
 
   @Test fun exportListsOutsideAiSharingWithoutQueryText() {

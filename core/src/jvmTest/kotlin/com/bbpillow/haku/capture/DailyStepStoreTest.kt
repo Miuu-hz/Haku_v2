@@ -53,4 +53,23 @@ class DailyStepStoreTest {
     store.clear()
     assertEquals(0L, store.on8(10, 1_600)) // anchors again instead of replaying
   }
+
+  @Test fun allReturnsDaysInOrderAndClearEmptiesIt() {
+    val store = store()
+    assertEquals(emptyList(), store.all())
+    store.on8(8, 1_000)
+    store.on8(9, 1_400)
+    store.recordReading("2026-09-09", d8 + 24 * h, d8 + 25 * h, 2_000, 1)
+
+    assertEquals(
+      listOf(
+        DailyStepRecord("2026-09-08", 963L), // 400 + the part of the 600 walked before midnight (15 of 16 h)
+        DailyStepRecord("2026-09-09", 37L),
+      ),
+      store.all(),
+    )
+
+    store.clear()
+    assertEquals(emptyList(), store.all())
+  }
 }

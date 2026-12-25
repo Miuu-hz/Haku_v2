@@ -22,6 +22,7 @@ data class ExternalProjectRecord(
     const val HIDE_CORE = "!core"
     const val HIDE_DAILY = "!daily"
     const val HIDE_LOCKED_TITLES = "!locked_titles"
+    const val HIDE_LOCKED_SUMMARIES = "!locked_summaries"
 
     fun unlockedPageIds(categories: Set<String>): Set<String> {
       if (ALL_UNLOCKED !in categories || HIDE_LOCKED_TITLES in categories) return emptySet()
@@ -36,17 +37,27 @@ data class ExternalProjectRecord(
   }
 }
 
-/** What the AI chat link may see of the user's personal memory, on top of unlocked pages. Off unless the user turns them on. */
+/**
+ * What an outside AI may see on top of unlocked pages. Off unless the user turns them on. [core] and [daily] are for the
+ * AI chat link only; the locked-page switches are for the desktop link too.
+ */
 data class CloudMemoryOptions(
   val core: Boolean = false,
   val daily: Boolean = false,
   val lockedTitles: Boolean = false,
+  /** A short summary next to each locked title. Has no effect while [lockedTitles] is off. */
+  val lockedSummaries: Boolean = false,
 ) {
   /** The scope tokens that hide what is off. */
   fun hiddenTokens(): Set<String> = buildSet {
     if (!core) add(ExternalProjectRecord.HIDE_CORE)
     if (!daily) add(ExternalProjectRecord.HIDE_DAILY)
+    addAll(hiddenLockedTokens())
+  }
+
+  fun hiddenLockedTokens(): Set<String> = buildSet {
     if (!lockedTitles) add(ExternalProjectRecord.HIDE_LOCKED_TITLES)
+    if (!lockedTitles || !lockedSummaries) add(ExternalProjectRecord.HIDE_LOCKED_SUMMARIES)
   }
 
   companion object {
@@ -151,6 +162,8 @@ data class ExternalItemHeaderOutput(
   val title: String,
   val kind: String,
   val updatedEpochMs: Long,
+  /** Locked pages only, when the user shares their short summaries. */
+  val summary: String? = null,
 )
 
 data class ExternalItemListOutput(
@@ -314,12 +327,24 @@ data class ExternalToolArgs(
   /** Who is asking, on the AI chat link only (from `_meta["haku/client"]`). The desktop link never sets it. */
   val client: ExternalClientIdentity? = null,
   val reason: String? = null,
+  val itemIds: List<String>? = null,
+  val jobId: String? = null,
 )
 
-data class ExternalToolOutput(val outcome: ExternalOutcome, val text: String)
+/**
+ * [itemIds] = every item whose content may be in [text]; a bare page title or file name is not content.
+ * Set (maybe empty) on every OK reply; null tells the PC the handler forgot.
+ */
+data class ExternalToolOutput(val outcome: ExternalOutcome, val text: String, val itemIds: List<String>? = null)
 
-/** [type] is "string", "integer", or "array". */
-data class ExternalToolParam(val name: String, val type: String, val required: Boolean, val description: String)
+/** [type] is "string", "integer", or "array"; [itemsType] is the element type of an array of scalars. */
+data class ExternalToolParam(
+  val name: String,
+  val type: String,
+  val required: Boolean,
+  val description: String,
+  val itemsType: String? = null,
+)
 
 /** The tools an outside AI can call. Descriptions are written for the AI caller. */
 enum class ExternalTool(
@@ -448,8 +473,8 @@ enum class ExternalTool(
   ),
   LIST_LOCKED_TITLES(
     "list_locked_titles",
-    "List titles and metadata of locked pages in a shared project (no page content is returned), optionally filtered by title query. " +
-      "Use this to find a locked page id to pass to request_unlock.",
+    "List titles of locked pages in a shared project, optionally filtered by title query. If the user allows it, an item also has a " +
+      "short summary (digits masked), never the page itself. When a task needs one of these pages, pass its id to request_unlock.",
     listOf(
       ExternalToolParam("project", "string", true, "Project id from list_projects."),
       ExternalToolParam("query", "string", false, "Optional text to match against page titles only."),
@@ -465,6 +490,38 @@ enum class ExternalTool(
       ExternalToolParam("project", "string", true, "Project id from list_projects."),
       ExternalToolParam("item_id", "string", true, "Locked page item id (PAGE|<id>|page) from list_locked_titles."),
       ExternalToolParam("reason", "string", true, "Short reason shown to the user on their phone (max 140 characters)."),
+    ),
+    false,
+  ),
+  CHECK_ITEMS(
+    "check_items",
+    "Check which of the given item ids can still be read in a shared project. " +
+      "Returns {\"readable\":[...]}; every other id is left out without a reason.",
+    listOf(
+      ExternalToolParam("project", "string", true, "Project id from list_projects."),
+      ExternalToolParam("item_ids", "array", true, "1 to 50 item ids, each up to 200 characters.", itemsType = "string"),
+    ),
+    true,
+  ),
+  LIST_JOBS(
+    "list_jobs",
+    "List jobs the user booked in Haku for you to do (id and title). Use it when the user asks you to do their booked Haku jobs.",
+    emptyList(),
+    true,
+  ),
+  TAKE_JOB(
+    "take_job",
+    "Take one booked job by its id and get the user's full instructions. Nobody else can take it for 30 minutes. " +
+      "Take a job only when the user asked you to work on their Haku jobs, one at a time.",
+    listOf(ExternalToolParam("job_id", "string", true, "Job id from list_jobs.")),
+    false,
+  ),
+  FINISH_JOB(
+    "finish_job",
+    "Send the finished result of a job you took. The user reads it in Haku. This ends the job.",
+    listOf(
+      ExternalToolParam("job_id", "string", true, "Job id you took with take_job."),
+      ExternalToolParam("text", "string", true, "The complete result, 1 to 20000 characters."),
     ),
     false,
   ),
@@ -492,7 +549,13 @@ enum class ExternalTool(
       RETRIEVE_CONTEXT,
       LIST_LOCKED_TITLES,
       REQUEST_UNLOCK,
+      LIST_JOBS,
+      TAKE_JOB,
+      FINISH_JOB,
     )
+
+    /** Booked work, not memory: no project and no consent prompt ([ExternalJobTools]). */
+    val JOB_TOOLS: Set<ExternalTool> = setOf(LIST_JOBS, TAKE_JOB, FINISH_JOB)
   }
 }
 

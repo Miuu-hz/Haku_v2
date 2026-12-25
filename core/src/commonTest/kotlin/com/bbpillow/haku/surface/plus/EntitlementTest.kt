@@ -1,6 +1,7 @@
 package com.bbpillow.haku.surface.plus
 
 import com.bbpillow.haku.capture.stats.Plan
+import com.bbpillow.haku.capture.stats.PLUS_FOR_SALE
 import com.bbpillow.haku.capture.stats.StatsFeature
 import com.bbpillow.haku.capture.stats.allows
 import kotlin.test.Test
@@ -48,7 +49,8 @@ class EntitlementTest {
     val e = EntitlementRules.entitlementsOf(plus) { now }
     assertTrue(e.allows(StatsFeature.MONTH_SUMMARY))
     now = t0 + 8 * day
-    assertFalse(e.allows(StatsFeature.MONTH_SUMMARY))
+    assertEquals(Plan.FREE, e.plan)
+    assertEquals(!PLUS_FOR_SALE, e.allows(StatsFeature.MONTH_SUMMARY)) // nothing is locked until Plus is sold
     assertTrue(e.allows(StatsFeature.WEEK_SUMMARY)) // free keeps its view
   }
 

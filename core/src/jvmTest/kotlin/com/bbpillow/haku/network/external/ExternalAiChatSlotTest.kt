@@ -108,11 +108,11 @@ class ExternalAiChatSlotTest {
   @Test fun everyToolOutsideTheCloudAllowlistIsDeniedAndTheAllowedOnesStillAsk() {
     val g = setupBoth()
     assertEquals(
-      setOf(ExternalTool.READ_PAGE_BLOCKS, ExternalTool.EDIT_PAGE),
+      setOf(ExternalTool.READ_PAGE_BLOCKS, ExternalTool.EDIT_PAGE, ExternalTool.CHECK_ITEMS),
       ExternalTool.entries.toSet() - ExternalTool.CLOUD_ALLOWED,
     )
     val args = ExternalToolArgs(project = "all", query = "กาแฟ", itemId = "PAGE|n1|page", attachmentId = "a1", question = "q", text = "บันทึก")
-    for (tool in ExternalTool.CLOUD_ALLOWED - ExternalTool.LIST_PROJECTS - ExternalTool.REQUEST_UNLOCK) {
+    for (tool in ExternalTool.CLOUD_ALLOWED - ExternalTool.LIST_PROJECTS - ExternalTool.REQUEST_UNLOCK - ExternalTool.JOB_TOOLS) {
       val out = callChat(g, tool.toolName, args)
       assertEquals(ExternalOutcome.NEEDS_CONSENT, out.outcome, tool.toolName)
     }

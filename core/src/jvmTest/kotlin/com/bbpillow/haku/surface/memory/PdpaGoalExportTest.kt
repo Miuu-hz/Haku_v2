@@ -73,7 +73,8 @@ class PdpaGoalExportTest {
 
     val md = presenter.exportMarkdown()
 
-    assertFalse(md.contains("ตลาดเช้า"), "a place with no life area or nudge is not exported")
+    assertTrue(md.contains("ตลาดเช้า"), "every remembered place is exported by name")
+    assertFalse(md.contains("100.5"), "coordinates stay out")
     assertTrue(md.contains("## เป้าหมาย"), md)
     assertTrue(md.contains("### เปิดสาขาใหม่"))
     assertTrue(md.contains("- [x] หาทำเล"))

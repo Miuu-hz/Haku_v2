@@ -98,6 +98,12 @@ class DailyBriefTest {
     assertTrue(out.text.endsWith(DailyBrief.EVENING_INVITE))
   }
 
+  @Test fun chatCopyIsNamedAndDoesNotAskForATap() {
+    val evening = BriefNoticeOutput("สวัสดีตอนเย็น", "ไปทำงาน\n${DailyBrief.EVENING_INVITE}")
+    assertEquals("## สรุปเย็น\nไปทำงาน", DailyBrief.chatText(BriefKind.EVENING, evening))
+    assertEquals("## สรุปเช้า\nวันนี้มีนัด 1 นัด", DailyBrief.chatText(BriefKind.MORNING, BriefNoticeOutput("อรุณสวัสดิ์", "วันนี้มีนัด 1 นัด")))
+  }
+
   @Test fun profileWithoutBriefKeysParsesAsOffAtDefaultTimes() {
     val fs = FakeFileSystem()
     val file = "/p/profile.txt".toPath()

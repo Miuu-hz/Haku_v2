@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bbpillow.haku.job.AiJobRules
 import com.bbpillow.haku.surface.components.AccentRow
 import com.bbpillow.haku.surface.components.BarSegment
 import com.bbpillow.haku.surface.components.FilterChip
@@ -108,6 +109,11 @@ fun TaskStatusBadge(status: TaskStatus, isOverdue: Boolean) {
   }
 }
 
+/** "AI ทำ" work: grey while it waits, green while the PC or an AI chat is on it. */
+@Composable
+internal fun AiTaskBadge(running: Boolean) =
+  StatusChip(AiJobRules.statusLabel(running), if (running) SemanticTone.GREEN else SemanticTone.GREY)
+
 @Composable
 internal fun TaskCheckbox(
   checked: Boolean,
@@ -148,6 +154,7 @@ internal fun TaskFlagsFlow(
   showNormalChip: Boolean = false,
   showOverdueChip: Boolean = false,
   fromCalendar: Boolean = false,
+  aiRunning: Boolean? = null,
 ) {
   val isUrgent = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.URGENT
   val isImportant = quadrant == TaskQuadrant.IMPORTANT_URGENT || quadrant == TaskQuadrant.IMPORTANT
@@ -156,6 +163,10 @@ internal fun TaskFlagsFlow(
     horizontalArrangement = Arrangement.spacedBy(6.dp),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
+    if (aiRunning != null) {
+      StatusChip("AI ทำ", SemanticTone.GREY)
+      AiTaskBadge(aiRunning)
+    }
     if (isDone) {
       StatusChip("เสร็จ", SemanticTone.GREY, showCheck = true)
     } else {
@@ -296,7 +307,7 @@ private fun TaskDatabaseTable(
 
   SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-      val tableWidth = maxOf(maxWidth, 520.dp)
+      val tableWidth = maxOf(maxWidth, 546.dp)
       Column(
         modifier = Modifier
           .fillMaxWidth()
@@ -408,7 +419,7 @@ private fun TableHeaderRow() {
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     Text("ชื่องาน", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.weight(1f))
-    Text("สถานะ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(86.dp))
+    Text("สถานะ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(112.dp))
     Text("ผู้รับ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(88.dp))
     Text("กำหนด", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(84.dp))
     Text("ความสำคัญ", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.width(78.dp))
@@ -455,8 +466,8 @@ private fun TableTaskRow(
       }
     }
 
-    Box(Modifier.width(86.dp), contentAlignment = Alignment.CenterStart) {
-      TaskStatusBadge(status = row.status, isOverdue = row.isOverdue)
+    Box(Modifier.width(112.dp), contentAlignment = Alignment.CenterStart) {
+      row.aiRunning?.let { AiTaskBadge(it) } ?: TaskStatusBadge(status = row.status, isOverdue = row.isOverdue)
     }
 
     Row(
@@ -655,13 +666,14 @@ private fun TaskRowItem(
           quadrant = quadrant,
           isDone = row.isDone,
         )
-        if (row.isDone || isUrgent || isImportant || row.isOverdue || row.fromCalendar) {
+        if (row.isDone || isUrgent || isImportant || row.isOverdue || row.fromCalendar || row.aiRunning != null) {
           TaskFlagsFlow(
             quadrant = quadrant,
             isDone = row.isDone,
             isOverdue = row.isOverdue,
             showOverdueChip = true,
             fromCalendar = row.fromCalendar,
+            aiRunning = row.aiRunning,
           )
         }
       }

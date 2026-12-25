@@ -6,6 +6,12 @@ import okio.Path
 
 interface PrefsApplier {
   fun replaceAll(storeName: String, values: Map<String, BackupPrefValue>)
+
+  /**
+   * Restores only `phone_id` into `pc_connect` without wiping other keys, and keeps the local ID if this phone
+   * already has a pairing in that store.
+   */
+  fun setPhoneIdIfUnpaired(phoneId: String) {}
 }
 
 enum class RestoreStep {
@@ -191,6 +197,12 @@ object RestoreApplier {
         values
       }
       prefsApplier.replaceAll(storeName, effective)
+    }
+    val phoneId = (decoded[BackupPaths.PC_CONNECT_STORE]?.get(BackupPaths.PC_CONNECT_PHONE_ID_KEY) as? BackupPrefValue.Str)
+      ?.value
+      ?.takeIf { it.isNotBlank() }
+    if (phoneId != null) {
+      prefsApplier.setPhoneIdIfUnpaired(phoneId)
     }
     writeMarker(rawFs, stageDir, FILE_PREFS_DONE)
   }

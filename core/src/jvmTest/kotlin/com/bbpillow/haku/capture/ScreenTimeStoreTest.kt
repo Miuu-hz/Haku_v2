@@ -52,4 +52,30 @@ class ScreenTimeStoreTest {
     assertEquals(listOf(ScreenTimeTotalRecord("2026-09-08", ScreenTimeCategory.NEWS, 50_000L)), store.forDay("2026-09-08"))
     assertEquals(listOf(ScreenTimeTotalRecord("2026-09-09", ScreenTimeCategory.MAPS, 200_000L)), store.forDay("2026-09-09"))
   }
+
+  @Test fun allReturnsEveryDayOrderedByDayThenDurationAndClearEmptiesIt() {
+    val store = store()
+    assertTrue(store.all().isEmpty())
+
+    store.replaceDay(
+      "2026-09-09",
+      listOf(
+        ScreenTimeTotalRecord("2026-09-09", ScreenTimeCategory.SOCIAL, 100_000L),
+        ScreenTimeTotalRecord("2026-09-09", ScreenTimeCategory.WORK, 300_000L),
+      ),
+    )
+    store.replaceDay("2026-09-08", listOf(ScreenTimeTotalRecord("2026-09-08", ScreenTimeCategory.MEDIA, 200_000L)))
+
+    assertEquals(
+      listOf(
+        ScreenTimeTotalRecord("2026-09-08", ScreenTimeCategory.MEDIA, 200_000L),
+        ScreenTimeTotalRecord("2026-09-09", ScreenTimeCategory.WORK, 300_000L),
+        ScreenTimeTotalRecord("2026-09-09", ScreenTimeCategory.SOCIAL, 100_000L),
+      ),
+      store.all(),
+    )
+
+    store.clear()
+    assertTrue(store.all().isEmpty())
+  }
 }

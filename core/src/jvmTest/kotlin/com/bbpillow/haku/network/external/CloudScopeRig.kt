@@ -1,5 +1,7 @@
 package com.bbpillow.haku.network.external
 
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.bbpillow.haku.job.AiJobStore
 import com.bbpillow.haku.memory.CoreFactInput
 import com.bbpillow.haku.memory.DailyEventInput
 import com.bbpillow.haku.memory.MemoryLevel
@@ -93,7 +95,9 @@ internal class CloudScopeRig(repo: ((ExternalMemoryStore) -> ExternalMemoryRepos
     rig.pages.putPage(rig.pages.page(pageId)!!.copy(aiExternal = !locked))
   }
 
-  fun gateway() = ExternalMemoryGateway(repo, rig.source, { rig.now }, rag = rig.rag, pageEditor = rig.pageEditor)
+  val jobs = AiJobStore(BundledSQLiteDriver().open(":memory:"))
+
+  fun gateway() = ExternalMemoryGateway(repo, rig.source, { rig.now }, rag = rig.rag, pageEditor = rig.pageEditor, jobs = jobs)
 
   /** A 1-hour grant for every scope the cloud tools use, on the chat client and on the desktop. */
   fun grantHour() {
@@ -131,6 +135,8 @@ internal class CloudScopeRig(repo: ((ExternalMemoryStore) -> ExternalMemoryRepos
     ExternalTool.LIST_LOCKED_TITLES -> listOf(ExternalToolArgs(), ExternalToolArgs(query = "LTITLEmk"))
     ExternalTool.REQUEST_UNLOCK ->
       listOf(lockedPageItem, missingPageItem).map { ExternalToolArgs(itemId = it, reason = "ต้องการข้อมูล") }
+    ExternalTool.LIST_JOBS -> listOf(ExternalToolArgs())
+    ExternalTool.TAKE_JOB, ExternalTool.FINISH_JOB -> listOf(ExternalToolArgs(jobId = "none", text = "x"))
     else -> error("no test case for ${tool.toolName}: add one in CloudScopeRig.argsFor")
   }
 

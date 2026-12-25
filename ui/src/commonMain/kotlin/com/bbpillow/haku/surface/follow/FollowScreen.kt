@@ -189,11 +189,10 @@ fun FollowScreen(
       }
       items(followBoard.overdue, key = { "ov_${it.id}" }) { card ->
         val isDelegated = card.assigneeName != "ฉัน"
-        val isWaiting = card.statusLine.startsWith("รอตอบ")
         FollowDelegatedCard(
           card = card,
           leftBar = HakuColors.Red,
-          showMarkReplied = isDelegated && isWaiting,
+          showMarkReplied = isDelegated && card.isWaitingReply,
           showFollowUp = isDelegated,
           forceRedDue = true,
           onOpen = { onOpenTask(card.id) },

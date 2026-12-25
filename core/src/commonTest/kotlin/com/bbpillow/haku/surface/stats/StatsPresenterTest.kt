@@ -24,12 +24,11 @@ class StatsPresenterTest {
   private fun presenter(plan: Plan, data: StatsDataInput = StatsDataInput(tz, SyntheticMonth.places, SyntheticMonth.visits(), emptyList())) =
     StatsPresenter(StatsSummarizer(object : Entitlements { override val plan = plan }), tz) { from, _ -> reads += from; data }
 
-  @Test fun freeSeesThisWeekWithMonthYearAndComparisonLocked() {
+  @Test fun freeHasNothingLockedWhilePlusIsNotForSale() {
     val s = presenter(Plan.FREE).load(PeriodKind.WEEK, now)
-    assertEquals(listOf(false, true, true), s.tabs.map { it.locked })
+    assertTrue(s.tabs.none { it.locked })
     assertTrue(assertNotNull(s.lines).first().startsWith("สัปดาห์นี้ มีข้อมูล "))
-    assertNull(s.comparison)
-    assertTrue(s.comparisonLocked)
+    assertFalse(s.comparisonLocked)
   }
 
   @Test fun weekBoardHasSevenBarsAverageAndTiles() {
@@ -55,11 +54,10 @@ class StatsPresenterTest {
     assertEquals("0.0", oneDecimal(0.0))
   }
 
-  @Test fun freeMonthIsLockedAndReadsNothing() {
+  @Test fun freeMonthIsOpenWhilePlusIsNotForSale() {
     val s = presenter(Plan.FREE).load(PeriodKind.MONTH, now)
-    assertNull(s.lines)
-    assertNull(s.comparison)
-    assertTrue(reads.isEmpty())
+    assertNotNull(s.lines)
+    assertTrue(reads.isNotEmpty())
   }
 
   @Test fun plusMonthSplitsOwnLinesFromTheComparison() {

@@ -84,6 +84,7 @@ path ใน core/src/commonMain/kotlin/com/bbpillow/haku/
 | `BriefMetricsStore.kt` | ในไฟล์ | brief_metrics | |
 | `NotificationCueStore.kt` | ในไฟล์ | notification_cues | 50 |
 | `SuggestionSnoozeStore.kt` | ในไฟล์ | suggestion_snoozes | |
+| `AiJobStore.kt` | ในไฟล์ | ai_jobs | งานที่จองให้ AI ลบเมื่อเสร็จ ยกเลิก หรือสั่งลืมทั้งหมด |
 | `RoutingStatsStore.kt` | ในไฟล์ | routing_counts | |
 | `ConnectionStore.kt` | `ConnectionRepository.kt` | connections (log การออกเน็ต) | 30 วัน |
 | `ExternalMemoryStore.kt` | ในไฟล์ | ext_projects, ext_connections, ext_grants, ext_consent_requests, ext_access_log, ext_notes, ext_settings, ext_pc_link, ext_chat_link | log 1,000 แถว |
@@ -106,8 +107,8 @@ path ใน core/src/commonMain/kotlin/com/bbpillow/haku/
 | `EntitlementStore.kt` | entitlement.txt | สถานะซื้อ |
 | `RecoveryCodeStore.kt` | noBackupFilesDir/backup.code | |
 
-ไม่เข้ารหัส: ไฟล์โมเดล, แผนที่ offline (`OfflineDayMap.kt`), เสียงประชุมค้างถอด (noBackupFilesDir/meetings, `MeetingRecorderController.kt`), สำเนาแชร์ใน cache/shared_attachments, SharedPreferences
-SharedPreferences: capture, haku-brief, haku-habit-nudges, pc_connect, pc_connect_ai_chat, llm_settings, notification_apps (`NotificationAppsPrefs.kt`), actions (`ActionStopPrefs.kt`)
+ไม่เข้ารหัส: ไฟล์โมเดล, แผนที่ offline (`OfflineDayMap.kt`), เสียงประชุมค้างถอด (noBackupFilesDir/meetings, `MeetingRecorderController.kt`, ลบเองราว 24 ชม. ไม่พบเสียงพูดลบทันที), สำเนาแชร์ใน cache/shared_attachments, SharedPreferences
+SharedPreferences: capture, haku-brief, haku-habit-nudges, pc_connect, pc_connect_ai_chat, llm_settings, notification_apps (`NotificationAppsPrefs.kt`), actions (`ActionStopPrefs.kt`), pc_chat_threads (`PcChatThreads.kt` แชทไหนต่อจากงานคอมไหน เก็บแค่ id สูงสุด 20)
 
 ## ชั้นโมเดล
 
@@ -134,6 +135,7 @@ engine ถูกปล่อยเมื่อ idle หรือ onTrimMemory (`
 | `BriefWorker.kt` | one-time ตามเวลาของแต่ละ brief แล้วตั้งรอบถัดไปเอง | แจ้งสรุปเช้า/เย็น |
 | `HabitReminderWorker.kt` | one-time ที่เวลาเตือนถัดไป · sync จาก AppGraph, `HabitActionReceiver.kt`, BriefWorker | เตือนนิสัย |
 | `TaskReminderWorker.kt` | one-time ตามงานที่ใกล้สุด · sync เมื่อเปิดแอปหรืองานเปลี่ยน | เตือนงาน |
+| `PendingAudioPurgeWorker.kt` | one-time 24 ชม. + 5 นาทีหลังเริ่มอัดประชุม ไม่มีเงื่อนไข · ตั้งจาก `MeetingRecorderController.kt` | ลบเสียงประชุมที่ค้างถอดความ แม้ไม่เปิดแอป |
 | `PcConnectService.kt` | foreground connectedDevice เมื่อเปิดใช้และจับคู่แล้ว · START_NOT_STICKY · มีคลาสลูกสำหรับ AI chat ในไฟล์เดียวกัน | long poll relay/gateway |
 | `MeetingRecorderService.kt` | foreground microphone เมื่อผู้ใช้กดอัด | อัด แล้วถอดเสียงหลังปิด engine แชท |
 | `ModelDownloadService.kt` | foreground dataSync + wake lock | ดาวน์โหลดโมเดล |
@@ -163,6 +165,8 @@ intention ที่ตั้งไว้ถูกเช็กเมื่อม�
 | Haku Desktop ผ่าน relay https://relay.phopy.net | `PcLinkClient.kt`, `PcConnectController.kt`, `PcLinkModels.kt#PcLinkConstants`, `PcLinkCrypto.kt` | จับคู่ ECDH P-256 + ยืนยัน SAS 6 หลัก · request เซ็น · AES-GCM envelope · กัน replay | ใช้งานได้ |
 | AI chat gateway https://hakurelay.phopy.net (MCP ที่ /mcp) | slot AI_CHAT ใน `PcConnectConfig.kt`, `AiChatSetupRpc.kt` | ปิดเป็นค่าเริ่มต้น · enroll ไม่ใช้ SAS อาศัย TLS · รหัสเชื่อมมีอายุ · แยกสิทธิ์ต่อ client | รอทดสอบบนเครื่อง (ต่อกับ AI บนเว็บจริง) |
 | A2A: มือถือสั่งงานคอม | `A2aTaskController.kt`, `A2aTaskContract.kt`, `A2aTaskStateStore.kt` | ช่องเข้ารหัสเดิม · เฉพาะ slot desktop · อนุมัติแก้ไฟล์ต้อง biometric | บางส่วน: ส่งงานใช้งานได้ · อนุมัติแก้ไฟล์จริงรอทดสอบบนเครื่อง |
+| สั่งคอมจากแชท (`@pc`) | `PcTaskAction.kt`, `PcChatTasks.kt` | ใช้ช่อง A2A เดิม · CONFIRM ทุกครั้ง · ผลบันทึกในแชทที่สั่ง | ใช้งานได้ |
+| งานที่จองให้ AI (ไม่เกิน 5) | `AiJob.kt`, `AiJobMemory.kt`, `AiJobRunner.kt`, `BookedJobs.kt`, `ExternalJobTools.kt` | คอมก่อนผ่าน A2A แบบ READ (อ่านไฟล์ในโฟลเดอร์งานได้ แก้ไม่ได้ · คอมไม่มีโฟลเดอร์หรือเป็นรุ่นเก่า ถอยไป THINK) · คอมทำไม่ได้ แชท AI รับผ่าน MCP · การกดจองคือความยินยอมต่อข้อความและหมวดความจำที่เลือก · ค้นความจำและตรวจล็อกใหม่ตอนเริ่มงาน ไม่ส่งหน้าล็อก ไดอารี core · ผลเป็นแชทใหม่ | บางส่วน: ทางคอมใช้งานได้บน Fold5 · ข้อเสนอและทางแชท AI รอทดสอบบนเครื่อง |
 | External AI (OpenAI-compatible) | `KtorExternalAiClient.kt`, `ExternalAiActionHandler.kt` | ผู้ใช้ใส่ URL และ key · HTTPS · ไม่ตาม redirect · CONFIRM ทุกครั้ง | ไม่ยืนยัน |
 | MCP client | `KtorMcpClient.kt`, `McpActionHandler.kt` | HTTPS (debug ยอม http loopback) · tool ใหม่ปิดไว้ · CONFIRM · ตัดผลลัพธ์ | ไม่ยืนยัน |
 | Wikipedia / นำเข้า skill | `KtorWikipediaClient.kt`, `SkillUrlFetcher.kt` | HTTPS · จำกัดขนาดและเวลา | ไม่ยืนยัน |
@@ -176,8 +180,11 @@ intention ที่ตั้งไว้ถูกเช็กเมื่อม�
 ### มือถือเป็น MCP server ให้ปลายทาง
 
 - `ExternalMcpProtocol.kt` รับ initialize, ping, tools/list, tools/call ผ่าน link · เรียกจาก cloud ต้องมีตัวตน client
-- tool อยู่ใน `ExternalMemoryContract.kt#ExternalTool` · อ่าน/ค้น, เสนอโน้ต, แก้หน้า (edit_page), ขอปลดล็อกหน้า
-- AI chat ใช้ read_page_blocks และ edit_page ไม่ได้ (`ExternalMemoryContract.kt#CLOUD_ALLOWED`)
+- tool อยู่ใน `ExternalMemoryContract.kt#ExternalTool` · อ่าน/ค้น, เสนอโน้ต, แก้หน้า (edit_page), ขอปลดล็อกหน้า, check_items (คอมถามว่า id ไหนยังอ่านได้ · ไม่ขอ consent · สำเร็จไม่ลง log)
+- ผลสำเร็จของ tools/call มี `_meta["haku/item_ids"]` = id ของรายการที่มีเนื้อหาอยู่ในคำตอบ (`ExternalToolOutput.itemIds`)
+- AI chat ใช้ read_page_blocks, edit_page และ check_items ไม่ได้ (`ExternalMemoryContract.kt#CLOUD_ALLOWED`)
+- list_jobs, take_job, finish_job ไม่ผูกโปรเจกต์และไม่ขอ consent ซ้ำ · take_job แนบได้เฉพาะหน้าที่ไม่ล็อกในหมวดที่ผู้ใช้เลือกตอนจอง (`AiJobMemory.kt`) · รับได้ทีละราย 30 นาที (`ExternalJobTools.kt`)
+- list_locked_titles และ request_unlock ใช้ได้ทั้งแชท AI และคอม ตามสวิตช์ "ชื่อหน้าที่ล็อก" · สวิตช์ "สรุปสั้น" เพิ่มสรุปที่มือถือเขียนไว้ ปิดตัวเลข (`CoreMemorySource.kt#lockedSummary`)
 
 ## Trust boundary และ consent
 
@@ -197,6 +204,8 @@ intention ที่ตั้งไว้ถูกเช็กเมื่อม�
 
 ## Backup, restore, ลืมทั้งหมด
 
+Haku ID: สำรองเฉพาะคีย์ `phone_id` ของ `pc_connect` ไม่รวมกุญแจจับคู่ เครื่องที่จับคู่อยู่แล้วคง ID เดิม (`BackupArchive.kt#ALLOWED_PREF_KEYS`)
+
 สถานะ backup: รอทดสอบบนเครื่อง (สำรองผ่านหน้าจอ และกู้คืนตอนพื้นที่เต็ม)
 
 | เรื่อง | ข้อเท็จจริง | ที่ |
@@ -207,7 +216,7 @@ intention ที่ตั้งไว้ถูกเช็กเมื่อม�
 | ไม่มี | mcp-keys, external-ai/key, entitlement, โมเดล | `BackupArchive.kt#EXCLUDED_PREFIXES` |
 | สร้าง/ตรวจ | อ่านกลับยืนยันก่อนถือว่าสำเร็จ | `BackupManager.kt` |
 | กู้คืน | stage ก่อน แล้ว apply ตอน process เริ่มใหม่ · ไม่รับไฟล์จากรุ่นใหม่กว่า | `BackupManager.kt#applyPendingRestore`, `RestoreApplier.kt` |
-| ลืมทั้งหมด | ล้างข้อมูลผู้ใช้ทุก store, คู่จับ, เสียงค้าง, แจ้งเตือน · คง skills, agents, MCP, external AI ไว้ | `ForgetEverything.kt`, `AppGraph.kt#forgetEverything` |
+| ลืมทั้งหมด | ปิดการจับข้อมูล การอ่านแจ้งเตือน และสรุปเช้า/บ่าย/เย็น แล้วล้างข้อมูลผู้ใช้ทุก store, คู่จับ, เสียงค้าง, สำเนาแชร์, แจ้งเตือน · คง skills, agents, MCP, external AI ไว้ | `ForgetEverything.kt`, `AppGraph.kt#forgetEverything` |
 
 ## Go host: ไม่ได้ใช้แล้ว
 

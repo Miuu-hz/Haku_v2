@@ -133,7 +133,7 @@ fun A2aTaskScreen(
     BackTitle(
       title = "ส่งงานให้คอม",
       onBack = onBack,
-      eyebrow = pairedDesktopName?.let { "Haku Desktop · $it" } ?: "A2A",
+      eyebrow = pairedDesktopName?.let { "Haku Desktop · $it" } ?: "งานบนคอม",
     )
 
     ConnectionStatusCard(
@@ -644,7 +644,7 @@ private fun A2aTaskCard(
   SurfaceCard(Modifier.fillMaxWidth()) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Text(
-        text = task.title.ifBlank { "งาน A2A" },
+        text = task.title.ifBlank { "งานบนคอม" },
         style = MaterialTheme.typography.titleSmall,
         color = HakuColors.Ink,
       )
@@ -654,7 +654,7 @@ private fun A2aTaskCard(
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         StatusChip(text = stateLabel, tone = stateTone, showCheck = stateCheck)
-        if (task.mode == A2aTaskMode.WORKSPACE) {
+        if (task.mode != A2aTaskMode.THINK) {
           val wsChip = task.workspaceName?.takeIf { it.isNotBlank() }?.let { "โฟลเดอร์: $it" } ?: "โฟลเดอร์บนคอม"
           StatusChip(text = wsChip, tone = SemanticTone.GREY)
         }

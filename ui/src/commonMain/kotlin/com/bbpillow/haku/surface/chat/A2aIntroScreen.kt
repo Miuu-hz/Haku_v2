@@ -37,7 +37,7 @@ fun A2aIntroScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackTitle("A2A", onBack = onBack, eyebrow = "ให้ AI ของคุณคุยกับ AI อื่น")
+    BackTitle("งานบนคอม", onBack = onBack, eyebrow = "ยังไม่ได้เชื่อมคอม")
 
     SurfaceCard(Modifier.fillMaxWidth()) {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -46,7 +46,7 @@ fun A2aIntroScreen(
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Icon(HakuIcons.Spark, contentDescription = null, tint = HakuColors.Body, modifier = Modifier.size(20.dp))
-          Text("ระยะแรก: เชื่อมคอมของคุณเอง", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
+          Text("เชื่อมคอมของคุณเอง", style = MaterialTheme.typography.titleSmall, color = HakuColors.Ink)
         }
         Text(
           "จับคู่มือถือกับคอมของคุณ แล้วส่งงานยากที่มือถือทำไม่ไหวไปให้ Claude Code, Codex หรือ agy บนคอมทำต่อ",

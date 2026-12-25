@@ -950,4 +950,52 @@ class TasksPresenterTest {
     val viaSave = presenter.saveAndGet(null, draft.copy(title = "งานสาม"))!!
     assertTrue(viaSave.code != "AB23")
   }
+
+  @Test fun followBoardOverdueDelegatedWaitingReplySetsIsWaitingReplyFlag() {
+    val repo = InMemoryTaskRepository()
+    val presenter = createPresenter(repo)
+
+    val overdueWaiting = TaskRecord(
+      id = "ov-wait",
+      title = "ส่งเอกสารด่วน",
+      dueUtcMs = fixedNow - 2 * 86_400_000L,
+      important = true,
+      createdUtcMs = fixedNow - 4 * 86_400_000L,
+      status = TaskStatus.WAITING_REPLY,
+      assigneeName = "น้องซี",
+      code = "H7K2",
+      sentChannel = "LINE",
+      sentUtcMs = fixedNow - 3 * 86_400_000L,
+    )
+    val overdueAccepted = TaskRecord(
+      id = "ov-acc",
+      title = "ส่งแบบ",
+      dueUtcMs = fixedNow - 86_400_000L,
+      important = false,
+      createdUtcMs = fixedNow - 3 * 86_400_000L,
+      status = TaskStatus.ACCEPTED,
+      assigneeName = "บี",
+      code = "B2C3",
+      sentChannel = "SMS",
+      sentUtcMs = fixedNow - 2 * 86_400_000L,
+      replyText = "รับทราบ",
+      replyUtcMs = fixedNow - 86_400_000L,
+    )
+    val overdueSelf = TaskRecord(
+      id = "ov-self",
+      title = "งานตัวเอง",
+      dueUtcMs = fixedNow - 86_400_000L,
+      important = false,
+      createdUtcMs = fixedNow - 2 * 86_400_000L,
+    )
+    listOf(overdueWaiting, overdueAccepted, overdueSelf).forEach(repo::put)
+
+    val board = presenter.loadFollowBoard()
+    val byId = board.overdue.associateBy { it.id }
+    assertEquals(3, byId.size)
+    assertFalse(byId.getValue("ov-wait").statusLine.startsWith("รอตอบ"))
+    assertTrue(byId.getValue("ov-wait").isWaitingReply)
+    assertFalse(byId.getValue("ov-acc").isWaitingReply)
+    assertFalse(byId.getValue("ov-self").isWaitingReply)
+  }
 }

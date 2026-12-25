@@ -26,6 +26,7 @@ class LlmSettingsPrefs(context: Context) : LlmSettingsRepository {
       temperature = prefs.getFloat(TEMPERATURE, d.temperature.toFloat()).toDouble().coerceIn(0.0, 2.0),
       topK = prefs.getInt(TOP_K, d.topK).coerceIn(1, 100),
       topP = prefs.getFloat(TOP_P, d.topP.toFloat()).toDouble().coerceIn(0.0, 1.0),
+      picksTools = prefs.getBoolean(PICKS_TOOLS, false),
     )
   }
 
@@ -39,6 +40,7 @@ class LlmSettingsPrefs(context: Context) : LlmSettingsRepository {
       .putFloat(TEMPERATURE, settings.temperature.toFloat())
       .putInt(TOP_K, settings.topK)
       .putFloat(TOP_P, settings.topP.toFloat())
+      .putBoolean(PICKS_TOOLS, settings.picksTools)
       .apply()
   }
 
@@ -54,6 +56,7 @@ class LlmSettingsPrefs(context: Context) : LlmSettingsRepository {
     const val TEMPERATURE = "temperature"
     const val TOP_K = "top_k"
     const val TOP_P = "top_p"
+    const val PICKS_TOOLS = "picks_tools"
     const val MIN_IDLE_SECONDS = 10
   }
 }

@@ -34,7 +34,10 @@ class HakuApplication : Application() {
     BackupManager.applyPendingRestore(this)
     BackupManager.cleanupOrphanSnapshots(this)
     graph = AppGraph(this)
-    graph.scope.launch(Dispatchers.IO) { AttachmentSharer.cleanupStale(this@HakuApplication) }
+    graph.scope.launch(Dispatchers.IO) {
+      AttachmentSharer.cleanupStale(this@HakuApplication)
+      graph.meetingRecorder.purgeExpiredPending() // meeting audio a failure or crash left behind: 24 h at most
+    }
     // P5.8 chat notifications / selected text -> the action gate -> heads-up offer; the user's tap confirms.
     AppointmentOfferHooks.onOffer = { request, appName ->
       graph.scope.launch {

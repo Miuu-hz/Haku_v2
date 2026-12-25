@@ -208,6 +208,8 @@ class A2aTaskController internal constructor(
     input: A2aTaskStartInput,
     attachmentPageId: String? = null,
     onAttachmentRejected: ((A2aPageAttachmentOutput) -> Unit)? = null,
+    /** False = [input] carries its own attachment: the page waiting on the A2A page must not take its place. */
+    attachmentFromDraft: Boolean = true,
   ): A2aTaskSummaryRecord? = withContext(mainDispatcher) {
     val opGen = generation.get()
     if (_state.value.starting || startBusy) return@withContext null
@@ -216,7 +218,7 @@ class A2aTaskController internal constructor(
     try {
 
     val pageIdToVerify = attachmentPageId
-      ?: if (input.attachment != null) _state.value.draftAttachment?.pageId else null
+      ?: if (attachmentFromDraft && input.attachment != null) _state.value.draftAttachment?.pageId else null
 
     val effectiveInput = if (pageIdToVerify != null && preparePageAttachment != null) {
       val verified = preparePageAttachment.invoke(pageIdToVerify)
@@ -270,9 +272,11 @@ class A2aTaskController internal constructor(
           stateStore.mergeTask(decoded.task)
           log("task.start ok taskId=${decoded.task.taskId} state=${decoded.task.state}")
           _state.update {
+            // a task sent from chat or the job queue must not wipe what the user is writing on the A2A page
+            val sentDraft = it.draftPrompt.trim() == effectiveInput.prompt.trim()
             it.copy(
-              draftPrompt = "",
-              draftAttachment = null,
+              draftPrompt = if (sentDraft) "" else it.draftPrompt,
+              draftAttachment = if (sentDraft) null else it.draftAttachment,
               tasks = stateStore.tasks(),
               results = mergedResultsLocked(),
               activeApprovalDetail = stateStore.activeApprovalDetail(),
@@ -284,7 +288,10 @@ class A2aTaskController internal constructor(
         }
         is A2aTaskRpcOutput.Error -> {
           log("task.start error code=${decoded.error.code}")
-          _state.update { it.copy(error = decoded.error.message.ifBlank { mapRpcErrorCode(decoded.error.code) }) }
+          // the fixed text is what the chat matches on, so the PC's own wording must not replace it
+          val msg = if (decoded.error.code == A2aTaskLimits.ERROR_CONTINUE_NOT_FOUND) MSG_CONTINUE_NOT_FOUND
+          else decoded.error.message.ifBlank { mapRpcErrorCode(decoded.error.code) }
+          _state.update { it.copy(error = msg) }
           null
         }
         else -> {
@@ -1018,7 +1025,7 @@ class A2aTaskController internal constructor(
 
   private fun mapTransportError(result: PcLinkTaskRpcResult): String = when (result) {
     is PcLinkTaskRpcResult.Ok -> ""
-    PcLinkTaskRpcResult.NotConnected -> "ยังไม่ได้เชื่อมคอม กรุณาเปิดเชื่อมคอมก่อน"
+    PcLinkTaskRpcResult.NotConnected -> "ต่อคอมไม่ได้ ตรวจว่าเปิด Haku Desktop บนคอมอยู่ และเปิดเชื่อมคอมในตั้งค่าแล้ว"
     PcLinkTaskRpcResult.PcOffline -> "คอมออฟไลน์หรือไม่ตอบสนอง กรุณาลองใหม่"
     PcLinkTaskRpcResult.SessionExpired -> "กำลังเชื่อมต่อคอมใหม่ ลองอีกครั้ง"
     PcLinkTaskRpcResult.Unpaired -> "ยกเลิกการจับคู่กับคอมแล้ว"
@@ -1037,11 +1044,13 @@ class A2aTaskController internal constructor(
     "approval_expired" -> "คำขออนุมัตินี้หมดเวลาหรือถูกดำเนินการไปแล้ว"
     "approval_not_found" -> "ไม่พบคำขออนุมัตินี้บนคอม"
     "question_expired" -> "คำถามนี้หมดเวลาหรือถูกตอบไปแล้ว"
+    A2aTaskLimits.ERROR_CONTINUE_NOT_FOUND -> MSG_CONTINUE_NOT_FOUND
     else -> "คอมทำงานไม่สำเร็จ"
   }
 
   internal companion object {
     private const val TAG = "HakuA2aTask"
+    internal const val MSG_CONTINUE_NOT_FOUND = "คอมจำงานก่อนหน้าไม่ได้แล้ว พิมพ์ @pc อีกครั้งเพื่อเริ่มใหม่"
     private const val SESSION_REOPEN_WAIT_MS = 2_500L
     private const val SESSION_REOPEN_POLL_MS = 50L
     private const val MSG_BAD_REPLY = "คำตอบจากคอมไม่ถูกต้อง"

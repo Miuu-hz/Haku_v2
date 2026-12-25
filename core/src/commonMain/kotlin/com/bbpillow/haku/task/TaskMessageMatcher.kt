@@ -47,7 +47,7 @@ object TaskMessageMatcher {
   private val TAG_REGEX = Regex("""(?:^|\s)#([A-Za-z0-9ก-๙_-]{2,20})(?=\s|$)""")
   private val BRACKET_CODE_REGEX = Regex("""\[([A-Za-z0-9_-]{2,20})\]""")
   private val WHITESPACE = Regex("""\s+""")
-  private val GROUP_SUFFIX_DELIMITERS = charArrayOf(' ', '(', '[', '·', '-', ':', '/')
+  private val GROUP_SUFFIX_DELIMITERS = charArrayOf('(', '[', '·', '-', ':', '/')
 
   fun match(input: TaskNotificationInput, allTasks: List<TaskRecord>): TaskMatchOutput {
     val isMail = input.packageName in MAIL_PACKAGES
@@ -78,20 +78,22 @@ object TaskMessageMatcher {
     // (b) Sender matches assignee on an open delegated task sent via matching channel/app within 14 days.
     val normSender = normalizePerson(input.sender)
     if (normSender.isNotEmpty()) {
-      val match = openDelegated
-        .filter { task ->
-          // Only an unanswered wait: never overwrite a stored reply or a user-set status.
-          if (task.status != TaskStatus.WAITING_REPLY || task.replyText != null) return@filter false
-          if (task.assigneeName.isNullOrBlank()) return@filter false
-          val sentAt = task.sentUtcMs ?: return@filter false
-          val age = input.postedUtcMs - sentAt
-          val normAssign = normalizePerson(task.assigneeName)
-          age in 0L..TaskRules.REPLY_WINDOW_MS &&
-            normAssign.isNotEmpty() &&
-            personMatches(normAssign, normSender) &&
-            appMatches(task, input.packageName)
+      val candidates = openDelegated.filter { task ->
+        // Only an unanswered wait: never overwrite a stored reply or a user-set status.
+        if (task.status != TaskStatus.WAITING_REPLY || task.replyText != null) return@filter false
+        if (task.assigneeName.isNullOrBlank()) return@filter false
+        val sentAt = task.sentUtcMs ?: return@filter false
+        val age = input.postedUtcMs - sentAt
+        val normAssign = normalizePerson(task.assigneeName)
+        if (age !in 0L..TaskRules.REPLY_WINDOW_MS || normAssign.isEmpty()) return@filter false
+        if (!appMatches(task, input.packageName)) return@filter false
+        if (hasKnownAppPackage(task)) {
+          personMatches(normAssign, normSender)
+        } else {
+          normSender == normAssign
         }
-        .maxWithOrNull(MATCH_PRIORITY)
+      }
+      val match = selectUniqueMatch(candidates)
       if (match != null) {
         return TaskMatchOutput.ReplyMatched(
           taskId = match.id,
@@ -138,7 +140,12 @@ object TaskMessageMatcher {
   ): TaskMatchOutput.ReplyMatched? {
     for (token in tokens) {
       val match = candidates
-        .filter { it.code != null && it.code.equals(token, ignoreCase = true) }
+        .filter {
+          it.status == TaskStatus.WAITING_REPLY &&
+            it.replyText == null &&
+            it.code != null &&
+            it.code.equals(token, ignoreCase = true)
+        }
         .maxWithOrNull(MATCH_PRIORITY)
       if (match != null) {
         return TaskMatchOutput.ReplyMatched(
@@ -150,6 +157,19 @@ object TaskMessageMatcher {
       }
     }
     return null
+  }
+
+  private fun hasKnownAppPackage(task: TaskRecord): Boolean {
+    val pkg = task.sentAppPackage?.trim()?.takeIf { it.isNotEmpty() }
+    return pkg != null && pkg != "share"
+  }
+
+  private fun selectUniqueMatch(candidates: List<TaskRecord>): TaskRecord? {
+    if (candidates.isEmpty()) return null
+    if (candidates.any { !hasKnownAppPackage(it) } && candidates.size > 1) return null
+    val best = candidates.maxWithOrNull(MATCH_PRIORITY) ?: return null
+    if (candidates.count { MATCH_PRIORITY.compare(it, best) == 0 } > 1) return null
+    return best
   }
 
   private fun appMatches(task: TaskRecord, packageName: String): Boolean {
@@ -167,10 +187,10 @@ object TaskMessageMatcher {
   private fun personMatches(normAssignee: String, normSender: String): Boolean {
     if (normAssignee.isEmpty() || normSender.isEmpty()) return false
     if (normSender == normAssignee) return true
-    // Group / display suffix e.g. "คุณบี (ร้านป้าย)" or "คุณบี · ฝ่ายขาย"
+    // Group / display suffix e.g. "คุณบี (ร้านป้าย)" or "คุณบี · ฝ่ายขาย", never a plain space ("บี สมชาย").
     if (normSender.startsWith(normAssignee) && normSender.length > normAssignee.length) {
-      val nextChar = normSender[normAssignee.length]
-      if (nextChar in GROUP_SUFFIX_DELIMITERS) return true
+      val rest = normSender.substring(normAssignee.length).trimStart()
+      if (rest.isNotEmpty() && rest[0] in GROUP_SUFFIX_DELIMITERS) return true
     }
     return false
   }

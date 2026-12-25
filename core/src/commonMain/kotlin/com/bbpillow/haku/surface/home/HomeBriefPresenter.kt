@@ -26,6 +26,7 @@ import com.bbpillow.haku.goal.GoalStatus
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.surface.stats.StatsPresenter
+import com.bbpillow.haku.job.AiJobRepository
 import com.bbpillow.haku.surface.tasks.FlatTaskRow
 import com.bbpillow.haku.surface.tasks.buildFlatTaskRows
 import com.bbpillow.haku.task.TaskCounts
@@ -118,6 +119,7 @@ class HomeBriefPresenter(
   private val tasks: TaskRepository? = null,
   /** Null only in tests that predate it. */
   private val goals: GoalRepository? = null,
+  private val aiJobs: AiJobRepository? = null,
 ) {
   fun load(nowUtcMs: Long, style: DiaryStyle = DiaryStyle(), showAfternoonInvite: Boolean = false): HomeBriefUiState {
     val localMs = nowUtcMs + tzOffsetMinutes * MIN_MS
@@ -142,7 +144,7 @@ class HomeBriefPresenter(
 
     val decisions = loadDecisions(nowUtcMs)
     val allTasks = tasks?.all().orEmpty()
-    val openTasks = buildFlatTaskRows(allTasks, nowUtcMs, tzOffsetMinutes, includeDoneToday = false)
+    val openTasks = buildFlatTaskRows(allTasks, nowUtcMs, tzOffsetMinutes, includeDoneToday = false, aiJobs = aiJobs?.all().orEmpty())
     val taskCounts = openTasks.groupingBy { it.quadrant }.eachCount().let { byBox ->
       TaskCounts(
         importantUrgent = byBox[TaskQuadrant.IMPORTANT_URGENT] ?: 0,

@@ -96,6 +96,11 @@ object ExternalConsentText {
     ExternalTool.EDIT_PAGE -> "ขอแก้ไขหน้าบันทึกในโปรเจกต์ \"$projectName\""
     ExternalTool.LIST_LOCKED_TITLES -> "ขอดูรายชื่อหน้าที่ล็อกในโปรเจกต์ \"$projectName\""
     ExternalTool.REQUEST_UNLOCK -> "ขอเปิดหน้าที่ล็อกชั่วคราวในโปรเจกต์ \"$projectName\""
+    ExternalTool.CHECK_ITEMS -> "ตรวจว่าหน้ายังเปิดอยู่ในโปรเจกต์ \"$projectName\""
+    // these three never ask on the phone: booking the job was the consent
+    ExternalTool.LIST_JOBS -> "ขอดูงานที่จองไว้"
+    ExternalTool.TAKE_JOB -> "ขอรับงานที่จองไว้"
+    ExternalTool.FINISH_JOB -> "ขอส่งผลงานที่จองไว้"
   }
 
   /** Outside text: one line, without control or bidi/format characters that could make the prompt read differently. */

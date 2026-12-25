@@ -65,11 +65,11 @@ class ChatHistoryStoreTest {
     val store = ChatHistoryStore(db)
     val ans1 = ChatAnswerOutput("คำถามแรก", "ตอบ 1", emptyList(), ChatAnswerSource.GENERAL)
     val ans2 = ChatAnswerOutput("คำถามที่สอง", "ตอบ 2", emptyList(), ChatAnswerSource.GENERAL)
-    store.append(1L, 1000L, ans1)
-    store.append(1L, 2500L, ans2)
+    store.append(11L, 1000L, ans1)
+    store.append(11L, 2500L, ans2)
 
     val session = store.sessions().single()
-    assertEquals(1L, session.id)
+    assertEquals(11L, session.id)
     assertEquals("คำถามแรก", session.title)
     assertEquals(2500L, session.lastAtMs)
     assertEquals(2, session.turns)
@@ -135,7 +135,7 @@ class ChatHistoryStoreTest {
 
     // Chat 1: unpinned, just past 7 days (lastAtMs < cutoff)
     val past7Days = now - ChatHistoryStore.RETENTION_MS - 1L
-    store.append(1L, past7Days, ans)
+    store.append(11L, past7Days, ans)
 
     // Chat 2: unpinned, just inside 7 days (lastAtMs >= cutoff)
     val inside7Days = now - ChatHistoryStore.RETENTION_MS + 1000L
@@ -150,7 +150,7 @@ class ChatHistoryStoreTest {
     assertEquals(1, purged)
 
     val remainingIds = store.sessions().map { it.id }.toSet()
-    assertFalse(remainingIds.contains(1L))
+    assertFalse(remainingIds.contains(11L))
     assertTrue(remainingIds.contains(2L))
     assertTrue(remainingIds.contains(3L))
 
@@ -165,7 +165,7 @@ class ChatHistoryStoreTest {
     val store = ChatHistoryStore(db)
     val ans = ChatAnswerOutput("Q", "A", emptyList(), ChatAnswerSource.GENERAL)
     val oldMs = 1000L
-    store.append(1L, oldMs, ans)
+    store.append(11L, oldMs, ans)
     assertEquals(1, store.sessions().size)
 
     val newMs = oldMs + ChatHistoryStore.RETENTION_MS + 1000L
@@ -263,7 +263,7 @@ class ChatHistoryStoreTest {
     val db = openDb()
     val store = ChatHistoryStore(db)
     val longQuestion = "a".repeat(100)
-    store.append(1L, 1000L, ChatAnswerOutput(longQuestion, "A", emptyList(), ChatAnswerSource.GENERAL))
+    store.append(11L, 1000L, ChatAnswerOutput(longQuestion, "A", emptyList(), ChatAnswerSource.GENERAL))
     val session = store.sessions().single()
     assertEquals("a".repeat(ChatHistoryStore.TITLE_CHARS), session.title)
     assertEquals(ChatHistoryStore.TITLE_CHARS, session.title.length)
@@ -374,7 +374,7 @@ class ChatHistoryStoreTest {
       listOf(ChatCitation("L", null, "T", 100L, MemoryRef(MemoryLevel.STANDING, "g", "m"))),
       ChatAnswerSource.GENERAL,
     )
-    store.append(1L, 1000L, ans, folderId = AgentStore.DIARY)
+    store.append(11L, 1000L, ans, folderId = AgentStore.DIARY)
     store.append(2L, 2000L, ans, folderId = AgentStore.WORK)
     store.append(3L, 3000L, ans, folderId = "f1")
 
@@ -385,7 +385,7 @@ class ChatHistoryStoreTest {
 
     store.delete(2L)
     assertTrue(store.sessions(AgentStore.WORK).isEmpty())
-    assertEquals(listOf(1L), store.sessions(AgentStore.DIARY).map { it.id })
+    assertEquals(listOf(11L), store.sessions(AgentStore.DIARY).map { it.id })
     assertEquals(listOf(3L), store.sessions("f1").map { it.id })
     assertEquals(2L, count(db, "chat_turns"))
     assertEquals(2L, count(db, "chat_citations"))
@@ -434,7 +434,7 @@ class ChatHistoryStoreTest {
     val now = 100 * ChatHistoryStore.RETENTION_MS
     val expired = now - ChatHistoryStore.RETENTION_MS - 1L
 
-    store.append(1L, expired, ans, folderId = AgentStore.DIARY)
+    store.append(11L, expired, ans, folderId = AgentStore.DIARY)
     store.append(2L, expired, ans, folderId = AgentStore.DIARY)
     store.setPinned(2L, true)
 
@@ -454,5 +454,39 @@ class ChatHistoryStoreTest {
     assertEquals(3L, count(db, "chat_sessions"))
     assertEquals(3L, count(db, "chat_turns"))
     assertEquals(3L, count(db, "chat_citations"))
+  }
+
+  @Test
+  fun theMainChatIsPinnedAndReadsBackBySourceAndTime() {
+    val store = ChatHistoryStore(openDb())
+    val main = ChatHistoryStore.MAIN_SESSION_ID
+    val day = 86_400_000L
+    val now = 100 * day
+    fun say(q: String, source: ChatAnswerSource = ChatAnswerSource.GENERAL) = ChatAnswerOutput(q, "ตอบ $q", emptyList(), source)
+    store.append(main, now - ChatHistoryStore.RETENTION_MS - day, say("เก่า"))
+    store.append(main, now - day, say("ใหม่", ChatAnswerSource.PC))
+    val last = store.append(main, now, say("ล่าสุด"))
+
+    assertEquals(listOf("เก่า", "ใหม่", "ล่าสุด"), store.answers(main).map { it.question })
+    assertEquals(ChatAnswerSource.PC, store.answers(main)[1].source)
+    assertEquals(listOf("ล่าสุด"), store.answers(main, sinceMs = now - 1).map { it.question })
+    assertEquals(ChatHistoryStore.MAIN_TITLE, store.sessions().single { it.id == main }.title)
+    assertTrue(store.sessions().single { it.id == main }.pinned)
+    val (older, newer) = ChatHistoryStore.unseen(setOf(last), store.answers(main))
+    assertEquals(listOf("เก่า", "ใหม่"), older.map { it.question })
+    assertTrue(newer.isEmpty())
+    assertEquals(0, store.purge(now + 2 * ChatHistoryStore.RETENTION_MS))
+    assertEquals(3, store.answers(main).size)
+    assertEquals(1, store.sessions().size)
+  }
+
+  @Test
+  fun aNewTopicEmptiesTheModelContextAndResultsFromOutsideNeverEnterIt() {
+    val chat = listOf(ChatAnswerOutput("q", "a", emptyList(), ChatAnswerSource.GENERAL)).toSession(ChatHistoryStore.MAIN_SESSION_ID)
+    assertEquals(chat, chat.after(ChatAnswerOutput("", "ผลจากคอม", emptyList(), ChatAnswerSource.PC)))
+    val fresh = chat.newTopic(turnsShown = 2, nowMs = 5L)
+    assertTrue(fresh.general.isEmpty())
+    assertEquals(2, fresh.topicStart)
+    assertTrue(fresh.thread("").toString() != chat.thread("").toString())
   }
 }

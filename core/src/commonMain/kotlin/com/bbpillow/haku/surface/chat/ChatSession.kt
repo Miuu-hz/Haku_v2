@@ -19,9 +19,15 @@ data class ChatSessionState(
   val lastAtMs: Long = 0,
   /** How many times older history was summarised: tells the backend its conversation no longer matches, even at the same size. */
   val compactions: Int = 0,
+  /** Main chat: index of the first turn of the current topic; earlier turns stay on screen but the model does not see them. */
+  val topicStart: Int? = null,
 ) {
   /** Quiet this long and the screen starts a new chat; the old one stays one tap away ("ต่อเรื่องเมื่อกี้"). */
   fun isStale(nowMs: Long) = lastAtMs > 0 && nowMs - lastAtMs > IDLE_NEW_CHAT_MS
+
+  /** "เรื่องใหม่" in the main chat: same chat, empty model context. The bump makes the backend drop its old conversation. */
+  fun newTopic(turnsShown: Int, nowMs: Long) =
+    ChatSessionState(id, lastAtMs = nowMs, compactions = compactions + 1, topicStart = turnsShown)
 
   fun thread(system: String) = ChatThread(id + compactions, system, general, turns)
 
@@ -40,7 +46,7 @@ data class ChatSessionState(
 
   /** An answer that only raised a card (appointment, skill) or was stopped before any text moves neither path along. */
   fun after(answer: ChatAnswerOutput): ChatSessionState = when {
-    answer.appointment != null || answer.actionId != null -> this
+    answer.appointment != null || answer.actionId != null || ChatTargets.isOutside(answer) -> this
     answer.stopped && answer.source != ChatAnswerSource.GENERAL -> this
     answer.source == ChatAnswerSource.GENERAL ->
       copy(general = general + ChatExchange(answer.question, answer.text), turns = turns + 1, lastRoute = ChatRoute.GENERAL)

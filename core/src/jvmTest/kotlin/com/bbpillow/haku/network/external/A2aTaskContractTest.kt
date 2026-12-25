@@ -62,6 +62,15 @@ class A2aTaskContractTest {
     assertEquals("all", startNoAtt["project"])
     assertEquals("สรุปงานวันนี้", startNoAtt["prompt"])
     assertFalse(startNoAtt.containsKey("attachment"))
+    assertFalse(startNoAtt.containsKey("continueTaskId"))
+
+    val earlier = "0f".repeat(16)
+    val continued = A2aTaskStartInput(clientTaskId = "c-next", prompt = "ต่อ", continueTaskId = earlier)
+    assertNull(A2aTaskRules.validateInput(continued))
+    assertEquals(earlier, assertNotNull(A2aTaskJson.parseJsonObject(A2aTaskJson.encodeStartRequest(continued)))["continueTaskId"])
+    for (bad in listOf("", "0F".repeat(16), "0f".repeat(15), "0f".repeat(17))) {
+      assertNotNull(A2aTaskRules.validateInput(continued.copy(continueTaskId = bad)), bad)
+    }
 
     val taskId = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
     val statusSingle = assertNotNull(A2aTaskJson.parseJsonObject(A2aTaskJson.encodeStatusRequest(taskId)))

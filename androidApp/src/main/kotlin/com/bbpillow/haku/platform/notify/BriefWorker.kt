@@ -14,6 +14,7 @@ import com.bbpillow.haku.BuildConfig
 import com.bbpillow.haku.HakuApplication
 import com.bbpillow.haku.capture.CaptureIds
 import com.bbpillow.haku.goal.HabitDay
+import com.bbpillow.haku.job.AiJobRules
 import com.bbpillow.haku.mail.MailDay
 import com.bbpillow.haku.platform.widget.HakuWidget
 import com.bbpillow.haku.readinessOf
@@ -31,6 +32,7 @@ import com.bbpillow.haku.thinking.prep.TomorrowPrepInput
 import com.bbpillow.haku.thinking.prep.TomorrowPrepSelector
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -128,10 +130,17 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         } else null
         DailyBrief.compose(kind, homeState, style, DailyBrief.readinessLine(readinessOf(graph, today), tasks.all(), now), mailLine)
       } ?: return "nothing to say".also(::log)
-      graph.io { briefMetrics.increment(kind, BriefMetric.GENERATED) }
+      if (!BriefNotifier.canPost(context)) return "notifications off".also(::log)
+      graph.io {
+        // no notice title: a greeting of that hour reads wrong when the chat is opened later
+        val answer = ChatAnswerOutput("", DailyBrief.chatText(kind, notice), emptyList(), ChatAnswerSource.RETRIEVAL)
+        chatHistory.appendProactive(atMs = now, answer = answer, refs = emptyList())
+        briefMetrics.increment(kind, BriefMetric.GENERATED)
+      }
+      graph.mainChatVersion.update { it + 1 }
+      markPosted(prefs, kind, dueDay, today) // as soon as it is in the chat: a second run must not repeat it there
       if (!BriefNotifier.post(context, kind, notice)) return "notifications off".also(::log)
       graph.io { briefMetrics.increment(kind, BriefMetric.POSTED) }
-      markPosted(prefs, kind, dueDay, today)
       return "posted".also { log("$kind $it") }
     }
 
@@ -148,10 +157,7 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
       val todayStartUtc = graph.dayStartUtcMs(now)
       val todayEndUtc = todayStartUtc + DAY_MS
       val postedDayInPrefs = synchronized(prefsLock) { prefs.getString(BriefKind.AFTERNOON.name, null) }
-      val hasTurnToday = graph.io { chatHistory.hasProactiveTurnInWindow(todayStartUtc, todayEndUtc) }
-      if (shouldSkipAfternoon(postedDayInPrefs, dueDay, hasTurnToday, force)) {
-        return "already posted today".also(::log)
-      }
+      if (!force && postedDayInPrefs == dueDay) return "already posted today".also(::log)
       val postedTodayCount = synchronized(prefsLock) { postedCountForDay(prefs, today) }
       if (!force && !NudgeBudget.canPost(loadedProfile, BriefKind.AFTERNOON, now, graph.tzOffsetMinutes, postedTodayCount)) {
         graph.io { briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.SUPPRESSED) }
@@ -171,7 +177,7 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             nowUtcMs = now,
             tzOffsetMinutes = graph.tzOffsetMinutes,
             calendar = calendarRows,
-            tasks = tasks.all(),
+            tasks = AiJobRules.userTasks(tasks.all(), aiJobs.all()),
             offers = pendingOffers.active(now),
             intentions = intents.all().mapNotNull { it.second },
             cues = notificationCues.recent(now),
@@ -186,7 +192,9 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
       if (!BriefNotifier.canPost(context)) return "notifications off".also(::log)
       val output = TomorrowPrepComposer.compose(plan, loadedProfile.style)
       val mailLine = graph.io { MailDay.briefLine(importantMails.ofDay(todayStartUtc, todayEndUtc)) }
-      val body = if (mailLine != null) "${output.body}\n\n$mailLine" else output.body
+      val offered = graph.bookedJobs.load()?.suggestions?.size ?: 0
+      val jobLine = if (offered > 0) "มี $offered งานที่ให้ AI ช่วยทำได้ เลือกได้จากการ์ดใต้ข้อความนี้" else null
+      val body = listOfNotNull(output.body, mailLine, jobLine).joinToString("\n\n")
       val refs = output.refs.map { TurnSourceRef(it.kind, it.refId, it.label, it.summary, it.day) }
       val answer = ChatAnswerOutput(
         question = "",
@@ -203,20 +211,14 @@ class BriefWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         )
         briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.GENERATED)
       }
+      graph.mainChatVersion.update { it + 1 }
+      markPosted(prefs, BriefKind.AFTERNOON, dueDay, today) // the chat also holds the other briefs, so its turns cannot tell
       if (!BriefNotifier.postAfternoon(context, output.title, body)) {
         return "notifications off".also(::log)
       }
       graph.io { briefMetrics.increment(BriefKind.AFTERNOON, BriefMetric.POSTED) }
-      markPosted(prefs, BriefKind.AFTERNOON, dueDay, today)
       return "posted".also { log("${BriefKind.AFTERNOON} $it") }
     }
-
-    internal fun shouldSkipAfternoon(
-      postedDayInPrefs: String?,
-      dueDay: String,
-      hasTurnToday: Boolean,
-      force: Boolean,
-    ): Boolean = !force && (postedDayInPrefs == dueDay || hasTurnToday)
 
     internal fun lookaheadWindowUtc(todayStartUtcMs: Long): Pair<Long, Long> =
       (todayStartUtcMs + DAY_MS) to (todayStartUtcMs + LOOKAHEAD_DAYS * DAY_MS)

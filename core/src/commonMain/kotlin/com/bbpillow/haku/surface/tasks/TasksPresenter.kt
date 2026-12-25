@@ -3,6 +3,8 @@ package com.bbpillow.haku.surface.tasks
 import com.bbpillow.haku.capture.CaptureEventRepository
 import com.bbpillow.haku.capture.appointmentTitle
 import com.bbpillow.haku.capture.appointmentsOfDay
+import com.bbpillow.haku.job.AiJobRecord
+import com.bbpillow.haku.job.AiJobRepository
 import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.task.TaskMatchOutput
@@ -27,6 +29,8 @@ data class TaskRowUi(
   val isOverdue: Boolean,
   val isDone: Boolean,
   val fromCalendar: Boolean = false,
+  /** See [FlatTaskRow.aiRunning]. */
+  val aiRunning: Boolean? = null,
 )
 
 data class TaskQuadrantUi(val quadrant: TaskQuadrant, val label: String, val rows: List<TaskRowUi>)
@@ -48,6 +52,8 @@ data class FlatTaskRow(
   val code: String? = null,
   /** Delegated but never sent: the table shows "ร่าง" instead of the status. */
   val isDraft: Boolean = false,
+  /** Null = not booked for an AI; else whether the AI is working on it now. */
+  val aiRunning: Boolean? = null,
 )
 
 /** Always the four boxes, in [TaskQuadrant] order, even when empty. */
@@ -96,6 +102,7 @@ data class FollowTaskCardUi(
   val followUpBody: String,
   val replyHeaderText: String? = null,
   val historyLines: List<String> = emptyList(),
+  val isWaitingReply: Boolean = false,
 )
 
 /** Incoming unmatched `#tag` proposal shown at the top of the Follow Board. */
@@ -170,10 +177,12 @@ private fun toFlatTaskRow(
   todayDay: String,
   tomorrowDay: String,
   tzOffsetMinutes: Int,
+  aiJobs: List<AiJobRecord> = emptyList(),
 ): FlatTaskRow {
   val task = raw.normalized()
   val isDone = task.doneUtcMs != null
-  val assigneeText = displayAssigneeOf(task)
+  val aiRunning = if (isDone) null else aiJobs.firstOrNull { it.taskId == task.id }?.let { !it.isFree(nowUtcMs) }
+  val assigneeText = if (aiRunning != null) "AI ทำ" else displayAssigneeOf(task)
   return FlatTaskRow(
     id = task.id,
     title = task.title,
@@ -183,12 +192,13 @@ private fun toFlatTaskRow(
     quadrant = TaskRules.quadrantOf(task, nowUtcMs),
     status = task.status,
     assigneeText = assigneeText,
-    assigneeInitial = initialOf(assigneeText),
-    isMine = !task.isDelegated,
+    assigneeInitial = if (aiRunning != null) "AI" else initialOf(assigneeText),
+    isMine = !task.isDelegated && aiRunning == null,
     important = task.important,
     isUrgent = TaskRules.isUrgent(task, nowUtcMs),
     code = task.code,
     isDraft = task.isDelegated && task.sentUtcMs == null && !isDone,
+    aiRunning = aiRunning,
   )
 }
 
@@ -201,6 +211,7 @@ internal fun buildFlatTaskRows(
   nowUtcMs: Long,
   tzOffsetMinutes: Int,
   includeDoneToday: Boolean = true,
+  aiJobs: List<AiJobRecord> = emptyList(),
 ): List<FlatTaskRow> {
   val todayDay = TaskRules.dayOf(nowUtcMs, tzOffsetMinutes)
   val tomorrowDay = TaskRules.dayOf(TaskRules.dueOfDay(todayDay, tzOffsetMinutes) + 1L, tzOffsetMinutes)
@@ -209,14 +220,14 @@ internal fun buildFlatTaskRows(
   val openRows = normalized
     .filter { it.doneUtcMs == null }
     .sortedWith(OPEN_TASK_ORDER)
-    .map { toFlatTaskRow(it, nowUtcMs, todayDay, tomorrowDay, tzOffsetMinutes) }
+    .map { toFlatTaskRow(it, nowUtcMs, todayDay, tomorrowDay, tzOffsetMinutes, aiJobs) }
 
   if (!includeDoneToday) return openRows
 
   val doneRows = normalized
     .filter { it.doneUtcMs != null && TaskRules.dayOf(it.doneUtcMs, tzOffsetMinutes) == todayDay }
     .sortedBy { it.doneUtcMs }
-    .map { toFlatTaskRow(it, nowUtcMs, todayDay, tomorrowDay, tzOffsetMinutes) }
+    .map { toFlatTaskRow(it, nowUtcMs, todayDay, tomorrowDay, tzOffsetMinutes, aiJobs) }
 
   return openRows + doneRows
 }
@@ -233,13 +244,15 @@ class TasksPresenter(
   private val newId: () -> String,
   /** Null only in tests that predate it. */
   private val events: CaptureEventRepository? = null,
+  private val aiJobs: AiJobRepository? = null,
 ) {
   fun load(): TasksUiState {
     val now = clock()
     val todayDay = TaskRules.dayOf(now, tzOffsetMinutes)
     val tomorrowDay = TaskRules.dayOf(TaskRules.dueOfDay(todayDay, tzOffsetMinutes) + 1L, tzOffsetMinutes)
     val allTasks = tasks.all().map { it.normalized() }
-    val flatRows = buildFlatTaskRows(allTasks, now, tzOffsetMinutes, includeDoneToday = true)
+    val aiJobs = aiJobs?.all().orEmpty()
+    val flatRows = buildFlatTaskRows(allTasks, now, tzOffsetMinutes, includeDoneToday = true, aiJobs = aiJobs)
     val byQuadrant = flatRows.groupBy { it.quadrant }
 
     val quadrantsUi = TaskQuadrant.entries.map { quadrant ->
@@ -250,6 +263,7 @@ class TasksPresenter(
           dueText = it.dueText,
           isOverdue = it.isOverdue,
           isDone = it.isDone,
+          aiRunning = it.aiRunning,
         )
       }
 
@@ -263,11 +277,11 @@ class TasksPresenter(
     val openTableRows = allTasks
       .filter { it.doneUtcMs == null }
       .sortedWith(OPEN_TASK_ORDER)
-      .map { toFlatTaskRow(it, now, todayDay, tomorrowDay, tzOffsetMinutes) }
+      .map { toFlatTaskRow(it, now, todayDay, tomorrowDay, tzOffsetMinutes, aiJobs) }
     val doneTableRows = allTasks
       .filter { it.doneUtcMs != null }
       .sortedByDescending { it.doneUtcMs }
-      .map { toFlatTaskRow(it, now, todayDay, tomorrowDay, tzOffsetMinutes) }
+      .map { toFlatTaskRow(it, now, todayDay, tomorrowDay, tzOffsetMinutes, aiJobs) }
 
     return TasksUiState(
       quadrants = quadrantsUi,
@@ -778,6 +792,7 @@ class TasksPresenter(
         followUpBody = followUpBody,
         replyHeaderText = replyHeaderText,
         historyLines = historyLines,
+        isWaitingReply = task.status == TaskStatus.WAITING_REPLY,
       )
     }
 

@@ -20,15 +20,15 @@
 | `NTaskDb.dc.html` | `DkTaskDb.dc.html` | `TaskBoardContent.kt#TaskDatabaseTable` | ต่างจากแบบ | อยู่ที่แท็บแผน > บอร์ด > ชิปตาราง ไม่ใช่หน้า ฐานข้อมูล · ไม่มีชิปเป้าฤดูนี้ บรรทัดเป้าใต้ชื่อ แถว Haku เสนอช่องว่าง |
 | `NCalendarDb.dc.html` | `DkPlan.dc.html` | `PlanScreen.kt`, `PlanCalendarWeek.kt`, `PlanHost.kt` | ต่างจากแบบ | แท็บย่อยเป็น ตาราง บอร์ด ปฏิทิน (แบบ: ปฏิทิน งาน เวลาตรงเป้า) · เปิดแท็บแผนเจอตารางก่อน · ไม่มีแถบเป้า รายการเสนอใต้ตาราง ปุ่มมอบ · มีมุมมองเดือนและ + เพิ่มนัด |
 | `NFollowBoard.dc.html` | `DkFollow.dc.html` | แท็บตามงาน: `FollowScreen.kt`, `FollowHost.kt` | ต่างจากแบบ | โครงและการ์ดตรง · เพิ่มปุ่ม เสร็จ บนการ์ด, ข้อเสนองาน, รอคุณตัดสิน, Haku ตามให้ |
-| `NAskSheet.dc.html` | `DkAskSheet.dc.html` | `AskHakuSheet.kt`, `ChatScreen.kt`, `AskSheetHeader.kt` | ต่างจากแบบ | ไม่มีปุ่ม แทรกลงหน้า, สร้างงาน, ส่งให้ Claude ช่วยต่อ และปุ่มพูด · มีแฟ้ม ประวัติแชท chip หมวดเพิ่ม |
+| `NAskSheet.dc.html` | `DkAskSheet.dc.html` | `AskHakuSheet.kt`, `ChatScreen.kt`, `AskSheetHeader.kt`, `TutorialScreen.kt` (หน้าสอนจาก `/help` ไม่มีในแบบ) | ต่างจากแบบ | แชทหลักอันเดียว: ป้ายชื่อผู้พูดทุกข้อความ แถว "ส่งถึง" (`ChatTarget.kt`) แทนปุ่มโหมด · ไม่มีปุ่ม แทรกลงหน้า, สร้างงาน, ส่งให้ Claude ช่วยต่อ และปุ่มพูด · มีแฟ้ม ประวัติแชท chip หมวดเพิ่ม |
 
 ### เป้าและนิสัย
 
 | Light | Dark | จอ / ไฟล์ | สถานะ | ต่างตรงไหน |
 |---|---|---|---|---|
-| `NGoals.dc.html` | `DkGoals.dc.html` | ไม่มีจอ (ข้อมูลอยู่ `GoalStore.kt`) | ยังไม่มีในแอป | มีแค่ chip บนหน้าวันนี้และการ์ดสรุปในโน้ต ซึ่งกดไม่ได้ (`NotesHost.kt` ไม่ส่ง onOpenGoals) |
-| `NGoalSetup.dc.html` | `DkGoalSetup.dc.html` | ไม่มีจอ | ยังไม่มีในแอป | มีเฉพาะเนื้อหาขั้น 5 เป็นจอนิสัยเล็ก (แถวถัดไป) |
-| `NWeekReview.dc.html` | `DkWeekReview.dc.html` | ไม่มีจอ | ยังไม่มีในแอป | `StatsScreen.kt` เป็นสถิติ สัปดาห์ เดือน ปี คนละหน้า |
+| `NGoals.dc.html` | `DkGoals.dc.html` | `GoalsScreen.kt` เปิดจากการ์ดเป้าในโน้ต หรือตั้งค่า > ฟีเจอร์ที่กำลังพัฒนา | กำลังพัฒนา | ข้อมูลตัวอย่าง ไม่ต่อ `GoalStore.kt` · ไม่มีแถบนำทาง |
+| `NGoalSetup.dc.html` | `DkGoalSetup.dc.html` | `GoalSetupScreen.kt` | กำลังพัฒนา | ครบ 5 ขั้น ไม่บันทึก |
+| `NWeekReview.dc.html` | `DkWeekReview.dc.html` | `WeekReviewScreen.kt` | กำลังพัฒนา | ข้อมูลตัวอย่าง ไม่มีแท็บย่อยของแผน · `StatsScreen.kt` คนละหน้า |
 | `NHabitSetup.dc.html` | ไม่มี | `HabitSetupScreen.kt`, `HabitHost.kt` | ต่างจากแบบ | เป็นจอเดี่ยว "นิสัยเล็ก" เข้าจากตั้งค่าหรือแผน ไม่ใช่ขั้น 5/5 · ไม่มี ย้อนกลับ ไว้ทีหลัง เสร็จ |
 | `NHabitPlan.dc.html` | ไม่มี | `PlanCalendarWeek.kt`, `PlanItemDetailDialog.kt` | ต่างจากแบบ | มีช่องนิสัยและช่องเสนอ · dialog ไม่มี ข้ามวันนี้ · ไม่มีรายการเสนอวันว่างใต้ตาราง |
 | `NHabitToday.dc.html` | ไม่มี | `TodayHabitsSection.kt` บน `PlanScreen.kt`, `HabitNotifier.kt` | ต่างจากแบบ | การ์ดอยู่บนมุมมองตารางและบอร์ด · การทักวันที่พลาดและฉลองมีข้อความ (`HabitNudgePlanner.kt`) แต่ปุ่มแจ้งเตือนมีแค่ ทำแล้ว กับ ไว้พรุ่งนี้ |
@@ -49,8 +49,8 @@
 |---|---|---|---|---|
 | `NConnect.dc.html` | `DkConnect.dc.html` | `PcConnectScreen.kt`, `PcConnectHost.kt`, `ExternalAiScreen.kt` | ต่างจากแบบ | ไม่มีรายชื่อคนและ AI ของเขา · AI ภายนอกแยกเป็นอีกจอ · มี Haku ID, คำขอรออนุญาต, ข้อเสนอรอรับ, ประวัติการเข้าถึง |
 | `NPair.dc.html` | `DkPair.dc.html` | `PcConnectScreen.kt` | ต่างจากแบบ | พิมพ์รหัส 8 ตัวแล้วเทียบ 6 หลัก ไม่สแกน QR · ไม่มีสวิตช์เลือกว่าคอมทำอะไรได้ |
-| `NPcTask.dc.html` | `DkPcTask.dc.html` | `A2aTaskScreen.kt`, `A2aApprovalSheet.kt`, `A2aTaskHost.kt` | ต่างจากแบบ | ช่องสั่งงานมีขั้นตรวจก่อนส่ง · คำขออนุมัติเป็น sheet สำหรับไฟล์ (อนุมัติ, ปฏิเสธ) ไม่ใช่การ์ดคำสั่งในรายการ · ไม่มี log ทีละขั้น |
-| `NA2A.dc.html` | `DkA2A.dc.html` | ไม่มี (`A2aIntroScreen.kt` เขียนว่าเป็นระยะถัดไป) | ยังไม่มีในแอป | |
+| `NPcTask.dc.html` | `DkPcTask.dc.html` | `A2aTaskScreen.kt`, `A2aApprovalSheet.kt`, `A2aTaskHost.kt`, `PcPromptHost.kt` | ต่างจากแบบ | ช่องสั่งงานมีขั้นตรวจก่อนส่ง · คำขออนุมัติเป็น sheet สำหรับไฟล์ (อนุมัติ, ปฏิเสธ) ไม่ใช่การ์ดคำสั่งในรายการ · ไม่มี log ทีละขั้น |
+| `NA2A.dc.html` | `DkA2A.dc.html` | `TalkScreen.kt` เปิดจากแถว "ส่งถึง" ในแชท | กำลังพัฒนา | ข้อมูลตัวอย่าง ไม่ส่งอะไร |
 
 ### วิดเจ็ต (ไม่มีหน้า Dk แบบวาดเป็นพื้นเข้มอยู่แล้ว)
 
@@ -76,10 +76,11 @@
 | เริ่มใช้และล็อก | `OnboardingScreen.kt` + `OnboardingHost.kt` · LockGate ใน `MainActivity.kt` · `KeyLostScreen.kt` · `DownloadConfirm.kt` (ยืนยันโหลดโมเดล) |
 | ใต้แท็บโน้ต | `DiaryDaysScreen.kt` · `TransparencyScreen.kt` (ความจำ) · `IntentListScreen.kt` · `HomeNodeScreen.kt` · `PlacesScreen.kt` · `StatsScreen.kt` · `AttachmentReaderScreen.kt` + `AttachmentReaderHost.kt` |
 | ประชุมและอีเมล | `MeetingRecordScreen.kt` + `MeetingHost.kt` · `MailDayScreen.kt`, `MailDraftSheet.kt`, `ImportantMailCard.kt` + `MailHost.kt` |
-| แชท | `ChatHistoryScreen.kt` · `A2aQuestionSheet.kt` · การ์ด `ActionCard.kt`, `AppointmentCard.kt`, `ScriptChart.kt` |
+| แชท | `ChatHistoryScreen.kt` · `A2aIntroScreen.kt` (งานบนคอมเมื่อยังไม่เชื่อมคอม) · `A2aQuestionSheet.kt` · การ์ด `PcPromptCard.kt`, `ActionCard.kt`, `AppointmentCard.kt`, `ScriptChart.kt` |
 | แผน | `AddAppointmentDialog.kt` · `PlanCalendarMonth.kt` · บอร์ด 4 ช่องใน `TaskBoardContent.kt` |
 | ตั้งค่า | `SettingsScreen.kt` · `StyleSettingsScreen.kt` · `BriefSettingsScreen.kt` · `LlmSettingsScreen.kt` · `ModelManagerScreen.kt` · `ExtensionsScreen.kt` · `AuditScreen.kt` · `ContextInspectorScreen.kt` · `ExternalAiScreen.kt` · `HealthConsentScreen.kt` · `PrivacyNoticeScreen.kt` · `LicensesScreen.kt` · `NotificationAppsScreen.kt` · `BackupScreen.kt` + `BackupHost.kt` · `AiChatSetupDialog.kt` |
 | อื่น | `PlusScreen.kt` · `ReadinessCard.kt` (ใน `StatsExtras.kt`) · `QuickNoteActivity.kt` · `WidgetConfigActivity.kt` · `ComponentShowcase.kt` (debug เท่านั้น) |
+| ฟีเจอร์ที่ยังไม่มีโค้ด (ป้าย "กำลังพัฒนา" จาก `Developing.kt` ข้อมูลตัวอย่าง ไม่รับ `AppGraph.kt`) | `SoonScreen.kt` (รายการ) · `ShareNoteScreen.kt` · `VoiceDiaryScreen.kt` · `SecretScreen.kt` · `KeepScreen.kt` |
 
 ## 3. Navigation
 
@@ -92,10 +93,10 @@
 | แผน (2) | ตาราง บอร์ด ปฏิทิน (สัปดาห์ เดือน) · กว้างเต็มจอ แท็บอื่นจำกัด 640dp | `PlanHost.kt` |
 | ตามงาน (3) | บอร์ดตามสถานะ | `FollowHost.kt` |
 
-- จอเต็มที่บังแท็บ เรียงตามลำดับชนะใน `when`: Plus, จัดการโมเดล, ตั้งค่า, A2A, แก้งาน, อ่านไฟล์แนบ, หน้าโน้ต, อัดประชุม, อีเมลวันนี้ · ขณะเปิดจะซ่อน `FloatingNav` และ `AskHakuFab` · ทั้งคู่ซ่อนเมื่อ keyboard ขึ้นด้วย
+- จอเต็มที่บังแท็บ เรียงตามลำดับชนะใน `when`: หน้าที่กำลังพัฒนา (`SoonHost.kt`), Plus, จัดการโมเดล, ตั้งค่า, A2A, แก้งาน, อ่านไฟล์แนบ, หน้าโน้ต, อัดประชุม, อีเมลวันนี้ · ขณะเปิดจะซ่อน `FloatingNav` และ `AskHakuFab` · ทั้งคู่ซ่อนเมื่อ keyboard ขึ้นด้วย
 - แชทไม่ใช่แท็บ เป็น bottom sheet สูง 80% (`AskHakuSheet.kt`) เปิดจาก FAB, จาก "ถามเกี่ยวกับหน้านี้" (ผูกกับหน้า ปิดแล้วทิ้ง), จากแจ้งเตือน และจากของที่แชร์เข้ามา
 - หน้าย่อยตั้งค่า: `SettingsPage` ใน `MainShell.kt` (15 ค่า)
-- Back ใน `MainShell.kt`: Plus > โมเดล > ตั้งค่า > A2A > แก้งาน > ประชุม > อีเมล > แชท > สถิติของวันนี้ · หน้าโน้ตและไฟล์แนบจัด Back เองใน `PageHost.kt` และ `AttachmentReaderHost.kt`
+- Back ใน `MainShell.kt`: หน้าที่กำลังพัฒนา > Plus > โมเดล > ตั้งค่า > A2A > แก้งาน > ประชุม > อีเมล > แชท > สถิติของวันนี้ · หน้าโน้ตและไฟล์แนบจัด Back เองใน `PageHost.kt` และ `AttachmentReaderHost.kt`
 - Back พิเศษ: TIMELINE ที่เปิดจาก DIARY_DAYS กลับไปรายการวัน · หน้า LLM ที่เปิดจากแชทกลับไปแชท · นิสัยเล็กที่เปิดจากแผนกลับไปแผน · สำรองข้อมูลกิน Back ระหว่างทำงาน
 - สลับแท็บล้าง sub-page และ overlay และรีเซ็ต scroll ของแท็บปลายทาง
 - ทางเข้าจากแจ้งเตือนและวิดเจ็ต: intent extra ใน `MainActivity.kt` ส่งต่อเป็น flow ใน `AppGraph.kt` (openTab, openTaskId, openPageId, openMeeting, openPcConnect, openA2aScreen, openA2aApproval, openChatSessionId)
@@ -149,7 +150,7 @@ Shadow (#141412 light, #000000 dark) เป็น token ของแอปที
 |---|---|---|---|
 | 34 | หัว `DesignRules.dc.html` | displayLarge 34 | ตรง |
 | 30 (line 1.3) | หัวหน้าจอ | headlineMedium 28 (line 44) · แก้งาน 26 | ต่าง |
-| 25 | คำถามใน `NGoalSetup.dc.html` | ไม่มี | ยังไม่มีจอ |
+| 25 | คำถามใน `NGoalSetup.dc.html` | titleLarge 22 | ต่าง |
 | 20, 19, 18 | หัวข้อ | titleLarge 22, titleMedium 18 | ไม่มี 19, 20 |
 | 17 | บางหน้าแผนและโน้ต | ไม่มี | ต่าง |
 | 15, 14 | เนื้อหา | bodyLarge 15, titleSmall 15, bodyMedium 14, labelLarge 14 | ตรง |

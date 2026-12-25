@@ -372,7 +372,7 @@ class CategoryAsk(
     const val DEFAULT_BUDGET_TOKENS = 2_400
     const val MIN_BUDGET_TOKENS = 200
     const val FALLBACK_MAX_CITATIONS = 3
-    const val NUMBER_WARNING = "ตัวเลขหรือเวลาบางส่วนไม่ตรงกับต้นทาง แตะที่มาด้านล่างเพื่อดูต้นฉบับ"
+    const val NUMBER_WARNING = "คำตอบมีตัวเลขที่ไม่พบในโน้ต จึงไม่แสดง ดูจากที่มาด้านล่างหรือถามใหม่อีกครั้ง"
     const val MARKER_ONLY_FALLBACK = "ตอบจากเอกสารไม่ได้ในรอบนี้ แตะที่มาด้านล่างเพื่ออ่านเอง"
     private const val NO_DATA_PREFIX = "ไม่มีข้อมูล"
     private const val OVERVIEW_NO_DATA_PREFIX = "ยังไม่มีข้อมูล"
@@ -486,7 +486,7 @@ class CategoryAsk(
       return if (flagged.isEmpty()) {
         CategoryGuardOutput(answer, emptyList())
       } else {
-        CategoryGuardOutput("$NUMBER_WARNING\n\n$answer", flagged)
+        CategoryGuardOutput(NUMBER_WARNING, flagged)
       }
     }
 

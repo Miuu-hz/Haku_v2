@@ -18,6 +18,8 @@ data class LlmSettings(
   val temperature: Double = LlmDefaults.TEMPERATURE,
   val topK: Int = LlmDefaults.TOP_K,
   val topP: Double = LlmDefaults.TOP_P,
+  /** Haku may choose a skill or MCP tool without an `@name`; off by default, and every action still asks. */
+  val picksTools: Boolean = false,
 ) {
   fun toModelConfig(modelPath: String, cacheDir: String?): ModelConfig = ModelConfig(
     modelPath = modelPath,

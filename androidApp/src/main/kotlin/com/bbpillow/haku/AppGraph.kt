@@ -241,12 +241,14 @@ class AppGraph(val app: Application) {
   val openPageId = MutableStateFlow<String?>(null)
   /** PC-connect notification tap: opens Settings -> เชื่อมคอม once on screen (after the app lock). */
   val openPcConnect = MutableStateFlow(false)
-  /** A2A approval notification tap: opens [A2aTaskHost] and loads that approval once on screen (after the app lock). */
+  /** A2A approval notification tap: opens the chat that sent the task and loads that approval once on screen (after the app lock). */
   val openA2aApproval = MutableStateFlow<A2aApprovalNavTarget?>(null)
-  /** A2A question notification tap: opens [A2aTaskHost] (it loads the pending question itself). */
+  /** A2A question tap, or a prompt still waiting on resume: opens the chat that sent the task (it loads the pending item itself). */
   val openA2aScreen = MutableStateFlow(false)
   /** Brief notification tap: opens Chat directly to this saved session id once on screen (after the app lock). */
   val openChatSessionId = MutableStateFlow<Long?>(null)
+  /** Bumped after something other than the chat screen wrote to the main chat, so an open chat shows it. */
+  val mainChatVersion = MutableStateFlow(0)
 
   /** On-device meeting recording & transcription controller (foreground service + pending PCM state). */
   val meetingRecorder by lazy { MeetingRecorderController(app) }
@@ -282,12 +284,19 @@ class AppGraph(val app: Application) {
       pcConnect.addOnUnpairedListener {
         openA2aApproval.value = null
         openA2aScreen.value = false
+        pcTasks.cancelAll()
         ctrl.clear()
         com.bbpillow.haku.platform.notify.A2aApprovalNotifier.cancelAll(app)
         com.bbpillow.haku.platform.notify.A2aQuestionNotifier.cancelAll(app)
       }
     }
   }
+
+  /** `@pc` in chat: sends to [a2aTasks] and brings the result back into the chat. */
+  val pcTasks by lazy { PcChatTasks(this) }
+
+  /** Jobs booked for a big AI (at most 5): the PC first, an AI chat over MCP when it cannot. */
+  val bookedJobs by lazy { BookedJobs(this) }
 
   /** P4.7: what another app shared; the chat takes it once it is on screen (so after the app lock). */
   val sharedIn = MutableStateFlow<SharedIn?>(null)
@@ -316,7 +325,7 @@ class AppGraph(val app: Application) {
 
   /** A SKILL.md the user picked or pointed at. Throws with a Thai message. */
   suspend fun importSkill(markdown: String) {
-    val skill = SkillImportValidator.parseAndValidate(markdown, (BuiltInSkills.ALL + EXTERNAL_AI_SKILL).flatMap { listOf(it.name, it.title) + it.aliases }.toSet(), IMPORTABLE_ACTIONS.keys)
+    val skill = SkillImportValidator.parseAndValidate(markdown, (BuiltInSkills.ALL + EXTERNAL_AI_SKILL + PC_SKILLS).flatMap { listOf(it.name, it.title) + it.aliases }.toSet(), IMPORTABLE_ACTIONS.keys)
     val needed = IMPORTABLE_ACTIONS.getValue(skill.action)
     require(skill.slots.filter { it.required }.map { it.name }.containsAll(needed)) { "ทักษะนี้ต้องมีช่อง ${needed.joinToString()}" }
     io { skills.put(skill) }
@@ -324,7 +333,7 @@ class AppGraph(val app: Application) {
 
   /** An AGENT.md the user picked (P3.9): a new folder, now selected. Throws with a Thai message. */
   suspend fun importAgent(markdown: String): Pair<AgentFolder, AgentImport> {
-    val tools = io { (BuiltInSkills.ALL + EXTERNAL_AI_SKILL + skills.all()).flatMap { listOf(it.name, it.action) }.toSet() } + IMPORTABLE_ACTIONS.keys
+    val tools = io { (BuiltInSkills.ALL + EXTERNAL_AI_SKILL + PC_SKILLS + skills.all()).flatMap { listOf(it.name, it.action) }.toSet() } + IMPORTABLE_ACTIONS.keys
     val imported = AgentFormat.import(markdown, tools)
     return io { agents.create(imported.agent).also { agents.select(it.id) } } to imported
   }
@@ -500,6 +509,8 @@ class AppGraph(val app: Application) {
       System::currentTimeMillis,
     )
     /** X1: the one door for outside AIs; the local MCP server calls it on the [io] thread. */
+    /** Jobs the user booked for a big AI; gone with forget-everything. */
+    val aiJobs = com.bbpillow.haku.job.AiJobStore(db)
     val externalGateway = com.bbpillow.haku.network.external.ExternalMemoryGateway(
       externalMemory,
       com.bbpillow.haku.network.external.CoreMemorySource(memory, index, pages, tzOffsetMinutes = tz),
@@ -518,7 +529,10 @@ class AppGraph(val app: Application) {
       },
       pageEditor = com.bbpillow.haku.network.external.ExternalPageEditor(pages, pageIndexer) { UUID.randomUUID().toString() },
       onPageEdited = { id -> externalPageEdits.tryEmit(id) },
+      jobs = aiJobs,
+      onJobDone = { job, text -> bookedJobs.saveResult(this, job, text) },
     )
+    val aiJobMemory = com.bbpillow.haku.job.AiJobMemory(externalRag)
     val expenses = ExpenseStore(db)
     /** Goals, life areas and minimums (the user's own answers): gone with forget-everything. */
     val goals = GoalStore(db)
@@ -526,7 +540,7 @@ class AppGraph(val app: Application) {
     val eventMarks = EventMarkStore(db)
     /** Home-screen widget settings: no personal data, reset by forget-everything. */
     val widgetConfigs = WidgetConfigStore(db)
-    val tasksPresenter = TasksPresenter(tasks, tz, System::currentTimeMillis, { UUID.randomUUID().toString() }, events)
+    val tasksPresenter = TasksPresenter(tasks, tz, System::currentTimeMillis, { UUID.randomUUID().toString() }, events, aiJobs)
 
     /** The enabled-or-not tool a call names, from the servers as stored now. */
     fun mcpTool(service: String, tool: String): SkillRecord? =
@@ -535,14 +549,14 @@ class AppGraph(val app: Application) {
     val diary = DiaryComposer(events, places, memory, ledger)
     /** P2.7 evening summaries, one file per local day (written by NightlyWorker, read by Home). */
     val summaries = EveningSummaryStore(DataKeys.files, app.filesDir.resolve("summaries").path.toPath())
-    val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks, goals)
+    val home = HomeBriefPresenter(diary, events, places, tz, summaries, StatsSummarizer(entitlements), pendingOffers, tasks, goals, aiJobs)
     val notes = NotesPresenter(diary, tz, tasks, events)
     val workspace = WorkspacePresenter(pages, diary, tz, tasks, events, goals, newId = { UUID.randomUUID().toString() })
-    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz, suggestionSnoozes, goals, appointmentImportance, ::readLookaheadCalendar)
+    val planWeek = PlanWeekPresenter(events, tasks, pendingOffers, tz, suggestionSnoozes, goals, appointmentImportance, aiJobs, ::readLookaheadCalendar)
     val placeNames = PlacesPresenter(places, events, diary, tz)
     /** P5.3 standing intentions (INTENTIONS.md): chat adds them, capture and typed notes fire them. */
     val intents = IntentService(memory, places, pipeline)
-    val intentCommand = IntentCommand(intents)
+    val intentCommand = IntentCommand(intents, isStopped = { actionGate.stopped.value })
     val appointmentCommand = AppointmentCommand()
     val intentList = IntentListPresenter(intents, tz, System::currentTimeMillis)
     /** A line the user types (timeline edit, quick note) is a new note: it can set an intention off. */
@@ -556,9 +570,12 @@ class AppGraph(val app: Application) {
     val quickNote = QuickNote(notesWatched, tz) // notesWatched: P5.3 a quick note can fire an intention
     val transparency = TransparencyPresenter(
       memory,
-      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics, suggestionSnoozes = suggestionSnoozes, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes, importantMails = importantMails),
+      ForgetEverything(events, places, ledger, summaries, memory, profile, connections, audit, chatHistory, toolMemory, pendingOffers, tasks, dailySteps, screenTime, health, routingStats, expenses, routeExamples, goals, eventMarks, widgetConfigs, externalMemory, pages, recoveryCode, pageChunks = pageChunks, notificationCues = notificationCues, briefMetrics = briefMetrics, suggestionSnoozes = suggestionSnoozes, appointmentImportance = appointmentImportance, appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes, importantMails = importantMails, aiJobs = aiJobs),
       connections, tz,
-      diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, expenses, importantMails, System::currentTimeMillis,
+      diary, places, tasks, chatHistory, routeExamples, goals, externalMemory, pages, expenses, importantMails,
+      summaries = summaries, steps = dailySteps, screenTime = screenTime, health = health, offers = pendingOffers,
+      appointmentInvites = appointmentInvites, appointmentNotes = appointmentNotes, audit = audit, notificationCues = notificationCues,
+      toolMemory = toolMemory, profile = profile, nowMs = System::currentTimeMillis,
     )
     val onboarding = OnboardingPresenter(profile, places)
     val modelManager = ModelManagerPresenter(profile)
@@ -659,7 +676,7 @@ class AppGraph(val app: Application) {
       handlers = listOf(
         CalendarActionHandler(app),
         McpActionHandler({ host -> io { mcpServers.all().firstOrNull { it.host.equals(host, ignoreCase = true) }?.url } }, mcpClient) { url -> io { mcpKeys.find(url) } },
-      ) + skillHandlers() + DeviceActionHandlers.all(app),
+      ) + skillHandlers() + pcTasks.handler() + DeviceActionHandlers.all(app),
       onAudit = { record -> scope.launch { io { audit.append(record) } } },
       clock = System::currentTimeMillis,
       newId = { UUID.randomUUID().toString() },
@@ -797,11 +814,14 @@ class AppGraph(val app: Application) {
       pageReindexJobs.clear()
     }
     deletedPages.clear() // an undo must not bring a page back after "forget everything"
+    CaptureController.stop(app) // first: nothing new may be recorded while the stores empty; the user turns it on again in settings
+    com.bbpillow.haku.platform.NotificationAppsPrefs(app).clear() // the listener asks this on every notification
     meetingRecorder.purgeAllForForget()
     pcConnect.forgetAll()
     aiChatConnect.forgetAll()
     openA2aApproval.value = null
     openA2aScreen.value = false
+    pcTasks.cancelAll()
     a2aTasks.clear()
     com.bbpillow.haku.platform.notify.A2aApprovalNotifier.cancelAll(app)
     com.bbpillow.haku.platform.notify.A2aQuestionNotifier.cancelAll(app)
@@ -811,6 +831,8 @@ class AppGraph(val app: Application) {
     clearRouteCache(all = false)
     com.bbpillow.haku.platform.notify.BriefNotifier.cancelAll(app)
     com.bbpillow.haku.platform.notify.BriefWorker.clearPrefs(app)
+    safeIo { profile.load() }?.let { com.bbpillow.haku.platform.notify.BriefWorker.sync(app, it) } // briefs are off now: cancels the pending runs
+    withContext(Dispatchers.IO) { com.bbpillow.haku.platform.AttachmentSharer.cleanupStale(app) }
     NotificationManagerCompat.from(app).cancelAll() // includes the "task-reminders" channel
     TaskReminderWorker.sync(app) // tasks are gone: cancels the pending reminder run
     com.bbpillow.haku.platform.notify.HabitReminderWorker.clearAndCancel(app)

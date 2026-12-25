@@ -99,9 +99,44 @@ class ExternalMcpProtocolTest {
     )
     assertFalse(byName["edit_page"]!!.jsonObject["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean)
 
+    val checkProps = byName["check_items"]!!.jsonObject["inputSchema"]!!.jsonObject["properties"]!!.jsonObject
+    assertEquals("array", checkProps["item_ids"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+    assertEquals("string", checkProps["item_ids"]!!.jsonObject["items"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+    val cloudList = ExternalMcpProtocol.handleJsonRpc(
+      """{"jsonrpc":"2.0","id":5,"method":"tools/list"}""".toByteArray(),
+      "1.0",
+      { _, _ -> error("tools/list calls no tool") },
+      requireClient = true,
+    )
+    assertFalse("check_items" in cloudList.body)
+    assertTrue("read_item" in cloudList.body)
+
+    val ok = ExternalMcpProtocol.parseToolArgs(parseObj("""{"item_ids":["a","b"]}""")) as ToolArgsParseResult.Ok
+    assertEquals(listOf("a", "b"), ok.args.itemIds)
+    for (bad in listOf("""{"item_ids":"a"}""", """{"item_ids":[1]}""", """{"item_ids":["a",null]}""", """{"item_ids":{}}""")) {
+      assertTrue(ExternalMcpProtocol.parseToolArgs(parseObj(bad)) is ToolArgsParseResult.Invalid, bad)
+    }
+
     val unknown = handleRaw("""{"jsonrpc":"2.0","id":4,"method":"no/suchMethod"}""")
     assertEquals(200, unknown.status)
     assertEquals(-32601, parseObj(unknown.body)["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+  }
+
+  @Test
+  fun itemIdsGoInResultMetaOnSuccessOnly() {
+    fun result(out: ExternalToolOutput): JsonObject {
+      val resp = handleRaw(
+        """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search","arguments":{"project":"all","query":"q"}}}""",
+      ) { _, _ -> out }
+      return parseObj(resp.body)["result"]!!.jsonObject
+    }
+    fun ids(out: ExternalToolOutput) =
+      result(out)["_meta"]!!.jsonObject["haku/item_ids"]!!.jsonArray.map { it.jsonPrimitive.content }
+
+    assertEquals(listOf("a", "b"), ids(ExternalToolOutput(ExternalOutcome.OK, "t", listOf("a", "b"))))
+    assertEquals(emptyList<String>(), ids(ExternalToolOutput(ExternalOutcome.OK, "t", emptyList())))
+    assertFalse("_meta" in result(ExternalToolOutput(ExternalOutcome.OK, "t")))
+    assertFalse("_meta" in result(ExternalToolOutput(ExternalOutcome.NOT_FOUND, "t", listOf("a"))))
   }
 
   @Test

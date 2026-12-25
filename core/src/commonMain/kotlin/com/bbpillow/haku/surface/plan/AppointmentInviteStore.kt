@@ -3,11 +3,15 @@ package com.bbpillow.haku.surface.plan
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 
+/** One link between a device-calendar appointment key and a delegated invite task, with optional email. */
+data class AppointmentInviteRecord(val eventKey: String, val taskId: String, val email: String? = null)
+
 /** SQL lives in [AppointmentInviteStore]; [clear] is called by ForgetEverything. */
 interface AppointmentInviteRepository {
   fun add(eventKey: String, taskId: String, email: String? = null)
   fun taskIdsFor(eventKey: String): List<String>
   fun emailFor(taskId: String): String?
+  fun all(): List<AppointmentInviteRecord>
   fun clear()
 }
 
@@ -67,6 +71,16 @@ class AppointmentInviteStore(private val db: SQLiteConnection) : AppointmentInvi
     db.prepare("SELECT email FROM appointment_invites WHERE task_id = ? AND email IS NOT NULL LIMIT 1").use { st ->
       st.bindText(1, taskId)
       if (st.step()) st.getText(0).takeIf { it.isNotBlank() } else null
+    }
+
+  override fun all(): List<AppointmentInviteRecord> =
+    db.prepare("SELECT event_key, task_id, email FROM appointment_invites ORDER BY rowid ASC").use { st ->
+      buildList {
+        while (st.step()) {
+          val email = if (st.isNull(2)) null else st.getText(2).takeIf { it.isNotBlank() }
+          add(AppointmentInviteRecord(st.getText(0), st.getText(1), email))
+        }
+      }
     }
 
   override fun clear() {

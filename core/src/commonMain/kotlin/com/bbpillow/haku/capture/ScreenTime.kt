@@ -20,6 +20,8 @@ interface ScreenTimeRepository {
 
   fun forDay(day: String): List<ScreenTimeTotalRecord>
 
+  fun all(): List<ScreenTimeTotalRecord>
+
   fun clear()
 }
 
@@ -49,6 +51,16 @@ class ScreenTimeStore(private val db: SQLiteConnection) : ScreenTimeRepository {
   override fun forDay(day: String): List<ScreenTimeTotalRecord> =
     db.prepare("SELECT day, category, duration_ms FROM screen_time WHERE day = ? ORDER BY duration_ms DESC, category ASC").use { st ->
       st.bindText(1, day)
+      buildList {
+        while (st.step()) {
+          val category = ScreenTimeCategory.entries.firstOrNull { it.name == st.getText(1) } ?: continue
+          add(ScreenTimeTotalRecord(st.getText(0), category, st.getLong(2)))
+        }
+      }
+    }
+
+  override fun all(): List<ScreenTimeTotalRecord> =
+    db.prepare("SELECT day, category, duration_ms FROM screen_time ORDER BY day ASC, duration_ms DESC, category ASC").use { st ->
       buildList {
         while (st.step()) {
           val category = ScreenTimeCategory.entries.firstOrNull { it.name == st.getText(1) } ?: continue

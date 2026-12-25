@@ -74,6 +74,7 @@ class PlaceConfirmFlowTest {
         override fun find(day: String): EveningSummaryRecord? = null
         override fun save(record: EveningSummaryRecord) = Unit
         override fun delete(day: String) = false
+        override fun all(): List<EveningSummaryRecord> = emptyList()
         override fun clear() = Unit
       },
       StatsSummarizer(object : Entitlements { override val plan = Plan.FREE }),

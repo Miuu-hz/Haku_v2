@@ -1,6 +1,5 @@
 package com.bbpillow.haku.platform.notify
 
-import com.bbpillow.haku.TAB_TODAY
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -48,7 +47,7 @@ object BriefNotifier {
     val open = PendingIntent.getActivity(
       context,
       id, // not a bare ordinal: the widget's own tap uses 0
-      MainActivity.intent(context, TAB_TODAY),
+      MainActivity.briefIntent(context, kind),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
     val lockScreen = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -71,7 +70,7 @@ object BriefNotifier {
     return true
   }
 
-  /** Posts the afternoon prep brief that opens Chat directly to [ChatHistoryStore.PROACTIVE_PREP_SESSION_ID] after unlock. */
+  /** Posts the afternoon prep brief that opens Chat directly to [ChatHistoryStore.MAIN_SESSION_ID] after unlock. */
   @SuppressLint("MissingPermission") // checked by canPost
   fun postAfternoon(
     context: Context,
@@ -83,7 +82,7 @@ object BriefNotifier {
     val open = PendingIntent.getActivity(
       context,
       id,
-      MainActivity.chatIntent(context, ChatHistoryStore.PROACTIVE_PREP_SESSION_ID),
+      MainActivity.briefIntent(context, BriefKind.AFTERNOON),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
     val lockScreen = NotificationCompat.Builder(context, CHANNEL_ID)

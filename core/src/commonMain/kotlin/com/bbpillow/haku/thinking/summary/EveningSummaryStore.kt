@@ -17,6 +17,18 @@ class EveningSummaryStore(private val fs: FileSystem, private val root: Path) : 
     return EveningSummaryRecord(day, parts[2].removePrefix("\n"), source, provenance)
   }
 
+  override fun all(): List<EveningSummaryRecord> {
+    if (!fs.exists(root)) return emptyList()
+    return fs.list(root)
+      .asSequence()
+      .filter { it.name.endsWith(".md") }
+      .map { it.name.removeSuffix(".md") }
+      .filter { DAY_PATTERN.matches(it) }
+      .sorted()
+      .mapNotNull(::find)
+      .toList()
+  }
+
   override fun save(record: EveningSummaryRecord) {
     val path = pathOf(record.day)
     fs.createDirectories(root)
@@ -32,7 +44,11 @@ class EveningSummaryStore(private val fs: FileSystem, private val root: Path) : 
   }
 
   private fun pathOf(day: String): Path {
-    require(Regex("""\d{4}-\d{2}-\d{2}""").matches(day)) { "bad day: $day" }
+    require(DAY_PATTERN.matches(day)) { "bad day: $day" }
     return root / "$day.md"
+  }
+
+  private companion object {
+    val DAY_PATTERN = Regex("""\d{4}-\d{2}-\d{2}""")
   }
 }

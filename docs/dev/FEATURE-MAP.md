@@ -18,7 +18,7 @@
 | ทางเข้า | ไปที่ |
 |---|---|
 | แท็บ โน้ต (แท็บเริ่มต้น) | พื้นที่ของฉัน `WorkspaceScreen.kt`; เมนู: ความจำของ Haku, สถานที่ของคุณ, สรุปสัปดาห์, ตั้งค่า |
-| แท็บ วันนี้ | `HomeBriefScreen.kt`; เมนู: สถิติสัปดาห์นี้, Haku Plus |
+| แท็บ วันนี้ | `HomeBriefScreen.kt`; เมนู: สถิติสัปดาห์นี้ (รายการ Haku Plus ซ่อนอยู่หลัง `StatsTypes.kt#PLUS_FOR_SALE`) |
 | แท็บ แผน | `PlanScreen.kt` (ตาราง, บอร์ด, ปฏิทิน) |
 | แท็บ ตามงาน | `FollowScreen.kt` |
 | ปุ่มลอย ถาม Haku | sheet `ChatScreen.kt` |
@@ -43,7 +43,7 @@
 | แนบรูป/เอกสาร, อ่านเต็ม, แชร์ออก, เพิ่มหลายไฟล์เข้าหมวด | `PageAttachmentRow.kt`, `AttachmentReaderScreen.kt` | `AttachmentIntake.kt`, `AttachmentStore.kt` | `AttachmentTest.kt`, `OfficeTextExtractorsTest.kt` | รอทดสอบบนเครื่อง |
 | อัดประชุม ถอดความและสรุปในเครื่อง | โน้ต > อัดประชุม, `MeetingRecordScreen.kt` | `MeetingRecorderService.kt`, `MeetingPipeline.kt` | `MeetingPipelineTest.kt`, `SilenceChunkerTest.kt` | รอทดสอบบนเครื่อง (ยังไม่เคยอัดจริงด้วยไมค์) |
 | รายรับรายจ่าย: พิมพ์ หรือแชร์สลิป | แชท `@รายจ่าย`, share | `ExpenseStore.kt`, `SlipReader.kt` | `ExpenseStoreTest.kt`, `SlipTextTest.kt` | บางส่วน: บันทึกได้ ไม่มีหน้ารายการหรือยอดรวม |
-| สถิติสัปดาห์ (ฟรี), เดือน/ปี/เทียบ (Plus) | `StatsScreen.kt` | `StatsSummarizer.kt`, `StatsPresenter.kt` | `StatsTest.kt`, `StatsPresenterTest.kt` | ใช้งานได้ |
+| สถิติสัปดาห์ เดือน ปี และเทียบช่วงก่อน (ฟรีทั้งหมดจนกว่าจะเปิด `PLUS_FOR_SALE`) | `StatsScreen.kt` | `StatsSummarizer.kt`, `StatsPresenter.kt` | `StatsTest.kt`, `StatsPresenterTest.kt` | ใช้งานได้ |
 | ก้าวและเส้นทางประจำ | ส่วนท้ายหน้าสถิติ, `StatsExtras.kt` | `TripAnalyzer.kt`, `StepCounterSnapshot.kt` | `TripAnalyzerTest.kt` | ใช้งานได้ |
 | เวลาหน้าจอแยกหมวด | ส่วนท้ายหน้าสถิติ | `ScreenTimeReader.kt` | `ScreenTimeStoreTest.kt` | ยังไม่ทำ (รุ่น release): สิทธิ์ประกาศเฉพาะ debug |
 | ความพร้อมรายวันจาก Health Connect | ตั้งค่า > ความพร้อม, `ReadinessCard.kt` | `HealthConnectReader.kt`, `ReadinessCalculator.kt` | `ReadinessCalculatorTest.kt`, `HealthStoreTest.kt` | ใช้งานได้ |
@@ -65,7 +65,7 @@
 | นิสัยเล็ก: ตั้ง ดูวันนี้ ติ๊ก ในปฏิทิน | ตั้งค่า > นิสัยเล็ก หรือแผน; `HabitSetupScreen.kt`, `TodayHabitsSection.kt` | `HabitSetupPresenter.kt`, `HabitDay.kt` | `HabitSetupPresenterTest.kt`, `HabitDayTest.kt` | รอทดสอบบนเครื่อง |
 | แจ้งเตือนนิสัย | การแจ้งเตือน | `HabitReminderWorker.kt`, `HabitNudgePlanner.kt` | `HabitNudgePlannerTest.kt` | รอทดสอบบนเครื่อง: "ถึงที่" เตือนเมื่อเริ่มหยุดที่สถานที่ยืนยันแล้ว, "ปลดล็อก" เตือนเฉพาะตอน process อยู่ (`HabitReminderWorker.kt#onSignal`) |
 | Haku เสนองานลงช่องว่าง (ใส่ตาราง / ไม่ใช่ตอนนี้) | แผน > ปฏิทิน | `FreeTimeSuggester.kt`, `SuggestionSnoozeStore.kt` | `FreeTimeSuggesterTest.kt`, `FreeSlotFinderTest.kt` | รอทดสอบบนเครื่อง |
-| สรุปเช้า/เย็น (ปิดเป็นค่าเริ่ม ตั้งเวลาได้) | ตั้งค่า > การทักและสรุป, `BriefSettingsScreen.kt` | `BriefWorker.kt`, `DailyBrief.kt` | `DailyBriefTest.kt` | ใช้งานได้ |
+| สรุปเช้า/เย็น (ปิดเป็นค่าเริ่ม ตั้งเวลาได้) ลงแชทเดียวกับรอบ 14:00 | ตั้งค่า > การทักและสรุป, `BriefSettingsScreen.kt` | `BriefWorker.kt`, `DailyBrief.kt` | `DailyBriefTest.kt` | ใช้งานได้ |
 | เตรียมพรุ่งนี้ตอนบ่าย และตอบต่อในแชท | การ์ดชวนในวันนี้, แจ้งเตือน | `TomorrowPrepSelector.kt`, `TomorrowPrepComposer.kt` | `TomorrowPrepSelectorTest.kt`, `AfternoonPrepWiringTest.kt` | รอทดสอบบนเครื่อง |
 | หน้าวันนี้: นัดถัดไป งานค้าง รอตอบ เรื่องรอตัดสิน | `HomeBriefScreen.kt` | `HomeBriefPresenter.kt` | `HomeBriefPresenterTest.kt` | ใช้งานได้ |
 
@@ -89,7 +89,7 @@
 | ฟีเจอร์ | หน้าจอ | แกนโค้ด | เทสต์ | สถานะ |
 |---|---|---|---|---|
 | แชทถามเรื่องตัวเองหรือทั่วไป สตรีม หยุด ถามใหม่ ตอบกลับ คัดลอก | `ChatScreen.kt` | `ChatPresenter.kt`, `ChatRouter.kt` | `ChatPresenterTest.kt`, `ChatRouterTest.kt` | รอทดสอบบนเครื่อง (ประวัติ markdown router บางข้อ) |
-| โหมด ทั่วไป / เอเจนต์ / A2A | แถบใต้ช่องพิมพ์ | `ChatMode.kt` | `ChatModeTest.kt` | ใช้งานได้ (เอเจนต์ต้องบริบท 8K ขึ้นไป) |
+| แชทหลักอันเดียว: คำถาม Haku ทัก งานคอม งานที่จอง | แถว "ส่งถึง" เหนือช่องพิมพ์ · "เรื่องใหม่" ล้างบริบทแต่ข้อความยังอยู่ | `ChatTarget.kt`, `ChatHistoryStore.kt#MAIN_SESSION_ID`, `MainShell.kt` | `ChatTargetTest.kt`, `ChatHistoryStoreTest.kt` | รอทดสอบบนเครื่อง · ให้ Haku เลือกเครื่องมือเองอยู่ในตั้งค่า > ความสามารถเสริม (`ChatMode.kt`) |
 | ที่มาของคำตอบ แตะไปวัน หน้า หรือไฟล์แนบ | ใต้คำตอบ | `ContextAssembler.kt`, `ChunkRetriever.kt` | `ContextAssemblerTest.kt`, `ChunkRetrieverTest.kt` | รอทดสอบบนเครื่อง |
 | ประวัติแชทและต่อเรื่องเดิม | `ChatHistoryScreen.kt` | `ChatHistoryStore.kt`, `ChatSession.kt` | `ChatHistoryStoreTest.kt`, `ChatSessionTest.kt` | รอทดสอบบนเครื่อง |
 | ถามเกี่ยวกับหน้านี้ และถามจากหมวด | หน้าบล็อก, ชิปในแชท | `HakuBlocks.kt`, `CategoryAsk.kt` | `HakuBlocksTest.kt`, `CategoryAskTest.kt` | รอทดสอบบนเครื่อง (ระดับช่วง) |
@@ -100,6 +100,9 @@
 | คำสั่งเครื่อง: ไฟฉาย ปลุก จับเวลา เสียง เปิดแอป โทร SMS ลิงก์ ตั้งค่า เช็คอิน ผู้ติดต่อ อีเมล แผนที่ | แชท | `DeviceCommand.kt`, `DeviceActionHandlers.kt` | `DeviceCommandParserTest.kt`, `DeviceCommandTest.kt` | ใช้งานได้ |
 | การ์ดยืนยันก่อนทำแทน, ประวัติการทำงาน, หยุดทั้งหมด | `ActionCard.kt`, `AuditScreen.kt` | `DefaultActionGate.kt`, `AuditStore.kt` | `DefaultActionGateTest.kt`, `AuditStoreTest.kt` | ใช้งานได้ |
 | AI ภายนอกด้วยกุญแจของผู้ใช้ (`@ai`) ยืนยันทุกครั้ง | ตั้งค่า > AI ภายนอก, `ExternalAiScreen.kt` | `KtorExternalAiClient.kt`, `ExternalAiActionHandler.kt` | `ExternalAiActionHandlerTest.kt`, `ExternalAiStoreTest.kt` | ใช้งานได้ |
+| สั่งคอมจากแชท (`@pc`) ยืนยันทุกครั้ง ผลกลับมาในแชทเดิม · `@pc` ในแชทที่มีผลแล้ว = คุยต่อ คอมปิดไปแล้วต้องเริ่มใหม่ | แชท, `ActionCard.kt` | `PcTaskAction.kt`, `PcChatTasks.kt`, `PcChatThreads.kt` | `PcTaskActionTest.kt`, `PcThreadListTest.kt` | ใช้งานได้ (Fold5) |
+| Haku เสนองานค้าง ผู้ใช้จองให้ AI ทำไม่เกิน 5 งาน (`@job`, `@จอง`) คอมทำก่อน ไม่ได้ก็แชท AI · งานขึ้นในรายการงานเป็น "AI ทำ" รอดำเนินการ/กำลังดำเนินการ · `@job ทำงานที่จองไว้ใน Haku` เริ่มคิวและบอกสถานะ | แชทใหม่และแชท 14:00, `JobCard.kt`, `TaskBoardContent.kt` | `AiJob.kt`, `BookedJobs.kt`, `ExternalJobTools.kt` | `AiJobTest.kt`, `ExternalJobToolsTest.kt` | บางส่วน: ทางคอมใช้งานได้บน Fold5 · ข้อเสนอผ่านบนเครื่องจำลอง · ทางแชท AI รอทดสอบ |
+| `/help` หัวข้อและตัวอย่างคำสั่ง แตะแล้วใส่ช่องพิมพ์ · หน้าสอน 7 หน้าพร้อมคลิป | `HelpCard.kt`, `TutorialScreen.kt` | `ChatHelp.kt`, `ChatTutorial.kt`, `TutorialClip.kt`, `assets/tutorial/` | `ChatHelpTest.kt`, `ChatTutorialTest.kt` | ใช้งานได้ (Fold5) |
 | ตรวจบริบทล่าสุดที่ส่งให้โมเดล | ตั้งค่า, `ContextInspectorScreen.kt` | `ContextInspector.kt` | `ContextInspectorTest.kt` | ใช้งานได้ |
 
 จะแก้เรื่องนี้เริ่มที่: `MainShell.kt#ChatTab`, ลำดับเลือกทางอยู่ที่ `MainShell.kt#answerWithoutModel` แล้ว `MainShell.kt#askOnce`
@@ -114,7 +117,7 @@
 | เพิ่มแชท AI ผ่าน MCP, อนุญาตทุกคำขอ, ปลดล็อกชั่วคราว, ถอนสิทธิ์ | หน้าเดียวกัน, `AiChatSetupDialog.kt` | `ExternalMemoryGateway.kt`, `ExternalConsentNotifier.kt` | `ExternalMemoryGatewayTest.kt`, `ExternalConsentWiringTest.kt` | รอทดสอบบนเครื่อง |
 | รับหรือไม่รับข้อเสนอโน้ต/แก้หน้าจากคอม | หน้าเดียวกัน | `ExternalNoteAcceptor.kt`, `ExternalPageEditor.kt` | `ExternalNoteAcceptorTest.kt`, `ExternalPageEditTest.kt` | รอทดสอบบนเครื่อง |
 | A2A: ส่งงานให้คอมทำ หยุดได้ ส่งหน้าจากเมนูหน้า | `A2aTaskScreen.kt`, `A2aIntroScreen.kt` | `A2aTaskController.kt` | `A2aTaskControllerTest.kt` | รอทดสอบบนเครื่อง |
-| คำถามและคำขออนุมัติจากคอม (ปลดล็อกก่อนอนุมัติ) | `A2aQuestionSheet.kt`, `A2aApprovalSheet.kt` | `A2aQuestionNotifier.kt`, `A2aApprovalNotifier.kt` | `A2aQuestionControllerTest.kt`, `A2aApprovalControllerTest.kt` | รอทดสอบบนเครื่อง |
+| คำถามและคำขออนุมัติจากคอม (ปลดล็อกก่อนอนุมัติ · เปิดแอปตอนยังไม่หมดเวลา จะเปิดแชทที่สั่งเองครั้งเดียว) เป็นการ์ดในแชท หน้า A2A ยังเป็นแผ่น | `PcPromptCard.kt`, `A2aQuestionSheet.kt`, `A2aApprovalSheet.kt` | `PcPromptHost.kt`, `A2aQuestionNotifier.kt`, `A2aApprovalNotifier.kt` | `A2aQuestionControllerTest.kt`, `A2aApprovalControllerTest.kt` | คำถามใช้งานได้ (Fold5) · อนุมัติด้วยการปลดล็อกรอทดสอบ |
 | รายงานการเชื่อมต่อออกนอกเครื่อง 30 วัน | ความจำของ Haku | `ConnectionStore.kt` | `ConnectionStoreTest.kt` | ใช้งานได้ |
 
 จะแก้เรื่องนี้เริ่มที่: `PcConnectHost.kt` (ตั้งค่า), `A2aTaskHost.kt` (A2A)
@@ -133,7 +136,7 @@
 | ตั้งค่า LLM (บริบท ความเร็ว) | `LlmSettingsScreen.kt` | `LlmSettings.kt`, `LlmSettingsPresenter.kt` | `LlmSettingsTest.kt`, `LlmSettingsPresenterTest.kt` | รอทดสอบบนเครื่อง (จอนอก) |
 | คำลงท้ายและชื่อเรียก | `StyleSettingsScreen.kt` | `ProfileStore.kt` | `OnboardingPresenterTest.kt`, `EndingParticleTest.kt` | ใช้งานได้ |
 | เลือกแอปที่ให้อ่านแจ้งเตือน (รวมเมล) | `NotificationAppsScreen.kt` | `NotificationAppsPrefs.kt`, `NotificationApps.kt` | `NotificationAppsTest.kt` | ใช้งานได้ |
-| Haku Plus: ซื้อและกู้คืนการซื้อ | `PlusScreen.kt` | `PlayBilling.kt`, `Entitlement.kt` | `EntitlementTest.kt`, `PlusOffersTest.kt` | บางส่วน: การซื้อจริงกับ Play Console ไม่ยืนยัน |
+| Haku Plus: ซื้อและกู้คืนการซื้อ (ทางเข้าซ่อนอยู่ `StatsTypes.kt#PLUS_FOR_SALE` = false) | `PlusScreen.kt` | `PlayBilling.kt`, `Entitlement.kt` | `EntitlementTest.kt`, `PlusOffersTest.kt` | บางส่วน: การซื้อจริงกับ Play Console ไม่ยืนยัน |
 | ประกาศความเป็นส่วนตัว และสัญญาอนุญาต | `PrivacyNoticeScreen.kt`, `LicensesScreen.kt` | `OpenSourceNotices.kt` | ไม่พบ | ใช้งานได้ |
 | ธีมมืดตามเครื่อง | ทุกหน้า | `HakuTheme.kt` | ไม่พบ | รอทดสอบบนเครื่อง |
 
@@ -157,7 +160,7 @@
 
 | เรื่อง | สิ่งที่มี | หลักฐานว่าเข้าไม่ถึง |
 |---|---|---|
-| เป้าฤดูนี้ (P5.11, หน้าแบบ `NGoals.dc.html`, `NGoalSetup.dc.html`) | `GoalStore.kt#putGoal`, การ์ดใน `WorkspaceScreen.kt#onOpenGoals` และแถวในหน้าวันนี้ | ไม่มีโค้ดใน production เรียก putGoal; `NotesHost.kt` ไม่ส่ง onOpenGoals การ์ดจึงกดไปไหนไม่ได้ |
+| เป้าฤดูนี้ (P5.11, หน้าแบบ `NGoals.dc.html`, `NGoalSetup.dc.html`) | `GoalStore.kt#putGoal`, การ์ดใน `WorkspaceScreen.kt#onOpenGoals` และแถวในหน้าวันนี้ | หน้าจอเป็นตัวอย่าง (`GoalsScreen.kt`) · ไม่มีโค้ดใน production เรียก putGoal; `NotesHost.kt` ไม่ส่ง onOpenGoals การ์ดจึงกดไปไหนไม่ได้ |
 | ขั้นของเป้า และทบทวนสัปดาห์ (`NWeekReview.dc.html`) | `GoalStore.kt#putStep`, `GoalStore.kt#putReview` | ไม่มีผู้เรียกนอก store และเทสต์ |
 | เวลาตรงเป้า (เครื่องหมายทำแล้วของเหตุการณ์) | `EventMarkStore.kt`, `EventMarkRepository.kt#mark` | production เรียกแค่ลบของเก่าและล้างตอนลืม ไม่มีการ mark |
 | ทักเมื่อถึงสถานที่ (P5.4) | `PlaceStore.kt#setArrivalNudge`, ส่งออกใน `MemoryExport.kt` | ไม่มี UI เรียก setArrivalNudge และไม่พบตัวทักตอนถึง |
