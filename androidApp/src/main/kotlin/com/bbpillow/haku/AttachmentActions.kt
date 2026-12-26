@@ -1,5 +1,8 @@
 package com.bbpillow.haku
 
+import com.bbpillow.haku.platform.AttachmentSharer
+import android.widget.Toast
+import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
@@ -109,8 +112,20 @@ internal fun PageEditorState.withAttachment(block: BlockRecord, nowUtcMs: Long):
 /** True when one more block fits (an attachment may add a trailing text block too). */
 internal fun PageEditorState.hasRoomForAttachment(): Boolean = blocks.size + 2 <= PageRules.MAX_BLOCKS_PER_PAGE
 
+/** Hands a decrypted copy of a file to the phone's app for its type. The page keeps the original: edits made there do not come back. */
+internal suspend fun AppGraph.openInOtherApp(context: Context, pageId: String, meta: AttachmentMeta) {
+  val prepared = safeIo { pages.attachments?.read(pageId, meta.attachmentId) }
+    ?.let { withContext(Dispatchers.IO) { AttachmentSharer.prepareShare(context, it, meta.name) } }
+  val problem = when {
+    prepared == null -> "เปิดไฟล์ไม่สำเร็จ"
+    !AttachmentSharer.launchViewer(context, prepared.first, prepared.second, meta.mime) -> "ไม่มีแอปในเครื่องที่เปิดไฟล์นี้ได้"
+    else -> return
+  }
+  Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
+}
+
 /** Thumbnails and "text read" flags for the editor, read through the DB thread and decoded off the main thread. */
-internal fun AppGraph.attachmentRendering(): AttachmentRendering {
+internal fun AppGraph.attachmentRendering(onOpenFile: (BlockRecord) -> Unit): AttachmentRendering {
   val thumbs = object : LinkedHashMap<String, ImageBitmap>(8, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>) = size > THUMB_CACHE
   }
@@ -125,6 +140,7 @@ internal fun AppGraph.attachmentRendering(): AttachmentRendering {
       val meta = block.attachmentMeta() ?: return@AttachmentRendering false
       safeIo { pages.attachments?.text(block.pageId, meta.attachmentId) }?.isNotBlank() == true
     },
+    onOpenFile = onOpenFile,
   )
 }
 

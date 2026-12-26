@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +28,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.page.BlockRecord
 import com.bbpillow.haku.page.attachment.attachmentMeta
+import com.bbpillow.haku.page.attachment.isMarkdown
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
@@ -38,6 +41,8 @@ import com.bbpillow.haku.surface.theme.SemanticTone
 class AttachmentRendering(
   val loadThumbnail: suspend (BlockRecord) -> ImageBitmap?,
   val hasText: suspend (BlockRecord) -> Boolean,
+  /** Opens a FILE block: Markdown inside Haku, anything else in the app the phone uses for it. */
+  val onOpenFile: (BlockRecord) -> Unit,
 )
 
 private val ThumbMaxHeight = 280.dp
@@ -71,10 +76,12 @@ internal fun ImageThumbnail(block: BlockRecord, rendering: AttachmentRendering?,
   }
 }
 
-/** FILE block: name, size and whether its text was read (searchable). */
+/** FILE block: name, size and whether its text was read (searchable). Tap opens it. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FileAttachmentRow(block: BlockRecord, rendering: AttachmentRendering?, onDelete: () -> Unit, modifier: Modifier = Modifier) {
   val meta = block.attachmentMeta()
+  val openLabel = if (meta?.isMarkdown == true) "แตะเพื่ออ่าน" else "แตะเพื่อเปิดในแอปอื่น"
   val textRead by produceState<Boolean?>(null, block.id, meta?.attachmentId) {
     value = if (rendering == null || meta == null) false else rendering.hasText(block)
   }
@@ -85,14 +92,16 @@ internal fun FileAttachmentRow(block: BlockRecord, rendering: AttachmentRenderin
       .padding(vertical = 6.dp)
       .background(HakuColors.SurfaceSubtle, shape)
       .border(1.dp, HakuColors.Line, shape)
+      .clip(shape)
+      .clickable(enabled = rendering != null && meta != null, role = Role.Button, onClickLabel = openLabel) { rendering?.onOpenFile?.invoke(block) }
       .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Text(block.text.ifBlank { meta?.name.orEmpty() }, style = MaterialTheme.typography.bodyLarge, color = HakuColors.Ink, maxLines = 2)
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(formatSize(meta?.sizeBytes ?: 0L), style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted)
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        Text("${formatSize(meta?.sizeBytes ?: 0L)} · $openLabel", style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted)
         when (textRead) {
           true -> StatusChip(text = "อ่านข้อความแล้ว", tone = SemanticTone.GREEN)
           false -> StatusChip(text = "อ่านข้อความไม่ได้", tone = SemanticTone.GREY)

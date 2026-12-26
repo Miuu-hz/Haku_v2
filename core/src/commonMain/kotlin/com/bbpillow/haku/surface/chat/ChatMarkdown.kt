@@ -14,7 +14,7 @@ sealed interface MdBlock {
 }
 
 object ChatMarkdown {
-  private val HEADING = Regex("""^#{1,3}(?: +(.*))?$""")
+  private val HEADING = Regex("""^#{1,6}(?: +(.*))?$""")
   private val DIVIDER = Regex("""^\s*([-_*])(?:\s*\1){2,}\s*$""")
   private val BULLET = Regex("""^( *)([-*+]) +(.*)$""")
   private val NUMBERED = Regex("""^( *)(\d+\.) +(.*)$""")

@@ -743,6 +743,7 @@ fun MainShell(
               }
             }
           },
+          onReadFile = { openPageIsNew = false; openAttachment = it },
           onBack = { openPageId = null; openPageIsNew = false; pagesVersion++; tasksVersion++ },
         )
         meetingOpen -> MeetingHost(

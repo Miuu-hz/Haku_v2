@@ -1,5 +1,11 @@
 package com.bbpillow.haku
 
+import com.bbpillow.haku.page.attachment.isMarkdown
+import com.bbpillow.haku.page.attachment.attachmentMeta
+import com.bbpillow.haku.page.PageCitationTarget
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -132,6 +138,7 @@ internal fun PageHost(
   onOpenTaskEditor: (taskId: String) -> Unit = {},
   onAskAboutPage: (pageId: String) -> Unit = {},
   onSendToPc: (pageId: String) -> Unit = {},
+  onReadFile: (PageCitationTarget.Attachment) -> Unit = {},
 ) {
   // tasks behind linked TODO blocks and this TASK page; the single source for checked/due/assignee/status
   var linkedTasks by remember(pageId) { mutableStateOf<Map<String, TaskRecord>>(emptyMap()) }
@@ -381,7 +388,27 @@ internal fun PageHost(
   }
 
   // M2 attachments: system pickers (photo picker for pictures, document picker for files), then save + index off the main thread
-  val rendering = remember(graph) { graph.attachmentRendering() }
+  val fileScope = rememberCoroutineScope()
+  val context = LocalContext.current
+  val currentOnReadFile by rememberUpdatedState(onReadFile)
+  var openingFile by remember { mutableStateOf(false) } // a second tap must not wipe the copy being opened
+  val rendering = remember(graph, pageId) {
+    graph.attachmentRendering { block ->
+      val meta = block.attachmentMeta()
+      if (meta != null && !openingFile && !closing) {
+        openingFile = true
+        fileScope.launch {
+          try {
+            if (!meta.isMarkdown) graph.openInOtherApp(context, pageId, meta)
+            else if (flushNow()) currentOnReadFile(PageCitationTarget.Attachment.wholeFile(pageId, meta.attachmentId))
+            else Toast.makeText(context, MSG_NOT_SAVED, Toast.LENGTH_SHORT).show()
+          } finally {
+            openingFile = false
+          }
+        }
+      }
+    }
+  }
 
   /** Reads, stores and inserts one picked uri; returns a Thai message when it did not work, null on success. */
   suspend fun addAttachment(uri: Uri, isImage: Boolean): String? {

@@ -8,6 +8,7 @@ import com.bbpillow.haku.page.PageRecord
 import com.bbpillow.haku.page.TaskPageBridge
 import com.bbpillow.haku.page.attachment.AttachmentLimits
 import com.bbpillow.haku.page.attachment.AttachmentMeta
+import com.bbpillow.haku.page.attachment.isMarkdown
 import com.bbpillow.haku.page.attachment.attachmentMeta
 import com.bbpillow.haku.page.editor.GraphemeBoundary
 import com.bbpillow.haku.task.TaskRepository
@@ -33,7 +34,6 @@ object PageChunker {
   private const val FNV1A_OFFSET_BASIS = 0xcbf29ce484222325uL
   private const val FNV1A_PRIME = 0x100000001b3uL
 
-  private val MARKDOWN_MIMES = setOf("text/markdown", "text/x-markdown")
   private val ATX_HEADING = Regex("""^\s{0,3}#{1,3}\s+\S""")
   private val FENCE_OPEN = Regex("""^\s{0,3}(`{3,}|~{3,})""")
 
@@ -307,7 +307,7 @@ object PageChunker {
     pipeline: TextPipeline?,
     languageCode: String,
   ): List<ChunkIndexInput> {
-    val mdSections = if (isMarkdownAttachment(meta)) splitMarkdownSections(extracted) else null
+    val mdSections = if (meta.isMarkdown) splitMarkdownSections(extracted) else null
     val pending = if (mdSections != null) {
       buildList {
         for ((sectionIndex, sec) in mdSections.withIndex()) {
@@ -348,13 +348,6 @@ object PageChunker {
         languageCode = languageCode,
       )
     }
-  }
-
-  private fun isMarkdownAttachment(meta: AttachmentMeta): Boolean {
-    val mime = meta.mime.substringBefore(';').trim().lowercase()
-    return meta.name.endsWith(".md", ignoreCase = true) ||
-      meta.name.endsWith(".markdown", ignoreCase = true) ||
-      mime in MARKDOWN_MIMES
   }
 
   private fun splitMarkdownSections(rawText: String): List<MdSection>? {

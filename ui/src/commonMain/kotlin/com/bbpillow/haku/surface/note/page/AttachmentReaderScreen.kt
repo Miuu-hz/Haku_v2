@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.page.attachment.ReaderDocumentOutput
 import com.bbpillow.haku.surface.components.BackIconButton
 import com.bbpillow.haku.surface.components.CapsuleButton
+import com.bbpillow.haku.surface.chat.MarkdownBlock
+import com.bbpillow.haku.surface.chat.MdBlock
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.SemanticTone
@@ -44,6 +46,8 @@ data class AttachmentReaderState(
   val loading: Boolean = false,
   val error: String? = null,
   val document: ReaderDocumentOutput? = null,
+  /** A Markdown file opened to read; shown formatted in place of [document]. */
+  val markdown: List<MdBlock>? = null,
   val canShareOriginal: Boolean = false,
   val sharing: Boolean = false,
 )
@@ -146,6 +150,13 @@ fun AttachmentReaderScreen(
             color = HakuColors.RedInk,
             modifier = Modifier.padding(top = 8.dp),
           )
+        }
+        !state.markdown.isNullOrEmpty() -> LazyColumn(
+          modifier = Modifier.fillMaxSize(),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+          items(state.markdown) { block -> SelectionContainer { MarkdownBlock(block) } }
         }
         state.document == null || state.document.paragraphs.isEmpty() -> {
           Text(

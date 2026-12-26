@@ -6,6 +6,12 @@ import kotlin.test.assertTrue
 
 class ChatMarkdownTest {
   @Test
+  fun deepHeadingsLoseTheirHashes() {
+    assertEquals(listOf<MdBlock>(MdBlock.Heading(listOf(MdSpan("deep")))), ChatMarkdown.parse("###### deep"))
+    assertTrue(ChatMarkdown.parse("####### seven").single() is MdBlock.Paragraph)
+  }
+
+  @Test
   fun testBoldInMiddleGivesThreeSpans() {
     val blocks = ChatMarkdown.parse("hello **bold** world")
     assertEquals(1, blocks.size)

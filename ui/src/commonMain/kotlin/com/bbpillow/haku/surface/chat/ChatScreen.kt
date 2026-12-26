@@ -811,56 +811,59 @@ private fun MarkdownText(text: String, modifier: Modifier = Modifier, streaming:
   val blocks = remember(text, streaming) { ChatMarkdown.parse(text, partial = streaming) }
   val codeBg = HakuColors.Line
   Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    blocks.forEach { block ->
-      when (block) {
-        is MdBlock.Paragraph -> {
-          Text(
-            text = buildSpansAnnotatedString(block.spans, codeBg),
-            style = MaterialTheme.typography.bodyMedium,
-            color = HakuColors.Ink,
-          )
-        }
-        is MdBlock.Heading -> {
-          Text(
-            text = buildSpansAnnotatedString(block.spans, codeBg),
-            style = MaterialTheme.typography.titleMedium,
-            color = HakuColors.Ink,
-          )
-        }
-        is MdBlock.ListItem -> {
-          Row(
-            modifier = Modifier.padding(start = (block.depth * 16).dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Text(block.marker, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
-            Text(
-              text = buildSpansAnnotatedString(block.spans, codeBg),
-              style = MaterialTheme.typography.bodyMedium,
-              color = HakuColors.Ink,
-              modifier = Modifier.weight(1f),
-            )
-          }
-        }
-        is MdBlock.Code -> {
-          Text(
-            text = block.text,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            color = HakuColors.Ink,
-            modifier = Modifier
-              .fillMaxWidth()
-              .background(HakuColors.Line, RoundedCornerShape(8.dp))
-              .padding(10.dp),
-          )
-        }
-        is MdBlock.Divider -> {
-          HorizontalDivider(
-            modifier = Modifier.padding(vertical = 4.dp),
-            color = HakuColors.Line,
-          )
-        }
-        is MdBlock.Table -> MarkdownTable(block, codeBg)
+    blocks.forEach { MarkdownBlock(it, codeBg) }
+  }
+}
+
+@Composable
+internal fun MarkdownBlock(block: MdBlock, codeBg: Color = HakuColors.Line) {
+  when (block) {
+    is MdBlock.Paragraph -> {
+      Text(
+        text = buildSpansAnnotatedString(block.spans, codeBg),
+        style = MaterialTheme.typography.bodyMedium,
+        color = HakuColors.Ink,
+      )
+    }
+    is MdBlock.Heading -> {
+      Text(
+        text = buildSpansAnnotatedString(block.spans, codeBg),
+        style = MaterialTheme.typography.titleMedium,
+        color = HakuColors.Ink,
+      )
+    }
+    is MdBlock.ListItem -> {
+      Row(
+        modifier = Modifier.padding(start = (block.depth * 16).dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(block.marker, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Ink)
+        Text(
+          text = buildSpansAnnotatedString(block.spans, codeBg),
+          style = MaterialTheme.typography.bodyMedium,
+          color = HakuColors.Ink,
+          modifier = Modifier.weight(1f),
+        )
       }
     }
+    is MdBlock.Code -> {
+      Text(
+        text = block.text,
+        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+        color = HakuColors.Ink,
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(HakuColors.Line, RoundedCornerShape(8.dp))
+          .padding(10.dp),
+      )
+    }
+    is MdBlock.Divider -> {
+      HorizontalDivider(
+        modifier = Modifier.padding(vertical = 4.dp),
+        color = HakuColors.Line,
+      )
+    }
+    is MdBlock.Table -> MarkdownTable(block, codeBg)
   }
 }
 

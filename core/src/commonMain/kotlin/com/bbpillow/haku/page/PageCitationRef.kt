@@ -19,7 +19,14 @@ sealed interface PageCitationTarget {
     val charStart: Int,
     val charEnd: Int,
     val chunkOrdinal: Int,
-  ) : PageCitationTarget
+  ) : PageCitationTarget {
+    /** Opened from its page to read, not from a citation: no passage to point at. */
+    val isWholeFile: Boolean get() = chunkOrdinal < 0
+
+    companion object {
+      fun wholeFile(pageId: String, attachmentId: String) = Attachment(pageId, attachmentId, 0, 0, -1)
+    }
+  }
 }
 
 object PageCitationRef {

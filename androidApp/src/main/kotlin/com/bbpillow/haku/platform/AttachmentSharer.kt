@@ -6,12 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import com.bbpillow.haku.page.attachment.AttachmentFileName
 import java.io.File
 import java.util.UUID
 
-/** Shares decrypted original attachment bytes via [FileProvider] under `cacheDir/shared_attachments/`. */
+/** Shares or opens decrypted original attachment bytes via [FileProvider] under `cacheDir/shared_attachments/`. */
 object AttachmentSharer {
   const val SUBDIR = "shared_attachments"
   private const val TAG = "HakuShare"
@@ -40,6 +41,21 @@ object AttachmentSharer {
   } catch (e: Exception) {
     Log.e(TAG, "share file write failed: ${e::class.simpleName}")
     null
+  }
+
+  /** Main-thread UI step: opens the prepared [uri] read-only in the phone's app for that type; false = no app can. */
+  internal fun launchViewer(context: Context, uri: Uri, safeName: String, mime: String): Boolean = try {
+    val byName = MimeTypeMap.getSingleton().getMimeTypeFromExtension(safeName.substringAfterLast('.', "").lowercase())
+    val view = Intent(Intent.ACTION_VIEW).apply {
+      setDataAndType(uri, byName ?: mime.ifBlank { "*/*" })
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(view)
+    true
+  } catch (e: Exception) {
+    Log.e(TAG, "open in another app failed: ${e::class.simpleName}")
+    false
   }
 
   /** Main-thread UI step: launches the Android share chooser for a prepared FileProvider [uri]. */

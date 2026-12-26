@@ -63,6 +63,14 @@ fun capText(text: String, max: Int = AttachmentLimits.MAX_EXTRACTED_CHARS): Extr
 }
 
 /** Attachment metadata kept in [BlockRecord.props] of an IMAGE or FILE block. */
+private val MARKDOWN_MIMES = setOf("text/markdown", "text/x-markdown")
+
+/** Haku opens Markdown itself; every other file type is handed to another app. */
+val AttachmentMeta.isMarkdown: Boolean
+  get() = name.endsWith(".md", ignoreCase = true) ||
+    name.endsWith(".markdown", ignoreCase = true) ||
+    mime.substringBefore(';').trim().lowercase() in MARKDOWN_MIMES
+
 data class AttachmentMeta(
   val attachmentId: String,
   val name: String,

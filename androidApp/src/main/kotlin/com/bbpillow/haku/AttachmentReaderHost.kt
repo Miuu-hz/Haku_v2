@@ -14,7 +14,9 @@ import com.bbpillow.haku.page.PageCitationTarget
 import com.bbpillow.haku.page.attachment.AttachmentMeta
 import com.bbpillow.haku.page.attachment.AttachmentReaderLayout
 import com.bbpillow.haku.page.attachment.attachmentMeta
+import com.bbpillow.haku.page.attachment.isMarkdown
 import com.bbpillow.haku.platform.AttachmentSharer
+import com.bbpillow.haku.surface.chat.ChatMarkdown
 import com.bbpillow.haku.surface.note.page.AttachmentReaderScreen
 import com.bbpillow.haku.surface.note.page.AttachmentReaderState
 import kotlinx.coroutines.Dispatchers
@@ -28,11 +30,13 @@ private data class LoadedAttachment(
   val extracted: String?,
   val chunkBadge: String?,
   val chunkText: String?,
+  val markdown: String? = null,
 )
 
 /**
- * Full-screen read-only attachment reader launched from a chat citation.
- * Loads only extracted text on open; original bytes are decrypted only on explicit tap of "แชร์ไฟล์ต้นฉบับ".
+ * Full-screen read-only attachment reader launched from a chat citation, or for a Markdown file from its page.
+ * A citation loads only extracted text; original bytes are decrypted for a whole Markdown file (the extracted text is cut)
+ * and on explicit tap of "แชร์ไฟล์ต้นฉบับ".
  */
 @Composable
 internal fun AttachmentReaderHost(
@@ -75,7 +79,7 @@ internal fun AttachmentReaderHost(
         )
       }
       val extracted = pages.attachments?.text(target.pageId, target.attachmentId)
-      val chunk = pageChunks.chunkRange(
+      val chunk = if (target.isWholeFile) null else pageChunks.chunkRange(
         target.pageId,
         target.attachmentId,
         target.chunkOrdinal,
@@ -88,6 +92,7 @@ internal fun AttachmentReaderHost(
         extracted = extracted,
         chunkBadge = chunk?.let { "ช่วงที่ ${it.ordinal + 1}/${it.totalChunks}" },
         chunkText = chunk?.text,
+        markdown = if (target.isWholeFile && meta.isMarkdown) pages.attachments?.read(target.pageId, target.attachmentId)?.decodeToString()?.removePrefix("\uFEFF") else null,
       )
     }
 
@@ -120,12 +125,14 @@ internal fun AttachmentReaderHost(
             AttachmentReaderLayout.splitParagraphs(text, range)
           }
         }
+        val markdown = loaded.markdown?.let { withContext(Dispatchers.Default) { ChatMarkdown.parse(it) } }
         state = AttachmentReaderState(
           title = loaded.meta.name.ifBlank { "ไฟล์แนบ" },
           pageTitle = loaded.pageTitle?.ifBlank { "หน้าไม่มีชื่อ" },
           chunkBadge = loaded.chunkBadge,
           loading = false,
           document = document,
+          markdown = markdown,
           canShareOriginal = true,
         )
       }
