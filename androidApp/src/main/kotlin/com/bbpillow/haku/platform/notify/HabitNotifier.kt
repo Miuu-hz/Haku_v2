@@ -70,7 +70,7 @@ object HabitNotifier {
           builder.addAction(0, "เบาแล้ว", HabitActionReceiver.lightIntent(context, nudge.minimumId, day))
         }
       }
-      builder.addAction(0, "พัก", HabitActionReceiver.restIntent(context, nudge.minimumId, day))
+      if (nudge.canRest) builder.addAction(0, "พัก", HabitActionReceiver.restIntent(context, nudge.minimumId, day))
     }
     NotificationManagerCompat.from(context).notify(nudge.minimumId, NOTIFICATION_ID, builder.build())
     return true

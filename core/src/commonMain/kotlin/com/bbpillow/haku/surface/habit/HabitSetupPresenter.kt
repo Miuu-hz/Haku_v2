@@ -4,6 +4,7 @@ import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.goal.AreaSource
 import com.bbpillow.haku.goal.GoalRepository
 import com.bbpillow.haku.goal.HabitCue
+import com.bbpillow.haku.goal.HabitDay
 import com.bbpillow.haku.goal.LifeAreaRecord
 import com.bbpillow.haku.goal.MinimumRecord
 import com.bbpillow.haku.thinking.prep.HabitNudgePlanner
@@ -274,7 +275,7 @@ class HabitSetupPresenter(
       placeValue: String,
       places: List<PlaceRecord> = emptyList(),
     ): String = when (cue) {
-      HabitCue.TIME -> "เตือน ${timeValue.trim().ifEmpty { DEFAULT_TIME }} เฉพาะวันที่สัปดาห์นี้ยังไม่ครบ"
+      HabitCue.TIME -> "เตือน ${timeValue.trim().ifEmpty { DEFAULT_TIME }} ทุกวันในช่วง ${HabitDay.TRAINING_DAYS} วันแรก จากนั้นเฉพาะวันที่สัปดาห์นี้ยังไม่ครบ"
       HabitCue.PLACE -> placeExplanation(placeValue.trim(), places)
       HabitCue.AFTER_APPOINTMENT -> "เตือนหลังนัดสุดท้ายของวัน · ขึ้นต่อท้ายนัดในปฏิทิน"
       HabitCue.UNLOCK -> "เตือนตอนปลดล็อกเครื่องครั้งแรกหลัง 05:00 · ได้เฉพาะตอนเปิดการบันทึกและ Haku ยังทำงานอยู่เบื้องหลัง บางวันอาจไม่เตือน"
@@ -297,10 +298,12 @@ class HabitSetupPresenter(
       return "หลังจาก$a ฉันจะ$t"
     }
 
-    fun previewFrequency(perWeek: Int): String {
+    fun previewFrequency(perWeek: Int, cue: HabitCue? = null): String {
       val clamped = perWeek.coerceIn(MIN_PER_WEEK, MAX_PER_WEEK)
       val suffix = if (clamped == MAX_PER_WEEK) " (ทุกวัน)" else ""
-      return "ขึ้นในแผนและงานวันนี้ · สัปดาห์ละ $clamped ครั้ง$suffix"
+      val weekly = "สัปดาห์ละ $clamped ครั้ง$suffix"
+      if (!HabitDay.hasTraining(cue, clamped)) return "ขึ้นในแผนและงานวันนี้ · $weekly"
+      return "${HabitDay.TRAINING_DAYS} วันแรกทำทุกวันติดกัน รุ่น 2 นาทีก็นับ พลาดแล้วเริ่มนับใหม่ · ครบแล้วเหลือ$weekly และพักได้"
     }
 
     fun rowChipText(row: HabitRowUi): String {

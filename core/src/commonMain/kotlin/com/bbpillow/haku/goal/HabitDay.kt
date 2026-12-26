@@ -25,15 +25,37 @@ data class HabitOfDay(
   val missedDaysInRow: Int,
   val tiny: String? = null,
   val plan: HabitPlan? = null,
+  /** Still in the first [HabitDay.TRAINING_DAYS] days in a row: every day counts, light is fine, no rest yet. */
+  val training: Boolean = false,
+  /** Longest run before today, so a restart can say how far the user already got. */
+  val bestRun: Int = 0,
+  /** The user's own times a week; [perWeek] is 7 while [training]. */
+  val weeklyTarget: Int = perWeek,
 ) {
-  val resting: Boolean get() = plan == HabitPlan.REST && !doneToday
+  val resting: Boolean get() = plan == HabitPlan.REST && !doneToday && !training
+  /** The day of the 21 being worked on, or just done. */
+  val trainingDay: Int get() = if (doneToday) streak else streak + 1
+  val finishedTraining: Boolean get() = training && doneToday && streak == HabitDay.TRAINING_DAYS
+  val progressText: String get() = when {
+    !training -> "สัปดาห์นี้ $weekHits จาก $perWeek"
+    finishedTraining -> "ครบ ${HabitDay.TRAINING_DAYS} วันติดกันแล้ว"
+    streak == 0 && bestRun > 0 -> "เริ่มใหม่ วันที่ 1 จาก ${HabitDay.TRAINING_DAYS} · เคยทำได้ $bestRun วันติดกัน"
+    else -> "วันที่ $trainingDay จาก ${HabitDay.TRAINING_DAYS}"
+  }
   val weekComplete: Boolean get() = weekHits >= perWeek
   val show: Boolean get() = doneToday || !weekComplete
 }
 
 /** Pure calculator and toggle helper over [GoalRepository] for small habits (`MinimumRecord.isHabit`). */
 object HabitDay {
+  /** Days in a row until a habit counts as formed (owner's choice, 2026-12-26). A miss starts over. */
+  const val TRAINING_DAYS = 21
   private const val DAY_MS = 86_400_000L
+
+  /** Only cues that come up every day can ask for 21 days in a row. 0 a week = only counting. */
+  fun hasTraining(cue: HabitCue?, perWeek: Int): Boolean = perWeek > 0 && (cue == HabitCue.TIME || cue == HabitCue.UNLOCK)
+
+  fun dayBefore(day: String): String = MemoryFormat.dayOf((parseEpochDay(day) - 1L) * DAY_MS)
 
   fun habitsOf(repo: GoalRepository, day: String): List<HabitOfDay> {
     val dayEpoch = parseEpochDay(day)
@@ -80,10 +102,15 @@ object HabitDay {
     val doneToday = dayEpoch in hitDays
     val weekMon = mondayOf(dayEpoch)
     val weekHits = hitDays.count { it in weekMon..dayEpoch }
-    val restDays = days.filter { it.plan == HabitPlan.REST }.mapTo(HashSet()) { parseEpochDay(it.day) }
-    val (streak, unit) = computeStreak(m.perWeek, hitDays, restDays, dayEpoch, weekMon, weekHits)
+    // Up to yesterday: the 21st day itself is still training, and is when Haku says it is done.
+    val bestRun = longestRun(hitDays, dayEpoch)
+    val training = hasTraining(cue, m.perWeek) && bestRun < TRAINING_DAYS
+    val perWeek = if (training) 7 else m.perWeek
+    val restDays = if (training) emptySet() else days.filter { it.plan == HabitPlan.REST }.mapTo(HashSet()) { parseEpochDay(it.day) }
+    val (streak, unit) = computeStreak(perWeek, hitDays, restDays, dayEpoch, weekMon, weekHits)
     val startedEpoch = m.startedDay?.let(::parseEpochDay)
-    val missed = computeMissedDaysInRow(m.perWeek, hitDays, restDays, dayEpoch, startedEpoch)
+    // In training one miss already starts over, so the "two days missed" nudge has nothing to add.
+    val missed = if (training) 0 else computeMissedDaysInRow(perWeek, hitDays, restDays, dayEpoch, startedEpoch)
     val choice = days.firstOrNull { parseEpochDay(it.day) == dayEpoch }
     val tiny = m.tiny?.takeIf { it.isNotBlank() }
     val doneLight = hits.any { it.light && parseEpochDay(it.day) == dayEpoch }
@@ -103,13 +130,29 @@ object HabitDay {
       },
       doneToday = doneToday,
       weekHits = weekHits,
-      perWeek = m.perWeek,
+      perWeek = perWeek,
       streak = streak,
       streakUnit = unit,
       missedDaysInRow = missed,
       tiny = tiny,
       plan = choice?.plan,
+      training = training,
+      bestRun = bestRun,
+      weeklyTarget = m.perWeek,
     )
+  }
+
+  /** Longest run of days in a row in [hitDays] that ends before [dayEpoch]. */
+  private fun longestRun(hitDays: Set<Long>, dayEpoch: Long): Int {
+    var best = 0
+    var run = 0
+    var previous: Long? = null
+    for (d in hitDays.filter { it < dayEpoch }.sorted()) {
+      run = if (previous == d - 1L) run + 1 else 1
+      best = maxOf(best, run)
+      previous = d
+    }
+    return best
   }
 
   private fun computeStreak(

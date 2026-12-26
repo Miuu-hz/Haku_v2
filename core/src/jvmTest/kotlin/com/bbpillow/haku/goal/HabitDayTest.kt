@@ -171,6 +171,7 @@ class HabitDayTest {
       ),
     )
 
+    s.trained("daily")
     assertEquals(0, HabitDay.habitsOf(s, "2026-12-01").first { it.minimumId == "daily" }.missedDaysInRow)
     assertEquals(1, HabitDay.habitsOf(s, "2026-12-02").first { it.minimumId == "daily" }.missedDaysInRow)
     assertEquals(2, HabitDay.habitsOf(s, "2026-12-03").first { it.minimumId == "daily" }.missedDaysInRow)
@@ -218,11 +219,63 @@ class HabitDayTest {
     MinimumRecord("m1", "a1", "วิ่ง", perWeek = perWeek, tiny = tiny, cue = HabitCue.TIME, cueValue = "07:00", startedDay = startedDay),
   )
 
+  /** [days] days in a row from 2026-10-01, long before the days under test. */
+  private fun GoalStore.trained(id: String, days: Int = HabitDay.TRAINING_DAYS) =
+    (1..days).forEach { putHit(MinimumHitRecord(id, "2026-10-${it.toString().padStart(2, '0')}", HitSource.USER)) }
+
+  @Test fun first21DaysAskEveryDayThenFallBackToTheUsersOwnTarget() {
+    val s = store()
+    s.habit(perWeek = 3)
+    assertEquals("วันที่ 1 จาก 21", s.on("2026-10-01").progressText)
+
+    s.trained("m1", 20)
+    val day21 = s.on("2026-10-21")
+    assertTrue(day21.training)
+    assertTrue(day21.show, "still asked although 3 a week is long met")
+    assertEquals("วันที่ 21 จาก 21", day21.progressText)
+
+    HabitDay.markDone(s, "m1", "2026-10-21", light = true)
+    assertTrue(s.on("2026-10-21").finishedTraining)
+
+    val after = s.on("2026-10-22")
+    assertFalse(after.training)
+    assertEquals(3, after.perWeek)
+    assertTrue(after.weekComplete)
+    HabitDay.rest(s, "m1", "2026-10-26")
+    assertTrue(s.on("2026-10-26").resting)
+    assertFalse(s.on("2026-12-30").training, "a formed habit stays formed")
+  }
+
+  @Test fun aMissInTrainingStartsOverAndRestDoesNotBridge() {
+    val s = store()
+    s.habit()
+    s.trained("m1", 8)
+    HabitDay.rest(s, "m1", "2026-10-09")
+    assertFalse(s.on("2026-10-09").resting)
+    assertEquals("วันที่ 9 จาก 21", s.on("2026-10-09").progressText)
+
+    val missed = s.on("2026-10-10")
+    assertEquals("เริ่มใหม่ วันที่ 1 จาก 21 · เคยทำได้ 8 วันติดกัน", missed.progressText)
+    assertEquals(0, missed.missedDaysInRow)
+
+    HabitDay.markDone(s, "m1", "2026-10-09", light = false) // the forgotten tick
+    assertEquals("วันที่ 10 จาก 21", s.on("2026-10-10").progressText)
+  }
+
+  @Test fun cuesThatDoNotComeEveryDayAndCountOnlyHaveNoTraining() {
+    val s = store()
+    s.putMinimum(MinimumRecord("p", "a1", "ฟิตเนส", perWeek = 3, cue = HabitCue.PLACE, cueValue = "ฟิตเนส"))
+    s.putMinimum(MinimumRecord("z", "a1", "นับ", perWeek = 0, cue = HabitCue.TIME, cueValue = "07:00"))
+    assertTrue(HabitDay.habitsOf(s, "2026-12-05").none { it.training })
+    assertEquals("2026-11-30", HabitDay.dayBefore("2026-12-01"))
+  }
+
   private fun GoalStore.on(day: String) = HabitDay.habitsOf(this, day).single()
 
   @Test fun threeRestsDoNotCompleteTheWeekAndAreNotMissed() {
     val s = store()
     s.habit(perWeek = 3)
+    s.trained("m1")
     listOf("2026-11-30", "2026-12-01", "2026-12-02").forEach { HabitDay.rest(s, "m1", it) }
 
     val wed = s.on("2026-12-02")
@@ -236,6 +289,7 @@ class HabitDayTest {
   @Test fun dailyStreakBridgesRestAndMissedSkipsIt() {
     val s = store()
     s.habit(startedDay = "2026-12-01")
+    s.trained("m1")
     HabitDay.markDone(s, "m1", "2026-12-01", light = false)
     HabitDay.rest(s, "m1", "2026-12-02")
     HabitDay.markDone(s, "m1", "2026-12-03", light = true)

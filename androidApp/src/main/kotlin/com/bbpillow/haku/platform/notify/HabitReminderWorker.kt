@@ -84,6 +84,12 @@ class HabitReminderWorker(context: Context, params: WorkerParameters) : Coroutin
       app.graph.scope.launch { scheduleNext(app, policy) }
     }
 
+    /** A habit was just ticked: say a milestone now if there is one, then set the next wake-up. */
+    fun runNow(context: Context) {
+      WorkManager.getInstance(context)
+        .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<HabitReminderWorker>().build())
+    }
+
     fun clearAndCancel(context: Context) {
       synchronized(prefsLock) {
         prefs(context).edit().clear().commit()

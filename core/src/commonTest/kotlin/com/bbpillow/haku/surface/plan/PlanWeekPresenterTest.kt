@@ -490,13 +490,15 @@ class PlanWeekPresenterTest {
     assertEquals("18:30", wedHabit.timeText)
     assertEquals(1110 to 1140, wedHabit.startMinuteOfDay to wedHabit.endMinuteOfDay)
     assertFalse(wedHabit.allDay)
-    assertEquals("ออกกำลังกาย · หลังปิดร้าน · สัปดาห์นี้ 1 จาก 3", wedHabit.habitSub)
-    assertNull(wedHabit.habitStreakText)
+    assertEquals("ออกกำลังกาย · หลังปิดร้าน · วันที่ 1 จาก 21", wedHabit.habitSub)
+    assertEquals("ติดกัน 1 วัน", wedHabit.habitStreakText)
 
     val thuHabit = state.days[3].items.single { it.kind == PlanItemKind.HABIT }
     assertFalse(thuHabit.habitDone)
+    assertEquals("ออกกำลังกาย · หลังปิดร้าน · ช่วง 21 วันแรก", thuHabit.habitSub)
     assertEquals(1110 to 1140, thuHabit.startMinuteOfDay to thuHabit.endMinuteOfDay)
 
+    (1..21).forEach { goals.putHit(MinimumHitRecord("m1", "2026-10-${it.toString().padStart(2, '0')}", HitSource.USER)) }
     goals.putHabitDay(HabitDayRecord("m1", "2026-11-19", minute = 7 * 60, plan = HabitPlan.REST))
     val resting = presenter(goals = goals).load(wednesdayNoon).days[3].items.single { it.kind == PlanItemKind.HABIT }
     assertEquals("พัก · ออกกำลังกาย · หลังปิดร้าน · สัปดาห์นี้ 1 จาก 3", resting.habitSub)
@@ -556,7 +558,7 @@ class PlanWeekPresenterTest {
     val goals = FakePlanGoals(
       areas = listOf(LifeAreaRecord("a1", "ครอบครัว")),
       minimums = listOf(
-        MinimumRecord("m-week", "a1", "กินข้าวด้วยกัน", perWeek = 2, cue = HabitCue.UNLOCK, startedDay = "2026-11-01"),
+        MinimumRecord("m-week", "a1", "กินข้าวด้วยกัน", perWeek = 2, cue = HabitCue.PLACE, cueValue = "บ้าน", startedDay = "2026-11-01"),
         MinimumRecord("m-daily", "a1", "จดสั้นๆ", perWeek = 7, cue = HabitCue.UNLOCK, startedDay = "2026-11-16"),
       ),
       hits = listOf(
@@ -583,7 +585,7 @@ class PlanWeekPresenterTest {
     assertEquals(1, state.days[3].items.count { it.habitId == "m-daily" })
   }
 
-  @Test fun pastDaysShowOnlyDoneHabitsAndNeverUndone() {
+  @Test fun pastDaysShowOnlyDoneHabitsExceptYesterdayInTheFirst21Days() {
     val goals = FakePlanGoals(
       areas = listOf(LifeAreaRecord("a1", "สุขภาพ")),
       minimums = listOf(
@@ -598,8 +600,11 @@ class PlanWeekPresenterTest {
     assertTrue(monHabits.isEmpty())
 
     val tueHabits = state.days[1].items.filter { it.kind == PlanItemKind.HABIT }
-    assertEquals(listOf("m-done"), tueHabits.map { it.habitId })
-    assertTrue(tueHabits.single().habitDone)
+    assertEquals(listOf("m-done"), tueHabits.filter { it.habitDone }.map { it.habitId })
+    assertEquals(listOf("m-miss"), tueHabits.filter { !it.habitDone }.map { it.habitId }, "a forgotten tick can still be put in")
+
+    (1..21).forEach { goals.putHit(MinimumHitRecord("m-miss", "2026-10-${it.toString().padStart(2, '0')}", HitSource.USER)) }
+    assertTrue(presenter(goals = goals).load(wednesdayNoon).days[1].items.none { it.habitId == "m-miss" }, "a formed habit is not chased")
   }
 
   @Test fun habitsExcludedFromBusyTimeCountsAndMonthViewAndNullGoalsShowsNone() {

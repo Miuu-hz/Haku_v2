@@ -173,7 +173,7 @@ private fun HabitRoundCheckbox(
 @Composable
 private fun StreakLabel(habit: HabitOfDay) {
   val (text, color) = when {
-    habit.streak <= 0 -> "เริ่มสัปดาห์นี้" to HakuColors.Muted
+    habit.streak <= 0 -> (if (habit.training) "เริ่มวันนี้" else "เริ่มสัปดาห์นี้") to HakuColors.Muted
     habit.streakUnit == StreakUnit.DAYS -> "ติดกัน ${habit.streak} วัน" to HakuColors.GreenInk
     else -> "ครบ ${habit.streak} สัปดาห์" to HakuColors.GreenInk
   }
@@ -193,7 +193,7 @@ private fun habitSubLine(habit: HabitOfDay): String {
     if (habit.cue == HabitCue.TIME) {
       habit.startMinuteOfDay?.let { add("${(it / 60).toString().padStart(2, '0')}:${(it % 60).toString().padStart(2, '0')}") }
     }
-    add("สัปดาห์นี้ ${habit.weekHits} จาก ${habit.perWeek}")
+    add(habit.progressText)
   }
   return parts.joinToString(" · ")
 }

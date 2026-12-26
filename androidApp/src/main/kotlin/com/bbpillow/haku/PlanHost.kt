@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.bbpillow.haku.goal.HabitDay
+import com.bbpillow.haku.platform.notify.HabitReminderWorker
 import com.bbpillow.haku.goal.HabitOfDay
 import com.bbpillow.haku.page.BlockRecord
 import com.bbpillow.haku.page.BlockWriteOp
@@ -396,6 +397,7 @@ internal fun PlanTab(
     scope.launch {
       if (graph.safeIo { HabitDay.toggle(goals, habitId, day) } != null) {
         habitsVersion++
+        HabitReminderWorker.runNow(graph.app)
       } else {
         context.toastNotSaved()
       }

@@ -48,6 +48,7 @@ data class HabitNudgeOutput(
   val showActions: Boolean = true,
   val canLight: Boolean = false,
   val lightFirst: Boolean = false,
+  val canRest: Boolean = true,
 )
 
 /**
@@ -75,6 +76,13 @@ object HabitNudgePlanner {
   fun plan(input: HabitNudgeInput): HabitNudgeOutput? {
     val today = localDay(input.nowUtcMs, input.tzOffsetMinutes)
     val nowMinute = localMinuteOfDay(input.nowUtcMs, input.tzOffsetMinutes)
+    // The end of the 21 days answers the user's own tap, so a full budget must not swallow it. Quiet hours and mute still hold.
+    if (input.signal == null) {
+      val unlimited = input.profile.copy(briefMaxPerDay = Int.MAX_VALUE)
+      pickCelebration(input.habits.filter { it.finishedTraining }, input.celebratedKeys)
+        ?.takeIf { NudgeBudget.canPost(unlimited, NUDGE_KIND, input.nowUtcMs, input.tzOffsetMinutes, input.postedTodayCount) }
+        ?.let { return it }
+    }
     val budgetProfile = habitBudgetProfile(input.profile, nowMinute)
     if (!NudgeBudget.canPost(budgetProfile, NUDGE_KIND, input.nowUtcMs, input.tzOffsetMinutes, input.postedTodayCount)) {
       return null
@@ -83,7 +91,8 @@ object HabitNudgePlanner {
 
     if (input.signal != null) return pickCue(eligible, input, today, nowMinute)
 
-    return pickCelebration(eligible, input.celebratedKeys)
+    // Not [eligible]: the habit was usually reminded today, and that must not cost it its celebration.
+    return pickCelebration(input.habits, input.celebratedKeys)
       ?: pickMissedSecondDay(eligible, today, nowMinute, input.missedNudgedKeys)
       ?: pickCue(eligible, input, today, nowMinute)
   }
@@ -205,12 +214,17 @@ object HabitNudgePlanner {
         minimumId = h.minimumId,
         kind = HabitNudgeKind.CELEBRATE,
         title = h.rule,
-        text = "${h.rule} ครบ ${h.streak} ${unit}แล้ว",
+        text = if (h.finishedTraining) finishedText(h) else "${h.rule} ครบ ${h.streak} ${unit}แล้ว",
         celebrationKey = key,
         showActions = false,
       )
     }
     return null
+  }
+
+  private fun finishedText(h: HabitOfDay): String {
+    val easier = if (h.weeklyTarget < 7) "เหลือสัปดาห์ละ ${h.weeklyTarget} ครั้ง และมีปุ่มพักให้วันที่เหนื่อย" else "มีปุ่มพักให้วันที่เหนื่อย"
+    return "ครบ ${h.streak} วันติดกันแล้ว เริ่มเป็นนิสัยแล้ว\nตั้งแต่พรุ่งนี้ผ่อนได้: $easier"
   }
 
   private fun pickMissedSecondDay(
@@ -266,6 +280,7 @@ object HabitNudgePlanner {
         title = h.title,
         text = formatCueText(h, tiny),
         showActions = true,
+        canRest = !h.training,
         canLight = tiny != null,
         lightFirst = tiny != null && h.plan == HabitPlan.LIGHT,
       )
@@ -281,7 +296,7 @@ object HabitNudgePlanner {
         else -> "หลังจาก$raw"
       }
     }
-    val progressPart = if (h.perWeek > 0) "สัปดาห์นี้ ${h.weekHits} จาก ${h.perWeek}" else null
+    val progressPart = if (h.perWeek > 0) h.progressText else null
     val firstLine = listOfNotNull(anchorPart, progressPart).joinToString(" · ").ifEmpty { h.rule }
     if (tiny == null) return firstLine
     val secondLine = if (h.plan == HabitPlan.LIGHT) {

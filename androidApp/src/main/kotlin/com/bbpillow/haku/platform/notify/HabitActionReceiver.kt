@@ -41,7 +41,7 @@ class HabitActionReceiver : BroadcastReceiver() {
         if (saved != null) {
           HabitNotifier.cancel(app, minimumId)
           HakuWidget.refresh(app)
-          HabitReminderWorker.sync(app)
+          HabitReminderWorker.runNow(app)
         }
       } finally {
         pending.finish()

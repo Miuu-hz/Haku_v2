@@ -234,5 +234,9 @@ class HabitSetupPresenterTest {
     assertNull(HabitSetupPresenter.cleanShortenedTiny("   "))
     assertEquals("ขึ้นในแผนและงานวันนี้ · สัปดาห์ละ 7 ครั้ง (ทุกวัน)", HabitSetupPresenter.previewFrequency(7))
     assertEquals("ขึ้นในแผนและงานวันนี้ · สัปดาห์ละ 3 ครั้ง", HabitSetupPresenter.previewFrequency(3))
+    assertEquals(
+      "21 วันแรกทำทุกวันติดกัน รุ่น 2 นาทีก็นับ พลาดแล้วเริ่มนับใหม่ · ครบแล้วเหลือสัปดาห์ละ 3 ครั้ง และพักได้",
+      HabitSetupPresenter.previewFrequency(3, HabitCue.TIME),
+    )
   }
 }

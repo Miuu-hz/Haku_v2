@@ -502,7 +502,7 @@ private fun HabitPreviewCard(row: HabitRowUi, editor: HabitEditorDraft) {
         color = HakuColors.Ink,
       )
       Text(
-        HabitSetupPresenter.previewFrequency(row.perWeek),
+        HabitSetupPresenter.previewFrequency(row.perWeek, editor.cue),
         style = MaterialTheme.typography.bodySmall,
         color = HakuColors.Muted,
       )

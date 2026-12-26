@@ -491,13 +491,15 @@ class PlanWeekPresenter(
     lastApptEndMin: Int?,
   ): List<PlanCalendarItem> =
     HabitDay.habitsOf(repo, day)
-      .filter { it.show && (day >= today || it.doneToday) }
-      .map { toHabitItem(day, it, lastApptEndMin) }
+      // Yesterday stays tickable in the first 21 days: a forgotten tick must not cost the whole run.
+      .filter { it.show && (day >= today || it.doneToday || (it.training && day == HabitDay.dayBefore(today))) }
+      .map { toHabitItem(day, it, lastApptEndMin, isFuture = day > today) }
 
   private fun toHabitItem(
     day: String,
     habit: HabitOfDay,
     lastApptEndMin: Int?,
+    isFuture: Boolean,
   ): PlanCalendarItem {
     val startMin: Int?
     val endMin: Int?
@@ -534,19 +536,20 @@ class PlanWeekPresenter(
       allDay = allDay,
       habitId = habit.minimumId,
       habitDone = habit.doneToday,
-      habitSub = habitSubLine(habit),
+      habitSub = habitSubLine(habit, isFuture),
       habitStreakText = habitStreakLine(habit),
     )
   }
 
-  private fun habitSubLine(habit: HabitOfDay): String {
+  private fun habitSubLine(habit: HabitOfDay, isFuture: Boolean): String {
     val parts = buildList {
       if (habit.resting) add("พัก")
       habit.areaName.trim().takeIf { it.isNotEmpty() }?.let(::add)
       habit.anchor?.trim()?.takeIf { it.isNotEmpty() }?.let { anchor ->
         add(if (anchor.startsWith("หลัง")) anchor else "หลัง$anchor")
       }
-      add("สัปดาห์นี้ ${habit.weekHits} จาก ${habit.perWeek}")
+      // which of the 21 a coming day will be depends on the days before it
+      add(if (habit.training && isFuture) "ช่วง ${HabitDay.TRAINING_DAYS} วันแรก" else habit.progressText)
     }
     return parts.joinToString(" · ")
   }
