@@ -282,11 +282,9 @@ fun MainShell(
   var a2aOpen by rememberSaveable { mutableStateOf(false) }
   // the chat's model chip lands on the LLM page: back from there returns to the chat, not to the settings list
   var llmFromChat by rememberSaveable { mutableStateOf(false) }
-  var habitsFromPlan by rememberSaveable { mutableStateOf(false) }
   val closeSettings = {
     settingsOpen = false
     llmFromChat = false
-    habitsFromPlan = false
     settingsPage.value = SettingsPage.MAIN
     tabStateHolder.removeState(SETTINGS_STATE) // opened anew it starts at the top
   }
@@ -643,7 +641,6 @@ fun MainShell(
             { modelsOpen = true },
             onProfileChanged,
             onLlmBack = { if (llmFromChat) closeSettings() else settingsPage.value = SettingsPage.MAIN },
-            onHabitsBack = { if (habitsFromPlan) closeSettings() else settingsPage.value = SettingsPage.MAIN },
             onClose = closeSettings,
             onOpenMyData = { closeSettings(); switchTab(TAB_NOTES); notesSub = NotesSub.MEMORY },
             onOpenPlus = { plusOpen = true },
@@ -828,7 +825,6 @@ fun MainShell(
                 onEditTask = { editingTaskId = it },
                 onTasksChanged = { tasksVersion++ },
                 onOpenHabitSetup = {
-                  habitsFromPlan = true
                   settingsPage.value = SettingsPage.HABITS
                   settingsOpen = true
                 },
@@ -937,7 +933,6 @@ private fun SettingsTab(
   onOpenModels: () -> Unit,
   onProfileChanged: (ProfileRecord) -> Unit,
   onLlmBack: () -> Unit,
-  onHabitsBack: () -> Unit,
   onClose: () -> Unit,
   onOpenMyData: () -> Unit,
   onOpenPlus: () -> Unit,
@@ -1008,7 +1003,7 @@ private fun SettingsTab(
   BackHandler(enabled = page != SettingsPage.MAIN) {
     when (page) {
       SettingsPage.LLM -> onLlmBack()
-      SettingsPage.HABITS -> onHabitsBack()
+      SettingsPage.HABITS -> onClose() // opened from the plan page only
       else -> page = SettingsPage.MAIN
     }
   }
@@ -1030,7 +1025,7 @@ private fun SettingsTab(
     )
     SettingsPage.NOTIFICATION_APPS -> return NotificationAppsHost(graph, activity, notifOn) { page = SettingsPage.MAIN }
     SettingsPage.BACKUP -> return BackupHost(graph, activity) { page = SettingsPage.MAIN }
-    SettingsPage.HABITS -> return HabitHost(graph, onHabitsBack)
+    SettingsPage.HABITS -> return HabitHost(graph, onClose)
     SettingsPage.MAIN, SettingsPage.STYLE, SettingsPage.BRIEF -> Unit
   }
 
@@ -1093,7 +1088,6 @@ private fun SettingsTab(
       onOpenLicenses = { page = SettingsPage.LICENSES },
       onOpenStyle = { page = SettingsPage.STYLE },
       onOpenBrief = { page = SettingsPage.BRIEF },
-      onOpenHabits = { page = SettingsPage.HABITS },
       onOpenMyData = onOpenMyData,
       onOpenBackup = { page = SettingsPage.BACKUP },
       onOpenPlus = onOpenPlus,

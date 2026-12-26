@@ -57,7 +57,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
- * State-hoisted setup screen for P5.15 small habits ("นิสัยเล็ก").
+ * State-hoisted setup screen for P5.15 habits ("สร้างนิสัยที่ดี").
  * Uses semantic theme tokens only: green (habit active), grey (unlinked/done), violet (Haku drafted). No red.
  */
 @Composable
@@ -88,9 +88,9 @@ fun HabitSetupScreen(
       .padding(contentPadding),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BackTitle("นิสัยเล็ก", onBack)
+    BackTitle("สร้างนิสัยที่ดี", onBack)
     Text(
-      "ด้านอื่นไม่ต้องเป็นเป้า แค่ไม่ให้พัง · แตะแถวเพื่อผูกกับสิ่งที่ทำอยู่แล้ว ให้กลายเป็นนิสัยเล็ก",
+      "ด้านอื่นไม่ต้องเป็นเป้า แค่ไม่ให้พัง · แตะแถวเพื่อผูกกับสิ่งที่ทำอยู่แล้ว ให้กลายเป็นนิสัย",
       style = MaterialTheme.typography.bodySmall,
       color = HakuColors.Muted,
       modifier = Modifier.padding(horizontal = 4.dp),

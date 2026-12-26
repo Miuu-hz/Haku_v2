@@ -55,7 +55,7 @@ data class AddMinimumInput(
 )
 
 /**
- * Pure presenter for P5.15 small habits ("นิสัยเล็ก").
+ * Pure presenter for P5.15 habits ("สร้างนิสัยที่ดี").
  * DB-backed methods touch [GoalRepository] only; UI field edits live in the companion object.
  */
 class HabitSetupPresenter(
@@ -307,9 +307,9 @@ class HabitSetupPresenter(
     }
 
     fun rowChipText(row: HabitRowUi): String {
-      if (!row.isHabit) return "ยังไม่ผูก · แตะเพื่อทำเป็นนิสัยเล็ก"
+      if (!row.isHabit) return "ยังไม่ผูก · แตะเพื่อทำเป็นนิสัย"
       val anchor = row.anchor?.trim().orEmpty()
-      return if (anchor.isEmpty()) "นิสัยเล็ก" else "นิสัยเล็ก · หลัง$anchor"
+      return if (anchor.isEmpty()) "นิสัย" else "นิสัย · หลัง$anchor"
     }
 
     fun availableAreaOptions(existing: List<LifeAreaRecord>): List<String> =

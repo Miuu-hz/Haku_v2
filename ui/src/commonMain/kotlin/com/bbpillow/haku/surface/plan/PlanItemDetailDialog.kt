@@ -146,7 +146,7 @@ private fun HabitDetailDialog(
       Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(text = item.title, style = MaterialTheme.typography.titleMedium, color = HakuColors.Ink)
         StatusChip(
-          text = "นิสัยเล็ก",
+          text = "นิสัย",
           tone = if (item.habitDone) SemanticTone.GREY else SemanticTone.GREEN,
         )
       }

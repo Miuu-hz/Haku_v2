@@ -29,7 +29,7 @@
 | `NGoals.dc.html` | `DkGoals.dc.html` | `GoalsScreen.kt` เปิดจากการ์ดเป้าในโน้ต หรือตั้งค่า > ฟีเจอร์ที่กำลังพัฒนา | กำลังพัฒนา | ข้อมูลตัวอย่าง ไม่ต่อ `GoalStore.kt` · ไม่มีแถบนำทาง |
 | `NGoalSetup.dc.html` | `DkGoalSetup.dc.html` | `GoalSetupScreen.kt` | กำลังพัฒนา | ครบ 5 ขั้น ไม่บันทึก |
 | `NWeekReview.dc.html` | `DkWeekReview.dc.html` | `WeekReviewScreen.kt` | กำลังพัฒนา | ข้อมูลตัวอย่าง ไม่มีแท็บย่อยของแผน · `StatsScreen.kt` คนละหน้า |
-| `NHabitSetup.dc.html` | ไม่มี | `HabitSetupScreen.kt`, `HabitHost.kt` | ต่างจากแบบ | เป็นจอเดี่ยว "นิสัยเล็ก" เข้าจากตั้งค่าหรือแผน ไม่ใช่ขั้น 5/5 · ไม่มี ย้อนกลับ ไว้ทีหลัง เสร็จ |
+| `NHabitSetup.dc.html` | ไม่มี | `HabitSetupScreen.kt`, `HabitHost.kt` | ต่างจากแบบ | เป็นจอเดี่ยว "สร้างนิสัยที่ดี" เข้าจากแผนเท่านั้น ไม่ใช่ขั้น 5/5 · ไม่มี ย้อนกลับ ไว้ทีหลัง เสร็จ |
 | `NHabitPlan.dc.html` | ไม่มี | `PlanCalendarWeek.kt`, `PlanItemDetailDialog.kt` | ต่างจากแบบ | มีช่องนิสัยและช่องเสนอ · dialog ไม่มี ข้ามวันนี้ · ไม่มีรายการเสนอวันว่างใต้ตาราง |
 | `NHabitToday.dc.html` | ไม่มี | `TodayHabitsSection.kt` บน `PlanScreen.kt`, `HabitNotifier.kt` | ต่างจากแบบ | การ์ดอยู่บนมุมมองตารางและบอร์ด · การทักวันที่พลาดและฉลองมีข้อความ (`HabitNudgePlanner.kt`) แต่ปุ่มแจ้งเตือนมีแค่ ทำแล้ว กับ ไว้พรุ่งนี้ |
 
@@ -97,7 +97,7 @@
 - แชทไม่ใช่แท็บ เป็น bottom sheet สูง 80% (`AskHakuSheet.kt`) เปิดจาก FAB, จาก "ถามเกี่ยวกับหน้านี้" (ผูกกับหน้า ปิดแล้วทิ้ง), จากแจ้งเตือน และจากของที่แชร์เข้ามา
 - หน้าย่อยตั้งค่า: `SettingsPage` ใน `MainShell.kt` (15 ค่า)
 - Back ใน `MainShell.kt`: หน้าที่กำลังพัฒนา > Plus > โมเดล > ตั้งค่า > A2A > แก้งาน > ประชุม > อีเมล > แชท > สถิติของวันนี้ · หน้าโน้ตและไฟล์แนบจัด Back เองใน `PageHost.kt` และ `AttachmentReaderHost.kt`
-- Back พิเศษ: TIMELINE ที่เปิดจาก DIARY_DAYS กลับไปรายการวัน · หน้า LLM ที่เปิดจากแชทกลับไปแชท · นิสัยเล็กที่เปิดจากแผนกลับไปแผน · สำรองข้อมูลกิน Back ระหว่างทำงาน
+- Back พิเศษ: TIMELINE ที่เปิดจาก DIARY_DAYS กลับไปรายการวัน · หน้า LLM ที่เปิดจากแชทกลับไปแชท · หน้าสร้างนิสัยที่ดีกลับไปแผน · สำรองข้อมูลกิน Back ระหว่างทำงาน
 - สลับแท็บล้าง sub-page และ overlay และรีเซ็ต scroll ของแท็บปลายทาง
 - ทางเข้าจากแจ้งเตือนและวิดเจ็ต: intent extra ใน `MainActivity.kt` ส่งต่อเป็น flow ใน `AppGraph.kt` (openTab, openTaskId, openPageId, openMeeting, openPcConnect, openA2aScreen, openA2aApproval, openChatSessionId)
 

@@ -40,7 +40,7 @@ import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 
 /**
- * Stateless composable listing today's small habits. Renders nothing when [habits] filtered by `show` is empty.
+ * Stateless composable listing today's small habits. With nothing to show it keeps the header: this is the only way in to habit setup.
  * No red tones or blame copy.
  */
 @Composable
@@ -51,11 +51,19 @@ fun TodayHabitsSection(
   modifier: Modifier = Modifier,
 ) {
   val visible = habits.filter { it.show }
-  if (visible.isEmpty()) return
+  if (visible.isEmpty()) {
+    TodayHabitsHeader(
+      title = "สร้างนิสัยที่ดี",
+      note = if (habits.isEmpty()) "เริ่มข้อเดียว ทำวันละนิด 21 วัน" else "วันนี้ไม่มีข้อที่ต้องทำ",
+      onOpenSetup = onOpenSetup,
+      modifier = modifier,
+    )
+    return
+  }
   val doneCount = visible.count { it.doneToday }
 
   Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    TodayHabitsHeader(doneCount = doneCount, totalCount = visible.size, onOpenSetup = onOpenSetup)
+    TodayHabitsHeader(title = "นิสัยวันนี้", note = "ทำแล้ว $doneCount จาก ${visible.size}", onOpenSetup = onOpenSetup)
     HorizontalDivider(color = HakuColors.Line)
     visible.forEachIndexed { index, habit ->
       TodayHabitRow(habit = habit, onToggle = { onToggle(habit.minimumId) })
@@ -72,23 +80,24 @@ fun TodayHabitsSection(
 
 @Composable
 private fun TodayHabitsHeader(
-  doneCount: Int,
-  totalCount: Int,
+  title: String,
+  note: String,
   onOpenSetup: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   Row(
-    modifier = Modifier.fillMaxWidth(),
+    modifier = modifier.fillMaxWidth(),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     Text(
-      "นิสัยวันนี้",
+      title,
       style = MaterialTheme.typography.titleSmall,
       color = HakuColors.Ink,
       modifier = Modifier.semantics { heading() },
     )
     Text(
-      "ทำแล้ว $doneCount จาก $totalCount",
+      note,
       style = MaterialTheme.typography.bodySmall,
       color = HakuColors.Muted,
       modifier = Modifier.weight(1f),

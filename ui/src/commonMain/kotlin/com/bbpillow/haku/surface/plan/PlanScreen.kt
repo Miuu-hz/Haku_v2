@@ -309,7 +309,6 @@ private fun TodayHabitsCard(
   onToggle: (String) -> Unit,
   onOpenSetup: () -> Unit,
 ) {
-  if (habits.none { it.show }) return
   SurfaceCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
     TodayHabitsSection(habits = habits, onToggle = onToggle, onOpenSetup = onOpenSetup)
   }

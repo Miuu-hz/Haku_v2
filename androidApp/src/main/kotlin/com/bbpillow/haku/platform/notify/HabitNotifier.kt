@@ -14,11 +14,11 @@ import com.bbpillow.haku.R
 import com.bbpillow.haku.TAB_PLAN
 import com.bbpillow.haku.thinking.prep.HabitNudgeOutput
 
-/** Posts P5.15 small-habit reminders on silent channel "นิสัยเล็ก" (private on the lock screen). */
+/** Posts P5.15 small-habit reminders on silent channel "สร้างนิสัยที่ดี" (private on the lock screen). */
 object HabitNotifier {
   const val CHANNEL_ID = "small-habits"
-  private const val CHANNEL_NAME = "นิสัยเล็ก"
-  private const val PUBLIC_TEXT = "Haku มีเรื่องนิสัยเล็กเตือนคุณ"
+  private const val CHANNEL_NAME = "สร้างนิสัยที่ดี"
+  private const val PUBLIC_TEXT = "Haku มีเรื่องนิสัยเตือนคุณ"
   private const val NOTIFICATION_ID = 7600
 
   const val ACTION_DONE = "com.bbpillow.haku.action.HABIT_DONE"

@@ -62,7 +62,7 @@
 | บันทึกประกอบนัด (หน้า MEETING) | รายละเอียดนัด | `AppointmentNotePage.kt`, `AppointmentNoteStore.kt` | `AppointmentNotePageTest.kt`, `AppointmentNoteStoreTest.kt` | ใช้งานได้ |
 | ข้อเสนอนัดจากแจ้งเตือนแอปแชท (ยืนยันก่อนเพิ่ม) | การ์ดในแชท/วันนี้, แจ้งเตือน | `HakuNotificationListener.kt`, `NotificationAppointmentRule.kt` | `NotificationAppointmentRuleTest.kt`, `PendingOfferStoreTest.kt` | ใช้งานได้ |
 | เพิ่มนัดจากข้อความที่เลือกในแอปอื่น | เมนูเลือกข้อความ "Haku: เพิ่มนัด" | `ProcessTextActivity.kt`, `AppointmentParser.kt` | `AppointmentParserTest.kt` | ใช้งานได้ |
-| นิสัยเล็ก: ตั้ง ดูวันนี้ ติ๊ก ในปฏิทิน | ตั้งค่า > นิสัยเล็ก หรือแผน; `HabitSetupScreen.kt`, `TodayHabitsSection.kt` | `HabitSetupPresenter.kt`, `HabitDay.kt` | `HabitSetupPresenterTest.kt`, `HabitDayTest.kt` | รอทดสอบบนเครื่อง |
+| สร้างนิสัยที่ดี: ตั้ง ดูวันนี้ ติ๊ก ในปฏิทิน | แผน > ตั้งนิสัย; `HabitSetupScreen.kt`, `TodayHabitsSection.kt` | `HabitSetupPresenter.kt`, `HabitDay.kt` | `HabitSetupPresenterTest.kt`, `HabitDayTest.kt` | รอทดสอบบนเครื่อง |
 | แจ้งเตือนนิสัย | การแจ้งเตือน | `HabitReminderWorker.kt`, `HabitNudgePlanner.kt` | `HabitNudgePlannerTest.kt` | รอทดสอบบนเครื่อง: "ถึงที่" เตือนเมื่อเริ่มหยุดที่สถานที่ยืนยันแล้ว, "ปลดล็อก" เตือนเฉพาะตอน process อยู่ (`HabitReminderWorker.kt#onSignal`) |
 | Haku เสนองานลงช่องว่าง (ใส่ตาราง / ไม่ใช่ตอนนี้) | แผน > ปฏิทิน | `FreeTimeSuggester.kt`, `SuggestionSnoozeStore.kt` | `FreeTimeSuggesterTest.kt`, `FreeSlotFinderTest.kt` | รอทดสอบบนเครื่อง |
 | สรุปเช้า/เย็น (ปิดเป็นค่าเริ่ม ตั้งเวลาได้) ลงแชทเดียวกับรอบ 14:00 | ตั้งค่า > การทักและสรุป, `BriefSettingsScreen.kt` | `BriefWorker.kt`, `DailyBrief.kt` | `DailyBriefTest.kt` | ใช้งานได้ |
