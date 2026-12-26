@@ -13,6 +13,8 @@ import com.bbpillow.haku.goal.GoalKind
 import com.bbpillow.haku.goal.GoalRecord
 import com.bbpillow.haku.goal.GoalStepRecord
 import com.bbpillow.haku.goal.GoalStore
+import com.bbpillow.haku.goal.HabitDayRecord
+import com.bbpillow.haku.goal.HabitPlan
 import com.bbpillow.haku.goal.HitSource
 import com.bbpillow.haku.goal.LifeAreaRecord
 import com.bbpillow.haku.goal.LifeRate
@@ -85,7 +87,24 @@ class PdpaGoalExportTest {
     assertTrue(md.contains("ข้ามสัปดาห์นี้: ไม่"), md)
     assertTrue(md.contains("โน้ต: ต้องโฟกัสเรื่องทำเลก่อน"), md)
     assertTrue(md.contains("### สุขภาพ (ระดับ: ไปได้ดี)"))
-    assertTrue(md.contains("- เดินทุกเช้า (ต่อสัปดาห์ 3 ครั้ง) ทำแล้ว: 2026-12-01"))
+    assertTrue(md.lines().contains("- เดินทุกเช้า (ต่อสัปดาห์ 3 ครั้ง) ทำแล้ว: 2026-12-01"))
     assertTrue(md.contains("- ฟิตเนส: ด้าน สุขภาพ · ทักเมื่อถึงถ้ามีงานด่วนวันนี้"))
+  }
+
+  @Test fun exportShowsLightRestAndDayPlans() {
+    goals.putArea(LifeAreaRecord("a1", "สุขภาพ"))
+    goals.putMinimum(MinimumRecord("m1", "a1", "เดิน", perWeek = 3))
+    goals.putHit(MinimumHitRecord("m1", "2026-12-01", HitSource.USER, light = true))
+    goals.putHit(MinimumHitRecord("m1", "2026-12-04", HitSource.USER))
+    goals.putHabitDay(HabitDayRecord("m1", "2026-12-02", plan = HabitPlan.REST))
+    goals.putHabitDay(HabitDayRecord("m1", "2026-12-03", minute = 420, plan = HabitPlan.LIGHT))
+    goals.putHabitDay(HabitDayRecord("m1", "2026-12-04", minute = 1200))
+    goals.putHabitDay(HabitDayRecord("m1", "2026-12-05"))
+
+    val md = presenter.exportMarkdown()
+
+    val line = "- เดิน (ต่อสัปดาห์ 3 ครั้ง) ทำแล้ว: 2026-12-01 (แบบเบา), 2026-12-04 พัก: 2026-12-02" +
+      " แผนรายวัน: 2026-12-03 แบบเบา 07:00, 2026-12-04 20:00"
+    assertTrue(md.lines().contains(line), md)
   }
 }

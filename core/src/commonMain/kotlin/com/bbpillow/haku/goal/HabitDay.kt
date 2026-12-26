@@ -23,7 +23,10 @@ data class HabitOfDay(
   val streak: Int,
   val streakUnit: StreakUnit,
   val missedDaysInRow: Int,
+  val tiny: String? = null,
+  val plan: HabitPlan? = null,
 ) {
+  val resting: Boolean get() = plan == HabitPlan.REST && !doneToday
   val weekComplete: Boolean get() = weekHits >= perWeek
   val show: Boolean get() = doneToday || !weekComplete
 }
@@ -38,20 +41,38 @@ object HabitDay {
     return repo.allMinimums()
       .asSequence()
       .filter { it.isHabit && (it.startedDay == null || it.startedDay <= day) }
-      .map { toHabitOfDay(it, areaNames[it.areaId] ?: "", repo.hits(it.id), dayEpoch) }
+      .map { toHabitOfDay(it, areaNames[it.areaId] ?: "", repo.hits(it.id), repo.habitDays(it.id), dayEpoch) }
       .sortedWith(habitOrder)
       .toList()
   }
 
   fun toggle(repo: GoalRepository, minimumId: String, day: String, source: HitSource = HitSource.USER) {
     val exists = repo.hits(minimumId).any { it.day == day }
-    if (exists) repo.deleteHit(minimumId, day) else repo.putHit(MinimumHitRecord(minimumId, day, source))
+    if (exists) {
+      repo.deleteHit(minimumId, day)
+    } else {
+      val light = repo.habitDays(minimumId).any { it.day == day && it.plan == HabitPlan.LIGHT }
+      markDone(repo, minimumId, day, light, source)
+    }
+  }
+
+  /** Idempotent: marking a done day again only changes [light]. */
+  fun markDone(repo: GoalRepository, minimumId: String, day: String, light: Boolean, source: HitSource = HitSource.USER) {
+    val old = repo.hits(minimumId).firstOrNull { it.day == day }
+    repo.putHit(old?.copy(light = light) ?: MinimumHitRecord(minimumId, day, source, light))
+  }
+
+  /** Plans [day] as a rest day, keeping its start time. Never removes a hit. */
+  fun rest(repo: GoalRepository, minimumId: String, day: String) {
+    val old = repo.habitDays(minimumId).firstOrNull { it.day == day }
+    repo.putHabitDay(old?.copy(plan = HabitPlan.REST) ?: HabitDayRecord(minimumId, day, plan = HabitPlan.REST))
   }
 
   private fun toHabitOfDay(
     m: MinimumRecord,
     areaName: String,
     hits: List<MinimumHitRecord>,
+    days: List<HabitDayRecord>,
     dayEpoch: Long,
   ): HabitOfDay {
     val cue = requireNotNull(m.cue)
@@ -59,30 +80,42 @@ object HabitDay {
     val doneToday = dayEpoch in hitDays
     val weekMon = mondayOf(dayEpoch)
     val weekHits = hitDays.count { it in weekMon..dayEpoch }
-    val (streak, unit) = computeStreak(m.perWeek, hitDays, dayEpoch, weekMon, weekHits)
+    val restDays = days.filter { it.plan == HabitPlan.REST }.mapTo(HashSet()) { parseEpochDay(it.day) }
+    val (streak, unit) = computeStreak(m.perWeek, hitDays, restDays, dayEpoch, weekMon, weekHits)
     val startedEpoch = m.startedDay?.let(::parseEpochDay)
-    val missed = computeMissedDaysInRow(m.perWeek, hitDays, dayEpoch, startedEpoch)
+    val missed = computeMissedDaysInRow(m.perWeek, hitDays, restDays, dayEpoch, startedEpoch)
+    val choice = days.firstOrNull { parseEpochDay(it.day) == dayEpoch }
+    val tiny = m.tiny?.takeIf { it.isNotBlank() }
+    val doneLight = hits.any { it.light && parseEpochDay(it.day) == dayEpoch }
+    val showTiny = if (doneToday) doneLight else choice?.plan == HabitPlan.LIGHT
     return HabitOfDay(
       minimumId = m.id,
       areaName = areaName,
-      title = m.tiny ?: m.rule,
+      title = if (showTiny) tiny ?: m.rule else m.rule,
       rule = m.rule,
       anchor = m.anchor,
       cue = cue,
       cueValue = m.cueValue,
-      startMinuteOfDay = if (cue == HabitCue.TIME) parseMinuteOfDay(m.cueValue) else null,
+      startMinuteOfDay = if (cue == HabitCue.TIME) {
+        choice?.minute?.takeIf { it in 0..1439 } ?: parseMinuteOfDay(m.cueValue)
+      } else {
+        null
+      },
       doneToday = doneToday,
       weekHits = weekHits,
       perWeek = m.perWeek,
       streak = streak,
       streakUnit = unit,
       missedDaysInRow = missed,
+      tiny = tiny,
+      plan = choice?.plan,
     )
   }
 
   private fun computeStreak(
     perWeek: Int,
     hitDays: Set<Long>,
+    restDays: Set<Long>,
     dayEpoch: Long,
     weekMon: Long,
     weekHits: Int,
@@ -91,8 +124,9 @@ object HabitDay {
     if (perWeek == 7) {
       var cursor = if (dayEpoch in hitDays) dayEpoch else dayEpoch - 1L
       var count = 0
-      while (cursor in hitDays) {
-        count++
+      // A rest day bridges the streak without adding to it.
+      while (cursor in hitDays || cursor in restDays) {
+        if (cursor in hitDays) count++
         cursor--
       }
       return count to StreakUnit.DAYS
@@ -110,6 +144,7 @@ object HabitDay {
   private fun computeMissedDaysInRow(
     perWeek: Int,
     hitDays: Set<Long>,
+    restDays: Set<Long>,
     dayEpoch: Long,
     startedEpoch: Long?,
   ): Int {
@@ -119,7 +154,7 @@ object HabitDay {
     var cursor = dayEpoch - 1L
     var count = 0
     while (cursor >= minEpoch && cursor !in hitDays) {
-      count++
+      if (cursor !in restDays) count++
       cursor--
     }
     return count

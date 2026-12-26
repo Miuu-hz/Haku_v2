@@ -4,6 +4,7 @@ import com.bbpillow.haku.action.ActionOrigin
 import com.bbpillow.haku.action.PendingOfferRecord
 import com.bbpillow.haku.goal.HabitCue
 import com.bbpillow.haku.goal.HabitOfDay
+import com.bbpillow.haku.goal.HabitPlan
 import com.bbpillow.haku.goal.StreakUnit
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.task.TaskRecord
@@ -351,5 +352,10 @@ class TomorrowPrepSelectorTest {
       TomorrowPrepInput(wedNow, tz, tomorrowHabits = listOf(habits[0])),
     )
     assertEquals(PrepHabitLine("place", "เดินเล่น", "เมื่อถึงสวน"), nonTimePlan.tomorrowHabit)
+
+    val restPlan = TomorrowPrepSelector.select(
+      TomorrowPrepInput(wedNow, tz, tomorrowHabits = listOf(habits[0], habits[3].copy(plan = HabitPlan.REST))),
+    )
+    assertEquals("place", restPlan.tomorrowHabit?.minimumId, "a habit planned as rest is not offered")
   }
 }

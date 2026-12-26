@@ -7,9 +7,11 @@ import com.bbpillow.haku.capture.PlaceRecognizer
 import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.goal.HabitCue
 import com.bbpillow.haku.goal.HabitOfDay
+import com.bbpillow.haku.goal.HabitPlan
 import com.bbpillow.haku.goal.StreakUnit
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.surface.onboarding.ProfileRecord
+import com.bbpillow.haku.surface.settings.BriefKind
 import com.bbpillow.haku.thinking.intent.IntentService
 
 enum class HabitNudgeKind { CUE, MISSED_SECOND_DAY, CELEBRATE }
@@ -44,6 +46,8 @@ data class HabitNudgeOutput(
   val celebrationKey: String? = null,
   val missedKey: String? = null,
   val showActions: Boolean = true,
+  val canLight: Boolean = false,
+  val lightFirst: Boolean = false,
 )
 
 /**
@@ -69,11 +73,12 @@ object HabitNudgePlanner {
     "$minimumId:${streakUnit.name}:$streak"
 
   fun plan(input: HabitNudgeInput): HabitNudgeOutput? {
-    if (!NudgeBudget.canPost(input.profile, NUDGE_KIND, input.nowUtcMs, input.tzOffsetMinutes, input.postedTodayCount)) {
-      return null
-    }
     val today = localDay(input.nowUtcMs, input.tzOffsetMinutes)
     val nowMinute = localMinuteOfDay(input.nowUtcMs, input.tzOffsetMinutes)
+    val budgetProfile = habitBudgetProfile(input.profile, nowMinute)
+    if (!NudgeBudget.canPost(budgetProfile, NUDGE_KIND, input.nowUtcMs, input.tzOffsetMinutes, input.postedTodayCount)) {
+      return null
+    }
     val eligible = input.habits.filter { it.minimumId !in input.notifiedHabitIdsToday }
 
     if (input.signal != null) return pickCue(eligible, input, today, nowMinute)
@@ -81,6 +86,16 @@ object HabitNudgePlanner {
     return pickCelebration(eligible, input.celebratedKeys)
       ?: pickMissedSecondDay(eligible, today, nowMinute, input.missedNudgedKeys)
       ?: pickCue(eligible, input, today, nowMinute)
+  }
+
+  /** Reserves one nudge slot for the afternoon prep round while it is still pending today. */
+  private fun habitBudgetProfile(profile: ProfileRecord, nowMinute: Int): ProfileRecord {
+    val afternoonPending = profile.afternoonBriefOn &&
+      profile.mutedKinds.none { it.equals(BriefKind.AFTERNOON.name, ignoreCase = true) } &&
+      nowMinute < profile.afternoonBriefMinute
+    if (!afternoonPending) return profile
+    val reserved = (profile.briefMaxPerDay - 1).coerceAtLeast(1).coerceAtMost(profile.briefMaxPerDay)
+    return if (reserved == profile.briefMaxPerDay) profile else profile.copy(briefMaxPerDay = reserved)
   }
 
   /** The confirmed place the newest fresh stay-start in [events] is at (the nearest one), else null. */
@@ -146,7 +161,7 @@ object HabitNudgePlanner {
     val candidates = mutableListOf<Long>()
 
     for (h in habitsToday) {
-      if (h.doneToday || h.weekComplete || h.minimumId in notifiedHabitIdsToday) continue
+      if (h.doneToday || h.weekComplete || h.resting || h.minimumId in notifiedHabitIdsToday) continue
       when (h.cue) {
         HabitCue.TIME -> h.startMinuteOfDay?.let { min ->
           val at = todayStartUtc + min * MIN_MS
@@ -166,7 +181,7 @@ object HabitNudgePlanner {
       }
     }
 
-    val pendingTomorrow = habitsTomorrow.filter { !it.weekComplete }
+    val pendingTomorrow = habitsTomorrow.filter { !it.weekComplete && !it.resting }
     for (h in pendingTomorrow) {
       if (h.cue == HabitCue.TIME) {
         h.startMinuteOfDay?.let { min -> candidates += tomorrowStartUtc + min * MIN_MS }
@@ -189,8 +204,8 @@ object HabitNudgePlanner {
       return HabitNudgeOutput(
         minimumId = h.minimumId,
         kind = HabitNudgeKind.CELEBRATE,
-        title = h.title,
-        text = "${h.title} ครบ ${h.streak} ${unit}แล้ว",
+        title = h.rule,
+        text = "${h.rule} ครบ ${h.streak} ${unit}แล้ว",
         celebrationKey = key,
         showActions = false,
       )
@@ -205,17 +220,21 @@ object HabitNudgePlanner {
     missedNudgedKeys: Set<String>,
   ): HabitNudgeOutput? {
     for (h in eligible) {
-      if (h.perWeek != 7 || h.missedDaysInRow != 2 || h.doneToday || h.weekComplete) continue
+      if (h.perWeek != 7 || h.missedDaysInRow != 2 || h.doneToday || h.weekComplete || h.resting) continue
       val key = missedKey(h.minimumId, today)
       if (key in missedNudgedKeys) continue
       if (h.cue == HabitCue.TIME && h.startMinuteOfDay != null && nowMinute < h.startMinuteOfDay) continue
+      val tiny = cleanTiny(h.tiny)
+      val tail = if (tiny != null) " · ลองแค่$tiny นับเหมือนกัน" else " · ลองรุ่นเล็กกว่านี้ไหม"
       return HabitNudgeOutput(
         minimumId = h.minimumId,
         kind = HabitNudgeKind.MISSED_SECOND_DAY,
         title = h.title,
-        text = "2 วันนี้ยังไม่ได้${h.title} ไม่เป็นไร · ลองรุ่นเล็กกว่านี้ไหม",
+        text = "2 วันนี้ยังไม่ได้${h.title} ไม่เป็นไร$tail",
         missedKey = key,
         showActions = true,
+        canLight = tiny != null,
+        lightFirst = tiny != null && h.plan == HabitPlan.LIGHT,
       )
     }
     return null
@@ -228,7 +247,7 @@ object HabitNudgePlanner {
     nowMinute: Int,
   ): HabitNudgeOutput? {
     for (h in eligible) {
-      if (h.doneToday || h.weekComplete) continue
+      if (h.doneToday || h.weekComplete || h.resting) continue
       if (h.perWeek == 7 && h.missedDaysInRow == 2) continue
       val due = when (h.cue) {
         HabitCue.TIME -> input.signal == null && h.startMinuteOfDay != null && nowMinute >= h.startMinuteOfDay
@@ -240,18 +259,21 @@ object HabitNudgePlanner {
         HabitCue.PLACE -> input.signal is HabitSignal.Arrival && matchesPlace(h.cueValue, input.signal.place)
       }
       if (!due) continue
+      val tiny = cleanTiny(h.tiny)
       return HabitNudgeOutput(
         minimumId = h.minimumId,
         kind = HabitNudgeKind.CUE,
         title = h.title,
-        text = formatCueText(h),
+        text = formatCueText(h, tiny),
         showActions = true,
+        canLight = tiny != null,
+        lightFirst = tiny != null && h.plan == HabitPlan.LIGHT,
       )
     }
     return null
   }
 
-  private fun formatCueText(h: HabitOfDay): String {
+  private fun formatCueText(h: HabitOfDay, tiny: String?): String {
     val anchorPart = h.anchor?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
       when {
         raw.startsWith("หลังจาก") -> raw
@@ -260,8 +282,18 @@ object HabitNudgePlanner {
       }
     }
     val progressPart = if (h.perWeek > 0) "สัปดาห์นี้ ${h.weekHits} จาก ${h.perWeek}" else null
-    return listOfNotNull(anchorPart, progressPart).joinToString(" · ").ifEmpty { h.rule }
+    val firstLine = listOfNotNull(anchorPart, progressPart).joinToString(" · ").ifEmpty { h.rule }
+    if (tiny == null) return firstLine
+    val secondLine = if (h.plan == HabitPlan.LIGHT) {
+      "วันนี้แค่${tiny}ก็นับ · ทำเสร็จแล้วค่อยกด"
+    } else {
+      "เหนื่อยก็แค่${tiny} นับเหมือนกัน · ทำเสร็จแล้วค่อยกด"
+    }
+    return "$firstLine\n$secondLine"
   }
+
+  private fun cleanTiny(raw: String?): String? =
+    raw?.trim()?.takeIf { it.isNotEmpty() }?.removePrefix("แค่")?.trimStart()?.takeIf { it.isNotEmpty() }
 
   private fun localDay(utcMs: Long, tzOffsetMinutes: Int): String =
     MemoryFormat.dayOf(utcMs + tzOffsetMinutes * MIN_MS)

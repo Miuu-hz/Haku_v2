@@ -8,6 +8,7 @@ import com.bbpillow.haku.capture.PlaceCategory
 import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.goal.HabitCue
 import com.bbpillow.haku.goal.HabitOfDay
+import com.bbpillow.haku.goal.HabitPlan
 import com.bbpillow.haku.goal.StreakUnit
 import com.bbpillow.haku.memory.MemoryFormat
 import com.bbpillow.haku.surface.onboarding.ProfileRecord
@@ -29,6 +30,8 @@ class HabitNudgePlannerTest {
     id: String = "h1",
     title: String = "ยืดไหล่ 2 นาที",
     rule: String = "ยืดเส้น 10 นาที",
+    tiny: String? = null,
+    plan: HabitPlan? = null,
     anchor: String? = "ตื่นนอน",
     cue: HabitCue = HabitCue.TIME,
     cueValue: String? = "07:00",
@@ -54,6 +57,8 @@ class HabitNudgePlannerTest {
     streak = streak,
     streakUnit = streakUnit,
     missedDaysInRow = missedDaysInRow,
+    tiny = tiny,
+    plan = plan,
   )
 
   @Test fun timeCueDueNotDueDoneAndWeekComplete() {
@@ -156,10 +161,11 @@ class HabitNudgePlannerTest {
   @Test fun celebrateOnlyAtSevenTwentyOneSixtySixOnceWhenDoneToday() {
     val now = bangkokUtc("2026-12-21", "08:00")
     for (m in listOf(7, 21, 66)) {
-      val h = habit(title = "อ่านหนังสือ", doneToday = true, streak = m, streakUnit = StreakUnit.DAYS)
+      val h = habit(title = "อ่าน 2 หน้า", rule = "อ่านหนังสือ", tiny = "อ่าน 2 หน้า", plan = HabitPlan.LIGHT, doneToday = true, streak = m, streakUnit = StreakUnit.DAYS)
       val out = HabitNudgePlanner.plan(HabitNudgeInput(listOf(h), now, tz, baseProfile, 0))
       assertNotNull(out, "expected celebration at $m")
       assertEquals(HabitNudgeKind.CELEBRATE, out.kind)
+      assertEquals("อ่านหนังสือ", out.title)
       assertEquals("อ่านหนังสือ ครบ $m วันแล้ว", out.text)
       assertFalse(out.showActions)
       assertNull(
@@ -167,8 +173,9 @@ class HabitNudgePlannerTest {
       )
     }
 
-    val weekly = habit(title = "วิ่ง", doneToday = true, weekHits = 3, perWeek = 3, streak = 7, streakUnit = StreakUnit.WEEKS)
+    val weekly = habit(title = "วิ่ง", rule = "วิ่ง", doneToday = true, weekHits = 3, perWeek = 3, streak = 7, streakUnit = StreakUnit.WEEKS)
     val weeklyOut = HabitNudgePlanner.plan(HabitNudgeInput(listOf(weekly), now, tz, baseProfile, 0))
+    assertEquals("วิ่ง", weeklyOut?.title)
     assertEquals("วิ่ง ครบ 7 สัปดาห์แล้ว", weeklyOut?.text)
 
     // Skip non-milestones
@@ -290,5 +297,101 @@ class HabitNudgePlannerTest {
 
     // No habits -> null
     assertNull(HabitNudgePlanner.nextWakeUtcMs(emptyList(), emptyList(), now, tz))
+  }
+
+  @Test fun tinyAndLightCopyAndActionFlags() {
+    val now = bangkokUtc("2026-12-21", "07:05")
+
+    val noTiny = HabitNudgePlanner.plan(HabitNudgeInput(listOf(habit(tiny = null, weekHits = 2, perWeek = 5)), now, tz, baseProfile, 0))
+    assertNotNull(noTiny)
+    assertEquals("หลังจากตื่นนอน · สัปดาห์นี้ 2 จาก 5", noTiny.text)
+    assertFalse(noTiny.canLight)
+    assertFalse(noTiny.lightFirst)
+
+    val withTiny = HabitNudgePlanner.plan(HabitNudgeInput(listOf(habit(tiny = "ยืดไหล่ 2 นาที", weekHits = 2, perWeek = 5)), now, tz, baseProfile, 0))
+    assertNotNull(withTiny)
+    assertEquals("หลังจากตื่นนอน · สัปดาห์นี้ 2 จาก 5\nเหนื่อยก็แค่ยืดไหล่ 2 นาที นับเหมือนกัน · ทำเสร็จแล้วค่อยกด", withTiny.text)
+    assertTrue(withTiny.canLight)
+    assertFalse(withTiny.lightFirst)
+
+    val lightPlan = HabitNudgePlanner.plan(
+      HabitNudgeInput(listOf(habit(tiny = "ยืดไหล่ 2 นาที", plan = HabitPlan.LIGHT, weekHits = 2, perWeek = 5)), now, tz, baseProfile, 0),
+    )
+    assertNotNull(lightPlan)
+    assertEquals("หลังจากตื่นนอน · สัปดาห์นี้ 2 จาก 5\nวันนี้แค่ยืดไหล่ 2 นาทีก็นับ · ทำเสร็จแล้วค่อยกด", lightPlan.text)
+    assertTrue(lightPlan.canLight)
+    assertTrue(lightPlan.lightFirst)
+
+    val prefixedTiny = HabitNudgePlanner.plan(
+      HabitNudgeInput(listOf(habit(tiny = "  แค่ยืดไหล่ 2 นาที  ", weekHits = 2, perWeek = 5)), now, tz, baseProfile, 0),
+    )
+    assertEquals("หลังจากตื่นนอน · สัปดาห์นี้ 2 จาก 5\nเหนื่อยก็แค่ยืดไหล่ 2 นาที นับเหมือนกัน · ทำเสร็จแล้วค่อยกด", prefixedTiny?.text)
+
+    val missedWithTiny = HabitNudgePlanner.plan(
+      HabitNudgeInput(
+        listOf(habit(title = "ดื่มน้ำ", tiny = "แค่จิบน้ำ 1 อึก", perWeek = 7, cue = HabitCue.UNLOCK, startMinuteOfDay = null, missedDaysInRow = 2)),
+        now,
+        tz,
+        baseProfile,
+        0,
+      ),
+    )
+    assertNotNull(missedWithTiny)
+    assertEquals(HabitNudgeKind.MISSED_SECOND_DAY, missedWithTiny.kind)
+    assertEquals("2 วันนี้ยังไม่ได้ดื่มน้ำ ไม่เป็นไร · ลองแค่จิบน้ำ 1 อึก นับเหมือนกัน", missedWithTiny.text)
+    assertTrue(missedWithTiny.canLight)
+    assertFalse(missedWithTiny.lightFirst)
+  }
+
+  @Test fun restSkipsCueMissedNudgeAndWakeUp() {
+    val restingTime = habit(id = "hRest", plan = HabitPlan.REST, startMinuteOfDay = 7 * 60)
+    val restingMissed = habit(id = "hRestMissed", plan = HabitPlan.REST, cue = HabitCue.UNLOCK, startMinuteOfDay = null, perWeek = 7, missedDaysInRow = 2)
+
+    assertNull(HabitNudgePlanner.plan(HabitNudgeInput(listOf(restingTime), bangkokUtc("2026-12-21", "08:00"), tz, baseProfile, 0)))
+    assertNull(HabitNudgePlanner.plan(HabitNudgeInput(listOf(restingMissed), bangkokUtc("2026-12-21", "10:00"), tz, baseProfile, 0)))
+    assertNull(
+      HabitNudgePlanner.plan(
+        HabitNudgeInput(listOf(restingMissed), bangkokUtc("2026-12-21", "10:00"), tz, baseProfile, 0, signal = HabitSignal.Unlock),
+      ),
+    )
+    assertNull(
+      HabitNudgePlanner.nextWakeUtcMs(
+        habitsToday = listOf(restingTime, restingMissed),
+        habitsTomorrow = listOf(restingTime, restingMissed),
+        nowUtcMs = bangkokUtc("2026-12-21", "06:00"),
+        tzOffsetMinutes = tz,
+      ),
+    )
+  }
+
+  @Test fun overrideTimeWakesAtStartMinuteOfDay() {
+    val h = habit(cueValue = "09:00", startMinuteOfDay = 420, perWeek = 3, weekHits = 0)
+    assertEquals(
+      bangkokUtc("2026-12-21", "07:00"),
+      HabitNudgePlanner.nextWakeUtcMs(listOf(h), emptyList(), bangkokUtc("2026-12-21", "06:00"), tz),
+    )
+    assertNull(HabitNudgePlanner.plan(HabitNudgeInput(listOf(h), bangkokUtc("2026-12-21", "06:59"), tz, baseProfile, 0)))
+    assertNotNull(HabitNudgePlanner.plan(HabitNudgeInput(listOf(h), bangkokUtc("2026-12-21", "07:00"), tz, baseProfile, 0)))
+  }
+
+  @Test fun afternoonBriefReservesOneBudgetSlotBeforePrepTime() {
+    val h = habit(startMinuteOfDay = 7 * 60)
+    val prepAt = 14 * 60
+    val beforePrep = bangkokUtc("2026-12-21", "10:00")
+    val afterPrep = bangkokUtc("2026-12-21", "14:00")
+    val withPrep = baseProfile.copy(briefMaxPerDay = 4, afternoonBriefOn = true, afternoonBriefMinute = prepAt)
+
+    assertNotNull(HabitNudgePlanner.plan(HabitNudgeInput(listOf(h), beforePrep, tz, withPrep, postedTodayCount = 2)))
+    assertNull(HabitNudgePlanner.plan(HabitNudgeInput(listOf(h), beforePrep, tz, withPrep, postedTodayCount = 3)))
+    assertNotNull(HabitNudgePlanner.plan(HabitNudgeInput(listOf(h), afterPrep, tz, withPrep, postedTodayCount = 3)))
+    assertNotNull(
+      HabitNudgePlanner.plan(HabitNudgeInput(listOf(h), beforePrep, tz, withPrep.copy(afternoonBriefOn = false), postedTodayCount = 3)),
+    )
+    assertNotNull(
+      HabitNudgePlanner.plan(HabitNudgeInput(listOf(h), beforePrep, tz, withPrep.copy(mutedKinds = listOf("afternoon")), postedTodayCount = 3)),
+    )
+    assertNotNull(
+      HabitNudgePlanner.plan(HabitNudgeInput(listOf(h), beforePrep, tz, withPrep.copy(briefMaxPerDay = 1), postedTodayCount = 0)),
+    )
   }
 }

@@ -14,6 +14,9 @@ enum class AreaSource { USER, SUGGESTED }
 
 enum class HitSource { USER, CALENDAR, PLACE }
 
+/** What the user chose for one habit on one day. */
+enum class HabitPlan { FULL, LIGHT, REST }
+
 /** When or where a small habit is cued. */
 enum class HabitCue { TIME, PLACE, AFTER_APPOINTMENT, UNLOCK }
 
@@ -75,7 +78,10 @@ data class MinimumRecord(
 }
 
 /** One day the minimum was kept. [day] is a local `YYYY-MM-DD`; at most one hit per minimum per day. */
-data class MinimumHitRecord(val minimumId: String, val day: String, val source: HitSource)
+data class MinimumHitRecord(val minimumId: String, val day: String, val source: HitSource, val light: Boolean = false)
+
+/** The user's choice for one habit on one day. [minute] is that day's start time (0..1439); null = the habit's own. */
+data class HabitDayRecord(val minimumId: String, val day: String, val minute: Int? = null, val plan: HabitPlan = HabitPlan.FULL)
 
 /** [weekKey] is chosen by the caller (the Monday of the week is the natural choice). */
 data class WeeklyReviewRecord(val weekKey: String, val reviewedUtcMs: Long? = null, val skipped: Boolean = false, val note: String? = null)
@@ -98,19 +104,22 @@ interface GoalRepository {
   fun areas(): List<LifeAreaRecord>
   fun putArea(record: LifeAreaRecord)
 
-  /** Also deletes the area's minimums and their hits. */
+  /** Also deletes the area's minimums, their hits and day plans. */
   fun deleteArea(id: String)
 
   fun minimums(areaId: String): List<MinimumRecord>
   fun allMinimums(): List<MinimumRecord>
   fun putMinimum(record: MinimumRecord)
 
-  /** Also deletes the minimum's hits. */
+  /** Also deletes the minimum's hits and day plans. */
   fun deleteMinimum(id: String)
 
   fun hits(minimumId: String): List<MinimumHitRecord>
   fun putHit(record: MinimumHitRecord)
   fun deleteHit(minimumId: String, day: String)
+
+  fun habitDays(minimumId: String): List<HabitDayRecord>
+  fun putHabitDay(record: HabitDayRecord)
 
   /** Hits of [minimumId] in the Monday-start week that contains [dayInWeek] (a local `YYYY-MM-DD`). */
   fun weekHitCount(minimumId: String, dayInWeek: String): Int

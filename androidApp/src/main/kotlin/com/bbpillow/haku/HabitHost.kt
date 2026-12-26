@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.platform.LiteRtLocalModel
 import com.bbpillow.haku.platform.NanoFallbackLocalModel
+import com.bbpillow.haku.platform.notify.HabitReminderWorker
 import com.bbpillow.haku.surface.habit.AddMinimumInput
 import com.bbpillow.haku.surface.habit.HabitSetupPresenter
 import com.bbpillow.haku.surface.habit.HabitSetupUiState
@@ -57,7 +58,10 @@ internal fun HabitHost(
 
   fun runMutation(block: HabitSetupPresenter.() -> HabitSetupUiState) {
     scope.launch {
-      graph.safeIo { HabitSetupPresenter(goals, ::newHabitId).block() }?.let { state = it }
+      graph.safeIo { HabitSetupPresenter(goals, ::newHabitId).block() }?.let {
+        state = it
+        HabitReminderWorker.sync(graph.app) // a saved time must wake us today, not after the next app start
+      }
     }
   }
 

@@ -325,7 +325,7 @@ object TomorrowPrepSelector {
   )
 
   private fun selectTomorrowHabit(habits: List<HabitOfDay>): PrepHabitLine? =
-    habits.filter { !it.weekComplete }
+    habits.filter { !it.weekComplete && !it.resting }
       .sortedWith(habitComparator)
       .firstOrNull()
       ?.let { PrepHabitLine(it.minimumId, it.title, formatHabitWhen(it)) }

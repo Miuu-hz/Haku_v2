@@ -25,6 +25,7 @@ import com.bbpillow.haku.capture.stats.StatsSummarizer
 import com.bbpillow.haku.goal.GoalKind
 import com.bbpillow.haku.goal.GoalRecord
 import com.bbpillow.haku.goal.GoalRepository
+import com.bbpillow.haku.goal.HabitDayRecord
 import com.bbpillow.haku.goal.GoalStatus
 import com.bbpillow.haku.goal.GoalStepRecord
 import com.bbpillow.haku.goal.LifeAreaRecord
@@ -109,6 +110,8 @@ private class FakeGoals(private val items: List<GoalRecord> = emptyList()) : Goa
   override fun hits(minimumId: String): List<MinimumHitRecord> = emptyList()
   override fun putHit(record: MinimumHitRecord) {}
   override fun deleteHit(minimumId: String, day: String) {}
+  override fun habitDays(minimumId: String): List<HabitDayRecord> = emptyList()
+  override fun putHabitDay(record: HabitDayRecord) {}
   override fun weekHitCount(minimumId: String, dayInWeek: String): Int = 0
   override fun reviews(): List<WeeklyReviewRecord> = emptyList()
   override fun putReview(record: WeeklyReviewRecord) {}

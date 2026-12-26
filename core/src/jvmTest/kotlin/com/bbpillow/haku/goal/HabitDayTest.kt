@@ -53,7 +53,8 @@ class HabitDayTest {
     val result = HabitDay.habitsOf(s, "2026-12-05")
     assertEquals(listOf("active"), result.map { it.minimumId })
     assertEquals("สุขภาพ", result.single().areaName)
-    assertEquals("ยืดไหล่ 2 นาที", result.single().title)
+    assertEquals("ยืดเส้น 10 นาที", result.single().title)
+    assertEquals("ยืดไหล่ 2 นาที", result.single().tiny)
   }
 
   @Test fun weeklyHabitShowsUntilTargetMetThenHidesExceptDoneDays() {
@@ -211,5 +212,100 @@ class HabitDayTest {
     assertNull(items[3].startMinuteOfDay)
     assertNull(items[4].startMinuteOfDay)
     assertNull(items[5].startMinuteOfDay)
+  }
+
+  private fun GoalStore.habit(perWeek: Int = 7, tiny: String? = "เดิน 2 นาที", startedDay: String? = null) = putMinimum(
+    MinimumRecord("m1", "a1", "วิ่ง", perWeek = perWeek, tiny = tiny, cue = HabitCue.TIME, cueValue = "07:00", startedDay = startedDay),
+  )
+
+  private fun GoalStore.on(day: String) = HabitDay.habitsOf(this, day).single()
+
+  @Test fun threeRestsDoNotCompleteTheWeekAndAreNotMissed() {
+    val s = store()
+    s.habit(perWeek = 3)
+    listOf("2026-11-30", "2026-12-01", "2026-12-02").forEach { HabitDay.rest(s, "m1", it) }
+
+    val wed = s.on("2026-12-02")
+    assertEquals(0, wed.weekHits)
+    assertFalse(wed.weekComplete)
+    assertFalse(wed.doneToday)
+    assertTrue(wed.resting)
+    assertEquals(0, wed.streak)
+  }
+
+  @Test fun dailyStreakBridgesRestAndMissedSkipsIt() {
+    val s = store()
+    s.habit(startedDay = "2026-12-01")
+    HabitDay.markDone(s, "m1", "2026-12-01", light = false)
+    HabitDay.rest(s, "m1", "2026-12-02")
+    HabitDay.markDone(s, "m1", "2026-12-03", light = true)
+    assertEquals(2, s.on("2026-12-03").streak)
+
+    HabitDay.rest(s, "m1", "2026-12-04")
+    assertEquals(2, s.on("2026-12-04").streak)
+    assertEquals(2, s.on("2026-12-05").streak)
+    assertEquals(0, s.on("2026-12-05").missedDaysInRow)
+
+    HabitDay.rest(s, "m1", "2026-12-06")
+    // 5th missed, 6th rest, 7th missed: the rest neither counts nor stops the run.
+    assertEquals(2, s.on("2026-12-08").missedDaysInRow)
+  }
+
+  @Test fun overrideMinuteAppliesToThatDayOnlyAndBadMinuteIsIgnored() {
+    val s = store()
+    s.habit()
+    s.putHabitDay(HabitDayRecord("m1", "2026-12-05", minute = 20 * 60))
+    s.putHabitDay(HabitDayRecord("m1", "2026-12-07", minute = 1440))
+
+    assertEquals(20 * 60, s.on("2026-12-05").startMinuteOfDay)
+    assertEquals(7 * 60, s.on("2026-12-06").startMinuteOfDay)
+    assertEquals(7 * 60, s.on("2026-12-07").startMinuteOfDay)
+    assertNull(s.on("2026-12-06").plan)
+  }
+
+  @Test fun toggleOnALightDayGivesALightHit() {
+    val s = store()
+    s.habit()
+    s.putHabitDay(HabitDayRecord("m1", "2026-12-05", plan = HabitPlan.LIGHT))
+    HabitDay.toggle(s, "m1", "2026-12-05")
+    assertTrue(s.hits("m1").single().light)
+  }
+
+  @Test fun markDoneTwiceKeepsOneRowWithTheLastLightAndTheFirstSource() {
+    val s = store()
+    s.habit()
+    HabitDay.markDone(s, "m1", "2026-12-05", light = false, source = HitSource.PLACE)
+    HabitDay.markDone(s, "m1", "2026-12-05", light = true)
+    assertEquals(listOf(MinimumHitRecord("m1", "2026-12-05", HitSource.PLACE, light = true)), s.hits("m1"))
+  }
+
+  @Test fun markDoneAfterRestIsDoneAndRestKeepsMinuteAndHit() {
+    val s = store()
+    s.habit()
+    s.putHabitDay(HabitDayRecord("m1", "2026-12-05", minute = 600))
+    HabitDay.rest(s, "m1", "2026-12-05")
+    assertEquals(listOf(HabitDayRecord("m1", "2026-12-05", 600, HabitPlan.REST)), s.habitDays("m1"))
+    HabitDay.markDone(s, "m1", "2026-12-05", light = false)
+    assertTrue(s.on("2026-12-05").doneToday)
+    assertFalse(s.on("2026-12-05").resting)
+
+    HabitDay.rest(s, "m1", "2026-12-05")
+    assertEquals(1, s.hits("m1").size)
+  }
+
+  @Test fun titleIsTheRuleExceptForALightDay() {
+    val s = store()
+    s.habit()
+    assertEquals("วิ่ง", s.on("2026-12-05").title)
+    s.putHabitDay(HabitDayRecord("m1", "2026-12-05", plan = HabitPlan.LIGHT))
+    assertEquals("เดิน 2 นาที", s.on("2026-12-05").title)
+    HabitDay.markDone(s, "m1", "2026-12-05", light = false)
+    assertEquals("วิ่ง", s.on("2026-12-05").title)
+    HabitDay.markDone(s, "m1", "2026-12-05", light = true)
+    assertEquals("เดิน 2 นาที", s.on("2026-12-05").title)
+
+    s.habit(tiny = "  ")
+    assertNull(s.on("2026-12-05").tiny)
+    assertEquals("วิ่ง", s.on("2026-12-05").title)
   }
 }

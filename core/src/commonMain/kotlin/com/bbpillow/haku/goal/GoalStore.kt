@@ -62,12 +62,29 @@ class GoalStore(private val db: SQLiteConnection) : GoalRepository {
         "started_day TEXT NULL)",
     )
     db.execSQL("CREATE INDEX IF NOT EXISTS idx_minimums_area ON minimums(area_id)")
-    migrateMinimumColumns()
+    addMissingColumns(
+      "minimums",
+      "anchor" to "TEXT NULL",
+      "tiny" to "TEXT NULL",
+      "cue" to "TEXT NULL CHECK(cue IS NULL OR cue IN ('TIME','PLACE','AFTER_APPOINTMENT','UNLOCK'))",
+      "cue_value" to "TEXT NULL",
+      "started_day" to "TEXT NULL",
+    )
     db.execSQL(
       "CREATE TABLE IF NOT EXISTS minimum_hits(" +
         "minimum_id TEXT NOT NULL, " +
         "day TEXT NOT NULL, " +
         "source TEXT NOT NULL CHECK(source IN ('USER','CALENDAR','PLACE')), " +
+        "light INTEGER NOT NULL DEFAULT 0, " +
+        "PRIMARY KEY(minimum_id, day))",
+    )
+    addMissingColumns("minimum_hits", "light" to "INTEGER NOT NULL DEFAULT 0")
+    db.execSQL(
+      "CREATE TABLE IF NOT EXISTS habit_days(" +
+        "minimum_id TEXT NOT NULL, " +
+        "day TEXT NOT NULL, " +
+        "minute INTEGER NULL, " +
+        "plan TEXT NOT NULL CHECK(plan IN ('FULL','LIGHT','REST')), " +
         "PRIMARY KEY(minimum_id, day))",
     )
     db.execSQL(
@@ -187,20 +204,16 @@ class GoalStore(private val db: SQLiteConnection) : GoalRepository {
 
   override fun deleteArea(id: String) = inTransaction {
     exec("DELETE FROM minimum_hits WHERE minimum_id IN (SELECT id FROM minimums WHERE area_id = ?)", listOf(id))
+    exec("DELETE FROM habit_days WHERE minimum_id IN (SELECT id FROM minimums WHERE area_id = ?)", listOf(id))
     exec("DELETE FROM minimums WHERE area_id = ?", listOf(id))
     exec("DELETE FROM life_areas WHERE id = ?", listOf(id))
   }
 
-  private fun migrateMinimumColumns() {
-    val existing = query("PRAGMA table_info(minimums)", emptyList()) { it.getText(1) }.toSet()
-    fun addIfMissing(name: String, definition: String) {
-      if (name !in existing) db.execSQL("ALTER TABLE minimums ADD COLUMN $name $definition")
+  private fun addMissingColumns(table: String, vararg columns: Pair<String, String>) {
+    val existing = query("PRAGMA table_info($table)", emptyList()) { it.getText(1) }.toSet()
+    for ((name, definition) in columns) {
+      if (name !in existing) db.execSQL("ALTER TABLE $table ADD COLUMN $name $definition")
     }
-    addIfMissing("anchor", "TEXT NULL")
-    addIfMissing("tiny", "TEXT NULL")
-    addIfMissing("cue", "TEXT NULL CHECK(cue IS NULL OR cue IN ('TIME','PLACE','AFTER_APPOINTMENT','UNLOCK'))")
-    addIfMissing("cue_value", "TEXT NULL")
-    addIfMissing("started_day", "TEXT NULL")
   }
 
   override fun minimums(areaId: String): List<MinimumRecord> =
@@ -240,23 +253,46 @@ class GoalStore(private val db: SQLiteConnection) : GoalRepository {
 
   override fun deleteMinimum(id: String) = inTransaction {
     exec("DELETE FROM minimum_hits WHERE minimum_id = ?", listOf(id))
+    exec("DELETE FROM habit_days WHERE minimum_id = ?", listOf(id))
     exec("DELETE FROM minimums WHERE id = ?", listOf(id))
   }
 
   override fun hits(minimumId: String): List<MinimumHitRecord> =
-    query("SELECT minimum_id, day, source FROM minimum_hits WHERE minimum_id = ? ORDER BY day", listOf(minimumId)) {
-      MinimumHitRecord(minimumId = it.getText(0), day = it.getText(1), source = HitSource.valueOf(it.getText(2)))
+    query("SELECT minimum_id, day, source, light FROM minimum_hits WHERE minimum_id = ? ORDER BY day", listOf(minimumId)) {
+      MinimumHitRecord(
+        minimumId = it.getText(0),
+        day = it.getText(1),
+        source = HitSource.valueOf(it.getText(2)),
+        light = it.getLong(3) != 0L,
+      )
     }
 
   override fun putHit(record: MinimumHitRecord) {
     exec(
-      "INSERT OR REPLACE INTO minimum_hits(minimum_id, day, source) VALUES(?, ?, ?)",
-      listOf(record.minimumId, record.day, record.source.name),
+      "INSERT OR REPLACE INTO minimum_hits(minimum_id, day, source, light) VALUES(?, ?, ?, ?)",
+      listOf(record.minimumId, record.day, record.source.name, record.light),
     )
   }
 
   override fun deleteHit(minimumId: String, day: String) {
     exec("DELETE FROM minimum_hits WHERE minimum_id = ? AND day = ?", listOf(minimumId, day))
+  }
+
+  override fun habitDays(minimumId: String): List<HabitDayRecord> =
+    query("SELECT minimum_id, day, minute, plan FROM habit_days WHERE minimum_id = ? ORDER BY day", listOf(minimumId)) {
+      HabitDayRecord(
+        minimumId = it.getText(0),
+        day = it.getText(1),
+        minute = if (it.isNull(2)) null else it.getLong(2).toInt(),
+        plan = HabitPlan.valueOf(it.getText(3)),
+      )
+    }
+
+  override fun putHabitDay(record: HabitDayRecord) {
+    exec(
+      "INSERT OR REPLACE INTO habit_days(minimum_id, day, minute, plan) VALUES(?, ?, ?, ?)",
+      listOf(record.minimumId, record.day, record.minute, record.plan.name),
+    )
   }
 
   // Days are stored as 'YYYY-MM-DD', so text comparison is date comparison. 'weekday 0' moves to the Sunday on or
@@ -291,6 +327,7 @@ class GoalStore(private val db: SQLiteConnection) : GoalRepository {
 
   override fun clear() = inTransaction {
     exec("DELETE FROM minimum_hits", emptyList())
+    exec("DELETE FROM habit_days", emptyList())
     exec("DELETE FROM minimums", emptyList())
     exec("DELETE FROM life_areas", emptyList())
     exec("DELETE FROM goal_steps", emptyList())

@@ -9,6 +9,8 @@ import com.bbpillow.haku.capture.CaptureSource
 import com.bbpillow.haku.capture.diary.FakeEvents
 import com.bbpillow.haku.goal.GoalRecord
 import com.bbpillow.haku.goal.GoalRepository
+import com.bbpillow.haku.goal.HabitDayRecord
+import com.bbpillow.haku.goal.HabitPlan
 import com.bbpillow.haku.goal.GoalStepRecord
 import com.bbpillow.haku.goal.HabitCue
 import com.bbpillow.haku.goal.HitSource
@@ -64,6 +66,7 @@ private class FakePlanGoals(
   private val minimumRows = minimums.toMutableList()
   private val hitRows = hits.toMutableList()
   private val reviewRows = mutableListOf<WeeklyReviewRecord>()
+  private val dayRows = mutableListOf<HabitDayRecord>()
 
   override fun goals(): List<GoalRecord> = goalRows.toList()
   override fun putGoal(record: GoalRecord) { goalRows.removeAll { it.id == record.id }; goalRows.add(record) }
@@ -89,6 +92,11 @@ private class FakePlanGoals(
     hitRows.add(record)
   }
   override fun deleteHit(minimumId: String, day: String) { hitRows.removeAll { it.minimumId == minimumId && it.day == day } }
+  override fun habitDays(minimumId: String): List<HabitDayRecord> = dayRows.filter { it.minimumId == minimumId }
+  override fun putHabitDay(record: HabitDayRecord) {
+    dayRows.removeAll { it.minimumId == record.minimumId && it.day == record.day }
+    dayRows.add(record)
+  }
   override fun weekHitCount(minimumId: String, dayInWeek: String): Int = 0
   override fun reviews(): List<WeeklyReviewRecord> = reviewRows.toList()
   override fun putReview(record: WeeklyReviewRecord) { reviewRows.removeAll { it.weekKey == record.weekKey }; reviewRows.add(record) }
@@ -488,6 +496,11 @@ class PlanWeekPresenterTest {
     val thuHabit = state.days[3].items.single { it.kind == PlanItemKind.HABIT }
     assertFalse(thuHabit.habitDone)
     assertEquals(1110 to 1140, thuHabit.startMinuteOfDay to thuHabit.endMinuteOfDay)
+
+    goals.putHabitDay(HabitDayRecord("m1", "2026-11-19", minute = 7 * 60, plan = HabitPlan.REST))
+    val resting = presenter(goals = goals).load(wednesdayNoon).days[3].items.single { it.kind == PlanItemKind.HABIT }
+    assertEquals("พัก · ออกกำลังกาย · หลังปิดร้าน · สัปดาห์นี้ 1 จาก 3", resting.habitSub)
+    assertEquals("07:00", resting.timeText)
   }
 
   @Test fun afterAppointmentHabitFollowsLastTimedAppointmentOrAllDayStrip() {

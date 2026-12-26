@@ -18,6 +18,8 @@ import com.bbpillow.haku.mail.ImportantMailRepository
 import com.bbpillow.haku.memory.CoreCategories
 import com.bbpillow.haku.memory.ExportChatConversationRecord
 import com.bbpillow.haku.goal.GoalRepository
+import com.bbpillow.haku.goal.HabitDayRecord
+import com.bbpillow.haku.goal.HabitPlan
 import com.bbpillow.haku.memory.ExportChatMessageRecord
 import com.bbpillow.haku.memory.ExportExternalAccessRecord
 import com.bbpillow.haku.memory.ExportExternalConnectionRecord
@@ -383,10 +385,27 @@ class TransparencyPresenter(
         name = a.name,
         rate = a.rate,
         minimums = store.minimums(a.id).map { m ->
-          ExportMinimumRecord(m.rule, m.perWeek, store.hits(m.id).map { it.day })
+          val days = store.habitDays(m.id)
+          ExportMinimumRecord(
+            rule = m.rule,
+            perWeek = m.perWeek,
+            hitDays = store.hits(m.id).map { if (it.light) "${it.day} (แบบเบา)" else it.day },
+            restDays = days.filter { it.plan == HabitPlan.REST }.map { it.day },
+            dayPlans = days.filter { it.plan != HabitPlan.REST }.mapNotNull(::dayPlanText),
+          )
         },
       )
     }
+  }
+
+  /** Null when the row holds no choice (full version at the habit's own time). */
+  private fun dayPlanText(d: HabitDayRecord): String? {
+    val light = if (d.plan == HabitPlan.LIGHT) "แบบเบา" else null
+    val time = d.minute?.takeIf { it in 0..1439 }?.let {
+      "${(it / 60).toString().padStart(2, '0')}:${(it % 60).toString().padStart(2, '0')}"
+    }
+    if (light == null && time == null) return null
+    return listOfNotNull(d.day, light, time).joinToString(" ")
   }
 
   private fun exportChats(): List<ExportChatConversationRecord> {

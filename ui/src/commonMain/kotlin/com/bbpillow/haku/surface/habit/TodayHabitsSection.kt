@@ -187,10 +187,11 @@ private fun StreakLabel(habit: HabitOfDay) {
 
 private fun habitSubLine(habit: HabitOfDay): String {
   val parts = buildList {
+    if (habit.resting) add("วันนี้พัก")
     habit.areaName.trim().takeIf { it.isNotEmpty() }?.let(::add)
     habit.anchor?.trim()?.takeIf { it.isNotEmpty() }?.let { add("หลัง$it") }
     if (habit.cue == HabitCue.TIME) {
-      habit.cueValue?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+      habit.startMinuteOfDay?.let { add("${(it / 60).toString().padStart(2, '0')}:${(it % 60).toString().padStart(2, '0')}") }
     }
     add("สัปดาห์นี้ ${habit.weekHits} จาก ${habit.perWeek}")
   }

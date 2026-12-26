@@ -13,60 +13,66 @@ import com.bbpillow.haku.safeIo
 import kotlinx.coroutines.launch
 
 /**
- * Handles "ทำแล้ว" (marks hit via [HabitDay.toggle] for that day) and "ไว้พรุ่งนี้" (dismiss, no hit)
+ * Handles "ทำแล้ว", "เบาแล้ว" ([HabitDay.markDone]), and "พัก" ([HabitDay.rest])
  * on [HabitNotifier] notifications. Non-exported in AndroidManifest.xml.
  */
 class HabitActionReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    val action = intent.action
+    if (action != HabitNotifier.ACTION_DONE &&
+      action != HabitNotifier.ACTION_LIGHT &&
+      action != HabitNotifier.ACTION_REST
+    ) return
     val minimumId = intent.getStringExtra(HabitNotifier.EXTRA_MINIMUM_ID) ?: return
     val app = context.applicationContext
-    when (intent.action) {
-      HabitNotifier.ACTION_DISMISS -> HabitNotifier.cancel(app, minimumId)
-      HabitNotifier.ACTION_DONE -> {
-        val pending = goAsync()
-        val graph = (app as HakuApplication).graph
-        val day = intent.getStringExtra(HabitNotifier.EXTRA_DAY) ?: graph.today(System.currentTimeMillis())
-        graph.scope.launch {
-          try {
-            graph.safeIo {
-              if (goals.hits(minimumId).none { it.day == day }) {
-                HabitDay.toggle(goals, minimumId, day, HitSource.USER)
-              }
-            }
-            HabitNotifier.cancel(app, minimumId)
-            HakuWidget.refresh(app)
-            HabitReminderWorker.sync(app)
-          } finally {
-            pending.finish()
+    val pending = goAsync()
+    val graph = (app as HakuApplication).graph
+    val day = intent.getStringExtra(HabitNotifier.EXTRA_DAY) ?: graph.today(System.currentTimeMillis())
+    graph.scope.launch {
+      try {
+        val saved = graph.safeIo {
+          when (action) {
+            HabitNotifier.ACTION_DONE -> HabitDay.markDone(goals, minimumId, day, light = false, HitSource.USER)
+            HabitNotifier.ACTION_LIGHT -> HabitDay.markDone(goals, minimumId, day, light = true, HitSource.USER)
+            HabitNotifier.ACTION_REST -> HabitDay.rest(goals, minimumId, day)
           }
         }
+        // Keep the notification on failure so the user can retry.
+        if (saved != null) {
+          HabitNotifier.cancel(app, minimumId)
+          HakuWidget.refresh(app)
+          HabitReminderWorker.sync(app)
+        }
+      } finally {
+        pending.finish()
       }
     }
   }
 
   companion object {
-    fun doneIntent(context: Context, minimumId: String, day: String): PendingIntent {
+    fun doneIntent(context: Context, minimumId: String, day: String): PendingIntent =
+      actionIntent(context, HabitNotifier.ACTION_DONE, minimumId, day)
+
+    fun lightIntent(context: Context, minimumId: String, day: String): PendingIntent =
+      actionIntent(context, HabitNotifier.ACTION_LIGHT, minimumId, day)
+
+    fun restIntent(context: Context, minimumId: String, day: String): PendingIntent =
+      actionIntent(context, HabitNotifier.ACTION_REST, minimumId, day)
+
+    private fun actionIntent(
+      context: Context,
+      action: String,
+      minimumId: String,
+      day: String,
+    ): PendingIntent {
       val intent = Intent(context, HabitActionReceiver::class.java)
-        .setAction(HabitNotifier.ACTION_DONE)
-        .setData(Uri.fromParts("haku-habit", "${HabitNotifier.ACTION_DONE}/$minimumId/$day", null))
+        .setAction(action)
+        .setData(Uri.fromParts("haku-habit", "$action/$minimumId/$day", null))
         .putExtra(HabitNotifier.EXTRA_MINIMUM_ID, minimumId)
         .putExtra(HabitNotifier.EXTRA_DAY, day)
       return PendingIntent.getBroadcast(
         context,
-        "${HabitNotifier.ACTION_DONE}:$minimumId:$day".hashCode(),
-        intent,
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-      )
-    }
-
-    fun dismissIntent(context: Context, minimumId: String): PendingIntent {
-      val intent = Intent(context, HabitActionReceiver::class.java)
-        .setAction(HabitNotifier.ACTION_DISMISS)
-        .setData(Uri.fromParts("haku-habit", "${HabitNotifier.ACTION_DISMISS}/$minimumId", null))
-        .putExtra(HabitNotifier.EXTRA_MINIMUM_ID, minimumId)
-      return PendingIntent.getBroadcast(
-        context,
-        "${HabitNotifier.ACTION_DISMISS}:$minimumId".hashCode(),
+        "$action:$minimumId:$day".hashCode(),
         intent,
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
       )

@@ -541,6 +541,7 @@ class PlanWeekPresenter(
 
   private fun habitSubLine(habit: HabitOfDay): String {
     val parts = buildList {
+      if (habit.resting) add("พัก")
       habit.areaName.trim().takeIf { it.isNotEmpty() }?.let(::add)
       habit.anchor?.trim()?.takeIf { it.isNotEmpty() }?.let { anchor ->
         add(if (anchor.startsWith("หลัง")) anchor else "หลัง$anchor")

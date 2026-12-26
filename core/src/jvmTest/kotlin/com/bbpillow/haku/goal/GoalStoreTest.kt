@@ -222,4 +222,38 @@ class GoalStoreTest {
     s.putMinimum(updated)
     assertEquals(listOf(updated), s.allMinimums())
   }
+
+  @Test fun oldHitsTableWithoutLightOpensAsFull() {
+    val conn = db()
+    conn.execSQL(
+      "CREATE TABLE minimum_hits(minimum_id TEXT NOT NULL, day TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(minimum_id, day))",
+    )
+    conn.execSQL("INSERT INTO minimum_hits VALUES('m1', '2026-12-01', 'USER')")
+
+    val s = GoalStore(conn)
+    assertEquals(listOf(MinimumHitRecord("m1", "2026-12-01", HitSource.USER, light = false)), s.hits("m1"))
+    s.putHit(MinimumHitRecord("m1", "2026-12-01", HitSource.USER, light = true))
+    assertEquals(true, GoalStore(conn).hits("m1").single().light)
+  }
+
+  @Test fun habitDaysRoundTripAndAreRemovedWithTheirParent() {
+    val s = GoalStore(db())
+    fun seed() {
+      s.putArea(LifeAreaRecord("a1", "สุขภาพ"))
+      s.putMinimum(MinimumRecord("m1", "a1", "เดิน"))
+      s.putHabitDay(HabitDayRecord("m1", "2026-12-01", minute = 420, plan = HabitPlan.LIGHT))
+    }
+    seed()
+    s.putHabitDay(HabitDayRecord("m1", "2026-12-01", plan = HabitPlan.REST))
+    assertEquals(listOf(HabitDayRecord("m1", "2026-12-01", null, HabitPlan.REST)), s.habitDays("m1"))
+
+    s.deleteMinimum("m1")
+    assertEquals(emptyList(), s.habitDays("m1"))
+    seed()
+    s.deleteArea("a1")
+    assertEquals(emptyList(), s.habitDays("m1"))
+    seed()
+    s.clear()
+    assertEquals(emptyList(), s.habitDays("m1"))
+  }
 }

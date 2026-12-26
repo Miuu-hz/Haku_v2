@@ -22,7 +22,8 @@ object HabitNotifier {
   private const val NOTIFICATION_ID = 7600
 
   const val ACTION_DONE = "com.bbpillow.haku.action.HABIT_DONE"
-  const val ACTION_DISMISS = "com.bbpillow.haku.action.HABIT_DISMISS"
+  const val ACTION_LIGHT = "com.bbpillow.haku.action.HABIT_LIGHT"
+  const val ACTION_REST = "com.bbpillow.haku.action.HABIT_REST"
   const val EXTRA_MINIMUM_ID = "minimum_id"
   const val EXTRA_DAY = "day"
 
@@ -60,8 +61,16 @@ object HabitNotifier {
       .setContentIntent(open)
       .setAutoCancel(true)
     if (nudge.showActions) {
-      builder.addAction(0, "ทำแล้ว", HabitActionReceiver.doneIntent(context, nudge.minimumId, day))
-      builder.addAction(0, "ไว้พรุ่งนี้", HabitActionReceiver.dismissIntent(context, nudge.minimumId))
+      if (nudge.canLight && nudge.lightFirst) {
+        builder.addAction(0, "เบาแล้ว", HabitActionReceiver.lightIntent(context, nudge.minimumId, day))
+        builder.addAction(0, "ทำแล้ว", HabitActionReceiver.doneIntent(context, nudge.minimumId, day))
+      } else {
+        builder.addAction(0, "ทำแล้ว", HabitActionReceiver.doneIntent(context, nudge.minimumId, day))
+        if (nudge.canLight) {
+          builder.addAction(0, "เบาแล้ว", HabitActionReceiver.lightIntent(context, nudge.minimumId, day))
+        }
+      }
+      builder.addAction(0, "พัก", HabitActionReceiver.restIntent(context, nudge.minimumId, day))
     }
     NotificationManagerCompat.from(context).notify(nudge.minimumId, NOTIFICATION_ID, builder.build())
     return true

@@ -11,6 +11,7 @@ import com.bbpillow.haku.goal.GoalKind
 import com.bbpillow.haku.goal.GoalRecord
 import com.bbpillow.haku.goal.GoalStepRecord
 import com.bbpillow.haku.goal.GoalStore
+import com.bbpillow.haku.goal.HabitDayRecord
 import com.bbpillow.haku.goal.HitSource
 import com.bbpillow.haku.goal.LifeAreaRecord
 import com.bbpillow.haku.goal.LifeRate
@@ -74,6 +75,7 @@ class ForgetGoalsTest {
     goals.putArea(LifeAreaRecord("a1", "ครอบครัว", rate = LifeRate.GOOD))
     goals.putMinimum(MinimumRecord("m1", "a1", "กินข้าวเย็นด้วยกัน", perWeek = 2))
     goals.putHit(MinimumHitRecord("m1", "2026-12-01", HitSource.USER))
+    goals.putHabitDay(HabitDayRecord("m1", "2026-12-02"))
     goals.putReview(WeeklyReviewRecord("2026-W49", at))
     eventMarks.mark(markKey, at)
     widgets.put(WidgetConfigRecord(7, background = WidgetBackground.DARK, showWhenLocked = true))
@@ -89,6 +91,7 @@ class ForgetGoalsTest {
     assertTrue(goals.areas().isEmpty())
     assertTrue(goals.minimums("a1").isEmpty())
     assertTrue(goals.hits("m1").isEmpty())
+    assertTrue(goals.habitDays("m1").isEmpty())
     assertTrue(goals.reviews().isEmpty())
     assertFalse(eventMarks.isDone(markKey))
     assertEquals(WidgetConfigRecord(7), widgets.get(7))

@@ -81,8 +81,14 @@ data class ExportWeeklyReviewRecord(val weekKey: String, val skipped: Boolean, v
 /** One life area with the user's own rating (null = not answered) and its minimums. */
 data class ExportLifeAreaRecord(val name: String, val rate: LifeRate?, val minimums: List<ExportMinimumRecord>)
 
-/** [hitDays] are the local days the minimum was kept. */
-data class ExportMinimumRecord(val rule: String, val perWeek: Int, val hitDays: List<String>)
+/** [hitDays] are the local days the minimum was kept; [restDays] and [dayPlans] are the user's per-day choices. */
+data class ExportMinimumRecord(
+  val rule: String,
+  val perWeek: Int,
+  val hitDays: List<String>,
+  val restDays: List<String> = emptyList(),
+  val dayPlans: List<String> = emptyList(),
+)
 
 data class ExportPlaceRecord(val name: String, val lifeArea: PlaceLifeArea?, val arrivalNudge: ArrivalNudge)
 
@@ -355,7 +361,9 @@ object MemoryExport {
       appendLine("\n### ${a.name} (ระดับ: ${a.rate?.thai() ?: "ยังไม่ได้ตอบ"})")
       for (m in a.minimums) {
         val hits = if (m.hitDays.isEmpty()) "ยังไม่มี" else m.hitDays.joinToString(", ")
-        appendLine("- ${m.rule} (ต่อสัปดาห์ ${m.perWeek} ครั้ง) ทำแล้ว: $hits")
+        val rest = if (m.restDays.isEmpty()) "" else " พัก: ${m.restDays.joinToString(", ")}"
+        val plans = if (m.dayPlans.isEmpty()) "" else " แผนรายวัน: ${m.dayPlans.joinToString(", ")}"
+        appendLine("- ${m.rule} (ต่อสัปดาห์ ${m.perWeek} ครั้ง) ทำแล้ว: $hits$rest$plans")
       }
     }
   }
