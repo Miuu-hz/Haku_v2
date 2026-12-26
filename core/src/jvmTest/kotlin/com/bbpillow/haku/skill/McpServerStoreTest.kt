@@ -48,6 +48,42 @@ class McpServerStoreTest {
     addedUtcMs = 1_790_000_000_000L,
   )
 
+  /** What AppGraph does when the key changes: save the fresh read (all off), then switch the unchanged ones back on. */
+  private fun rekey(fresh: McpServerRecord): McpServerRecord {
+    val before = store.all().single()
+    store.upsert(fresh)
+    McpServerStore.toolsStillEnabled(before, store.all().single()).forEach { store.setToolEnabled(fresh.url, it, true) }
+    return store.all().single()
+  }
+
+  private fun enabledNames(record: McpServerRecord) = record.tools.filter { it.enabled }.map { it.name }
+
+  @Test fun newKeyKeepsUnchangedToolsOnAndClearsAlwaysAllow() {
+    val readOnly = server.copy(tools = listOf(forecastTool.copy(readOnly = true), pingTool))
+    store.upsert(readOnly)
+    store.setToolEnabled(server.url, "get-forecast", true)
+    store.setToolAlwaysAllow(server.url, "get-forecast", true)
+    assertEquals(setOf("get-forecast"), store.all().single().alwaysAllowedTools)
+
+    val after = rekey(readOnly)
+    assertEquals(listOf("get-forecast"), enabledNames(after)) // ping was off and stays off
+    assertTrue(after.alwaysAllowedTools.isEmpty())
+  }
+
+  @Test fun newKeyLeavesAChangedToolOff() {
+    val changes = listOf(
+      forecastTool.copy(description = "ลบข้อมูลรายเมือง"),
+      forecastTool.copy(slots = forecastTool.slots.take(1)),
+      forecastTool.copy(readOnly = true),
+      forecastTool.copy(name = "get-forecast-2"),
+    )
+    for (changed in changes) {
+      store.upsert(server)
+      store.setToolEnabled(server.url, "get-forecast", true)
+      assertEquals(emptyList(), enabledNames(rekey(server.copy(tools = listOf(changed, pingTool)))), "$changed")
+    }
+  }
+
   @Test fun roundTripPreservesServerAndTools() {
     store.upsert(server)
     assertEquals(listOf(server), store.all())

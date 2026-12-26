@@ -149,7 +149,9 @@ class KtorMcpClient(
       result = "หยุดไว้"
       throw e
     } catch (e: Exception) {
-      result = "$FAILED (${e.javaClass.simpleName})"
+      val httpCode = httpCodeOf(e)
+      result = "$FAILED (${httpCode?.let { "รหัส $it" } ?: e.javaClass.simpleName})"
+      refused(httpCode, hasKey = !apiKey.isNullOrBlank(), connecting = true)?.let { throw McpUserException(it) }
       throw IOException("เชื่อมต่อบริการไม่สำเร็จ (${e.javaClass.simpleName})", e)
     } finally {
       withContext(NonCancellable) {
@@ -206,7 +208,7 @@ class KtorMcpClient(
       result = "หยุดไว้"
       throw e
     } catch (e: Exception) {
-      val httpCode = (e as? StreamableHttpError)?.code
+      val httpCode = httpCodeOf(e)
       if (result == FAILED) result = "$FAILED (${httpCode?.let { "รหัส $it" } ?: e.javaClass.simpleName})"
       throw refused(httpCode, hasKey = !apiKey.isNullOrBlank())?.let(::McpUserException) ?: e
     } finally {
@@ -324,11 +326,20 @@ class KtorMcpClient(
 
     private fun listed(values: List<String>) = values.joinToString(", ").replace('\r', ' ').replace('\n', ' ').take(MAX_CHOICES_CHARS)
 
-    /** What to tell the user when the service turned the key down; null for any other failure. */
-    internal fun refused(httpCode: Int?, hasKey: Boolean): String? = when {
+    /** The SDK may wrap the HTTP error (connect does), so look down the causes. */
+    private fun httpCodeOf(e: Throwable): Int? =
+      generateSequence(e) { it.cause }.take(8).filterIsInstance<StreamableHttpError>().firstOrNull()?.code
+
+    /**
+     * What to tell the user when the service turned the key down; null for any other failure.
+     * [connecting] = the key was just typed, else it is the saved one.
+     */
+    internal fun refused(httpCode: Int?, hasKey: Boolean, connecting: Boolean = false): String? = when {
       httpCode != 401 && httpCode != 403 -> null
-      hasKey -> "บริการนี้ไม่รับกุญแจที่บันทึกไว้ ลบบริการแล้วเพิ่มใหม่ด้วยกุญแจล่าสุด"
-      else -> "บริการนี้ต้องใช้กุญแจ แต่ในเครื่องไม่มีกุญแจ ลบบริการแล้วเพิ่มใหม่พร้อมกุญแจ"
+      connecting && hasKey -> "บริการนี้ไม่รับกุญแจนี้ ตรวจแล้วลองใหม่"
+      connecting -> "บริการนี้ต้องใช้กุญแจ ใส่กุญแจแล้วลองใหม่"
+      hasKey -> "บริการนี้ไม่รับกุญแจที่บันทึกไว้ ไปที่ ตั้งค่า > ความสามารถเสริม แล้วกด “เปลี่ยนกุญแจ”"
+      else -> "บริการนี้ต้องใช้กุญแจ แต่ในเครื่องไม่มีกุญแจ ไปที่ ตั้งค่า > ความสามารถเสริม แล้วกด “ใส่กุญแจ”"
     }
 
     /** The one place arguments become JSON before tools/call: numbers and booleans by the schema, the rest as text. */

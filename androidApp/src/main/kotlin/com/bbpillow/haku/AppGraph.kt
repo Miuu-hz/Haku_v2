@@ -865,6 +865,7 @@ class AppGraph(val app: Application) {
   /**
    * Connects with [apiKey], then keeps the server and its key. Throws with a Thai message; it never holds the key.
    * Adding the same service again may mean another account, so what it returned before goes.
+   * With a new key, the tools that were on and are unchanged stay on; "always allow" never carries over.
    */
   suspend fun addMcpServer(url: String, apiKey: String?): McpServerRecord {
     require(!McpKeys.urlHoldsSecret(url)) { "อย่าใส่กุญแจใน URL ให้ใส่ในช่องกุญแจแทน" }
@@ -876,9 +877,14 @@ class AppGraph(val app: Application) {
       "มีบริการอื่นจากโฮสต์นี้อยู่แล้ว ลบบริการนั้นก่อนจึงเพิ่มได้"
     }
     io {
+      val before = mcpServers.all().firstOrNull { it.url == described.url }
       toolMemory.deleteService(described.host)
+      mcpServers.upsert(described) // first: it turns every tool off, so a failure below leaves them off
       if (apiKey != null) mcpKeys.put(described.url, apiKey) else mcpKeys.remove(described.url)
-      mcpServers.upsert(described)
+      if (apiKey != null && before != null) {
+        val after = mcpServers.all().first { it.url == described.url }
+        McpServerStore.toolsStillEnabled(before, after).forEach { mcpServers.setToolEnabled(described.url, it, true) }
+      }
     }
     return described
   }

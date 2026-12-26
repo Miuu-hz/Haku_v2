@@ -166,7 +166,7 @@ fun BackupScreen(
     SurfaceCard(Modifier.fillMaxWidth()) {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-          "เลือกไฟล์สำรองจากเครื่องเพื่อกู้คืนข้อมูลทั้งหมดกลับมา",
+          "เลือกไฟล์สำรองจากเครื่องเพื่อกู้คืนข้อมูลกลับมา กุญแจของบริการภายนอกและ AI ภายนอกไม่ได้อยู่ในไฟล์สำรอง ต้องใส่ใหม่หลังกู้คืน",
           style = MaterialTheme.typography.bodySmall,
           color = HakuColors.Muted,
         )

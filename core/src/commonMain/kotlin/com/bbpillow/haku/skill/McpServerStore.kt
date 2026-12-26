@@ -175,6 +175,17 @@ class McpServerStore(
 
     const val UNFILLABLE_PREFIX = "(ใช้ไม่ได้: ต้องการข้อมูลแบบรายการหรือกลุ่มที่ Haku กรอกให้ไม่ได้) "
 
+    /**
+     * Names to switch back on after a service is re-read with a new key: on before, and what the model and the card
+     * see is unchanged. Compare two records read from the store, so both went through the same format.
+     */
+    fun toolsStillEnabled(before: McpServerRecord, after: McpServerRecord): List<String> =
+      before.tools.filter { old ->
+        old.enabled && after.tools.any {
+          it.name == old.name && it.description == old.description && it.readOnly == old.readOnly && it.slots == old.slots
+        }
+      }.map { it.name }
+
     /** True when the description carries either "cannot be used" prefix (also for files saved with the old one). */
     fun isRefused(description: String): Boolean =
       description.startsWith(TOO_MANY_SLOTS_PREFIX) || description.startsWith(UNFILLABLE_PREFIX)

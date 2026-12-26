@@ -1279,6 +1279,7 @@ private fun ExtensionsTab(graph: AppGraph, onBack: () -> Unit) {
           throw e
         } catch (e: Exception) {
           addError = e.message ?: "เชื่อมต่อบริการไม่สำเร็จ"
+          reload() // a failure after the save leaves the tools off: show that
         } finally {
           adding = false
         }

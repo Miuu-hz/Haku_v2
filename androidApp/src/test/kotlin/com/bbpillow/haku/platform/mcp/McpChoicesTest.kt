@@ -6,6 +6,9 @@ import com.bbpillow.haku.skill.McpServerRecord
 import com.bbpillow.haku.skill.SkillActions
 import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -45,6 +48,39 @@ class McpChoicesTest {
     assertTrue("ไม่มีกุญแจ" in KtorMcpClient.refused(401, hasKey = false).orEmpty())
     assertNull(KtorMcpClient.refused(500, hasKey = true))
     assertNull(KtorMcpClient.refused(null, hasKey = true))
+  }
+
+  /** Over a real socket: connect wraps the HTTP error, so this is where the code could get lost. */
+  @Test fun aKeyRefusedWhileConnectingSaysWhatToDo() {
+    for (status in listOf("401 Unauthorized", "403 Forbidden")) {
+      assertEquals("บริการนี้ไม่รับกุญแจนี้ ตรวจแล้วลองใหม่", describeAgainst(status, "test-key"))
+      assertEquals("บริการนี้ต้องใช้กุญแจ ใส่กุญแจแล้วลองใหม่", describeAgainst(status, null))
+    }
+  }
+
+  private fun describeAgainst(status: String, key: String?): String? {
+    val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+    thread(isDaemon = true) {
+      runCatching {
+        while (true) {
+          socket.accept().use { s ->
+            val input = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+            var length = 0
+            while (true) {
+              val line = input.readLine() ?: break
+              if (line.isEmpty()) break
+              if (line.startsWith("Content-Length:", ignoreCase = true)) length = line.substringAfter(':').trim().toInt()
+            }
+            repeat(length) { input.read() }
+            s.getOutputStream().write("HTTP/1.1 $status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+          }
+        }
+      }
+    }
+    return socket.use {
+      val url = "http://127.0.0.1:${it.localPort}/mcp"
+      runCatching { runBlocking { KtorMcpClient(allowLoopbackHttp = true).describe(url, 0L, key) } }.exceptionOrNull()?.message
+    }
   }
 
   @Test fun theCardShowsThatMessageInsteadOfAPlainFailure() = runBlocking {

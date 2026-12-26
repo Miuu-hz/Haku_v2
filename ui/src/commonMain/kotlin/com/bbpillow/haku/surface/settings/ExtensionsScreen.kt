@@ -111,6 +111,8 @@ fun ExtensionsScreen(
   var addStep by remember { mutableStateOf(AddStep.NONE) }
   var urlInput by remember { mutableStateOf("") }
   var apiKeyInput by remember { mutableStateOf("") }
+  /** Set while the dialog changes the key of a saved service (its title); null = adding one. */
+  var keyTitle by remember { mutableStateOf<String?>(null) }
   var showSkillUrlDialog by remember { mutableStateOf(false) }
   var skillUrlInput by remember { mutableStateOf("") }
   var skillUrlLocalError by remember { mutableStateOf<String?>(null) }
@@ -276,6 +278,25 @@ fun ExtensionsScreen(
             Icon(HakuIcons.Chevron, contentDescription = null, tint = HakuColors.Muted, modifier = Modifier.size(18.dp))
           }
 
+          // its own row: beside the name it would squeeze a long one on a narrow screen
+          val keyAction = if (server.url in serversWithKey) "เปลี่ยนกุญแจ" else "ใส่กุญแจ"
+          Box(
+            modifier = Modifier
+              .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+              .clip(HakuRadius.Button)
+              .clickable(role = Role.Button, onClickLabel = "$keyAction ${server.host}") {
+                onDismissAdd()
+                urlInput = server.url
+                apiKeyInput = ""
+                keyTitle = "$keyAction @${server.host}"
+                addStep = AddStep.URL_FORM
+              }
+              .padding(horizontal = 10.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(keyAction, style = MaterialTheme.typography.labelLarge, color = HakuColors.Ink)
+          }
+
           if (expanded) {
             HorizontalDivider(color = HakuColors.Line)
             if (server.tools.isEmpty()) {
@@ -341,6 +362,7 @@ fun ExtensionsScreen(
         onDismissAdd()
         urlInput = ""
         apiKeyInput = ""
+        keyTitle = null
         addStep = AddStep.DISCLAIMER
       },
       modifier = Modifier.fillMaxWidth(),
@@ -468,6 +490,7 @@ fun ExtensionsScreen(
 
   if (addStep == AddStep.URL_FORM) {
     AddMcpServerDialog(
+      keyTitle = keyTitle,
       url = urlInput,
       onUrlChange = { urlInput = it },
       apiKey = apiKeyInput,
@@ -478,7 +501,7 @@ fun ExtensionsScreen(
       onConnect = {
         val trimmed = urlInput.trim()
         val key = apiKeyInput.trim().ifBlank { null }
-        if (trimmed.isNotEmpty() && !adding) {
+        if (trimmed.isNotEmpty() && !adding && (keyTitle == null || key != null)) {
           apiKeyInput = ""
           onConnectServer(trimmed, key)
         }
@@ -496,6 +519,7 @@ fun ExtensionsScreen(
 
 @Composable
 private fun AddMcpServerDialog(
+  keyTitle: String?,
   url: String,
   onUrlChange: (String) -> Unit,
   apiKey: String,
@@ -510,7 +534,7 @@ private fun AddMcpServerDialog(
     onDismissRequest = onDismiss,
     title = {
       Text(
-        if (addedServer != null) "เชื่อมต่อสำเร็จ" else "เพิ่มบริการภายนอก (MCP)",
+        if (addedServer != null) "เชื่อมต่อสำเร็จ" else keyTitle ?: "เพิ่มบริการภายนอก (MCP)",
         style = MaterialTheme.typography.titleMedium,
       )
     },
@@ -524,13 +548,14 @@ private fun AddMcpServerDialog(
             label = { Text("URL ของบริการ (https://)") },
             singleLine = true,
             enabled = !adding,
+            readOnly = keyTitle != null,
             textStyle = MaterialTheme.typography.bodyMedium,
           )
           OutlinedTextField(
             value = apiKey,
             onValueChange = onApiKeyChange,
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("กุญแจ API (ถ้าบริการต้องใช้)") },
+            label = { Text(if (keyTitle != null) "กุญแจ API ใหม่" else "กุญแจ API (ถ้าบริการต้องใช้)") },
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
@@ -538,7 +563,7 @@ private fun AddMcpServerDialog(
             textStyle = MaterialTheme.typography.bodyMedium,
           )
           Text(
-            "เก็บแบบเข้ารหัสในเครื่อง ส่งไปที่บริการนี้เท่านั้น ถ้าจะเปลี่ยนกุญแจให้ลบบริการแล้วเพิ่มใหม่",
+            "เก็บแบบเข้ารหัสในเครื่อง ส่งไปที่บริการนี้เท่านั้น เปลี่ยนได้ภายหลังที่การ์ดบริการ",
             style = MaterialTheme.typography.bodySmall,
             color = HakuColors.Muted,
           )
@@ -567,7 +592,11 @@ private fun AddMcpServerDialog(
             StatusChip("@${addedServer.host}", SemanticTone.GREY)
           }
           Text(
-            "พบ ${addedServer.tools.size} เครื่องมือ (เริ่มต้นปิดไว้ทุกตัว เปิดใช้ได้ในรายการบริการ):",
+            if (keyTitle != null) {
+              "พบ ${addedServer.tools.size} เครื่องมือ (ที่เปิดไว้และไม่เปลี่ยนยังเปิดอยู่ ส่วน “อนุญาตตลอดไป” ต้องเปิดใหม่):"
+            } else {
+              "พบ ${addedServer.tools.size} เครื่องมือ (เริ่มต้นปิดไว้ทุกตัว เปิดใช้ได้ในรายการบริการ):"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = HakuColors.Muted,
           )
@@ -585,7 +614,7 @@ private fun AddMcpServerDialog(
       if (addedServer != null) {
         CapsuleButton("เสร็จสิ้น", onDismiss)
       } else if (!adding) {
-        CapsuleButton("เชื่อมต่อ", onConnect)
+        CapsuleButton("เชื่อมต่อ", onConnect, enabled = keyTitle == null || apiKey.isNotBlank())
       }
     },
     dismissButton = {
