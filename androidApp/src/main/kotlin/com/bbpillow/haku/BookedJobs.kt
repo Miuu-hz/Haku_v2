@@ -7,7 +7,6 @@ import com.bbpillow.haku.job.AiJobRunner
 import com.bbpillow.haku.job.AiJobState
 import com.bbpillow.haku.job.AiJobSuggestion
 import com.bbpillow.haku.page.CategoryRecord
-import com.bbpillow.haku.platform.notify.PcTaskNotifier
 import com.bbpillow.haku.surface.chat.ChatAnswerOutput
 import com.bbpillow.haku.surface.chat.ChatAnswerSource
 import com.bbpillow.haku.surface.chat.ChatHistoryStore
@@ -168,7 +167,7 @@ class BookedJobs(private val graph: AppGraph) {
     // not remembered as the chat's PC thread: a job in the background must not take over what the user is discussing with the PC
     // work the user wrote for the AI is done with its result; their own task may need more than the AI's draft, so it stays open
     if (job.ownsTask) job.taskId?.let(data.tasks::find)?.let { data.tasks.put(it.copy(doneUtcMs = now, status = TaskStatus.DONE)) }
-    if (graph.pcTasks.visibleSessionId != sessionId) PcTaskNotifier.show(graph.app, job.id, sessionId, "งานที่จองไว้เสร็จแล้ว")
+    graph.pcTasks.notifyResult(sessionId, topicId = now, title = "งานที่จองไว้เสร็จแล้ว")
   }
 
   private companion object {

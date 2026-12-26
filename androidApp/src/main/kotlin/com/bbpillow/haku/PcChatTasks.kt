@@ -66,6 +66,29 @@ internal fun pcSyncSupport(reply: A2aTaskRpcOutput?): Boolean? = when {
   else -> null
 }
 
+/** The owner stopped or refused it themselves: nothing to tell. */
+internal fun pcResultNotifiable(state: A2aTaskState?): Boolean = state != A2aTaskState.STOPPED
+
+/**
+ * The result is on screen. [visibleChat] stays set while the app is folded, so it counts only together with
+ * [visibleSessionId]; it is null on a page-pinned sheet.
+ */
+internal fun pcResultSeen(visibleSessionId: Long?, visibleChat: Pair<Long, Long>?, sessionId: Long, topicId: Long): Boolean =
+  visibleSessionId == sessionId && (visibleChat == null || visibleChat.second == topicId)
+
+/**
+ * One notice per (session, topic) for everything [block] adds, also when it fails or is cancelled part way (what it saved
+ * is not fetched again). None when [alive] says the pairing went meanwhile.
+ */
+internal inline fun <T> pcNoticeRound(alive: () -> Boolean, show: (Long, Long) -> Unit, block: (MutableSet<Pair<Long, Long>>) -> T): T {
+  val due = LinkedHashSet<Pair<Long, Long>>()
+  try {
+    return block(due)
+  } finally {
+    if (alive()) due.forEach { show(it.first, it.second) }
+  }
+}
+
 /** A PC task's end, already saved in chat [sessionId]; [answer] carries its saved turnId. */
 class PcTaskFinished(val sessionId: Long, val topicId: Long, val answer: ChatAnswerOutput)
 
@@ -116,6 +139,7 @@ class PcChatTasks(private val graph: AppGraph) {
   fun forgetDeleted(sessionId: Long, topicId: Long? = null) {
     jobs.values.filter { it.sessionId == sessionId && (topicId == null || it.topicId == topicId) }.forEach { it.dropped = true; threads.forgetChat(it.thread) }
     threads.forgetChat(topicId?.takeIf { it != 0L } ?: sessionId)
+    if (topicId == null) PcTaskNotifier.cancelAll(graph.app, sessionId) else PcTaskNotifier.cancel(graph.app, sessionId, topicId)
     syncSoon()
   }
 
@@ -222,7 +246,7 @@ class PcChatTasks(private val graph: AppGraph) {
         refresh = refresh,
         resultText = { id -> if (tasks.fetchResult(id) == null) null else tasks.state.value.results[id] },
       )
-      deliver(sessionId, topicId, taskId, text, done = end == A2aTaskState.DONE)
+      deliver(sessionId, topicId, taskId, text, end)
     }
     val followed = Followed(sessionId, topicId, job)
     if (jobs.putIfAbsent(taskId, followed) != null) return
@@ -231,7 +255,13 @@ class PcChatTasks(private val graph: AppGraph) {
     job.start()
   }
 
-  private suspend fun deliver(sessionId: Long, topicId: Long, taskId: String, text: String, done: Boolean) {
+  /** Tells the user about a saved result, unless it is on screen. */
+  fun notifyResult(sessionId: Long, topicId: Long, title: String? = null) {
+    if (pcResultSeen(visibleSessionId, visibleChat, sessionId, topicId)) return
+    if (title == null) PcTaskNotifier.show(graph.app, sessionId, topicId) else PcTaskNotifier.show(graph.app, sessionId, topicId, title)
+  }
+
+  private suspend fun deliver(sessionId: Long, topicId: Long, taskId: String, text: String, end: A2aTaskState?) {
     // an unpair from the service thread can slip in before [follow] has registered its job, so [cancelAll] alone is not enough
     if (graph.pcConnect.state.value.pairedDesktopName == null) return
     val followed = jobs[taskId]
@@ -243,10 +273,10 @@ class PcChatTasks(private val graph: AppGraph) {
       chatHistory.answers(sessionId, topicId = topicId).lastOrNull() // read back for its turnId
     } ?: return
     // a failed, stopped or lost task keeps the earlier thread
-    if (done) threads.remember(if (topicId != 0L) topicId else sessionId, taskId)
+    if (end == A2aTaskState.DONE) threads.remember(if (topicId != 0L) topicId else sessionId, taskId)
     finished.emit(PcTaskFinished(sessionId, topicId, saved))
     if (sessionId == ChatHistoryStore.MAIN_SESSION_ID) graph.mainChatVersion.update { it + 1 }
-    if (visibleSessionId != sessionId) PcTaskNotifier.show(graph.app, taskId, sessionId)
+    if (pcResultNotifiable(end)) notifyResult(sessionId, topicId)
   }
 
   /**
@@ -263,18 +293,23 @@ class PcChatTasks(private val graph: AppGraph) {
     }
     // an empty list still asks: the answer tells whether this Haku Desktop knows sections at all
     val batches = (graph.safeIo { chatHistory.pcSections() } ?: return null).map { it.sectionId }.chunked(A2aTaskLimits.MAX_SECTIONS).ifEmpty { listOf(emptyList()) }
-    for (ids in batches) syncBatch(ids.toSet(), mine)?.let { if (!it) return false } ?: return null
-    true
+    pcNoticeRound(
+      alive = { epoch.get() == mine && graph.pcConnect.state.value.pairedDesktopName != null },
+      show = { session, topic -> notifyResult(session, topic) },
+    ) { due ->
+      for (ids in batches) syncBatch(ids.toSet(), mine, due)?.let { if (!it) return false } ?: return null
+      true
+    }
   }
 
-  private suspend fun syncBatch(ids: Set<String>, mine: Int): Boolean? {
+  private suspend fun syncBatch(ids: Set<String>, mine: Int, due: MutableSet<Pair<Long, Long>>): Boolean? {
     repeat(MAX_SYNC_ROUNDS) {
       val sections = graph.safeIo { chatHistory.pcSections() }?.filter { it.sectionId in ids } ?: return null // read again: last_seq moved
       val reply = graph.a2aTasks.call(A2aTaskJson.encodeSectionSyncRequest(sections.map { PcSectionCursor(it.sectionId, it.lastSeq) })) ?: return null
       if (reply !is A2aTaskRpcOutput.Sections) return pcSyncSupport(reply)
       reply.updates.forEach { update ->
         val section = sections.firstOrNull { it.sectionId == update.sectionId } ?: return@forEach
-        update.turns.forEach { if (epoch.get() == mine) take(section.sectionId, it) }
+        update.turns.forEach { if (epoch.get() == mine) take(section.sectionId, it, due) }
         // sent before this app was closed, or typed on the PC: show it running, and fetch it when it ends
         update.active.forEach { if (epoch.get() == mine && !jobs.containsKey(it.taskId)) follow(it, section.sessionId, section.topicId) }
       }
@@ -283,12 +318,15 @@ class PcChatTasks(private val graph: AppGraph) {
     return true
   }
 
-  private suspend fun take(sectionId: String, turn: PcSectionTurn) {
-    val saved = graph.safeIo { chatHistory.applyPcTurn(sectionId, turn, System.currentTimeMillis()) } ?: return
+  private suspend fun take(sectionId: String, turn: PcSectionTurn, due: MutableSet<Pair<Long, Long>>) {
+    val saved = graph.safeIo {
+      chatHistory.applyPcTurn(sectionId, turn, System.currentTimeMillis())
+        // noted here: a cancel right after the save must not lose the notice
+        ?.also { if (pcResultNotifiable(turn.state)) due += it.sessionId to it.topicId }
+    } ?: return
     if (turn.state == A2aTaskState.DONE) threads.remember(if (saved.topicId != 0L) saved.topicId else saved.sessionId, turn.taskId)
     finished.emit(PcTaskFinished(saved.sessionId, saved.topicId, saved.answer))
     if (saved.sessionId == ChatHistoryStore.MAIN_SESSION_ID) graph.mainChatVersion.update { it + 1 }
-    if (visibleSessionId != saved.sessionId) PcTaskNotifier.show(graph.app, turn.taskId, saved.sessionId)
   }
 
   /** While the app is open: once when the PC comes online, then every [SYNC_MS] as long as a chat is on screen. */

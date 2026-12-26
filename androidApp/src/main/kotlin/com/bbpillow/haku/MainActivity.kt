@@ -126,7 +126,12 @@ class MainActivity : FragmentActivity() {
     val pageId = runCatching { intent.getStringExtra(EXTRA_PAGE_ID) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_PAGE_ID_CHARS }
     if (pageId != null) graph.openPageId.value = pageId
     val chatSessionId = validChatSessionId(runCatching { intent.getLongExtra(EXTRA_CHAT_SESSION_ID, NO_CHAT_SESSION) }.getOrDefault(NO_CHAT_SESSION))
-    if (chatSessionId != null) graph.openChatSessionId.value = chatSessionId
+    if (chatSessionId != null) {
+      // a topic only means something in the main chat; set first, so the chat sees both together
+      val topic = runCatching { intent.getLongExtra(EXTRA_CHAT_TOPIC_ID, 0L) }.getOrDefault(0L)
+      graph.openChatTopicId.value = topic.takeIf { it > 0L && chatSessionId == ChatHistoryStore.MAIN_SESSION_ID }
+      graph.openChatSessionId.value = chatSessionId
+    }
     val brief = BriefDismissReceiver.parseKind(runCatching { intent.getStringExtra(EXTRA_BRIEF_KIND) }.getOrNull())
     if (brief != null) graph.scope.launch { graph.safeIo { briefMetrics.increment(brief, BriefMetric.OPENED) } }
   }
@@ -181,6 +186,7 @@ class MainActivity : FragmentActivity() {
     private const val EXTRA_PAGE_ID = "page_id"
     private const val MAX_PAGE_ID_CHARS = 64
     private const val EXTRA_CHAT_SESSION_ID = "chat_session_id"
+    private const val EXTRA_CHAT_TOPIC_ID = "chat_topic_id"
     private const val EXTRA_BRIEF_KIND = "brief_kind"
     private const val NO_CHAT_SESSION = -1L
     private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
@@ -211,9 +217,10 @@ class MainActivity : FragmentActivity() {
       .putExtra(EXTRA_PAGE_ID, pageId)
 
     /** Brief notification tap: brings up [MainActivity] and opens Chat directly to [sessionId] behind the app lock. */
-    fun chatIntent(context: Context, sessionId: Long): Intent = Intent(context, MainActivity::class.java)
+    fun chatIntent(context: Context, sessionId: Long, topicId: Long = 0L): Intent = Intent(context, MainActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .putExtra(EXTRA_CHAT_SESSION_ID, sessionId)
+      .putExtra(EXTRA_CHAT_TOPIC_ID, topicId)
 
     /** Tap on a daily brief: the chat where Haku speaks first. The kind is only for counting opens. */
     fun briefIntent(context: Context, kind: BriefKind): Intent =

@@ -282,6 +282,7 @@ fun ExtensionsScreen(
           val keyAction = if (server.url in serversWithKey) "เปลี่ยนกุญแจ" else "ใส่กุญแจ"
           Box(
             modifier = Modifier
+              .padding(start = 22.dp) // with its own 10.dp, under the name
               .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
               .clip(HakuRadius.Button)
               .clickable(role = Role.Button, onClickLabel = "$keyAction ${server.host}") {

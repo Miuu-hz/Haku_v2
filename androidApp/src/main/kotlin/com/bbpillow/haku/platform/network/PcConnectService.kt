@@ -45,6 +45,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.update
@@ -76,6 +82,7 @@ open class PcConnectService : Service() {
   @Volatile private var lastNetworkAvailable: Boolean? = null
   @Volatile private var lastActiveNetwork: Network? = null
   private var networkCallback: ConnectivityManager.NetworkCallback? = null
+  private var reconnectSync: Job? = null
 
   private val graph: AppGraph get() = (application as HakuApplication).graph
   private val controller: PcConnectController get() = graph.pcLinkController(slot)
@@ -224,6 +231,12 @@ open class PcConnectService : Service() {
                 graph.a2aTasks.onQuestionWakeup(taskId, questionId)
               }
             },
+            onTurnReady = { taskId ->
+              if (!stopped && controller.acceptingCalls) {
+                Log.i(TAG, "a2a_turn_ready taskId=$taskId")
+                graph.scope.launch { syncWithRetry(graph.pcTasks::sync) }
+              }
+            },
           )
         },
       )
@@ -235,6 +248,12 @@ open class PcConnectService : Service() {
           unregisterNetworkCallback()
         }
         return
+      }
+      // results that waited on the PC while the link was down, with no screen open
+      if (!slot.cloud && reconnectSync?.isActive != true) {
+        reconnectSync = serviceScope.launch {
+          onEachReconnect(controller.state.map { it.status }) { graph.scope.launch { graph.pcTasks.sync() } }
+        }
       }
     } catch (e: CancellationException) {
       throw e
@@ -504,6 +523,21 @@ internal suspend fun executeExternalToolCall(
 
 internal const val METHOD_A2A_APPROVAL_NOTIFY = "haku/a2a_approval_notify"
 internal const val METHOD_A2A_QUESTION_NOTIFY = "haku/a2a_question_notify"
+internal const val METHOD_A2A_TURN_READY = "haku/a2a_turn_ready"
+private const val TURN_SYNC_TRIES = 3
+private const val TURN_SYNC_RETRY_MS = 3_000L
+
+/** [action] once each time the link comes up; the repeated CONNECTED of every poll does not count. */
+internal suspend fun onEachReconnect(status: Flow<PcLinkConnStatus>, action: () -> Unit) =
+  status.map { it == PcLinkConnStatus.CONNECTED }.distinctUntilChanged().filter { it }.collect { action() }
+
+/** Null from [sync] = the PC did not answer: try again shortly. */
+internal suspend fun syncWithRetry(sync: suspend () -> Boolean?) {
+  repeat(TURN_SYNC_TRIES) {
+    if (sync() != null) return
+    if (it < TURN_SYNC_TRIES - 1) delay(TURN_SYNC_RETRY_MS)
+  }
+}
 private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
 private val serviceJson = Json { ignoreUnknownKeys = true }
 
@@ -523,6 +557,7 @@ internal fun dispatchPcLinkJsonRpc(
     kind: A2aApprovalKind?,
   ) -> Unit,
   onQuestionNotify: (taskId: String, questionId: String) -> Unit = { _, _ -> },
+  onTurnReady: (taskId: String) -> Unit = {},
   handleMcp: (ByteArray) -> McpHttpResponse = { raw ->
     ExternalMcpProtocol.handleJsonRpc(
       body = raw,
@@ -540,11 +575,12 @@ internal fun dispatchPcLinkJsonRpc(
   }
   val obj = element as? JsonObject ?: return handleMcp(body)
   val method = (obj["method"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return handleMcp(body)
-  if (!allowA2aNotify && (method == METHOD_A2A_APPROVAL_NOTIFY || method == METHOD_A2A_QUESTION_NOTIFY)) {
+  if (!allowA2aNotify && (method == METHOD_A2A_APPROVAL_NOTIFY || method == METHOD_A2A_QUESTION_NOTIFY || method == METHOD_A2A_TURN_READY)) {
     if ("id" !in obj) return McpHttpResponse(202)
     return serviceJsonRpcError(obj["id"] ?: JsonNull, -32601, "method not found")
   }
   if (method == METHOD_A2A_QUESTION_NOTIFY) return handleQuestionNotify(obj, onQuestionNotify)
+  if (method == METHOD_A2A_TURN_READY) return handleTurnReady(obj, onTurnReady)
   if (method != METHOD_A2A_APPROVAL_NOTIFY) return handleMcp(body)
 
   if ("id" !in obj) return McpHttpResponse(202)
@@ -571,6 +607,21 @@ internal fun dispatchPcLinkJsonRpc(
 
   onApprovalNotify(taskId, approvalId, workspaceName, kind)
 
+  val payload = buildJsonObject {
+    put("jsonrpc", "2.0")
+    put("id", id)
+    put("result", buildJsonObject { put("ok", true) })
+  }
+  return McpHttpResponse(200, serviceJson.encodeToString(JsonObject.serializer(), payload))
+}
+
+private fun handleTurnReady(obj: JsonObject, onTurnReady: (taskId: String) -> Unit): McpHttpResponse {
+  if ("id" !in obj) return McpHttpResponse(202)
+  val id: JsonElement = obj["id"] ?: JsonNull
+  val params = obj["params"] as? JsonObject ?: return serviceJsonRpcError(id, -32602, "invalid params")
+  val taskId = (params["taskId"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+  if (taskId == null || !HEX32_REGEX.matches(taskId)) return serviceJsonRpcError(id, -32602, "invalid params")
+  onTurnReady(taskId) // only starts a sync: the answer does not wait for it
   val payload = buildJsonObject {
     put("jsonrpc", "2.0")
     put("id", id)

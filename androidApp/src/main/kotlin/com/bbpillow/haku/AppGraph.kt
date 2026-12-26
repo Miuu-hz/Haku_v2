@@ -247,6 +247,8 @@ class AppGraph(val app: Application) {
   val openA2aScreen = MutableStateFlow(false)
   /** Brief notification tap: opens Chat directly to this saved session id once on screen (after the app lock). */
   val openChatSessionId = MutableStateFlow<Long?>(null)
+  /** The main-chat topic that goes with it (PC result tap), null = as the chat opens by itself. */
+  val openChatTopicId = MutableStateFlow<Long?>(null)
   /** Bumped after something other than the chat screen wrote to the main chat, so an open chat shows it. */
   val mainChatVersion = MutableStateFlow(0)
 

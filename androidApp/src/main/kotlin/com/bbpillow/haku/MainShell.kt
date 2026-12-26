@@ -39,6 +39,7 @@ import com.bbpillow.haku.skill.SkillActions
 import com.bbpillow.haku.skill.SkillCall
 import com.bbpillow.haku.skill.ToolMemory
 import com.bbpillow.haku.skill.ToolResultRecord
+import com.bbpillow.haku.platform.notify.PcTaskNotifier
 import com.bbpillow.haku.platform.agent.SkillTool
 import com.bbpillow.haku.platform.agent.LiteRtAgentSession
 import com.bbpillow.haku.thinking.AgentConfig
@@ -541,7 +542,9 @@ fun MainShell(
     mailOpen = false
     if (sessionId == ChatHistoryStore.MAIN_SESSION_ID) {
       // ChatTab opens the latest topic, the one the notification is about; a question being answered keeps its place
-      if (chatSession.id != sessionId || chatTurns.lastOrNull()?.let { it.answer == null } != true || askPage != null) resetChat()
+      // asked for one topic: ChatTab switches to it the usual way, which keeps what is on screen
+      val toTopic = graph.openChatTopicId.value != null && chatSession.id == sessionId && askPage == null
+      if (!toTopic && (chatSession.id != sessionId || chatTurns.lastOrNull()?.let { it.answer == null } != true || askPage != null)) resetChat()
       askPage = null
       graph.safeIo { agents.select(AgentStore.DIARY) }
       proactiveOpenVersion++
@@ -2099,6 +2102,15 @@ private fun ChatTab(
       }
     }
   }
+  // a notification asked for one topic: opened once the main chat is up; a later tap replaces an earlier one
+  val wantedTopic by graph.openChatTopicId.collectAsState()
+  LaunchedEffect(wantedTopic, isMain, session.topicId, foldersLoaded, folderId) {
+    val id = wantedTopic ?: return@LaunchedEffect
+    if (!isMain || session.topicId == 0L || !foldersLoaded || folderId != AgentStore.DIARY) return@LaunchedEffect
+    graph.openChatTopicId.value = null
+    historyOpen = false
+    openTopic(id)
+  }
   val backToMain = {
     replyingTo = null
     onTurns(emptyList())
@@ -2228,6 +2240,7 @@ private fun ChatTab(
       graph.pcTasks.visibleThread = session.threadKey
       graph.pcTasks.visibleChat = (session.id to session.topicId).takeIf { pinnedPage == null }
       graph.pcTasks.visibleSessionId = session.id.takeIf { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+      if (graph.pcTasks.visibleSessionId != null) PcTaskNotifier.cancel(graph.app, session.id, session.topicId)
     }
     val observer = LifecycleEventObserver { _, _ -> update() }
     lifecycle.addObserver(observer)

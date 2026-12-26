@@ -22,6 +22,7 @@ class A2aNotifyRefusedOnAiChatTest {
     callTool = { _, _ -> mcp(); ExternalToolOutput(ExternalOutcome.OK, "ok") },
     onApprovalNotify = { _, _, _, _ -> onNotify() },
     onQuestionNotify = { _, _ -> onNotify() },
+    onTurnReady = { onNotify() },
     handleMcp = { mcp(); McpHttpResponse(200, "{}") },
   )
 
@@ -29,7 +30,7 @@ class A2aNotifyRefusedOnAiChatTest {
   fun aiChatRefusesBothA2aNotifyMethodsAsMethodNotFoundWithoutWakeup() {
     var notified = false
     var reachedMcp = false
-    for (method in listOf(METHOD_A2A_APPROVAL_NOTIFY, METHOD_A2A_QUESTION_NOTIFY)) {
+    for (method in listOf(METHOD_A2A_APPROVAL_NOTIFY, METHOD_A2A_QUESTION_NOTIFY, METHOD_A2A_TURN_READY)) {
       val resp = dispatch(
         """{"jsonrpc":"2.0","id":"1","method":"$method","params":{"taskId":"$hex","approvalId":"$hex","questionId":"$hex"}}""",
         allowA2a = false,
@@ -54,6 +55,19 @@ class A2aNotifyRefusedOnAiChatTest {
     )
     assertEquals(200, resp.status)
     assertTrue(notified)
+  }
+
+  @Test
+  fun turnReadyTakesOnlyAHexTaskId() {
+    var woken = 0
+    for (params in listOf("""{}""", """{"taskId":"x"}""", """{"taskId":5}""", """[]""")) {
+      val resp = dispatch("""{"jsonrpc":"2.0","id":"1","method":"$METHOD_A2A_TURN_READY","params":$params}""", allowA2a = true, onNotify = { woken++ })
+      assertEquals(-32602, Json.parseToJsonElement(resp.body).jsonObject["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+    }
+    assertEquals(0, woken)
+    val ok = dispatch("""{"jsonrpc":"2.0","id":"1","method":"$METHOD_A2A_TURN_READY","params":{"taskId":"$hex"}}""", allowA2a = true, onNotify = { woken++ })
+    assertEquals(200, ok.status)
+    assertEquals(1, woken)
   }
 
   @Test
