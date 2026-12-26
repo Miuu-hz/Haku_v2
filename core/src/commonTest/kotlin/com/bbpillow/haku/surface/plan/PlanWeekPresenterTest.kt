@@ -495,13 +495,13 @@ class PlanWeekPresenterTest {
 
     val thuHabit = state.days[3].items.single { it.kind == PlanItemKind.HABIT }
     assertFalse(thuHabit.habitDone)
-    assertEquals("ออกกำลังกาย · หลังปิดร้าน · ช่วง 21 วันแรก", thuHabit.habitSub)
+    assertEquals("ออกกำลังกาย · หลังปิดร้าน · ทำทุกวัน", thuHabit.habitSub)
     assertEquals(1110 to 1140, thuHabit.startMinuteOfDay to thuHabit.endMinuteOfDay)
 
     (1..21).forEach { goals.putHit(MinimumHitRecord("m1", "2026-10-${it.toString().padStart(2, '0')}", HitSource.USER)) }
     goals.putHabitDay(HabitDayRecord("m1", "2026-11-19", minute = 7 * 60, plan = HabitPlan.REST))
     val resting = presenter(goals = goals).load(wednesdayNoon).days[3].items.single { it.kind == PlanItemKind.HABIT }
-    assertEquals("พัก · ออกกำลังกาย · หลังปิดร้าน · สัปดาห์นี้ 1 จาก 3", resting.habitSub)
+    assertEquals("พัก · ออกกำลังกาย · หลังปิดร้าน · ทำทุกวัน", resting.habitSub)
     assertEquals("07:00", resting.timeText)
   }
 
@@ -585,7 +585,7 @@ class PlanWeekPresenterTest {
     assertEquals(1, state.days[3].items.count { it.habitId == "m-daily" })
   }
 
-  @Test fun pastDaysShowOnlyDoneHabitsExceptYesterdayInTheFirst21Days() {
+  @Test fun pastDaysShowOnlyDoneHabitsExceptYesterdayOfADailyOne() {
     val goals = FakePlanGoals(
       areas = listOf(LifeAreaRecord("a1", "สุขภาพ")),
       minimums = listOf(
@@ -604,7 +604,8 @@ class PlanWeekPresenterTest {
     assertEquals(listOf("m-miss"), tueHabits.filter { !it.habitDone }.map { it.habitId }, "a forgotten tick can still be put in")
 
     (1..21).forEach { goals.putHit(MinimumHitRecord("m-miss", "2026-10-${it.toString().padStart(2, '0')}", HitSource.USER)) }
-    assertTrue(presenter(goals = goals).load(wednesdayNoon).days[1].items.none { it.habitId == "m-miss" }, "a formed habit is not chased")
+    goals.putHabitDay(HabitDayRecord("m-miss", "2026-11-17", plan = HabitPlan.REST))
+    assertTrue(presenter(goals = goals).load(wednesdayNoon).days[1].items.none { it.habitId == "m-miss" }, "a rested yesterday is not a forgotten tick")
   }
 
   @Test fun habitsExcludedFromBusyTimeCountsAndMonthViewAndNullGoalsShowsNone() {

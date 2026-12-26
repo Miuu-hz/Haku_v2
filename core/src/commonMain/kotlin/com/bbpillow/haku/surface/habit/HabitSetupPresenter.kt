@@ -275,7 +275,7 @@ class HabitSetupPresenter(
       placeValue: String,
       places: List<PlaceRecord> = emptyList(),
     ): String = when (cue) {
-      HabitCue.TIME -> "เตือน ${timeValue.trim().ifEmpty { DEFAULT_TIME }} ทุกวันในช่วง ${HabitDay.TRAINING_DAYS} วันแรก จากนั้นเฉพาะวันที่สัปดาห์นี้ยังไม่ครบ"
+      HabitCue.TIME -> "เตือน ${timeValue.trim().ifEmpty { DEFAULT_TIME }} ทุกวัน"
       HabitCue.PLACE -> placeExplanation(placeValue.trim(), places)
       HabitCue.AFTER_APPOINTMENT -> "เตือนหลังนัดสุดท้ายของวัน · ขึ้นต่อท้ายนัดในปฏิทิน"
       HabitCue.UNLOCK -> "เตือนตอนปลดล็อกเครื่องครั้งแรกหลัง 05:00 · ได้เฉพาะตอนเปิดการบันทึกและ Haku ยังทำงานอยู่เบื้องหลัง บางวันอาจไม่เตือน"
@@ -302,8 +302,8 @@ class HabitSetupPresenter(
       val clamped = perWeek.coerceIn(MIN_PER_WEEK, MAX_PER_WEEK)
       val suffix = if (clamped == MAX_PER_WEEK) " (ทุกวัน)" else ""
       val weekly = "สัปดาห์ละ $clamped ครั้ง$suffix"
-      if (!HabitDay.hasTraining(cue, clamped)) return "ขึ้นในแผนและงานวันนี้ · $weekly"
-      return "${HabitDay.TRAINING_DAYS} วันแรกทำทุกวันติดกัน รุ่น 2 นาทีก็นับ พลาดแล้วเริ่มนับใหม่ · ครบแล้วเหลือ$weekly และพักได้"
+      if (!HabitDay.isDaily(cue, clamped)) return "ขึ้นในแผนและงานวันนี้ · $weekly"
+      return "ทำทุกวัน รุ่น 2 นาทีก็นับ พลาดแล้วแถบหายหมด เริ่มวันที่ 1 ใหม่ · ครบ ${HabitDay.TRAINING_DAYS} วันแล้วยังเตือนทุกวัน แต่พักได้โดยแถบไม่หาย"
     }
 
     fun rowChipText(row: HabitRowUi): String {

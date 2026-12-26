@@ -491,8 +491,8 @@ class PlanWeekPresenter(
     lastApptEndMin: Int?,
   ): List<PlanCalendarItem> =
     HabitDay.habitsOf(repo, day)
-      // Yesterday stays tickable in the first 21 days: a forgotten tick must not cost the whole run.
-      .filter { it.show && (day >= today || it.doneToday || (it.training && day == HabitDay.dayBefore(today))) }
+      // Yesterday stays tickable for a daily habit: a forgotten tick must not empty the whole bar.
+      .filter { it.show && (day >= today || it.doneToday || (it.daily && !it.resting && day == HabitDay.dayBefore(today))) }
       .map { toHabitItem(day, it, lastApptEndMin, isFuture = day > today) }
 
   private fun toHabitItem(
@@ -548,8 +548,8 @@ class PlanWeekPresenter(
       habit.anchor?.trim()?.takeIf { it.isNotEmpty() }?.let { anchor ->
         add(if (anchor.startsWith("หลัง")) anchor else "หลัง$anchor")
       }
-      // which of the 21 a coming day will be depends on the days before it
-      add(if (habit.training && isFuture) "ช่วง ${HabitDay.TRAINING_DAYS} วันแรก" else habit.progressText)
+      // how far the bar will be on a coming day depends on the days before it
+      add(if (habit.daily && isFuture) "ทำทุกวัน" else habit.progressText)
     }
     return parts.joinToString(" · ")
   }

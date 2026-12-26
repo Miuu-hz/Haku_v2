@@ -60,6 +60,8 @@ object HabitNotifier {
       .setPublicVersion(lockScreen)
       .setContentIntent(open)
       .setAutoCancel(true)
+    // Folded, Android shows the bar in place of the text, so the count also goes in the header.
+    nudge.bar?.let { (filled, goal) -> builder.setProgress(goal, filled, false).setSubText("$filled/$goal วัน") }
     if (nudge.showActions) {
       if (nudge.canLight && nudge.lightFirst) {
         builder.addAction(0, "เบาแล้ว", HabitActionReceiver.lightIntent(context, nudge.minimumId, day))

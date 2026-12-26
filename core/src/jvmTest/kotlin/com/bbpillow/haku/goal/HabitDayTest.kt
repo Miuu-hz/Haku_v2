@@ -155,8 +155,8 @@ class HabitDayTest {
         areaId = "a1",
         rule = "เขียนบันทึก",
         perWeek = 7,
-        cue = HabitCue.TIME,
-        cueValue = "21:00",
+        cue = HabitCue.PLACE,
+        cueValue = "บ้าน",
         startedDay = "2026-12-01",
       ),
     )
@@ -171,7 +171,6 @@ class HabitDayTest {
       ),
     )
 
-    s.trained("daily")
     assertEquals(0, HabitDay.habitsOf(s, "2026-12-01").first { it.minimumId == "daily" }.missedDaysInRow)
     assertEquals(1, HabitDay.habitsOf(s, "2026-12-02").first { it.minimumId == "daily" }.missedDaysInRow)
     assertEquals(2, HabitDay.habitsOf(s, "2026-12-03").first { it.minimumId == "daily" }.missedDaysInRow)
@@ -215,15 +214,15 @@ class HabitDayTest {
     assertNull(items[5].startMinuteOfDay)
   }
 
-  private fun GoalStore.habit(perWeek: Int = 7, tiny: String? = "เดิน 2 นาที", startedDay: String? = null) = putMinimum(
-    MinimumRecord("m1", "a1", "วิ่ง", perWeek = perWeek, tiny = tiny, cue = HabitCue.TIME, cueValue = "07:00", startedDay = startedDay),
+  private fun GoalStore.habit(perWeek: Int = 7, tiny: String? = "เดิน 2 นาที", startedDay: String? = null, cue: HabitCue = HabitCue.TIME) = putMinimum(
+    MinimumRecord("m1", "a1", "วิ่ง", perWeek = perWeek, tiny = tiny, cue = cue, cueValue = "07:00", startedDay = startedDay),
   )
 
   /** [days] days in a row from 2026-10-01, long before the days under test. */
   private fun GoalStore.trained(id: String, days: Int = HabitDay.TRAINING_DAYS) =
     (1..days).forEach { putHit(MinimumHitRecord(id, "2026-10-${it.toString().padStart(2, '0')}", HitSource.USER)) }
 
-  @Test fun first21DaysAskEveryDayThenFallBackToTheUsersOwnTarget() {
+  @Test fun after21DaysItStillAsksEveryDayButRestKeepsTheBar() {
     val s = store()
     s.habit(perWeek = 3)
     assertEquals("วันที่ 1 จาก 21", s.on("2026-10-01").progressText)
@@ -239,11 +238,19 @@ class HabitDayTest {
 
     val after = s.on("2026-10-22")
     assertFalse(after.training)
-    assertEquals(3, after.perWeek)
-    assertTrue(after.weekComplete)
-    HabitDay.rest(s, "m1", "2026-10-26")
-    assertTrue(s.on("2026-10-26").resting)
-    assertFalse(s.on("2026-12-30").training, "a formed habit stays formed")
+    assertTrue(after.show, "still asked every day, not 3 times a week")
+    assertEquals(21 to 21, after.barFilled to after.barGoal)
+
+    HabitDay.rest(s, "m1", "2026-10-22")
+    assertTrue(s.on("2026-10-22").resting)
+    HabitDay.markDone(s, "m1", "2026-10-23", light = false)
+    val kept = s.on("2026-10-23")
+    assertEquals(22 to 66, kept.barFilled to kept.barGoal)
+    assertEquals("ติดกัน 22 วัน · เป้าถัดไป 66 วัน", kept.progressText)
+
+    val lost = s.on("2026-10-25") // the 24th passed with neither a tick nor a rest
+    assertEquals(0 to 21, lost.barFilled to lost.barGoal)
+    assertFalse(lost.training, "rest stays open once 21 days were reached")
   }
 
   @Test fun aMissInTrainingStartsOverAndRestDoesNotBridge() {
@@ -255,7 +262,7 @@ class HabitDayTest {
     assertEquals("วันที่ 9 จาก 21", s.on("2026-10-09").progressText)
 
     val missed = s.on("2026-10-10")
-    assertEquals("เริ่มใหม่ วันที่ 1 จาก 21 · เคยทำได้ 8 วันติดกัน", missed.progressText)
+    assertEquals("แถบหมดแล้ว เริ่มใหม่ วันที่ 1 จาก 21 · เคยทำได้ 8 วันติดกัน", missed.progressText)
     assertEquals(0, missed.missedDaysInRow)
 
     HabitDay.markDone(s, "m1", "2026-10-09", light = false) // the forgotten tick
@@ -266,7 +273,7 @@ class HabitDayTest {
     val s = store()
     s.putMinimum(MinimumRecord("p", "a1", "ฟิตเนส", perWeek = 3, cue = HabitCue.PLACE, cueValue = "ฟิตเนส"))
     s.putMinimum(MinimumRecord("z", "a1", "นับ", perWeek = 0, cue = HabitCue.TIME, cueValue = "07:00"))
-    assertTrue(HabitDay.habitsOf(s, "2026-12-05").none { it.training })
+    assertTrue(HabitDay.habitsOf(s, "2026-12-05").none { it.training || it.daily })
     assertEquals("2026-11-30", HabitDay.dayBefore("2026-12-01"))
   }
 
@@ -288,8 +295,7 @@ class HabitDayTest {
 
   @Test fun dailyStreakBridgesRestAndMissedSkipsIt() {
     val s = store()
-    s.habit(startedDay = "2026-12-01")
-    s.trained("m1")
+    s.habit(startedDay = "2026-12-01", cue = HabitCue.PLACE)
     HabitDay.markDone(s, "m1", "2026-12-01", light = false)
     HabitDay.rest(s, "m1", "2026-12-02")
     HabitDay.markDone(s, "m1", "2026-12-03", light = true)

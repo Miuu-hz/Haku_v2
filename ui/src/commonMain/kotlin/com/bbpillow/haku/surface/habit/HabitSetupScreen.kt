@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.capture.PlaceRecord
 import com.bbpillow.haku.goal.HabitCue
+import com.bbpillow.haku.goal.HabitDay
 import com.bbpillow.haku.surface.components.BackTitle
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.FilterChip
@@ -227,7 +228,9 @@ private fun HabitRowHeader(
         tone = if (row.isHabit) SemanticTone.GREEN else SemanticTone.GREY,
       )
     }
-    PerWeekStepper(
+    if (HabitDay.isDaily(row.cue, row.perWeek)) {
+      Text("ทุกวัน", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted, modifier = Modifier.padding(end = 8.dp))
+    } else PerWeekStepper(
       perWeek = row.perWeek,
       areaLabel = row.areaName.ifBlank { row.rule },
       onChange = onChangePerWeek,

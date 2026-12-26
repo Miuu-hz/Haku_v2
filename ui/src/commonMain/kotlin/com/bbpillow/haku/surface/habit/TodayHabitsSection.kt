@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
@@ -25,9 +27,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bbpillow.haku.goal.HabitCue
+import com.bbpillow.haku.goal.HabitDay
 import com.bbpillow.haku.goal.HabitOfDay
 import com.bbpillow.haku.goal.StreakUnit
 import com.bbpillow.haku.surface.components.HakuIcons
@@ -134,8 +139,33 @@ private fun TodayHabitRow(
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
       )
+      if (habit.daily) HabitBar(filled = habit.barFilled, goal = habit.barGoal)
     }
-    StreakLabel(habit = habit)
+    if (!habit.daily) StreakLabel(habit = habit)
+  }
+}
+
+/** Days in a row: one cell a day up to 21, then one smooth bar to the next goal. An empty bar = starting over. */
+@Composable
+private fun HabitBar(filled: Int, goal: Int) {
+  val modifier = Modifier
+    .fillMaxWidth()
+    .padding(top = 4.dp, end = 4.dp, bottom = 4.dp)
+    .height(8.dp)
+    .semantics {
+      contentDescription = "ติดกัน $filled จาก $goal วัน"
+      progressBarRangeInfo = ProgressBarRangeInfo(filled.toFloat(), 0f..goal.toFloat())
+    }
+  if (goal == HabitDay.TRAINING_DAYS) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+      repeat(goal) { day ->
+        Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(if (day < filled) HakuColors.Green else HakuColors.Track))
+      }
+    }
+  } else {
+    Box(modifier.clip(CircleShape).background(HakuColors.Track)) {
+      Box(Modifier.fillMaxWidth(filled.toFloat() / goal).fillMaxHeight().clip(CircleShape).background(HakuColors.Green))
+    }
   }
 }
 
@@ -173,7 +203,7 @@ private fun HabitRoundCheckbox(
 @Composable
 private fun StreakLabel(habit: HabitOfDay) {
   val (text, color) = when {
-    habit.streak <= 0 -> (if (habit.training) "เริ่มวันนี้" else "เริ่มสัปดาห์นี้") to HakuColors.Muted
+    habit.streak <= 0 -> "เริ่มสัปดาห์นี้" to HakuColors.Muted
     habit.streakUnit == StreakUnit.DAYS -> "ติดกัน ${habit.streak} วัน" to HakuColors.GreenInk
     else -> "ครบ ${habit.streak} สัปดาห์" to HakuColors.GreenInk
   }

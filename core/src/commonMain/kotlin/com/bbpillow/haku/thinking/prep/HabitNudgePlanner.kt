@@ -49,6 +49,8 @@ data class HabitNudgeOutput(
   val canLight: Boolean = false,
   val lightFirst: Boolean = false,
   val canRest: Boolean = true,
+  /** Days in a row as a bar: filled to goal. Null = this habit has no bar. */
+  val bar: Pair<Int, Int>? = null,
 )
 
 /**
@@ -216,15 +218,17 @@ object HabitNudgePlanner {
         title = h.rule,
         text = if (h.finishedTraining) finishedText(h) else "${h.rule} ครบ ${h.streak} ${unit}แล้ว",
         celebrationKey = key,
+        bar = barOf(h),
         showActions = false,
       )
     }
     return null
   }
 
+  private fun barOf(h: HabitOfDay): Pair<Int, Int>? = if (h.daily) h.barFilled to h.barGoal else null
+
   private fun finishedText(h: HabitOfDay): String {
-    val easier = if (h.weeklyTarget < 7) "เหลือสัปดาห์ละ ${h.weeklyTarget} ครั้ง และมีปุ่มพักให้วันที่เหนื่อย" else "มีปุ่มพักให้วันที่เหนื่อย"
-    return "ครบ ${h.streak} วันติดกันแล้ว เริ่มเป็นนิสัยแล้ว\nตั้งแต่พรุ่งนี้ผ่อนได้: $easier"
+    return "ครบ ${h.streak} วันติดกันแล้ว เริ่มเป็นนิสัยแล้ว\nยังเตือนทุกวันเหมือนเดิม แต่ตั้งแต่พรุ่งนี้วันที่เหนื่อยกดพักได้ แถบไม่หาย"
   }
 
   private fun pickMissedSecondDay(
@@ -281,6 +285,7 @@ object HabitNudgePlanner {
         text = formatCueText(h, tiny),
         showActions = true,
         canRest = !h.training,
+        bar = barOf(h),
         canLight = tiny != null,
         lightFirst = tiny != null && h.plan == HabitPlan.LIGHT,
       )

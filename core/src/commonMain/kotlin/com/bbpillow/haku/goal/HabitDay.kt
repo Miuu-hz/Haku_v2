@@ -25,21 +25,26 @@ data class HabitOfDay(
   val missedDaysInRow: Int,
   val tiny: String? = null,
   val plan: HabitPlan? = null,
+  /** Asked every day and shown with a bar of days in a row; [perWeek] is then 7, also after the first 21 days. */
+  val daily: Boolean = false,
   /** Still in the first [HabitDay.TRAINING_DAYS] days in a row: every day counts, light is fine, no rest yet. */
   val training: Boolean = false,
   /** Longest run before today, so a restart can say how far the user already got. */
   val bestRun: Int = 0,
-  /** The user's own times a week; [perWeek] is 7 while [training]. */
-  val weeklyTarget: Int = perWeek,
 ) {
   val resting: Boolean get() = plan == HabitPlan.REST && !doneToday && !training
   /** The day of the 21 being worked on, or just done. */
   val trainingDay: Int get() = if (doneToday) streak else streak + 1
+  /** The bar: [streak] of [barGoal] days. A miss empties it; a rest day (after the 21) keeps it. */
+  val barGoal: Int get() = if (streak <= HabitDay.TRAINING_DAYS) HabitDay.TRAINING_DAYS else HabitDay.NEXT_GOAL_DAYS
+  val barFilled: Int get() = streak.coerceAtMost(barGoal)
   val finishedTraining: Boolean get() = training && doneToday && streak == HabitDay.TRAINING_DAYS
   val progressText: String get() = when {
-    !training -> "สัปดาห์นี้ $weekHits จาก $perWeek"
+    !daily -> "สัปดาห์นี้ $weekHits จาก $perWeek"
     finishedTraining -> "ครบ ${HabitDay.TRAINING_DAYS} วันติดกันแล้ว"
-    streak == 0 && bestRun > 0 -> "เริ่มใหม่ วันที่ 1 จาก ${HabitDay.TRAINING_DAYS} · เคยทำได้ $bestRun วันติดกัน"
+    streak == 0 && bestRun > 0 -> "แถบหมดแล้ว เริ่มใหม่ วันที่ 1 จาก ${HabitDay.TRAINING_DAYS} · เคยทำได้ $bestRun วันติดกัน"
+    !training && streak >= HabitDay.NEXT_GOAL_DAYS -> "ติดกัน $streak วัน"
+    !training && streak >= HabitDay.TRAINING_DAYS -> "ติดกัน $streak วัน · เป้าถัดไป ${HabitDay.NEXT_GOAL_DAYS} วัน"
     else -> "วันที่ $trainingDay จาก ${HabitDay.TRAINING_DAYS}"
   }
   val weekComplete: Boolean get() = weekHits >= perWeek
@@ -50,10 +55,11 @@ data class HabitOfDay(
 object HabitDay {
   /** Days in a row until a habit counts as formed (owner's choice, 2026-12-26). A miss starts over. */
   const val TRAINING_DAYS = 21
+  const val NEXT_GOAL_DAYS = 66
   private const val DAY_MS = 86_400_000L
 
-  /** Only cues that come up every day can ask for 21 days in a row. 0 a week = only counting. */
-  fun hasTraining(cue: HabitCue?, perWeek: Int): Boolean = perWeek > 0 && (cue == HabitCue.TIME || cue == HabitCue.UNLOCK)
+  /** Only cues that come up every day can ask for days in a row. 0 a week = only counting. */
+  fun isDaily(cue: HabitCue?, perWeek: Int): Boolean = perWeek > 0 && (cue == HabitCue.TIME || cue == HabitCue.UNLOCK)
 
   fun dayBefore(day: String): String = MemoryFormat.dayOf((parseEpochDay(day) - 1L) * DAY_MS)
 
@@ -103,14 +109,15 @@ object HabitDay {
     val weekMon = mondayOf(dayEpoch)
     val weekHits = hitDays.count { it in weekMon..dayEpoch }
     // Up to yesterday: the 21st day itself is still training, and is when Haku says it is done.
-    val bestRun = longestRun(hitDays, dayEpoch)
-    val training = hasTraining(cue, m.perWeek) && bestRun < TRAINING_DAYS
-    val perWeek = if (training) 7 else m.perWeek
+    val longest = longestRun(hitDays, dayEpoch)
+    val daily = isDaily(cue, m.perWeek)
+    val training = daily && longest < TRAINING_DAYS
+    val perWeek = if (daily) 7 else m.perWeek
     val restDays = if (training) emptySet() else days.filter { it.plan == HabitPlan.REST }.mapTo(HashSet()) { parseEpochDay(it.day) }
     val (streak, unit) = computeStreak(perWeek, hitDays, restDays, dayEpoch, weekMon, weekHits)
     val startedEpoch = m.startedDay?.let(::parseEpochDay)
-    // In training one miss already starts over, so the "two days missed" nudge has nothing to add.
-    val missed = if (training) 0 else computeMissedDaysInRow(perWeek, hitDays, restDays, dayEpoch, startedEpoch)
+    // A daily habit keeps its normal reminder; the empty bar already says a day was missed.
+    val missed = if (daily) 0 else computeMissedDaysInRow(perWeek, hitDays, restDays, dayEpoch, startedEpoch)
     val choice = days.firstOrNull { parseEpochDay(it.day) == dayEpoch }
     val tiny = m.tiny?.takeIf { it.isNotBlank() }
     val doneLight = hits.any { it.light && parseEpochDay(it.day) == dayEpoch }
@@ -136,9 +143,9 @@ object HabitDay {
       missedDaysInRow = missed,
       tiny = tiny,
       plan = choice?.plan,
+      daily = daily,
       training = training,
-      bestRun = bestRun,
-      weeklyTarget = m.perWeek,
+      bestRun = longest,
     )
   }
 

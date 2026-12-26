@@ -235,7 +235,7 @@ class HabitSetupPresenterTest {
     assertEquals("ขึ้นในแผนและงานวันนี้ · สัปดาห์ละ 7 ครั้ง (ทุกวัน)", HabitSetupPresenter.previewFrequency(7))
     assertEquals("ขึ้นในแผนและงานวันนี้ · สัปดาห์ละ 3 ครั้ง", HabitSetupPresenter.previewFrequency(3))
     assertEquals(
-      "21 วันแรกทำทุกวันติดกัน รุ่น 2 นาทีก็นับ พลาดแล้วเริ่มนับใหม่ · ครบแล้วเหลือสัปดาห์ละ 3 ครั้ง และพักได้",
+      "ทำทุกวัน รุ่น 2 นาทีก็นับ พลาดแล้วแถบหายหมด เริ่มวันที่ 1 ใหม่ · ครบ 21 วันแล้วยังเตือนทุกวัน แต่พักได้โดยแถบไม่หาย",
       HabitSetupPresenter.previewFrequency(3, HabitCue.TIME),
     )
   }

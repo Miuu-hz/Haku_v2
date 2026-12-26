@@ -33,7 +33,7 @@ class HabitNudgePlannerTest {
     tiny: String? = null,
     plan: HabitPlan? = null,
     training: Boolean = false,
-    weeklyTarget: Int = 3,
+    daily: Boolean = training,
     anchor: String? = "ตื่นนอน",
     cue: HabitCue = HabitCue.TIME,
     cueValue: String? = "07:00",
@@ -62,7 +62,7 @@ class HabitNudgePlannerTest {
     tiny = tiny,
     plan = plan,
     training = training,
-    weeklyTarget = weeklyTarget,
+    daily = daily,
   )
 
   @Test fun timeCueDueNotDueDoneAndWeekComplete() {
@@ -309,13 +309,18 @@ class HabitNudgePlannerTest {
     assertTrue(out.text.startsWith("หลังจากตื่นนอน · วันที่ 5 จาก 21\n"), out.text)
     assertTrue(out.canLight)
     assertFalse(out.canRest)
+    assertEquals(4 to 21, out.bar)
+
+    val formed = assertNotNull(HabitNudgePlanner.plan(HabitNudgeInput(listOf(h.copy(training = false, streak = 30)), bangkokUtc("2026-12-21", "07:05"), tz, baseProfile, 0)))
+    assertTrue(formed.canRest)
+    assertEquals(30 to 66, formed.bar)
   }
 
   @Test fun the21stDayIsSaidOnceEvenAfterAReminderAndAFullBudgetButNotInQuietHours() {
     val h = habit(rule = "เดินเร็ว", training = true, perWeek = 7, streak = 21, doneToday = true)
     val input = HabitNudgeInput(listOf(h), bangkokUtc("2026-12-21", "19:00"), tz, baseProfile, postedTodayCount = 4, notifiedHabitIdsToday = setOf("h1"))
     val out = assertNotNull(HabitNudgePlanner.plan(input))
-    assertEquals("ครบ 21 วันติดกันแล้ว เริ่มเป็นนิสัยแล้ว\nตั้งแต่พรุ่งนี้ผ่อนได้: เหลือสัปดาห์ละ 3 ครั้ง และมีปุ่มพักให้วันที่เหนื่อย", out.text)
+    assertEquals("ครบ 21 วันติดกันแล้ว เริ่มเป็นนิสัยแล้ว\nยังเตือนทุกวันเหมือนเดิม แต่ตั้งแต่พรุ่งนี้วันที่เหนื่อยกดพักได้ แถบไม่หาย", out.text)
     assertFalse(out.showActions)
     assertNull(HabitNudgePlanner.plan(input.copy(celebratedKeys = setOf(out.celebrationKey!!))))
     assertNull(HabitNudgePlanner.plan(input.copy(profile = baseProfile.copy(quietFromMinute = 18 * 60, quietToMinute = 23 * 60))))
