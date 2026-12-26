@@ -484,9 +484,10 @@ class ChatHistoryStoreTest {
   fun aNewTopicEmptiesTheModelContextAndResultsFromOutsideNeverEnterIt() {
     val chat = listOf(ChatAnswerOutput("q", "a", emptyList(), ChatAnswerSource.GENERAL)).toSession(ChatHistoryStore.MAIN_SESSION_ID)
     assertEquals(chat, chat.after(ChatAnswerOutput("", "ผลจากคอม", emptyList(), ChatAnswerSource.PC)))
-    val fresh = chat.newTopic(turnsShown = 2, nowMs = 5L)
+    val fresh = chat.newTopic(nowMs = 5L)
     assertTrue(fresh.general.isEmpty())
-    assertEquals(2, fresh.topicStart)
+    assertEquals(5L, fresh.topicId)
+    assertEquals(5L, fresh.threadKey)
     assertTrue(fresh.thread("").toString() != chat.thread("").toString())
   }
 }

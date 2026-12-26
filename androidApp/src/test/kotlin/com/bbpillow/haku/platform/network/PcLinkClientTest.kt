@@ -2789,15 +2789,18 @@ class PcLinkClientTest {
         reqId = obj["reqId"]!!.jsonPrimitive.content,
         ct = obj["ct"]!!.jsonPrimitive.content,
       )
-      val plain = PcLinkCrypto.open(
-        key = activeKeys!!.kM2p,
-        envelope = env,
-        expectedPairId = pairId,
-        expectedSessionId = sid,
-        expectedDir = PcLinkConstants.DIR_M2P,
-        expectedReqId = reqId,
-        replayWindow = pcRecvWindow,
-      )
+      // four dispatch workers answer at once and the window is not thread-safe (the real PC is single-threaded)
+      val plain = synchronized(lock) {
+        PcLinkCrypto.open(
+          key = activeKeys!!.kM2p,
+          envelope = env,
+          expectedPairId = pairId,
+          expectedSessionId = sid,
+          expectedDir = PcLinkConstants.DIR_M2P,
+          expectedReqId = reqId,
+          replayWindow = pcRecvWindow,
+        )
+      }
       decryptedReplies.add(reqId to String(plain, Charsets.UTF_8))
       replyLatch.countDown()
       onReplyRecorded?.invoke()

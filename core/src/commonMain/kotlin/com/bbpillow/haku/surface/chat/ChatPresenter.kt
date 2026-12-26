@@ -82,6 +82,7 @@ data class ChatAnswerOutput(
   val needsBigSummary: Boolean = false,
   val turnId: Long? = null,
   val hasRefs: Boolean = false,
+  val topicId: Long = 0,
 )
 
 /** What [ChatPresenter.retrieve] found: the model context, its citations and the no-model answer. */

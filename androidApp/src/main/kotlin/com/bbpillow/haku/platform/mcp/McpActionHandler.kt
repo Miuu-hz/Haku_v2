@@ -35,6 +35,8 @@ class McpActionHandler(
       ActionResultOutput(ok = true, message = result)
     } catch (e: CancellationException) {
       throw e
+    } catch (e: McpUserException) {
+      ActionResultOutput(ok = false, message = e.message)
     } catch (e: Exception) {
       Log.w("HakuMcp", "call failed: ${e.javaClass.simpleName}") // never the message: it is the server's text, maybe business data
       ActionResultOutput(ok = false, message = FAILED_MESSAGE)

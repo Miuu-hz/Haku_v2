@@ -1,6 +1,7 @@
 package com.bbpillow.haku
 
 import java.util.UUID
+import com.bbpillow.haku.platform.network.PcConnectController
 import com.bbpillow.haku.surface.places.PlacesUiState
 import com.bbpillow.haku.surface.places.PlacesScreen
 import android.widget.Toast
@@ -15,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -417,6 +419,8 @@ private fun MemorySubHost(
     }
   }
   val s = state ?: return
+  // "forget everything" does not wait for the PC: say so here if it could not be told
+  val pcState by graph.pcConnect.state.collectAsState()
   // a delete that failed must never look done (PDPA s.33): the page keeps the old rows and says so
   fun change(failed: String = NOT_SAVED, block: suspend () -> TransparencyUiState?) {
     scope.launch {
@@ -439,7 +443,7 @@ private fun MemorySubHost(
     onAddStanding = { text -> change { graph.safeIo { transparency.addStanding(text) } } },
     onDeleteStanding = { item -> change(NOT_FORGOTTEN) { graph.safeIo { transparency.deleteStanding(item.id) } } },
     onResumeLine = { line -> change { graph.safeIo { transparency.resumeLine(line.typeKey) } } },
-    message = message,
+    message = message ?: pcState.error?.takeIf { it == PcConnectController.UNPAIR_NOT_TOLD },
     onExport = { picker.launch("haku-memory.md") },
     onOpenPlus = onOpenPlus,
     onOpenHomeNode = { nodeOpen = true },

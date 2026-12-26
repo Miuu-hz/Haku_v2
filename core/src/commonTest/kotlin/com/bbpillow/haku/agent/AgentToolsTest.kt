@@ -102,7 +102,11 @@ class AgentToolsTest {
     assertTrue(AgentTools.allowsDiary(diary))
     assertEquals(allSkills, AgentTools.filter(diary, allSkills))
 
-    val work = AgentStore.DEFAULTS.first { it.id == AgentStore.WORK }
+    val work = AgentFolder(
+      AgentStore.WORK,
+      AgentRecord(name = "งานของคุณ", description = "เลขางาน สรุปเอกสาร ประชุม และข้อมูลจากบริการที่ต่อไว้", icon = "briefcase"),
+      builtIn = true,
+    )
     assertFalse(AgentTools.allowsDiary(work))
     val workFiltered = AgentTools.filter(work, allSkills)
     assertTrue(workFiltered.none { it.action == NotesSearchActionHandler.ACTION })

@@ -13,9 +13,12 @@ import com.bbpillow.haku.page.summary.SummaryMeta
 import com.bbpillow.haku.page.summary.SummarySource
 import com.bbpillow.haku.page.summary.SummaryStatus
 import com.bbpillow.haku.page.summary.SummaryWriter
+import okio.ByteString.Companion.decodeBase64
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -494,6 +497,215 @@ class A2aTaskContractTest {
     assertNull(store.resultText("task-24"))
     assertNull(store.resultText("task-10"))
     assertFalse(store.hasActiveTasks())
+  }
+
+  @Test fun plainTaskStartJsonIsUnchangedAndSectionWithFilesEncodesExpectedLiteralJson() {
+    val plain = A2aTaskStartInput(
+      clientTaskId = "c-plain",
+      prompt = "สวัสดี",
+    )
+    assertEquals(
+      """{"v":1,"op":"task.start","clientTaskId":"c-plain","project":"all","mode":"think","prompt":"สวัสดี"}""",
+      A2aTaskJson.encodeStartRequest(plain),
+    )
+
+    val secId = "a3f91c00112233445566778899aabbcc"
+    val f1 = "11".repeat(32)
+    val f2 = "22".repeat(32)
+    val withFiles = A2aTaskStartInput(
+      clientTaskId = "c-sec",
+      prompt = "ช่วยอ่านไฟล์",
+      sectionId = secId,
+      files = listOf(A2aFileRef(f1, "notes.txt"), A2aFileRef(f2, "photo.jpg")),
+    )
+    assertEquals(
+      """{"v":1,"op":"task.start","clientTaskId":"c-sec","project":"all","mode":"think","prompt":"ช่วยอ่านไฟล์","sectionId":"$secId","files":[{"fileId":"$f1","name":"notes.txt"},{"fileId":"$f2","name":"photo.jpg"}]}""",
+      A2aTaskJson.encodeStartRequest(withFiles),
+    )
+  }
+
+  @Test fun sectionSyncForgetAndFileEncodersMatchLiteralJsonAndBase64Slice() {
+    val sec1 = "a3f91c00112233445566778899aabbcc"
+    val sec2 = "deadbeef001122334455667788990011"
+    val fileId = "ab".repeat(32)
+
+    assertEquals(
+      """{"v":1,"op":"section.sync","sections":[]}""",
+      A2aTaskJson.encodeSectionSyncRequest(emptyList()),
+    )
+    assertEquals(
+      """{"v":1,"op":"section.sync","sections":[{"sectionId":"$sec1","afterSeq":0},{"sectionId":"$sec2","afterSeq":42}]}""",
+      A2aTaskJson.encodeSectionSyncRequest(listOf(PcSectionCursor(sec1, 0L), PcSectionCursor(sec2, 42L))),
+    )
+    assertEquals(
+      """{"v":1,"op":"section.forget","sectionIds":["$sec1","$sec2"]}""",
+      A2aTaskJson.encodeSectionForgetRequest(listOf(sec1, sec2)),
+    )
+
+    val raw = byteArrayOf(0x00, 0x01, 0x02, 0x03, 0x04, 0x05)
+    val payload = PcFilePayload(fileId = fileId, name = "doc.txt", kind = PcFileKind.TEXT, gzip = true, bytes = raw)
+    assertEquals(
+      """{"v":1,"op":"file.begin","fileId":"$fileId","sectionId":"$sec1","kind":"text","encoding":"gzip","wireBytes":6}""",
+      A2aTaskJson.encodeFileBeginRequest(sec1, payload),
+    )
+    assertEquals(
+      """{"v":1,"op":"file.begin","fileId":"$fileId","sectionId":"$sec1","kind":"image","encoding":"none","wireBytes":1024}""",
+      A2aTaskJson.encodeFileBeginRequest(fileId, sec1, PcFileKind.IMAGE, gzip = false, wireBytes = 1024),
+    )
+
+    val chunkJson = A2aTaskJson.encodeFileChunkRequest(fileId, offset = 2, bytes = raw, byteOffset = 2, byteCount = 3)
+    val parsed = assertNotNull(A2aTaskJson.parseJsonObject(chunkJson))
+    assertEquals(1L, parsed["v"])
+    assertEquals("file.chunk", parsed["op"])
+    assertEquals(fileId, parsed["fileId"])
+    assertEquals(2L, parsed["offset"])
+    val decodedSlice = assertNotNull((parsed["data"] as? String)?.decodeBase64())
+    assertContentEquals(byteArrayOf(0x02, 0x03, 0x04), decodedSlice.toByteArray())
+    // Standard base64 with '=' padding for 4 bytes -> 8 chars ending in '=='
+    val paddedJson = A2aTaskJson.encodeFileChunkRequest(fileId, offset = 0, bytes = raw, byteOffset = 0, byteCount = 4)
+    val paddedData = assertNotNull(A2aTaskJson.parseJsonObject(paddedJson))["data"] as String
+    assertTrue(paddedData.endsWith("=="))
+
+    assertFailsWith<IllegalArgumentException> { A2aTaskJson.encodeSectionSyncRequest(listOf(PcSectionCursor("bad", 0))) }
+    assertFailsWith<IllegalArgumentException> { A2aTaskJson.encodeSectionSyncRequest(listOf(PcSectionCursor(sec1, -1))) }
+    assertFailsWith<IllegalArgumentException> { A2aTaskJson.encodeSectionForgetRequest(emptyList()) }
+    assertFailsWith<IllegalArgumentException> { A2aTaskJson.encodeFileBeginRequest("bad", sec1, PcFileKind.TEXT, true, 10) }
+    assertFailsWith<IllegalArgumentException> { A2aTaskJson.encodeFileBeginRequest(fileId, sec1, PcFileKind.TEXT, true, 0) }
+    assertFailsWith<IllegalArgumentException> { A2aTaskJson.encodeFileChunkRequest(fileId, -1, raw) }
+    assertFailsWith<IllegalArgumentException> { A2aTaskJson.encodeFileChunkRequest(fileId, 0, ByteArray(0)) }
+    assertFailsWith<IllegalArgumentException> {
+      A2aTaskJson.encodeFileChunkRequest(fileId, 0, ByteArray(A2aTaskLimits.FILE_CHUNK_BYTES + 1))
+    }
+  }
+
+  @Test fun sectionAndFileRepliesDecodeAndFailClosed() {
+    val secId = "a3f91c00112233445566778899aabbcc"
+    val fileId = "cd".repeat(32)
+
+    val syncJson = """
+      {
+        "v": 1,
+        "ok": true,
+        "sections": [
+          {
+            "sectionId": "$secId",
+            "known": true,
+            "turns": [
+              {
+                "seq": 7,
+                "taskId": "task-7",
+                "clientTaskId": null,
+                "origin": "pc",
+                "state": "done",
+                "title": "สรุปจากคอม",
+                "prompt": "สรุปให้ที",
+                "resultText": "เรียบร้อย",
+                "errorMessage": null,
+                "finishedAtMs": 1797120005000
+              }
+            ],
+            "active": [
+              {
+                "taskId": "task-8",
+                "clientTaskId": "c8",
+                "state": "running",
+                "proposalState": "none",
+                "title": "กำลังทำ",
+                "createdAtMs": 1797120006000,
+                "outputChars": 0,
+                "preview": "",
+                "queuePosition": 0,
+                "sectionId": "$secId",
+                "origin": "phone"
+              }
+            ]
+          }
+        ],
+        "more": true
+      }
+    """.trimIndent()
+    val syncOut = assertIs<A2aTaskRpcOutput.Sections>(A2aTaskJson.decodeResponse(syncJson))
+    assertTrue(syncOut.more)
+    val update = syncOut.updates.single()
+    assertEquals(secId, update.sectionId)
+    assertTrue(update.known)
+    val turn = update.turns.single()
+    assertEquals(7L, turn.seq)
+    assertEquals("task-7", turn.taskId)
+    assertNull(turn.clientTaskId)
+    assertTrue(turn.fromPc)
+    assertEquals(A2aTaskState.DONE, turn.state)
+    assertEquals("สรุปจากคอม", turn.title)
+    assertEquals("สรุปให้ที", turn.prompt)
+    assertEquals("เรียบร้อย", turn.resultText)
+    assertNull(turn.errorMessage)
+    assertEquals(1797120005000L, turn.finishedAtMs)
+
+    val activeTask = update.active.single()
+    assertEquals(secId, activeTask.sectionId)
+    assertFalse(activeTask.fromPc)
+
+    val forgottenOut = assertIs<A2aTaskRpcOutput.Forgotten>(
+      A2aTaskJson.decodeResponse("""{"v":1,"ok":true,"forgotten":["$secId"]}"""),
+    )
+    assertEquals(listOf(secId), forgottenOut.sectionIds)
+
+    val fileOut = assertIs<A2aTaskRpcOutput.File>(
+      A2aTaskJson.decodeResponse("""{"v":1,"ok":true,"file":{"fileId":"$fileId","receivedBytes":131072,"complete":false}}"""),
+    )
+    assertEquals(PcFileState(fileId, 131_072, false), fileOut.file)
+
+    val baseTurn = """{"seq":1,"taskId":"t1","clientTaskId":null,"origin":"phone","state":"done","title":"t","prompt":"p","resultText":"r","errorMessage":null,"finishedAtMs":10}"""
+    val invalid = listOf(
+      """{"v":1,"ok":true,"sections":[]}""", // missing more
+      """{"v":1,"ok":true,"sections":[{"sectionId":"BAD","known":true,"turns":[],"active":[]}],"more":false}""",
+      """{"v":1,"ok":true,"sections":[{"sectionId":"$secId","known":true,"turns":[${baseTurn.replace("\"seq\":1", "\"seq\":-1")}],"active":[]}],"more":false}""",
+      """{"v":1,"ok":true,"sections":[{"sectionId":"$secId","known":true,"turns":[${baseTurn.replace("\"finishedAtMs\":10", "\"finishedAtMs\":-1")}],"active":[]}],"more":false}""",
+      """{"v":1,"ok":true,"sections":[{"sectionId":"$secId","known":true,"turns":[${baseTurn.replace("\"done\"", "\"running\"")}],"active":[]}],"more":false}""",
+      """{"v":1,"ok":true,"sections":[{"sectionId":"$secId","known":true,"turns":[${baseTurn.replace("\"done\"", "\"bogus\"")}],"active":[]}],"more":false}""",
+      """{"v":1,"ok":true,"sections":[{"sectionId":"$secId","known":true,"turns":[${baseTurn.replace("\"phone\"", "\"cloud\"")}],"active":[]}],"more":false}""",
+      """{"v":1,"ok":true,"forgotten":["bad"]}""",
+      """{"v":1,"ok":true,"file":{"fileId":"bad","receivedBytes":0,"complete":false}}""",
+      """{"v":1,"ok":true,"file":{"fileId":"$fileId","receivedBytes":-1,"complete":false}}""",
+      """{"v":1,"ok":true,"task":${taskJson("t1", "done", "none", 1L).dropLast(1)},"sectionId":"bad"}}""",
+      """{"v":1,"ok":true,"task":${taskJson("t1", "done", "none", 1L).dropLast(1)},"origin":"other"}}""",
+    )
+    for (raw in invalid) {
+      assertNull(A2aTaskJson.decodeResponse(raw), "Expected null for: $raw")
+    }
+  }
+
+  @Test fun sectionLimitsLabelAndStartValidationEnforceProtocolRules() {
+    assertEquals(131_072, A2aTaskLimits.FILE_CHUNK_BYTES)
+    assertEquals(8, A2aTaskLimits.MAX_FILES)
+    assertEquals(50, A2aTaskLimits.MAX_SECTIONS)
+    assertEquals(120_000, A2aTaskLimits.MAX_SYNC_REPLY_BYTES)
+    assertEquals("section.sync", A2aTaskLimits.OP_SECTION_SYNC)
+    assertEquals("section.forget", A2aTaskLimits.OP_SECTION_FORGET)
+    assertEquals("file.begin", A2aTaskLimits.OP_FILE_BEGIN)
+    assertEquals("file.chunk", A2aTaskLimits.OP_FILE_CHUNK)
+    assertEquals("file_not_found", A2aTaskLimits.ERROR_FILE_NOT_FOUND)
+    assertEquals("file_too_large", A2aTaskLimits.ERROR_FILE_TOO_LARGE)
+    assertEquals("file_rejected", A2aTaskLimits.ERROR_FILE_REJECTED)
+    assertEquals(PcFileKind.TEXT, PcFileKind.fromWire("text"))
+    assertEquals(PcFileKind.IMAGE, PcFileKind.fromWire("image"))
+    assertNull(PcFileKind.fromWire("pdf"))
+
+    val secId = "a3f91c00112233445566778899aabbcc"
+    assertEquals("#A3F91C", A2aTaskRules.sectionLabel(secId))
+
+    val f1 = "11".repeat(32)
+    val base = A2aTaskStartInput(clientTaskId = "c1", prompt = "อ่านให้หน่อย", sectionId = secId, files = listOf(A2aFileRef(f1, "a.txt")))
+    assertNull(A2aTaskRules.validateInput(base))
+    assertNotNull(A2aTaskRules.validateInput(base.copy(sectionId = "A3F91C00112233445566778899AABBCC")))
+    assertNotNull(A2aTaskRules.validateInput(base.copy(sectionId = null))) // files require sectionId
+    assertNotNull(A2aTaskRules.validateInput(base.copy(files = listOf(A2aFileRef("bad", "a.txt")))))
+    assertNotNull(A2aTaskRules.validateInput(base.copy(files = listOf(A2aFileRef(f1, "   ")))))
+    assertNotNull(A2aTaskRules.validateInput(base.copy(files = listOf(A2aFileRef(f1, "a".repeat(121))))))
+    assertNotNull(A2aTaskRules.validateInput(base.copy(files = listOf(A2aFileRef(f1, "a.txt"), A2aFileRef(f1, "b.txt")))))
+    val nineFiles = (1..9).map { i -> A2aFileRef(i.toString(16).padStart(2, '0').repeat(32), "f$i.txt") }
+    assertNotNull(A2aTaskRules.validateInput(base.copy(files = nineFiles)))
+    assertNull(A2aTaskRules.validateInput(base.copy(files = nineFiles.take(8))))
   }
 
   private fun summary(

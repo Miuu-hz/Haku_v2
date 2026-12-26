@@ -28,6 +28,7 @@ object HakuIcons {
   val Temp = icon("Temp", "M10 14.5V5a2 2 0 0 1 4 0v9.5a3.5 3.5 0 1 1-4 0z")
   val Box = icon("Box", "M12 3 20 7.5v9L12 21l-8-4.5v-9z", "M4 7.5 12 12l8-4.5M12 12v9")
   val File = icon("File", "M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-9.5A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z", "M14 3.5V8h4")
+  val Attach = icon("Attach", "M19 11.5l-7.2 7.2a4.4 4.4 0 0 1-6.2-6.2l7.6-7.6a3 3 0 0 1 4.2 4.2l-7.5 7.5a1.5 1.5 0 0 1-2.1-2.1l6.7-6.7")
   val Send = icon("Send", "M5 12h13M13 6l6 6-6 6")
   val Img = icon("Img", rect(4f, 5f, 16f, 14f, 2.5f), circle(9f, 10f, 1.5f), "m5 17 4.5-4 3.5 3 2.5-2L20 17")
   val Spark = icon("Spark", "M12 4v4M12 16v4M4 12h4M16 12h4M7 7l2 2M15 15l2 2M17 7l-2 2M9 15l-2 2")

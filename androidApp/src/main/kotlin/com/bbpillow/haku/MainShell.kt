@@ -93,6 +93,12 @@ import com.bbpillow.haku.capture.diary.EndingParticle
 import com.bbpillow.haku.capture.stats.PeriodKind
 import com.bbpillow.haku.thinking.summary.SummaryPromptBuilder
 import com.bbpillow.haku.platform.BiometricLock
+import com.bbpillow.haku.platform.PcFilePrep
+import com.bbpillow.haku.platform.PcFilePrepResult
+import com.bbpillow.haku.platform.PdfTextExtractor
+import com.bbpillow.haku.page.attachment.OfficeTextExtractors
+import com.bbpillow.haku.surface.chat.ChatFileChip
+import androidx.compose.runtime.produceState
 import com.bbpillow.haku.platform.LiteRtLocalModel
 import com.bbpillow.haku.platform.NanoFallbackLocalModel
 import com.bbpillow.haku.platform.capture.CaptureController
@@ -106,6 +112,7 @@ import com.bbpillow.haku.surface.chat.ChatHistoryStore
 import com.bbpillow.haku.action.PcTaskArgs
 import com.bbpillow.haku.network.external.A2aPageAttachmentOutput
 import com.bbpillow.haku.network.external.A2aTaskRules
+import com.bbpillow.haku.network.external.A2aTaskState
 import com.bbpillow.haku.surface.chat.A2aIntroScreen
 import com.bbpillow.haku.surface.chat.AppointmentProposal
 import com.bbpillow.haku.surface.chat.AppointmentStatus
@@ -123,6 +130,9 @@ import com.bbpillow.haku.surface.chat.ChatScreen
 import com.bbpillow.haku.surface.chat.ChatTutorial
 import com.bbpillow.haku.surface.chat.TutorialScreen
 import com.bbpillow.haku.surface.chat.ChatSessionState
+import com.bbpillow.haku.surface.chat.ChatTargets
+import com.bbpillow.haku.surface.chat.ChatTopicSummary
+import com.bbpillow.haku.surface.chat.RunningPcTask
 import com.bbpillow.haku.surface.chat.ChatSessionSummary
 import com.bbpillow.haku.surface.chat.toSession
 import com.bbpillow.haku.surface.chat.ChatTurn
@@ -177,6 +187,7 @@ import com.bbpillow.haku.page.PageAsk
 import com.bbpillow.haku.page.PageCitationTarget
 import com.bbpillow.haku.page.PageProperties
 import com.bbpillow.haku.surface.chat.ChatScopeOption
+import com.bbpillow.haku.surface.settings.PcLinkConnStatus
 import com.bbpillow.haku.thinking.ChatBackendInput
 import com.bbpillow.haku.thinking.ChatBackendKind
 import com.bbpillow.haku.thinking.ChatBackendOutput
@@ -284,7 +295,10 @@ fun MainShell(
   var proactiveOpenVersion by remember { mutableIntStateOf(0) }
   // "ถามเกี่ยวกับหน้านี้": the page the sheet is pinned to (null = the ordinary chat)
   var askPage by remember { mutableStateOf<PageAsk?>(null) }
+  // main-chat topics left behind, as they looked: a card waiting for a tap, a chart or a tool's source is not in the database
+  val parkedTopics = remember { mutableMapOf<Long, List<ChatTurn>>() }
   fun resetChat() {
+    parkedTopics.park(chatSession, chatTurns)
     chatTurns = emptyList()
     chatSession = ChatSessionState(System.currentTimeMillis())
   }
@@ -526,7 +540,8 @@ fun MainShell(
     meetingOpen = false
     mailOpen = false
     if (sessionId == ChatHistoryStore.MAIN_SESSION_ID) {
-      if (chatSession.id != sessionId || askPage != null) resetChat() // ChatTab fills it; an open main chat only adds what is new
+      // ChatTab opens the latest topic, the one the notification is about; a question being answered keeps its place
+      if (chatSession.id != sessionId || chatTurns.lastOrNull()?.let { it.answer == null } != true || askPage != null) resetChat()
       askPage = null
       graph.safeIo { agents.select(AgentStore.DIARY) }
       proactiveOpenVersion++
@@ -535,28 +550,30 @@ fun MainShell(
       return@LaunchedEffect
     }
     askPage = null
+    var readOnly = false
     val answers = graph.safeIo {
       agents.select(AgentStore.DIARY)
       // a chat of another folder reopens under that folder's own permissions (stays on DIARY when the folder is gone)
-      chatHistory.sessions().firstOrNull { it.id == sessionId }?.let { agents.select(it.folderId) }
+      chatHistory.sessions().firstOrNull { it.id == sessionId }?.let { agents.select(it.folderId); readOnly = it.folderId == AgentStore.WORK }
       chatHistory.answers(sessionId)
     }.orEmpty()
     chatTurns = answers.map { ChatTurn(it.question, it) }
-    chatSession = answers.toSession(sessionId).copy(lastAtMs = System.currentTimeMillis())
+    chatSession = answers.toSession(sessionId).copy(lastAtMs = System.currentTimeMillis(), readOnly = readOnly)
     proactiveOpenVersion++
     chatOpen = true
     // cleared last: clearing the key before the safeIo suspension cancelled this effect and the chat never opened (Fold5 19 Dec)
     graph.openChatSessionId.value = null
   }
   LaunchedEffect(Unit) { graph.bookedJobs.start() }
+  LaunchedEffect(Unit) { graph.pcTasks.keepLevel() }
   LaunchedEffect(Unit) { graph.bookedJobs.version.drop(1).collect { tasksVersion++ } } // a job is also a task on the to-do list
   // `@pc` results land in the chat that asked, live when it is the one on screen (they are already saved)
   LaunchedEffect(Unit) {
     graph.pcTasks.finished.collect { done ->
       snapshotFlow { chatTurns.lastOrNull()?.let { it.answer == null } != true }.first { it } // a question being answered keeps its place
       val shown = chatTurns.any { it.answer?.turnId == done.answer.turnId } // reopened from history meanwhile
-      if (chatSession.id != done.sessionId || shown) return@collect
-      chatTurns = chatTurns + ChatTurn("", done.answer)
+      if (chatSession.id != done.sessionId || chatSession.topicId != done.topicId || shown) return@collect
+      chatTurns = chatTurns + ChatTurn(done.answer.question, done.answer) // a question only when it was asked on the PC
       chatSession = chatSession.copy(lastAtMs = System.currentTimeMillis())
     }
   }
@@ -756,6 +773,7 @@ fun MainShell(
                   noteDraft.value = ""
                   openAttachment = null
                   resetChat()
+                  parkedTopics.clear()
                 },
                 contentPadding = TabPadding,
                 draft = noteDraft,
@@ -852,6 +870,7 @@ fun MainShell(
             onTurns = { chatTurns = it },
             session = chatSession,
             onSession = { chatSession = it },
+            parked = parkedTopics,
             chatStop = chatStop,
             onOpenDay = openDay,
             onOpenPage = { id ->
@@ -871,9 +890,9 @@ fun MainShell(
               }
             },
             onOpenLlmSettings = { llmFromChat = true; settingsPage.value = SettingsPage.LLM; settingsOpen = true },
-            onStoredMain = { stored ->
+            onStoredMain = { topicId, stored ->
               // never while an answer is being written, and only what is not on screen yet
-              if (chatSession.id == ChatHistoryStore.MAIN_SESSION_ID && chatTurns.lastOrNull()?.let { it.answer == null } != true) {
+              if (chatSession.id == ChatHistoryStore.MAIN_SESSION_ID && chatSession.topicId == topicId && chatTurns.lastOrNull()?.let { it.answer == null } != true) {
                 val (older, newer) = ChatHistoryStore.unseen(chatTurns.mapNotNull { it.answer?.turnId }.toSet(), stored)
                 if (older.isNotEmpty() || newer.isNotEmpty()) chatTurns = older.map { ChatTurn(it.question, it) } + chatTurns + newer.map { ChatTurn(it.question, it) }
               }
@@ -1892,13 +1911,14 @@ private fun ChatTab(
   onTurns: (List<ChatTurn>) -> Unit,
   session: ChatSessionState,
   onSession: (ChatSessionState) -> Unit,
+  parked: MutableMap<Long, List<ChatTurn>>,
   chatStop: ChatStop,
   onOpenDay: (String) -> Unit,
   onOpenPage: (String) -> Unit,
   onOpenAttachment: (PageCitationTarget.Attachment) -> Unit,
   onOpenLlmSettings: () -> Unit,
-  /** Saved turns of the main chat: the shell adds those not on screen. */
-  onStoredMain: (List<ChatAnswerOutput>) -> Unit,
+  /** Saved turns of this topic of the main chat: the shell adds those not on screen, if it is still the open one. */
+  onStoredMain: (Long, List<ChatAnswerOutput>) -> Unit,
   onOpenPcTasks: () -> Unit,
   onOpenTalk: () -> Unit,
   contextLabel: String,
@@ -1924,14 +1944,17 @@ private fun ChatTab(
   // fail closed: until the selected folder is known (or if reading it failed) no question may reach the diary
   val allowDiary = foldersLoaded && folder?.let(AgentTools::allowsDiary) == true
   val isMain = pinnedPage == null && session.id == ChatHistoryStore.MAIN_SESSION_ID
-  /** "เรื่องใหม่". The main chat keeps its messages on screen and only empties what the model (and the PC) remember. */
+  /** The main chat's saved topics; [turns] holds only the open one. */
+  var topics by remember { mutableStateOf(emptyList<ChatTopicSummary>()) }
+  /** "เรื่องใหม่". In the main chat the topic so far folds away and the model (and the PC) start empty. */
   val startNewChat = {
     replyingTo = null
     val now = System.currentTimeMillis()
     if (pinnedPage == null && folderId == AgentStore.DIARY && session.id == ChatHistoryStore.MAIN_SESSION_ID) {
-      graph.pcTasks.forgetThread(session.id)
       graph.pcTasks.threads.topicSinceMs = now
-      onSession(session.newTopic(turns.size, now))
+      parked.park(session, turns)
+      onTurns(emptyList())
+      onSession(session.newTopic(now))
     } else {
       onTurns(emptyList())
       onSession(ChatSessionState(now))
@@ -2004,7 +2027,7 @@ private fun ChatTab(
   val answering = turns.lastOrNull()?.let { it.answer == null } == true
   val mainVersion by graph.mainChatVersion.collectAsState()
   var mainRestored by remember { mutableStateOf(false) }
-  LaunchedEffect(foldersLoaded, folderId, session.id, turns.isEmpty(), pinnedPage, mainVersion, answering) {
+  LaunchedEffect(foldersLoaded, folderId, session.id, session.topicId, turns.isEmpty(), pinnedPage, mainVersion, answering) {
     if (pinnedPage != null || !foldersLoaded || answering) return@LaunchedEffect
     val main = session.id == ChatHistoryStore.MAIN_SESSION_ID
     val now = System.currentTimeMillis()
@@ -2016,18 +2039,22 @@ private fun ChatTab(
       if (turns.isEmpty()) onSession(ChatSessionState(ChatHistoryStore.MAIN_SESSION_ID))
       return@LaunchedEffect
     }
-    val opening = turns.isEmpty()
-    val since = maxOf(now - ChatSessionState.IDLE_NEW_CHAT_MS, graph.pcTasks.threads.topicSinceMs)
-    val (stored, recent) = graph.safeIo {
-      chatHistory.answers(session.id) to if (opening) chatHistory.answers(session.id, since) else emptyList()
+    val opening = turns.isEmpty() && session.topicId == 0L
+    val since = graph.pcTasks.threads.topicSinceMs
+    val (all, open, stored) = graph.safeIo {
+      val all = chatHistory.topics(session.id)
+      // the topic to come back to: still warm, or somebody else (Haku, the PC, a booked job) spoke last in it
+      val last = all.lastOrNull()?.takeIf { it.lastAtMs > since && (now - it.lastAtMs < ChatSessionState.IDLE_NEW_CHAT_MS || it.hakuFirst && it.turns == 1 || it.lastSource == ChatAnswerSource.PC || it.lastSource == ChatAnswerSource.CHAT_AI) }
+      val open = if (opening) last?.id else session.topicId
+      Triple(all, open, open?.let { chatHistory.answers(session.id, topicId = it) }.orEmpty())
     } ?: return@LaunchedEffect
-    onStoredMain(stored) // right before the session: no suspension between the two
-    if (!opening || stored.isEmpty()) {
-      mainRestored = true
-      return@LaunchedEffect
+    topics = all
+    val shown = if (!opening) session else if (open == null) session.newTopic(now) else stored.toSession(session.id).copy(lastAtMs = now, topicId = open)
+    if (opening) {
+      onSession(shown)
+      parked.remove(shown.topicId)?.let(onTurns)
     }
-    if (recent.none { it.question.isNotBlank() || it.source == ChatAnswerSource.PC }) graph.pcTasks.forgetThread(session.id) // quiet for a while: `@pc` starts fresh too
-    onSession(recent.toSession(session.id).copy(lastAtMs = now, topicStart = stored.size - recent.size))
+    onStoredMain(shown.topicId, stored) // right after the session: no suspension between the two
     mainRestored = true
   }
   var savedChats by remember { mutableStateOf(emptyList<ChatSessionSummary>()) }
@@ -2047,13 +2074,42 @@ private fun ChatTab(
   LaunchedEffect(folderId, foldersLoaded, turns.isEmpty(), historyOpen) {
     if (!foldersLoaded) return@LaunchedEffect
     val activeFolderId = folderId
-    savedChats = graph.safeIo { chatHistory.purge(System.currentTimeMillis()); chatHistory.sessions(activeFolderId) } ?: emptyList()
+    savedChats = graph.safeIo {
+      if (chatHistory.purge(System.currentTimeMillis()) > 0) graph.pcTasks.syncSoon()
+      savedChats(activeFolderId)
+    } ?: emptyList()
+  }
+  val openTopic: (Long) -> Unit = { id ->
+    if (answering) {
+      // ponytail: one answer at a time, tied to the topic on screen; let it run in its own topic if waiting annoys
+      Toast.makeText(context, "Haku กำลังตอบอยู่ รอสักครู่หรือกดหยุดก่อน", Toast.LENGTH_SHORT).show()
+    } else if (id != session.topicId || turns.isEmpty()) {
+      val from = session
+      scope.launch {
+        val answers = graph.safeIo { chatHistory.answers(ChatHistoryStore.MAIN_SESSION_ID, topicId = id) } ?: return@launch
+        // moved on meanwhile (new topic, another folder), or asked something here: that wins over this tap
+        if (latestSession.id != from.id || latestSession.topicId != from.topicId || latestTurns.lastOrNull()?.let { it.answer == null } == true || answers.isEmpty()) return@launch
+        replyingTo = null
+        parked.park(latestSession, latestTurns)
+        val kept = parked.remove(id).orEmpty()
+        val (older, newer) = ChatHistoryStore.unseen(kept.mapNotNull { it.answer?.turnId }.toSet(), answers)
+        onTurns(older.map { ChatTurn(it.question, it) } + kept + newer.map { ChatTurn(it.question, it) })
+        onSession(answers.toSession(ChatHistoryStore.MAIN_SESSION_ID).copy(lastAtMs = System.currentTimeMillis(), topicId = id))
+      }
+    }
+  }
+  val backToMain = {
+    replyingTo = null
+    onTurns(emptyList())
+    onSession(ChatSessionState(ChatHistoryStore.MAIN_SESSION_ID))
+    historyOpen = false
   }
   val openChat: (Long) -> Unit = { id ->
-    scope.launch {
+    if (id == ChatHistoryStore.MAIN_SESSION_ID) backToMain()
+    else scope.launch {
       val answers = graph.safeIo { chatHistory.answers(id) } ?: return@launch
       onTurns(answers.map { ChatTurn(it.question, it) })
-      onSession(answers.toSession(id).copy(lastAtMs = System.currentTimeMillis()))
+      onSession(answers.toSession(id).copy(lastAtMs = System.currentTimeMillis(), readOnly = savedChats.any { it.id == id && it.folderId == AgentStore.WORK }))
       historyOpen = false
     }
   }
@@ -2144,8 +2200,9 @@ private fun ChatTab(
       onDelete = { id ->
         scope.launch {
           val activeFolderId = folderId
-          savedChats = graph.safeIo { chatHistory.delete(id); chatHistory.sessions(activeFolderId) } ?: savedChats
-          graph.pcTasks.forgetThread(id, chatDeleted = true)
+          savedChats = graph.safeIo { chatHistory.delete(id); savedChats(activeFolderId) } ?: savedChats
+          graph.pcTasks.forgetDeleted(id)
+          if (id == ChatHistoryStore.MAIN_SESSION_ID) { topics = emptyList(); parked.clear() }
           if (session.id == id) { // the chat on screen was just deleted: its text must not stay up
             replyingTo = null
             onTurns(emptyList())
@@ -2157,7 +2214,7 @@ private fun ChatTab(
         scope.launch {
           val pinned = savedChats.firstOrNull { it.id == id }?.pinned ?: return@launch
           val activeFolderId = folderId
-          savedChats = graph.safeIo { chatHistory.setPinned(id, !pinned); chatHistory.sessions(activeFolderId) } ?: savedChats
+          savedChats = graph.safeIo { chatHistory.setPinned(id, !pinned); savedChats(activeFolderId) } ?: savedChats
         }
       },
       contentPadding = FullScreenPadding,
@@ -2165,8 +2222,10 @@ private fun ChatTab(
     return
   }
   // here and not in the shell: past this line the chat itself is on screen, not its history or a page over the sheet
-  DisposableEffect(lifecycle, session.id) {
+  DisposableEffect(lifecycle, session.id, session.topicId) {
     fun update() {
+      graph.pcTasks.visibleThread = session.threadKey
+      graph.pcTasks.visibleChat = (session.id to session.topicId).takeIf { pinnedPage == null }
       graph.pcTasks.visibleSessionId = session.id.takeIf { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
     }
     val observer = LifecycleEventObserver { _, _ -> update() }
@@ -2179,7 +2238,12 @@ private fun ChatTab(
   }
   /** One question and its answer; [answerOf] gets the fitted session and where to show progress and partial text. */
   fun submit(q: String, answerOf: suspend (ChatSessionState, (String) -> Unit, (String) -> Unit) -> ChatAnswerOutput?) {
+      if (session.readOnly) return // an old work chat: the screen has no input, this stops every other way in
       val activeFolderId = folderId
+      // asked before the topics were read: a topic of its own, never the nameless old one
+      val current = if (isMain && session.topicId == 0L && latestTurns.isEmpty()) session.newTopic(System.currentTimeMillis()).also(onSession) else session
+      graph.pcTasks.visibleThread = current.threadKey // now, not after recomposition: `@pc` reads it within this question
+      graph.pcTasks.visibleChat = (current.id to current.topicId).takeIf { pinnedPage == null }
       val asked = latestTurns + ChatTurn(q, null)
       onTurns(asked)
       chatStop.reset()
@@ -2187,7 +2251,7 @@ private fun ChatTab(
       // text. A smaller list means the screen has not caught up with `asked` yet (a rule answer can arrive within a frame).
       fun show(turn: ChatTurn) = onTurns((if (latestTurns.size == asked.size) latestTurns else asked).dropLast(1) + turn)
       scope.launch {
-        val fitted = if (ChatHelp.query(q) != null || AiJobRules.isRunNow(q)) session else compactChat(graph, session, contextTokens) // help never loads a model
+        val fitted = if (ChatHelp.query(q) != null || AiJobRules.isRunNow(q)) current else compactChat(graph, current, contextTokens) // help never loads a model
         val answer = answerOf(
           fitted,
           { if (!chatStop.discarded) show(ChatTurn(q, null, progress = it)) },
@@ -2196,15 +2260,16 @@ private fun ChatTab(
         if (chatStop.discarded) return@launch // forget-everything ran meanwhile: this answer must not bring the chat back
         val at = System.currentTimeMillis()
         // a page-pinned chat is thrown away on close; saved, it would come back as "ต่อเรื่องเมื่อกี้" without its page
-        val turnId = if (pinnedPage == null) graph.safeIo { chatHistory.append(fitted.id, at, answer, activeFolderId) } else null
+        val turnId = if (pinnedPage == null) graph.safeIo { chatHistory.append(fitted.id, at, answer, activeFolderId, fitted.topicId) } else null
         onSession(fitted.after(answer).copy(lastAtMs = at))
         show(ChatTurn(q, answer.copy(turnId = turnId?.takeIf { it > 0 })))
       }
   }
   // before the folder is known the share would open a chat of its own instead of landing in the main one
   val chatReady = pinnedPage != null || (foldersLoaded && (folderId != AgentStore.DIARY || (isMain && mainRestored) || (!isMain && turns.isNotEmpty())))
-  LaunchedEffect(sharedIn, turns.lastOrNull()?.answer, chatReady) {
+  LaunchedEffect(sharedIn, turns.lastOrNull()?.answer, chatReady, session.readOnly) {
     val s = sharedIn ?: return@LaunchedEffect
+    if (session.readOnly) { backToMain(); return@LaunchedEffect }
     if (!chatReady) return@LaunchedEffect
     if (turns.lastOrNull()?.let { it.answer == null } == true) return@LaunchedEffect // a question is being answered: after it
     graph.sharedIn.value = null
@@ -2215,7 +2280,7 @@ private fun ChatTab(
   var bookedJobs by remember { mutableStateOf<BookedJobsView?>(null) }
   var booking by remember { mutableStateOf<Pair<String, AiJobSuggestion?>?>(null) } // the text to start from, and its suggestion
   val showJobs = pinnedPage == null && allowDiary && (turns.isEmpty() || isMain)
-  val offerJobs = turns.isEmpty() || turns.last().question.isBlank()
+  val offerJobs = turns.isEmpty() || turns.last().let { it.question.isBlank() && !ChatTargets.isOutside(it.answer) }
   LaunchedEffect(jobsVersion, showJobs, booking) { if (showJobs || booking != null) bookedJobs = graph.bookedJobs.load() }
   booking?.let { (prompt, from) ->
     BookJobDialog(
@@ -2240,6 +2305,36 @@ private fun ChatTab(
       }
     }
   }
+  val pcState by graph.a2aTasks.state.collectAsState()
+  val pcTopics by graph.pcTasks.topics.collectAsState()
+  val pcOnline = graph.pcConnect.state.collectAsState().value.status == PcLinkConnStatus.CONNECTED
+  val pcFiles by graph.pcTasks.draftFiles.collectAsState()
+  val pcFilePrep = remember { PcFilePrep(context.applicationContext, OfficeTextExtractors.defaults(listOf(PdfTextExtractor(context.applicationContext)))) }
+  var readingFile by remember { mutableStateOf(false) }
+  val pickPcFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    if (uris.isEmpty()) return@rememberLauncherForActivityResult
+    scope.launch {
+      readingFile = true
+      try {
+        for (uri in uris) {
+          val problem = when (val r = withContext(Dispatchers.IO) { pcFilePrep.prepare(uri) }) {
+            is PcFilePrepResult.Ready -> graph.pcTasks.addDraftFile(r.file)
+            is PcFilePrepResult.Failed -> r.message
+          }
+          if (problem != null) Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
+        }
+      } finally {
+        readingFile = false
+      }
+    }
+  }
+  /** "#A3F91C": the same number the PC shows for this topic. */
+  val pcSectionLabel by produceState<String?>(null, session.id, session.topicId, mainVersion, proposals) {
+    value = if (pinnedPage != null) null else graph.safeIo { chatHistory.pcSection(session.id, session.topicId) }?.let { A2aTaskRules.sectionLabel(it.sectionId) }
+  }
+  val pcRunning = pcState.tasks.filter { it.state.isActive }.map {
+    RunningPcTask(it.taskId, it.title, if (pcOnline) pcTaskStatus(it.state) else "คอมไม่ได้ต่ออยู่ ยังไม่รู้สถานะล่าสุด", pcTopics[it.taskId], it.taskId in pcState.stoppingTaskIds)
+  }
   ChatScreen(
     turns,
     pcPrompt = if (pinnedPage == null) rememberPcChatPrompt(graph, activity) else null,
@@ -2251,7 +2346,7 @@ private fun ChatTab(
           if (offerJobs) view.suggestions else emptyList(), view.jobs, System.currentTimeMillis(),
           onBook = { booking = it?.prompt.orEmpty() to it },
           onSnooze = { scope.launch { graph.bookedJobs.snooze(it) } },
-          onCancel = { scope.launch { graph.bookedJobs.cancel(it) } },
+          onCancel = { scope.launch { if (!graph.bookedJobs.cancel(it)) Toast.makeText(context, STOP_FAILED, Toast.LENGTH_LONG).show() } },
         )
       }
     },
@@ -2269,7 +2364,8 @@ private fun ChatTab(
       submit(q) { fitted, progress, partial ->
         val help = ChatHelp.query(q)
         if (help != null) ChatAnswerOutput(q, ChatHelp.asText(ChatHelp.find(help)), emptyList(), ChatAnswerSource.MODEL)
-        else if (pinnedPage == null && chosen.isNotEmpty()) askCategories(graph, q, chosen, contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, projectId = activeFolder?.takeIf { folderScope(it) == chosen }?.id, onPartial = partial)
+        // a command the user typed wins over a category left picked
+        else if (pinnedPage == null && chosen.isNotEmpty() && MentionParser.parse(q, mentionSkills) == null) askCategories(graph, q, chosen, contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, projectId = activeFolder?.takeIf { folderScope(it) == chosen }?.id, onPartial = partial)
         // no chip: a question the notes clearly hold goes to all note pages, not to the diary or general knowledge (E2E 18 Dec)
         else if (pinnedPage == null && folderScope(activeFolder).isEmpty() && replyTurnId == null && graph.safeIo { categoryAsk.notesFirst(q) } == true) askCategories(graph, q, setOf(CategoryAsk.ALL_PAGES), contextTokens, chatStop, activeFolder?.agent?.instructions.orEmpty(), activeFolder, onPartial = partial)
         else {
@@ -2300,10 +2396,32 @@ private fun ChatTab(
     onOpenHistory = { historyOpen = true },
     onOpenDay = onOpenDay,
     showTargets = isMain && allowDiary,
+    topics = if (isMain) topics else emptyList(),
+    openTopicId = session.topicId.takeIf { isMain },
+    topicDateLabel = { at -> topicWhen(at + graph.tzOffsetMinutes * 60_000L, System.currentTimeMillis() + graph.tzOffsetMinutes * 60_000L) },
+    onOpenTopic = openTopic,
+    onDeleteTopic = { id ->
+      scope.launch {
+        topics = graph.safeIo { chatHistory.deleteTopic(ChatHistoryStore.MAIN_SESSION_ID, id); chatHistory.topics(ChatHistoryStore.MAIN_SESSION_ID) } ?: return@launch
+        graph.pcTasks.forgetDeleted(ChatHistoryStore.MAIN_SESSION_ID, id)
+        parked.remove(id)
+        if (latestSession.id == ChatHistoryStore.MAIN_SESSION_ID && latestSession.topicId == id) latestStartNewChat()
+      }
+    },
+    runningTasks = if (pinnedPage == null) pcRunning else emptyList(),
+    onStopTask = { id -> scope.launch { if (!graph.bookedJobs.stopPcTask(id)) Toast.makeText(context, STOP_FAILED, Toast.LENGTH_LONG).show() } },
+    readOnly = session.readOnly,
+    onBackToMain = if (pinnedPage == null && folderId == AgentStore.DIARY && !isMain) backToMain else null,
     onOpenPcTasks = onOpenPcTasks,
+    pcFiles = pcFiles.map { ChatFileChip(it.name, it.note) },
+    readingFile = readingFile,
+    onPickFile = {
+      if (graph.pcConnect.state.value.pairedDesktopName == null) Toast.makeText(context, "ยังไม่ได้เชื่อมคอม เปิดตั้งค่า → เชื่อมคอม ก่อนส่งไฟล์", Toast.LENGTH_LONG).show()
+      else pickPcFile.launch(arrayOf("*/*"))
+    },
+    onRemoveFile = graph.pcTasks::removeDraftFile,
+    pcSectionLabel = pcSectionLabel,
     onOpenTalk = onOpenTalk,
-    newTopicLabel = if (pinnedPage == null && folderId == AgentStore.DIARY && !isMain) "กลับแชทหลัก" else "เรื่องใหม่",
-    topicStart = session.topicStart?.takeIf { isMain },
     onOpenLlmSettings = onOpenLlmSettings,
     onAddAppointment = { index ->
       val turn = turns.getOrNull(index) ?: return@ChatScreen
@@ -2321,7 +2439,7 @@ private fun ChatTab(
     },
     actions = proposals.associateBy { it.id },
     onConfirmAction = { id ->
-      val cardSessionId = session.id // the user may open another chat while the PC answers
+      val card = session // the user may open another chat or topic while the PC answers
       scope.launch {
         // read live, and true only after a real prompt: a card this screen does not know must not count as scanned
         val needsScan = graph.actionGate.proposals.value.firstOrNull { it.id == id }?.level == PermissionLevel.BIOMETRIC
@@ -2329,28 +2447,41 @@ private fun ChatTab(
         if (needsScan && !scanned) return@launch // the card stays, the user can try again
         val record = graph.confirmAction(id, biometricPassed = scanned) ?: return@launch
         if (record.status != ActionStatus.DONE) return@launch
-        if (record.request.action == PcTaskArgs.ACTION) graph.pcTasks.follow(record, cardSessionId)
         // re-read each time: the summary takes seconds and a question asked meanwhile must be kept
         fun update(change: (ChatAnswerOutput) -> ChatAnswerOutput) {
-          val i = latestTurns.indexOfFirst { it.answer?.actionId == id }.takeIf { it >= 0 } ?: return
-          val turn = latestTurns[i]
-          onTurns(latestTurns.toMutableList().also { it[i] = turn.copy(answer = turn.answer?.let(change)) })
+          fun List<ChatTurn>.changed() = map { t -> if (t.answer?.actionId == id) t.copy(answer = t.answer?.let(change)) else t }
+          val turn = latestTurns.firstOrNull { it.answer?.actionId == id }
+          // the user may have opened another topic meanwhile: the result still belongs to this one
+          if (turn != null) onTurns(latestTurns.changed()) else parked[card.topicId]?.let { parked[card.topicId] = it.changed() }
+        }
+        /** Shows the result and keeps it: the saved turn only says "ดูรายละเอียดในการ์ด". */
+        suspend fun finish(change: (ChatAnswerOutput) -> ChatAnswerOutput) {
+          val before = (latestTurns + parked[card.topicId].orEmpty()).firstNotNullOfOrNull { t -> t.answer?.takeIf { it.actionId == id } }
+          update(change)
+          val turnId = before?.turnId ?: return
+          graph.safeIo { chatHistory.setAnswerText(turnId, change(before).text) }
+        }
+        if (record.request.action == PcTaskArgs.ACTION) {
+          graph.pcTasks.follow(record, card.id, card.topicId)
+          // only the saved copy: on screen the card says it, after a restart there is no card
+          (latestTurns + parked[card.topicId].orEmpty()).firstNotNullOfOrNull { t -> t.answer?.takeIf { it.actionId == id }?.turnId }
+            ?.let { turnId -> graph.safeIo { chatHistory.setAnswerText(turnId, record.message.orEmpty()) } }
         }
         if (record.request.action == ScriptRunOutput.ACTION) {
           when (val out = ScriptRunOutput.decode(record.message.orEmpty())) {
-            is ScriptRunOutput.Chart -> update { it.copy(text = chartAsText(out), chart = out, actionId = null) }
-            is ScriptRunOutput.Text -> update { it.copy(text = out.text, actionId = null) }
+            is ScriptRunOutput.Chart -> finish { it.copy(text = chartAsText(out), chart = out, actionId = null) }
+            is ScriptRunOutput.Text -> finish { it.copy(text = out.text, actionId = null) }
             is ScriptRunOutput.Error -> Unit // the card shows it
           }
           graph.actionGate.dismiss(id) // the answer holds the result; the card's copy is a raw envelope
         }
-        if (record.request.action in SHOWN_IN_BUBBLE) update { it.copy(text = record.message.orEmpty()) }
+        if (record.request.action in SHOWN_IN_BUBBLE) finish { it.copy(text = record.message.orEmpty()) }
         if (record.request.action != SkillActions.MCP_ACTION) return@launch
-        val question = latestTurns.firstOrNull { it.answer?.actionId == id }?.answer?.question ?: return@launch
+        val question = (latestTurns + parked[card.topicId].orEmpty()).firstOrNull { it.answer?.actionId == id }?.answer?.question ?: return@launch
         update { it.copy(text = "กำลังสรุปผล…", toolSource = null) }
         val text = summarizeMcpResult(graph, question, record)
         val source = graph.toolSourceAfterRun(record)
-        update { it.copy(text = text, toolSource = source) }
+        finish { it.copy(text = text, toolSource = source) }
       }
     },
     onDismissAction = { id -> graph.actionGate.dismiss(id) },
@@ -2393,7 +2524,7 @@ private fun ChatTab(
         scope.launch { graph.safeIo { agents.select(id) } }
       }
     },
-    onImportFolder = { pickAgent.launch(arrayOf("text/*", "application/octet-stream")) },
+    onImportFolder = if (pinnedPage == null) { { pickAgent.launch(arrayOf("text/*", "application/octet-stream")) } } else null,
     onExportFolder = folder?.let { current ->
       {
         exportingFolder = current
@@ -2409,8 +2540,9 @@ private fun ChatTab(
           chatHistory.deleteFolder(id)
           val remaining = agents.all()
           val nextId = agents.selectedId()
-          Triple(remaining, nextId, chatHistory.sessions(nextId))
+          Triple(remaining, nextId, savedChats(nextId))
         } ?: return@launch
+        graph.pcTasks.syncSoon()
         folders = all
         folderId = selected
         askScope = folderScope(all.firstOrNull { it.id == selected })
@@ -2425,6 +2557,30 @@ private fun ChatTab(
     onBack = onBack,
   )
 }
+
+private const val STOP_FAILED = "ยังหยุดงานบนคอมไม่ได้ ตรวจว่าคอมเปิด Haku Desktop อยู่ แล้วกดหยุดอีกครั้ง"
+
+private fun pcTaskStatus(state: A2aTaskState): String = when (state) {
+  A2aTaskState.QUEUED -> "รอคิวบนคอม"
+  A2aTaskState.WAITING_APPROVAL -> "คอมรอคุณอนุญาต"
+  A2aTaskState.WAITING_ANSWER -> "คอมรอคำตอบจากคุณ"
+  else -> "คอมกำลังทำ"
+}
+
+/** "14:05" today, else "ศ. 25 ธ.ค."; both times already in local ms. */
+private fun topicWhen(atLocalMs: Long, nowLocalMs: Long): String {
+  val day = MemoryFormat.dayOf(atLocalMs)
+  return if (day == MemoryFormat.dayOf(nowLocalMs)) MemoryFormat.formatUtc(atLocalMs).substring(11, 16) else ThaiDateFormat.shortDate(day)
+}
+
+private fun MutableMap<Long, List<ChatTurn>>.park(session: ChatSessionState, turns: List<ChatTurn>) {
+  if (session.id == ChatHistoryStore.MAIN_SESSION_ID && turns.isNotEmpty() && turns.last().answer != null) this[session.topicId] = turns
+}
+
+/** The chats "แชทก่อนหน้า" lists. Those of the removed work folder show with the diary's, to read only. */
+private fun AppGraph.Data.savedChats(folderId: String): List<ChatSessionSummary> =
+  if (folderId != AgentStore.DIARY) chatHistory.sessions(folderId)
+  else (chatHistory.sessions(AgentStore.DIARY) + chatHistory.sessions(AgentStore.WORK)).sortedByDescending { it.lastAtMs }
 
 /** P4.1 BIOMETRIC cards. No screen lock on the phone = not passed, the action stays on its card. */
 private suspend fun askBiometric(activity: FragmentActivity): Boolean {
@@ -2731,7 +2887,7 @@ internal suspend fun runDirect(graph: AppGraph, question: String, skill: SkillRe
     val prompt = arguments.getValue(PcTaskArgs.KEY_PROMPT)
     val desktop = graph.pcConnect.state.value.pairedDesktopName ?: return answer("ยังไม่ได้เชื่อมคอม เปิดตั้งค่า → เชื่อมคอม แล้วสั่งใหม่ได้เลย")
     if (prompt.isBlank()) return answer("พิมพ์งานที่จะให้คอมทำต่อท้าย @${skill.name} เช่น @${skill.name} ร่างอีเมลขอเลื่อนประชุม")
-    SkillCall.Propose(PcTaskArgs.toRequest(prompt, desktop, java.util.UUID.randomUUID().toString(), continueTaskId = graph.pcTasks.visibleSessionId?.let(graph.pcTasks.threads::taskIdFor)))
+    SkillCall.Propose(graph.pcTasks.request(prompt, desktop))
   } else {
     SkillActions.prepare(skill, arguments, System.currentTimeMillis(), graph.tzOffsetMinutes)
   }

@@ -1,6 +1,7 @@
 package com.bbpillow.haku.platform.network
 
 import android.util.Log
+import com.bbpillow.haku.action.PcTaskFollow
 import com.bbpillow.haku.network.external.A2aApprovalDecision
 import com.bbpillow.haku.network.external.A2aApprovalDetailRecord
 import com.bbpillow.haku.network.external.A2aPageAttachmentOutput
@@ -405,6 +406,8 @@ class A2aTaskController internal constructor(
       }
       is A2aTaskRpcOutput.Error -> {
         log("task.status error taskId=$taskId code=${decoded.error.code}")
+        // Haku Desktop restarted: it will never know this task again. An end, not an error to show on whatever card is up.
+        if (decoded.error.code == PcTaskFollow.UNKNOWN_CODE) return@withContext PcTaskFollow.unknownToPc(taskId)
         _state.update { it.copy(error = decoded.error.message.ifBlank { mapRpcErrorCode(decoded.error.code) }) }
         null
       }
@@ -1001,6 +1004,14 @@ class A2aTaskController internal constructor(
     combined.putAll(pinnedResults)
     combined.putAll(storeResults)
     return combined
+  }
+
+  /** One request that does not touch the task list (sections, files). Null = no usable answer from the PC. */
+  suspend fun call(request: String): A2aTaskRpcOutput? = withContext(mainDispatcher) {
+    val opGen = generation.get()
+    val rpc = sendWithSessionRetry(request.toByteArray(Charsets.UTF_8))
+    if (generation.get() != opGen || rpc !is PcLinkTaskRpcResult.Ok) return@withContext null
+    A2aTaskJson.decodeResponse(String(rpc.bodyUtf8, Charsets.UTF_8))
   }
 
   private suspend fun sendWithSessionRetry(payloadUtf8: ByteArray): PcLinkTaskRpcResult {

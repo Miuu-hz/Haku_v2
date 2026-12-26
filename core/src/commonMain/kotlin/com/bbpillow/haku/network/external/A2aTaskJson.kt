@@ -1,13 +1,14 @@
 package com.bbpillow.haku.network.external
 
+import okio.ByteString.Companion.toByteString
+
 /**
  * Pure-Kotlin wire JSON codec for A2A phone-to-PC RPC envelopes (`task.start`, `task.status`,
- * `task.result`, `task.stop`, `workspace.info`, `approval.get`, `approval.respond`) and strict
- * fail-closed response decoding.
+ * `task.result`, `task.stop`, `workspace.info`, `approval.get`, `approval.respond`, `section.sync`,
+ * `section.forget`, `file.begin`, `file.chunk`) and strict fail-closed response decoding.
  */
 object A2aTaskJson {
   private const val MAX_DEPTH = 32
-  private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
 
   fun encodeStartRequest(input: A2aTaskStartInput): String = buildString {
     val cleanProject = input.project.trim().ifEmpty { A2aTaskLimits.DEFAULT_PROJECT }
@@ -19,6 +20,16 @@ object A2aTaskJson {
     append(",\"mode\":").append(ExternalJson.quote(input.mode.wire))
     append(",\"prompt\":").append(ExternalJson.quote(cleanPrompt))
     input.continueTaskId?.let { append(",\"continueTaskId\":").append(ExternalJson.quote(it)) }
+    input.sectionId?.let { append(",\"sectionId\":").append(ExternalJson.quote(it)) }
+    if (input.files.isNotEmpty()) {
+      append(",\"files\":[")
+      input.files.forEachIndexed { idx, file ->
+        if (idx > 0) append(',')
+        append("{\"fileId\":").append(ExternalJson.quote(file.fileId))
+        append(",\"name\":").append(ExternalJson.quote(file.name)).append('}')
+      }
+      append(']')
+    }
     val att = input.attachment
     if (att != null) {
       append(",\"attachment\":{")
@@ -76,7 +87,7 @@ object A2aTaskJson {
     decision: A2aApprovalDecision,
     diffSha256: String,
   ): String = buildString {
-    require(SHA256_HEX_REGEX.matches(diffSha256)) { "diffSha256 must be 64 lowercase hex chars" }
+    require(A2aTaskRules.isSha256Hex(diffSha256)) { "diffSha256 must be 64 lowercase hex chars" }
     append("{\"v\":").append(A2aTaskLimits.PROTOCOL_VERSION)
     append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_APPROVAL_RESPOND))
     append(",\"taskId\":").append(ExternalJson.quote(taskId))
@@ -110,6 +121,82 @@ object A2aTaskJson {
     append(",\"questionId\":").append(ExternalJson.quote(questionId))
     if (choiceIndex != null) append(",\"choiceIndex\":").append(choiceIndex)
     if (text != null) append(",\"text\":").append(ExternalJson.quote(text))
+    append('}')
+  }
+
+  fun encodeSectionSyncRequest(sections: List<PcSectionCursor>): String = buildString {
+    require(sections.size <= A2aTaskLimits.MAX_SECTIONS) {
+      "sections size must be <= ${A2aTaskLimits.MAX_SECTIONS}"
+    }
+    append("{\"v\":").append(A2aTaskLimits.PROTOCOL_VERSION)
+    append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_SECTION_SYNC))
+    append(",\"sections\":[")
+    sections.forEachIndexed { idx, section ->
+      require(A2aTaskRules.isHex32(section.sectionId)) { "sectionId must be 32 lowercase hex chars" }
+      require(section.afterSeq >= 0L) { "afterSeq must be >= 0" }
+      if (idx > 0) append(',')
+      append("{\"sectionId\":").append(ExternalJson.quote(section.sectionId))
+      append(",\"afterSeq\":").append(section.afterSeq).append('}')
+    }
+    append("]}")
+  }
+
+  fun encodeSectionForgetRequest(sectionIds: List<String>): String = buildString {
+    require(sectionIds.size in 1..A2aTaskLimits.MAX_SECTIONS) {
+      "sectionIds size must be 1..${A2aTaskLimits.MAX_SECTIONS}"
+    }
+    append("{\"v\":").append(A2aTaskLimits.PROTOCOL_VERSION)
+    append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_SECTION_FORGET))
+    append(",\"sectionIds\":[")
+    sectionIds.forEachIndexed { idx, id ->
+      require(A2aTaskRules.isHex32(id)) { "sectionId must be 32 lowercase hex chars" }
+      if (idx > 0) append(',')
+      append(ExternalJson.quote(id))
+    }
+    append("]}")
+  }
+
+  fun encodeFileBeginRequest(
+    fileId: String,
+    sectionId: String,
+    kind: PcFileKind,
+    gzip: Boolean,
+    wireBytes: Int,
+  ): String = buildString {
+    require(A2aTaskRules.isSha256Hex(fileId)) { "fileId must be 64 lowercase hex chars" }
+    require(A2aTaskRules.isHex32(sectionId)) { "sectionId must be 32 lowercase hex chars" }
+    require(wireBytes > 0) { "wireBytes must be > 0" }
+    append("{\"v\":").append(A2aTaskLimits.PROTOCOL_VERSION)
+    append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_FILE_BEGIN))
+    append(",\"fileId\":").append(ExternalJson.quote(fileId))
+    append(",\"sectionId\":").append(ExternalJson.quote(sectionId))
+    append(",\"kind\":").append(ExternalJson.quote(kind.wire))
+    append(",\"encoding\":").append(ExternalJson.quote(if (gzip) "gzip" else "none"))
+    append(",\"wireBytes\":").append(wireBytes)
+    append('}')
+  }
+
+  fun encodeFileBeginRequest(sectionId: String, file: PcFilePayload): String =
+    encodeFileBeginRequest(file.fileId, sectionId, file.kind, file.gzip, file.bytes.size)
+
+  fun encodeFileChunkRequest(
+    fileId: String,
+    offset: Int,
+    bytes: ByteArray,
+    byteOffset: Int = 0,
+    byteCount: Int = bytes.size - byteOffset,
+  ): String = buildString {
+    require(A2aTaskRules.isSha256Hex(fileId)) { "fileId must be 64 lowercase hex chars" }
+    require(offset >= 0) { "offset must be >= 0" }
+    require(byteOffset >= 0 && byteCount in 1..A2aTaskLimits.FILE_CHUNK_BYTES && byteOffset + byteCount <= bytes.size) {
+      "chunk slice must be 1..${A2aTaskLimits.FILE_CHUNK_BYTES} bytes within array bounds"
+    }
+    val data = bytes.toByteString(offset = byteOffset, byteCount = byteCount).base64()
+    append("{\"v\":").append(A2aTaskLimits.PROTOCOL_VERSION)
+    append(",\"op\":").append(ExternalJson.quote(A2aTaskLimits.OP_FILE_CHUNK))
+    append(",\"fileId\":").append(ExternalJson.quote(fileId))
+    append(",\"offset\":").append(offset)
+    append(",\"data\":").append(ExternalJson.quote(data))
     append('}')
   }
 
@@ -150,9 +237,12 @@ object A2aTaskJson {
     val hasResultText = root.containsKey("resultText")
     val hasWorkspace = root.containsKey("workspace")
     val hasApproval = root.containsKey("approval")
+    val hasSections = root.containsKey("sections")
+    val hasForgotten = root.containsKey("forgotten")
+    val hasFile = root.containsKey("file")
 
     if (root.containsKey("question")) {
-      if (!hasTask || hasTasks || hasResultText || hasWorkspace || hasApproval) return null
+      if (!hasTask || hasTasks || hasResultText || hasWorkspace || hasApproval || hasSections || hasForgotten || hasFile) return null
       @Suppress("UNCHECKED_CAST")
       val taskMap = root["task"] as? Map<String, Any?> ?: return null
       val task = decodeTaskSummary(taskMap) ?: return null
@@ -164,19 +254,28 @@ object A2aTaskJson {
     }
 
     return when {
-      hasWorkspace && !hasTask && !hasTasks && !hasResultText && !hasApproval -> {
+      hasSections && !hasTask && !hasTasks && !hasResultText && !hasWorkspace && !hasApproval && !hasForgotten && !hasFile -> {
+        decodeSectionsResponse(root)
+      }
+      hasForgotten && !hasTask && !hasTasks && !hasResultText && !hasWorkspace && !hasApproval && !hasSections && !hasFile -> {
+        decodeForgottenResponse(root)
+      }
+      hasFile && !hasTask && !hasTasks && !hasResultText && !hasWorkspace && !hasApproval && !hasSections && !hasForgotten -> {
+        decodeFileResponse(root)
+      }
+      hasWorkspace && !hasTask && !hasTasks && !hasResultText && !hasApproval && !hasSections && !hasForgotten && !hasFile -> {
         @Suppress("UNCHECKED_CAST")
         val wsMap = root["workspace"] as? Map<String, Any?> ?: return null
         val ws = decodeWorkspaceInfo(wsMap) ?: return null
         A2aTaskRpcOutput.WorkspaceInfo(ws)
       }
-      hasApproval && !hasTask && !hasTasks && !hasResultText && !hasWorkspace -> {
+      hasApproval && !hasTask && !hasTasks && !hasResultText && !hasWorkspace && !hasSections && !hasForgotten && !hasFile -> {
         @Suppress("UNCHECKED_CAST")
         val apprMap = root["approval"] as? Map<String, Any?> ?: return null
         val appr = decodeApprovalDetail(apprMap) ?: return null
         A2aTaskRpcOutput.ApprovalDetail(appr)
       }
-      hasTasks && !hasTask && !hasResultText && !hasWorkspace && !hasApproval -> {
+      hasTasks && !hasTask && !hasResultText && !hasWorkspace && !hasApproval && !hasSections && !hasForgotten && !hasFile -> {
         val rawList = root["tasks"] as? List<*> ?: return null
         val decoded = ArrayList<A2aTaskSummaryRecord>(rawList.size)
         for (item in rawList) {
@@ -187,7 +286,7 @@ object A2aTaskJson {
         }
         A2aTaskRpcOutput.TaskList(decoded)
       }
-      hasTask && !hasTasks && !hasWorkspace && !hasApproval -> {
+      hasTask && !hasTasks && !hasWorkspace && !hasApproval && !hasSections && !hasForgotten && !hasFile -> {
         @Suppress("UNCHECKED_CAST")
         val taskMap = root["task"] as? Map<String, Any?> ?: return null
         val task = decodeTaskSummary(taskMap) ?: return null
@@ -269,6 +368,14 @@ object A2aTaskJson {
     } else {
       (obj["questionCount"] as? Long)?.toIntInRange() ?: return null
     }
+    val (sectionIdOk, sectionId) = optionalString(obj, "sectionId")
+    if (!sectionIdOk) return null
+    if (sectionId != null && !A2aTaskRules.isHex32(sectionId)) return null
+    val fromPc = if (!obj.containsKey("origin")) {
+      false
+    } else {
+      decodeOrigin(obj["origin"]) ?: return null
+    }
 
     return A2aTaskSummaryRecord(
       taskId = taskId,
@@ -291,7 +398,94 @@ object A2aTaskJson {
       approvalCount = approvalCount,
       pendingQuestion = pendingQuestion,
       questionCount = questionCount,
+      sectionId = sectionId,
+      fromPc = fromPc,
     )
+  }
+
+  private fun decodeSectionsResponse(root: Map<String, Any?>): A2aTaskRpcOutput.Sections? {
+    val rawSections = root["sections"] as? List<*> ?: return null
+    val more = root["more"] as? Boolean ?: return null
+    val updates = ArrayList<PcSectionUpdate>(rawSections.size)
+    for (item in rawSections) {
+      @Suppress("UNCHECKED_CAST")
+      val map = item as? Map<String, Any?> ?: return null
+      updates += decodeSectionUpdate(map) ?: return null
+    }
+    return A2aTaskRpcOutput.Sections(updates = updates, more = more)
+  }
+
+  private fun decodeSectionUpdate(obj: Map<String, Any?>): PcSectionUpdate? {
+    val sectionId = (obj["sectionId"] as? String)?.takeIf { A2aTaskRules.isHex32(it) } ?: return null
+    val known = obj["known"] as? Boolean ?: return null
+    val rawTurns = obj["turns"] as? List<*> ?: return null
+    val turns = ArrayList<PcSectionTurn>(rawTurns.size)
+    for (item in rawTurns) {
+      @Suppress("UNCHECKED_CAST")
+      val map = item as? Map<String, Any?> ?: return null
+      turns += decodeSectionTurn(map) ?: return null
+    }
+    val rawActive = obj["active"] as? List<*> ?: return null
+    val active = ArrayList<A2aTaskSummaryRecord>(rawActive.size)
+    for (item in rawActive) {
+      @Suppress("UNCHECKED_CAST")
+      val map = item as? Map<String, Any?> ?: return null
+      active += decodeTaskSummary(map) ?: return null
+    }
+    return PcSectionUpdate(sectionId = sectionId, known = known, turns = turns, active = active)
+  }
+
+  private fun decodeSectionTurn(obj: Map<String, Any?>): PcSectionTurn? {
+    val seq = (obj["seq"] as? Long)?.takeIf { it >= 0L } ?: return null
+    val taskId = (obj["taskId"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val (clientTaskIdOk, clientTaskId) = optionalString(obj, "clientTaskId")
+    if (!clientTaskIdOk) return null
+    val fromPc = decodeOrigin(obj["origin"]) ?: return null
+    val state = A2aTaskState.fromWire(obj["state"] as? String)?.takeIf { it.isTerminal } ?: return null
+    val title = obj["title"] as? String ?: return null
+    val prompt = obj["prompt"] as? String ?: return null
+    val (resultOk, resultText) = optionalString(obj, "resultText")
+    if (!resultOk) return null
+    val (errOk, errorMessage) = optionalString(obj, "errorMessage")
+    if (!errOk) return null
+    val finishedAtMs = (obj["finishedAtMs"] as? Long)?.takeIf { it >= 0L } ?: return null
+    return PcSectionTurn(
+      seq = seq,
+      taskId = taskId,
+      clientTaskId = clientTaskId,
+      fromPc = fromPc,
+      state = state,
+      title = title,
+      prompt = prompt,
+      resultText = resultText,
+      errorMessage = errorMessage,
+      finishedAtMs = finishedAtMs,
+    )
+  }
+
+  private fun decodeForgottenResponse(root: Map<String, Any?>): A2aTaskRpcOutput.Forgotten? {
+    val rawList = root["forgotten"] as? List<*> ?: return null
+    val ids = ArrayList<String>(rawList.size)
+    for (item in rawList) {
+      val id = (item as? String)?.takeIf { A2aTaskRules.isHex32(it) } ?: return null
+      ids += id
+    }
+    return A2aTaskRpcOutput.Forgotten(ids)
+  }
+
+  private fun decodeFileResponse(root: Map<String, Any?>): A2aTaskRpcOutput.File? {
+    @Suppress("UNCHECKED_CAST")
+    val obj = root["file"] as? Map<String, Any?> ?: return null
+    val fileId = (obj["fileId"] as? String)?.takeIf { A2aTaskRules.isSha256Hex(it) } ?: return null
+    val receivedBytes = (obj["receivedBytes"] as? Long)?.toIntInRange() ?: return null
+    val complete = obj["complete"] as? Boolean ?: return null
+    return A2aTaskRpcOutput.File(PcFileState(fileId = fileId, receivedBytes = receivedBytes, complete = complete))
+  }
+
+  private fun decodeOrigin(raw: Any?): Boolean? = when (raw) {
+    "phone" -> false
+    "pc" -> true
+    else -> null
   }
 
   private fun decodeWorkspaceInfo(obj: Map<String, Any?>): A2aWorkspaceInfoRecord? {

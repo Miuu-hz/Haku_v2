@@ -41,7 +41,9 @@ class AiJobRunner(
     // no folder chosen on the PC, or a Haku Desktop that does not know READ: the job still runs, without files
     val taskId = start(input) ?: start(input.copy(mode = A2aTaskMode.THINK))
     if (taskId == null) return back(job, pcFailed = false).let { false }
-    val end = PcTaskFollow.awaitEnd(taskId, refresh) ?: return back(job, pcFailed = false).let { false }
+    val end = PcTaskFollow.awaitEnd(taskId, refresh)
+    // lost, not failed: the PC may try it again
+    if (end == null || end.errorCode == PcTaskFollow.UNKNOWN_CODE) return back(job, pcFailed = false).let { false }
     val text = if (end.state == A2aTaskState.DONE) resultText(taskId)?.trim().orEmpty() else ""
     if (text.isEmpty()) back(job, pcFailed = true) else deliver(job, text, taskId)
     return true

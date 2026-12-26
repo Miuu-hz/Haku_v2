@@ -512,7 +512,7 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
         gen = gen,
         afterDbCleanup = { oldLink ->
           if (notifyDesktop && oldLink != null) {
-            withContext(Dispatchers.IO) { linkClient.notifyUnpaired(oldLink) }
+            tellUnpaired(oldLink, gen)
           }
           if (stalePending != null) {
             try {
@@ -536,13 +536,21 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
     setup.close()
     coordinator.forgetAll { oldLink ->
       if (oldLink != null) {
-        graph.scope.launch(Dispatchers.IO) { linkClient.notifyUnpaired(oldLink) }
+        // not awaited: deleting on the phone never waits for the network
+        val gen = coordinator.currentGen()
+        graph.scope.launch { tellUnpaired(oldLink, gen) }
       }
       if (stalePending != null) {
         graph.scope.launch(Dispatchers.IO) { linkClient.cancelPairing(stalePending) }
       }
     }
     notifyUnpairedListeners()
+  }
+
+  /** The AI-chat link keeps nothing on a PC, so only the desktop slot tells the user when this fails. */
+  private suspend fun tellUnpaired(link: PcLinkRecord, gen: Long) {
+    val told = withContext(Dispatchers.IO) { linkClient.notifyUnpaired(link) }
+    if (!told && !slot.cloud && coordinator.currentGen() == gen) setError(UNPAIR_NOT_TOLD)
   }
 
   fun addOnUnpairedListener(listener: () -> Unit) {
@@ -920,6 +928,8 @@ class PcConnectController(private val app: Application, val slot: PcLinkSlot = P
     internal const val ENROLL_FAILED_ERROR = "เปิดการเชื่อมแชท AI ไม่สำเร็จ กรุณาลองใหม่"
     private const val AI_CHAT_PHONE_LABEL = "Android"
     private const val KEY_PENDING_REVOKES = "pending_revokes"
+    internal const val UNPAIR_NOT_TOLD =
+      "เลิกจับคู่บนมือถือแล้ว แต่บอกคอมไม่ได้ เปิด Haku Desktop แล้วกดเลิกจับคู่ด้วย เพื่อลบเรื่องที่เก็บไว้บนคอม"
     internal const val READ_FAILED_ERROR = "อ่านข้อมูลการจับคู่ไม่สำเร็จ กรุณาลองใหม่"
     private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
 

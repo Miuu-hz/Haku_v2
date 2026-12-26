@@ -56,6 +56,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.client.request.bearerAuth
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
+import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpError
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
@@ -73,6 +74,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+
+/** A failure the user can act on. [message] is Haku's own Thai text, never the server's, so it is safe to show. */
+class McpUserException(override val message: String) : IOException(message)
 
 /**
  * Android [McpClient] using `io.modelcontextprotocol:kotlin-sdk` streamable HTTP over Ktor Android engine.
@@ -100,6 +104,9 @@ class KtorMcpClient(
   // Same key: the JSON type each input of that tool declares, so "5" goes out as 5. RAM only, refilled by a re-list.
   private val argTypes = ConcurrentHashMap<Pair<String, String>, Map<String, McpArgType>>()
 
+  // Same key: inputs that take only listed values ("topic: purchase | stock"). RAM only as well.
+  private val argChoices = ConcurrentHashMap<Pair<String, String>, Map<String, List<String>>>()
+
   override suspend fun describe(url: String, nowUtcMs: Long, apiKey: String?): McpServerRecord {
     val uri = validateMcpUrl(url, allowLoopbackHttp)
     val cleanUrl = uri.toString()
@@ -115,6 +122,7 @@ class KtorMcpClient(
         val mapped = tools.zip(McpToolNames.assign(tools.map { it.name })) { tool, name ->
           rawToolNames[cleanUrl to name] = tool.name
           argTypes[cleanUrl to name] = argTypesOf(tool)
+          argChoices[cleanUrl to name] = argChoicesOf(tool)
           mapMcpTool(tool, name, host)
         }
         val serverName = client.serverVersion?.name?.trim()?.take(MAX_TITLE_CHARS)?.takeIf { it.isNotEmpty() } ?: host
@@ -172,10 +180,12 @@ class KtorMcpClient(
           if (i >= 0) {
             rawToolNames[cleanUrl to tool] = tools[i].name
             argTypes[cleanUrl to tool] = argTypesOf(tools[i])
+            argChoices[cleanUrl to tool] = argChoicesOf(tools[i])
           }
         }
         val remoteName = rawToolNames[cleanUrl to tool]
           ?: throw IOException("บริการนี้เปลี่ยนเครื่องมือแล้ว ลบแล้วเพิ่มบริการใหม่อีกครั้ง") // never a lookalike
+        badChoice(arguments, argChoices[cleanUrl to tool].orEmpty())?.let { throw McpUserException(it) }
         val jsonArgs = jsonArguments(arguments, argTypes[cleanUrl to tool].orEmpty())
         val callResult = client.callTool(
           request = CallToolRequest(CallToolRequestParams(name = remoteName, arguments = jsonArgs)),
@@ -196,8 +206,9 @@ class KtorMcpClient(
       result = "หยุดไว้"
       throw e
     } catch (e: Exception) {
-      if (result == FAILED) result = "$FAILED (${e.javaClass.simpleName})"
-      throw e
+      val httpCode = (e as? StreamableHttpError)?.code
+      if (result == FAILED) result = "$FAILED (${httpCode?.let { "รหัส $it" } ?: e.javaClass.simpleName})"
+      throw refused(httpCode, hasKey = !apiKey.isNullOrBlank())?.let(::McpUserException) ?: e
     } finally {
       withContext(NonCancellable) {
         runCatching { client.close() }
@@ -260,6 +271,7 @@ class KtorMcpClient(
     /** The server's own text ends up on cards and in prompts: bounded like everything else it sends. */
     private const val MAX_TITLE_CHARS = 80
     private const val MAX_TOOLS = 200
+    private const val MAX_CHOICES_CHARS = 400
 
     private val STRING_ISH_TYPES = setOf("string", "number", "integer", "boolean")
 
@@ -294,6 +306,31 @@ class KtorMcpClient(
       }.toMap()
     }
 
+    /** The values an input is limited to (JSON Schema `enum`), by slot name. */
+    internal fun argChoicesOf(tool: Tool): Map<String, List<String>> =
+      tool.inputSchema.properties.orEmpty().entries.mapNotNull { (propName, element) ->
+        val values = choicesOf(element as? JsonObject)
+        slotNameOf(propName).takeIf { it.isNotEmpty() && values.isNotEmpty() }?.let { it to values }
+      }.toMap()
+
+    private fun choicesOf(schema: JsonObject?): List<String> =
+      (schema?.get("enum") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+
+    /** Null = fine, else what to tell the user. The value was approved on the card, so it is refused here, never swapped for a guess. */
+    internal fun badChoice(arguments: Map<String, String>, choices: Map<String, List<String>>): String? {
+      val (name, allowed) = choices.entries.firstOrNull { (k, v) -> arguments[k]?.let { it !in v } == true } ?: return null
+      return "“$name” ใช้ค่า “${arguments[name].orEmpty().take(MAX_TITLE_CHARS)}” ไม่ได้ พิมพ์ใหม่โดยใช้คำใดคำหนึ่ง: ${listed(allowed)}"
+    }
+
+    private fun listed(values: List<String>) = values.joinToString(", ").replace('\r', ' ').replace('\n', ' ').take(MAX_CHOICES_CHARS)
+
+    /** What to tell the user when the service turned the key down; null for any other failure. */
+    internal fun refused(httpCode: Int?, hasKey: Boolean): String? = when {
+      httpCode != 401 && httpCode != 403 -> null
+      hasKey -> "บริการนี้ไม่รับกุญแจที่บันทึกไว้ ลบบริการแล้วเพิ่มใหม่ด้วยกุญแจล่าสุด"
+      else -> "บริการนี้ต้องใช้กุญแจ แต่ในเครื่องไม่มีกุญแจ ลบบริการแล้วเพิ่มใหม่พร้อมกุญแจ"
+    }
+
     /** The one place arguments become JSON before tools/call: numbers and booleans by the schema, the rest as text. */
     internal fun jsonArguments(arguments: Map<String, String>, types: Map<String, McpArgType>): JsonObject =
       JsonObject(
@@ -321,7 +358,11 @@ class KtorMcpClient(
         if (type != null && type !in STRING_ISH_TYPES) return@mapNotNull null
         val slotName = slotNameOf(propName)
         if (slotName.isEmpty()) return@mapNotNull null
-        val slotDesc = obj?.get("description")?.let { (it as? JsonPrimitive)?.contentOrNull }
+        val choices = choicesOf(obj)
+        val slotDesc = listOfNotNull(
+          obj?.get("description")?.let { (it as? JsonPrimitive)?.contentOrNull },
+          "one of: ${listed(choices)}".takeIf { choices.isNotEmpty() },
+        ).joinToString(" ").takeIf { it.isNotEmpty() }
           ?.replace(';', ',')
           ?.replace('\r', ' ')
           ?.replace('\n', ' ')

@@ -19,17 +19,21 @@ data class ChatSessionState(
   val lastAtMs: Long = 0,
   /** How many times older history was summarised: tells the backend its conversation no longer matches, even at the same size. */
   val compactions: Int = 0,
-  /** Main chat: index of the first turn of the current topic; earlier turns stay on screen but the model does not see them. */
-  val topicStart: Int? = null,
+  /** Main chat: epoch ms when the current topic started; 0 = legacy turns saved before topics existed. */
+  val topicId: Long = 0,
+  /** Old work-folder chat: shown to the user, never written to. */
+  val readOnly: Boolean = false,
 ) {
   /** Quiet this long and the screen starts a new chat; the old one stays one tap away ("ต่อเรื่องเมื่อกี้"). */
   fun isStale(nowMs: Long) = lastAtMs > 0 && nowMs - lastAtMs > IDLE_NEW_CHAT_MS
 
-  /** "เรื่องใหม่" in the main chat: same chat, empty model context. The bump makes the backend drop its old conversation. */
-  fun newTopic(turnsShown: Int, nowMs: Long) =
-    ChatSessionState(id, lastAtMs = nowMs, compactions = compactions + 1, topicStart = turnsShown)
+  val threadKey: Long get() = if (topicId != 0L) topicId else id
 
-  fun thread(system: String) = ChatThread(id + compactions, system, general, turns)
+  /** "เรื่องใหม่" in the main chat: same chat, empty model context. The new topicId makes the backend drop its old conversation. */
+  fun newTopic(nowMs: Long) =
+    ChatSessionState(id, lastAtMs = nowMs, compactions = compactions + 1, topicId = nowMs)
+
+  fun thread(system: String) = ChatThread(threadKey + compactions, system, general, turns)
 
   /** The history would crowd out the next answer: a long one is about 1,000 tokens (measured, as below). */
   fun needsFitting(maxTokens: Int) = general.sumOf { it.chars } > maxTokens * CHARS_PER_TOKEN * 3 / 5

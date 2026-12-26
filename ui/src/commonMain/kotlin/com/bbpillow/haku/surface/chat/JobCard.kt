@@ -60,9 +60,10 @@ fun JobCard(
         Text("${jobs.size}/${AiJobRules.MAX_BOOKED}", style = MaterialTheme.typography.labelLarge, color = HakuColors.Muted)
       }
       jobs.forEach { job ->
+        val actionLabel = if (job.state == AiJobState.ON_PC) "หยุด" else "ยกเลิก"
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
           JobText(job.title, stateLabel(job, nowUtcMs), Modifier.weight(1f))
-          CapsuleButton("ยกเลิก", onClick = { onCancel(job) }, outline = true, onClickLabel = "ยกเลิก ${job.title}")
+          CapsuleButton(actionLabel, onClick = { onCancel(job) }, outline = true, onClickLabel = "$actionLabel ${job.title}")
         }
       }
       if (jobs.any { it.isFree(nowUtcMs) }) {

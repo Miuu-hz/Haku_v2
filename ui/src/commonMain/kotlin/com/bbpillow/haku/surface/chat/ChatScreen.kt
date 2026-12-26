@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -21,8 +22,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -56,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -93,13 +97,13 @@ import com.bbpillow.haku.skill.SkillRecord
 import com.bbpillow.haku.skill.ToolSource
 import com.bbpillow.haku.surface.action.ActionCard
 import com.bbpillow.haku.surface.components.CapsuleButton
-import com.bbpillow.haku.surface.components.DEVELOPING_LABEL
 import com.bbpillow.haku.surface.components.FilterChip
 import com.bbpillow.haku.surface.components.HakuCallout
 import com.bbpillow.haku.surface.components.HakuIcons
 import com.bbpillow.haku.surface.components.StatusChip
 import com.bbpillow.haku.surface.components.SurfaceCard
 import com.bbpillow.haku.surface.components.hakuShadow
+import com.bbpillow.haku.surface.settings.ModelManagerPresenter
 import com.bbpillow.haku.surface.theme.HakuColors
 import com.bbpillow.haku.surface.theme.HakuRadius
 import com.bbpillow.haku.surface.theme.SemanticTone
@@ -136,10 +140,23 @@ fun ChatScreen(
   /** "ส่งถึง": the main chat only. A page-pinned sheet and another agent folder talk to Haku alone. */
   showTargets: Boolean = false,
   onOpenPcTasks: () -> Unit = {},
+  /** Files picked for the PC and not sent yet; the button shows while "คอมของฉัน" is picked. */
+  pcFiles: List<ChatFileChip> = emptyList(),
+  readingFile: Boolean = false,
+  onPickFile: () -> Unit = {},
+  onRemoveFile: (Int) -> Unit = {},
+  /** The reference number this topic shares with the PC, once it has one. */
+  pcSectionLabel: String? = null,
   onOpenTalk: () -> Unit = {},
-  newTopicLabel: String = "เรื่องใหม่",
-  /** Index of the first turn Haku still has in mind; a line marks it. null = all of them. */
-  topicStart: Int? = null,
+  topics: List<ChatTopicSummary> = emptyList(),
+  openTopicId: Long? = null,
+  topicDateLabel: (Long) -> String = { "" },
+  onOpenTopic: (Long) -> Unit = {},
+  onDeleteTopic: (Long) -> Unit = {},
+  runningTasks: List<RunningPcTask> = emptyList(),
+  onStopTask: (String) -> Unit = {},
+  readOnly: Boolean = false,
+  onBackToMain: (() -> Unit)? = null,
   onOpenLlmSettings: () -> Unit = {},
   onAddAppointment: (Int) -> Unit = {},
   onDismissAppointment: (Int) -> Unit = {},
@@ -197,9 +214,10 @@ fun ChatScreen(
   var target by rememberSaveable { mutableStateOf(ChatTarget.HAKU) }
   val sendTo = if (showTargets) target else ChatTarget.HAKU
   val send = {
-    if (draft.text.isNotBlank() && !busy) {
+    val text = draft.text.trim().ifEmpty { if (sendTo == ChatTarget.PC && pcFiles.isNotEmpty()) FILES_ONLY_PROMPT else "" }
+    if (text.isNotEmpty() && !busy && !readingFile) {
       keyboard?.hide()
-      onAsk(ChatTargets.message(sendTo, draft.text.trim()))
+      onAsk(ChatTargets.message(sendTo, text))
       draft = TextFieldValue("")
       if (target == ChatTarget.JOB) target = ChatTarget.HAKU // one booking at a time; the PC stays picked for follow-ups
     }
@@ -211,31 +229,16 @@ fun ChatScreen(
   var following by remember { mutableStateOf(true) }
   LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) following = false } }
   LaunchedEffect(list) { snapshotFlow { list.canScrollForward }.collect { if (!it) following = true } }
-  LaunchedEffect(turns.size) {
-    if (turns.isNotEmpty()) {
-      following = true
-      list.animateScrollToItem(turns.lastIndex)
-    }
-  }
-  LaunchedEffect(turns.lastOrNull()?.partial, turns.lastOrNull()?.answer) {
-    if (turns.isNotEmpty() && following) {
-      // /help is a tall card read from its first topic: show its top, not the end like a streaming answer
-      val offset = if (ChatHelp.query(turns.last().question) != null) 0 else Int.MAX_VALUE
-      list.scrollToItem(turns.lastIndex, offset)
-    }
-  }
-  // To the top of the prompt, not its end: a tall card would hide the question itself. It sits after the turns and the job card.
-  // "เรื่องใหม่" only draws a line below the last turn: bring it into view, or the button looks dead
-  LaunchedEffect(topicStart) {
-    if (topicStart == turns.size && turns.isNotEmpty()) list.scrollToItem(Int.MAX_VALUE)
-  }
-  LaunchedEffect(pcPrompt != null, turns.size) {
-    if (pcPrompt != null && turns.isNotEmpty() && following) list.scrollToItem(turns.size + if (jobCard != null) 1 else 0)
-  }
 
   // Typing an answer on the prompt card: the chat's own input makes room, or the keyboard squeezes the card to nothing.
   var promptFocused by remember { mutableStateOf(false) }
   val answeringPrompt = pcPrompt != null && promptFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+  val foldedTopics = remember(topics, openTopicId) {
+    if (openTopicId == null) emptyList() else topics.filter { it.id != openTopicId }
+  }
+  var showAllTopics by rememberSaveable { mutableStateOf(false) }
+  val showNewTopic = !readOnly && onBackToMain == null && turns.isNotEmpty() && !busy
+  val showHeaderRow = folders.size > 1 || engineLabel == ModelManagerPresenter.NO_MODEL_LABEL
 
   // Keyboard open: lift the input above it; the nav padding counts as already-consumed space so there is no double gap.
   Column(modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(contentPadding).imePadding()) {
@@ -243,178 +246,322 @@ fun ChatScreen(
       modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      AskSheetHeader(contextLabel, onClose = onBack)
-      @OptIn(ExperimentalLayoutApi::class)
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        if (folders.isNotEmpty()) FolderPicker(folders, folderId, enabled = !busy, onSelect = onSelectFolder, onImport = onImportFolder, onExport = onExportFolder, canDelete = { it in deletableFolders }, onDelete = onDeleteFolder)
-        if (turns.isNotEmpty() && !busy) {
-          CapsuleButton(
-            text = newTopicLabel,
-            onClick = onNewTopic,
-            outline = true,
-            onClickLabel = newTopicLabel,
-          )
+      AskSheetHeader(
+        contextLabel = contextLabel,
+        onClose = onBack,
+        engineLabel = engineLabel,
+        hasHistory = hasHistory,
+        busy = busy,
+        showTargets = showTargets,
+        showNewTopic = showNewTopic,
+        newTopicLabel = if (openTopicId != null) "＋ เรื่องใหม่" else "เรื่องใหม่",
+        onNewTopic = onNewTopic,
+        backToMainLabel = if (onBackToMain != null && !readOnly) "กลับแชทหลัก" else null,
+        onBackToMain = onBackToMain,
+        onOpenHistory = onOpenHistory,
+        onOpenLlmSettings = onOpenLlmSettings,
+        onOpenPcTasks = onOpenPcTasks,
+        onImportFolder = onImportFolder,
+      )
+      if (showHeaderRow) {
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          if (folders.size > 1) {
+            FolderPicker(
+              folders,
+              folderId,
+              enabled = !busy,
+              onSelect = onSelectFolder,
+              onExport = onExportFolder,
+              canDelete = { it in deletableFolders },
+              onDelete = onDeleteFolder,
+            )
+          }
+          if (engineLabel == ModelManagerPresenter.NO_MODEL_LABEL) {
+            CapsuleButton(
+              text = engineLabel,
+              onClick = onOpenLlmSettings,
+              outline = true,
+              onClickLabel = "AI ในเครื่อง",
+            )
+          }
         }
-        if (turns.isNotEmpty() && hasHistory && !busy) CapsuleButton(text = "แชทก่อนหน้า", onClick = onOpenHistory, outline = true)
-        CapsuleButton(
-          text = engineLabel,
-          onClick = onOpenLlmSettings,
-          outline = true,
-          onClickLabel = "AI ในเครื่อง",
-        )
       }
     }
-    Box(Modifier.weight(1f).fillMaxWidth()) {
-      LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (turns.isEmpty()) {
-          if (resumeTitle != null) {
-            item {
-              SurfaceCard(
-                Modifier.fillMaxWidth().clip(HakuRadius.Card).clickable(role = Role.Button, onClick = onResume),
-                padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-              ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                  Text("ต่อเรื่องเมื่อกี้", style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted)
-                  Text(
-                    text = resumeTitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = HakuColors.Ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+      val isWide = maxWidth >= 600.dp
+      val visibleFolded = if (foldedTopics.size > FOLDED_SHOWN && !showAllTopics) foldedTopics.takeLast(FOLDED_SHOWN) else foldedTopics
+      val hasOlderButton = foldedTopics.size > FOLDED_SHOWN && !showAllTopics
+      val hasOpenTopicRow = openTopicId != null && turns.isNotEmpty()
+      val turnOffset = if (!isWide && openTopicId != null) {
+        (if (hasOlderButton) 1 else 0) + visibleFolded.size + (if (hasOpenTopicRow) 1 else 0)
+      } else {
+        0
+      }
+      // the topic rows above the turns can arrive after the turns, and come and go when the phone is folded
+      LaunchedEffect(turnOffset) {
+        if (turns.isNotEmpty() && following) list.scrollToItem(turnOffset + turns.lastIndex, Int.MAX_VALUE)
+      }
+      LaunchedEffect(turns.size) {
+        if (turns.isNotEmpty()) {
+          following = true
+          list.animateScrollToItem(turnOffset + turns.lastIndex)
+        }
+      }
+      LaunchedEffect(turns.lastOrNull()?.partial, turns.lastOrNull()?.answer) {
+        if (turns.isNotEmpty() && following) {
+          // /help is a tall card read from its first topic: show its top, not the end like a streaming answer
+          val offset = if (ChatHelp.query(turns.last().question) != null) 0 else Int.MAX_VALUE
+          list.scrollToItem(turnOffset + turns.lastIndex, offset)
+        }
+      }
+      // To the top of the prompt, not its end: a tall card would hide the question itself. It sits after the turns and the job card.
+      LaunchedEffect(pcPrompt != null, turns.size) {
+        if (pcPrompt != null && turns.isNotEmpty() && following) {
+          list.scrollToItem(turnOffset + turns.size + if (jobCard != null) 1 else 0)
+        }
+      }
+
+      Row(Modifier.fillMaxSize()) {
+        if (isWide && openTopicId != null) {
+          TopicSidebar(
+            topics = topics.asReversed(), // the newest on top: this column starts at its top
+            openId = openTopicId,
+            running = runningTasks,
+            dateLabel = topicDateLabel,
+            onOpen = onOpenTopic,
+            onDelete = if (busy) null else onDeleteTopic,
+          )
+          Box(Modifier.fillMaxHeight().width(1.dp).background(HakuColors.Line))
+        }
+        Column(
+          Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .then(if (isWide && openTopicId != null) Modifier.padding(start = 16.dp) else Modifier),
+        ) {
+          Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+              if (!isWide && openTopicId != null) {
+                if (hasOlderButton) {
+                  item(key = "older_topics") {
+                    OlderTopicsButton(foldedTopics.size - FOLDED_SHOWN) { following = false; showAllTopics = true }
+                  }
+                }
+                items(visibleFolded, key = { "topic_${it.id}" }) { topic ->
+                  TopicRow(
+                    title = topic.title,
+                    meta = topicDateLabel(topic.lastAtMs),
+                    open = false,
+                    badge = topicBadge(topic.id, topic.lastSource, openTopicId, runningTasks),
+                    onClick = { onOpenTopic(topic.id) },
+                    onDelete = if (busy) null else { { onDeleteTopic(topic.id) } },
                   )
                 }
-              }
-            }
-          }
-          // before the job card: a new chat opens at the top, and the prompt is on a countdown
-          if (pcPrompt != null) item(key = PC_PROMPT_KEY) { Box(Modifier.onFocusChanged { promptFocused = it.hasFocus }) { pcPrompt() } }
-          if (jobCard != null) item { jobCard() }
-          if (suggestions.isNotEmpty()) item { Suggestions(suggestions) { if (!busy) onAsk(it) } }
-          if (hasHistory) {
-            item {
-              Box(
-                modifier = Modifier
-                  .defaultMinSize(minHeight = 44.dp)
-                  .clip(HakuRadius.Button)
-                  .clickable(role = Role.Button, onClick = onOpenHistory)
-                  .padding(horizontal = 4.dp, vertical = 10.dp),
-                contentAlignment = Alignment.CenterStart,
-              ) {
-                Text(
-                  text = "ดูแชทก่อนหน้า",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = HakuColors.Muted,
-                )
-              }
-            }
-          }
-        }
-        items(turns.size) { i ->
-          val turn = turns[i]
-          Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (i > 0 && i == topicStart) TopicLine()
-            if (turn.question.isNotBlank()) {
-              val (sentTo, asked) = remember(turn.question) { ChatTargets.read(turn.question) }
-              Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (sentTo != ChatTarget.HAKU) Text("คุณ → ${sentTo.label}", style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted)
-                Text(
-                  asked,
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = HakuColors.Ink,
-                  modifier = Modifier
-                    .widthIn(max = 300.dp)
-                    .clip(HakuRadius.Card)
-                    .background(HakuColors.SurfaceSubtle, HakuRadius.Card)
-                    .border(1.dp, HakuColors.Line, HakuRadius.Card)
-                    .combinedClickable(
-                      interactionSource = remember { MutableInteractionSource() },
-                      indication = null,
-                      onClick = {},
-                      onLongClick = { clipboard.setText(AnnotatedString(turn.question)) },
-                      onLongClickLabel = "คัดลอก",
+                if (hasOpenTopicRow) {
+                  val openTitle = topics.firstOrNull { it.id == openTopicId }?.title
+                    ?: turns.firstOrNull { it.question.isNotBlank() }?.let { ChatTargets.read(it.question).second }
+                    ?: turns.firstOrNull()?.answer?.text?.lineSequence()?.firstOrNull().orEmpty()
+                  val canDeleteOpen = !busy && topics.any { it.id == openTopicId }
+                  item(key = "open_topic") {
+                    TopicRow(
+                      title = openTitle,
+                      meta = "ตอนนี้",
+                      open = true,
+                      badge = topicBadge(openTopicId, null, openTopicId, runningTasks),
+                      onClick = { onOpenTopic(openTopicId) },
+                      onDelete = if (canDeleteOpen) { { onDeleteTopic(openTopicId) } } else null,
                     )
-                    .padding(horizontal = 16.dp, vertical = 11.dp),
-                )
+                  }
+                }
               }
+              if (turns.isEmpty()) {
+                if (resumeTitle != null && openTopicId == null && !readOnly) {
+                  item {
+                    SurfaceCard(
+                      Modifier.fillMaxWidth().clip(HakuRadius.Card).clickable(role = Role.Button, onClick = onResume),
+                      padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("ต่อเรื่องเมื่อกี้", style = MaterialTheme.typography.labelSmall, color = HakuColors.Muted)
+                        Text(
+                          text = resumeTitle,
+                          style = MaterialTheme.typography.bodyMedium,
+                          color = HakuColors.Ink,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      }
+                    }
+                  }
+                }
+                // before the job card: a new chat opens at the top, and the prompt is on a countdown
+                if (pcPrompt != null) item(key = PC_PROMPT_KEY) { Box(Modifier.onFocusChanged { promptFocused = it.hasFocus }) { pcPrompt() } }
+                if (jobCard != null) item { jobCard() }
+                if (suggestions.isNotEmpty() && !readOnly) item { Suggestions(suggestions) { if (!busy) onAsk(it) } }
+                if (hasHistory && openTopicId == null && !readOnly) {
+                  item {
+                    Box(
+                      modifier = Modifier
+                        .defaultMinSize(minHeight = 44.dp)
+                        .clip(HakuRadius.Button)
+                        .clickable(role = Role.Button, onClick = onOpenHistory)
+                        .padding(horizontal = 4.dp, vertical = 10.dp),
+                      contentAlignment = Alignment.CenterStart,
+                    ) {
+                      Text(
+                        text = "ดูแชทก่อนหน้า",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = HakuColors.Muted,
+                      )
+                    }
+                  }
+                }
+              }
+              items(turns.size) { i ->
+                val turn = turns[i]
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                  if (turn.question.isNotBlank()) {
+                    val (sentTo, asked) = remember(turn.question) { ChatTargets.read(turn.question) }
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                      if (sentTo != ChatTarget.HAKU) Text("คุณ → ${sentTo.label}", style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted)
+                      Text(
+                        asked,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = HakuColors.Ink,
+                        modifier = Modifier
+                          .widthIn(max = 300.dp)
+                          .clip(HakuRadius.Card)
+                          .background(HakuColors.SurfaceSubtle, HakuRadius.Card)
+                          .border(1.dp, HakuColors.Line, HakuRadius.Card)
+                          .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                            onLongClick = { clipboard.setText(AnnotatedString(turn.question)) },
+                            onLongClickLabel = "คัดลอก",
+                          )
+                          .padding(horizontal = 16.dp, vertical = 11.dp),
+                      )
+                    }
+                  }
+                  if (turn.answer == null && turn.progress.isNotBlank()) {
+                    Row(
+                      modifier = Modifier
+                        .padding(start = 4.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      Text(
+                        text = turn.progress,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = HakuColors.Muted,
+                      )
+                    }
+                  }
+                  val appointment = turn.answer?.appointment
+                  val replyAction: (() -> Unit)? = if (!readOnly && turn.answer?.turnId != null && turn.answer.hasRefs) { { onReplyToTurn(turn) } } else null
+                  val help = ChatHelp.query(turn.question)
+                  if (help != null && turn.answer != null) {
+                    HelpCard(ChatHelp.find(help), onPick = { draft = TextFieldValue(it, TextRange(it.length)) }, onTutorial = onTutorial)
+                  } else if (appointment != null) {
+                    if (turn.answer?.text?.isNotBlank() == true) {
+                      AnswerCard(turn.answer, "", onOpenDay, onOpenPage, onOpenAttachment, onReply = replyAction)
+                    }
+                    AppointmentCard(
+                      proposal = appointment,
+                      onAdd = { onAddAppointment(i) },
+                      onDismiss = { onDismissAppointment(i) },
+                    )
+                  } else {
+                    AnswerCard(turn.answer, turn.partial, onOpenDay, onOpenPage, onOpenAttachment, onReply = replyAction)
+                    turn.answer?.actionId?.let(actions::get)?.let { p ->
+                      ActionCard(p, onConfirm = { onConfirmAction(p.id) }, onDismiss = { onDismissAction(p.id) })
+                    }
+                  }
+                  turn.answer?.chart?.let { ScriptChart(it) }
+                  turn.answer?.toolSource?.let { toolSource ->
+                    ToolSourceRow(
+                      source = toolSource,
+                      onRefresh = { onRefreshTool(turn) },
+                      showRefresh = !busy && !readOnly,
+                      tzOffsetMinutes = tzOffsetMinutes,
+                      nowUtcMs = nowUtcMs,
+                    )
+                  }
+                  if (!readOnly && !busy && help == null && turn.answer != null &&
+                    (turn.answer.toolSource != null || turn.question.trimStart().startsWith("@"))
+                  ) {
+                    CapsuleButton(
+                      text = "แก้แล้วถามอีก",
+                      onClick = { draft = TextFieldValue(turn.question, TextRange(turn.question.length)) },
+                      outline = true,
+                    )
+                  }
+                  if (!readOnly && i == turns.lastIndex && help == null && turn.question.isNotBlank() && turn.answer != null && turn.answer.appointment == null && turn.answer.actionId == null) {
+                    TurnActionsRow(turn.question, turn.answer.alternateRoute, onAsk, onSwitchRoute)
+                  }
+                }
+              }
+              if (turns.isNotEmpty() && jobCard != null) item { jobCard() }
+              if (turns.isNotEmpty() && pcPrompt != null) item(key = PC_PROMPT_KEY) { Box(Modifier.onFocusChanged { promptFocused = it.hasFocus }) { pcPrompt() } }
             }
-            if (turn.answer == null && turn.progress.isNotBlank()) {
-              Row(
-                modifier = Modifier
-                  .padding(start = 4.dp)
-                  .semantics { liveRegion = LiveRegionMode.Polite },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-              ) {
-                Text(
-                  text = turn.progress,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = HakuColors.Muted,
-                )
-              }
+            MentionPopup(mentions, Modifier.align(Alignment.BottomStart)) { option ->
+              val trigger = if (draft.text.trimStart().startsWith(MentionParser.SKILL)) MentionParser.SKILL else MentionParser.SERVICE
+              val filled = "$trigger${option.key} "
+              draft = TextFieldValue(filled, TextRange(filled.length))
             }
-            val appointment = turn.answer?.appointment
-            val replyAction: (() -> Unit)? = if (turn.answer?.turnId != null && turn.answer.hasRefs) { { onReplyToTurn(turn) } } else null
-            val help = ChatHelp.query(turn.question)
-            if (help != null && turn.answer != null) {
-              HelpCard(ChatHelp.find(help), onPick = { draft = TextFieldValue(it, TextRange(it.length)) }, onTutorial = onTutorial)
-            } else if (appointment != null) {
-              if (turn.answer?.text?.isNotBlank() == true) {
-                AnswerCard(turn.answer, "", onOpenDay, onOpenPage, onOpenAttachment, onReply = replyAction)
-              }
-              AppointmentCard(
-                proposal = appointment,
-                onAdd = { onAddAppointment(i) },
-                onDismiss = { onDismissAppointment(i) },
-              )
+          }
+          if (!answeringPrompt) {
+            if (runningTasks.isNotEmpty()) {
+              RunningTasksStrip(runningTasks, onStopTask, onOpenPcTasks, Modifier.padding(top = 10.dp))
+            }
+            if (readOnly) {
+              ReadOnlyFooter(onBackToMain, Modifier.padding(top = 12.dp))
             } else {
-              AnswerCard(turn.answer, turn.partial, onOpenDay, onOpenPage, onOpenAttachment, onReply = replyAction)
-              turn.answer?.actionId?.let(actions::get)?.let { p ->
-                ActionCard(p, onConfirm = { onConfirmAction(p.id) }, onDismiss = { onDismissAction(p.id) })
+              when (sendTo) {
+                ChatTarget.HAKU -> if (scopeOptions.isNotEmpty()) {
+                  val dimmed = draft.text.trimStart().startsWith("@")
+                  ScopeRow(
+                    scopeOptions,
+                    scope,
+                    onToggleScope,
+                    Modifier.padding(top = 10.dp).alpha(if (dimmed) 0.4f else 1f),
+                  )
+                }
+                ChatTarget.PC, ChatTarget.JOB -> TargetHintRow(sendTo, pcSectionLabel, onOpenPcTasks, Modifier.padding(top = 10.dp))
               }
-            }
-            turn.answer?.chart?.let { ScriptChart(it) }
-            turn.answer?.toolSource?.let { toolSource ->
-              ToolSourceRow(
-                source = toolSource,
-                onRefresh = { onRefreshTool(turn) },
-                showRefresh = !busy,
-                tzOffsetMinutes = tzOffsetMinutes,
-                nowUtcMs = nowUtcMs,
+              if (sendTo == ChatTarget.PC && (pcFiles.isNotEmpty() || readingFile)) FileChips(pcFiles, readingFile, onRemoveFile, Modifier.padding(top = 10.dp))
+              if (replyingToPreview != null) {
+                ReplyQuoteBar(
+                  preview = replyingToPreview,
+                  onCancel = onCancelReply,
+                  modifier = Modifier.padding(top = 10.dp),
+                )
+              }
+              InputPill(
+                text = draft,
+                onText = { draft = it },
+                onSend = send,
+                busy = busy,
+                onStop = onStop,
+                placeholder = if (showTargets) sendTo.placeholder else "ถามเกี่ยวกับหน้านี้หรือทั้งพื้นที่…",
+                showTargets = showTargets,
+                target = target,
+                onPickTarget = { target = it },
+                onOpenTalk = onOpenTalk,
+                onPickFile = onPickFile.takeIf { sendTo == ChatTarget.PC },
+                modifier = Modifier.padding(top = if (replyingToPreview != null) 6.dp else 12.dp),
               )
-            }
-            if (i == turns.lastIndex && help == null && turn.question.isNotBlank() && turn.answer != null && turn.answer.appointment == null && turn.answer.actionId == null) {
-              TurnActionsRow(turn.question, turn.answer.alternateRoute, onAsk, onSwitchRoute)
             }
           }
         }
-        if (turns.isNotEmpty() && jobCard != null) item { jobCard() }
-        if (turns.isNotEmpty() && topicStart == turns.size) item { TopicLine() }
-        if (turns.isNotEmpty() && pcPrompt != null) item(key = PC_PROMPT_KEY) { Box(Modifier.onFocusChanged { promptFocused = it.hasFocus }) { pcPrompt() } }
-      }
-      MentionPopup(mentions, Modifier.align(Alignment.BottomStart)) { option ->
-        val trigger = if (draft.text.trimStart().startsWith(MentionParser.SKILL)) MentionParser.SKILL else MentionParser.SERVICE
-        val filled = "$trigger${option.key} "
-        draft = TextFieldValue(filled, TextRange(filled.length))
       }
     }
-    if (answeringPrompt) return@Column
-    if (scopeOptions.isNotEmpty()) ScopeRow(scopeOptions, scope, onToggleScope, Modifier.padding(top = 10.dp))
-    if (replyingToPreview != null) {
-      ReplyQuoteBar(
-        preview = replyingToPreview,
-        onCancel = onCancelReply,
-        modifier = Modifier.padding(top = 10.dp),
-      )
-    }
-    if (showTargets) TargetRow(target, { target = it }, onOpenPcTasks, onOpenTalk, Modifier.padding(top = 10.dp))
-    InputPill(
-      draft, { draft = it }, send, busy, onStop,
-      placeholder = if (showTargets) sendTo.placeholder else "ถามเกี่ยวกับหน้านี้หรือทั้งพื้นที่…",
-      modifier = Modifier.padding(top = if (replyingToPreview != null) 6.dp else 12.dp),
-    )
   }
 }
 
@@ -485,6 +632,9 @@ private fun MentionPopup(options: List<MentionOption>, modifier: Modifier = Modi
   }
 }
 
+/** Sent when the user attaches a file and types nothing. */
+private const val FILES_ONLY_PROMPT = "สรุปไฟล์นี้ให้หน่อย"
+
 private const val PC_PROMPT_KEY = "pcPrompt"
 
 // ponytail: ~6.5 rows of 60dp so the half row hints at scrolling
@@ -522,16 +672,6 @@ private fun AnswerFrame(answer: ChatAnswerOutput?, content: @Composable ColumnSc
   SurfaceCard(Modifier.fillMaxWidth(), leftBar = HakuColors.LineStrong) {
     Text(speaker, style = MaterialTheme.typography.labelMedium, color = HakuColors.Muted, modifier = Modifier.padding(bottom = 4.dp))
     content()
-  }
-}
-
-/** Where "เรื่องใหม่" was pressed, or the chat went quiet. */
-@Composable
-private fun TopicLine() {
-  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    HorizontalDivider(Modifier.weight(1f), color = HakuColors.Line)
-    Text("เรื่องใหม่ · Haku ไม่นำข้อความด้านบนมาคิด", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-    HorizontalDivider(Modifier.weight(1f), color = HakuColors.Line)
   }
 }
 
@@ -813,6 +953,11 @@ private fun InputPill(
   busy: Boolean,
   onStop: () -> Unit,
   placeholder: String,
+  showTargets: Boolean,
+  target: ChatTarget,
+  onPickTarget: (ChatTarget) -> Unit,
+  onOpenTalk: () -> Unit,
+  onPickFile: (() -> Unit)?,
   modifier: Modifier = Modifier,
 ) {
   val ink = HakuColors.Ink
@@ -823,9 +968,21 @@ private fun InputPill(
       .clip(HakuRadius.Card)
       .background(HakuColors.SurfaceSubtle, HakuRadius.Card)
       .border(1.dp, HakuColors.Line, HakuRadius.Card)
-      .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+      .padding(start = if (showTargets) 6.dp else 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
+    if (showTargets) {
+      TargetPickerButton(target, onPickTarget, onOpenTalk)
+      Box(Modifier.padding(end = 8.dp).width(1.dp).height(20.dp).background(HakuColors.Line))
+    }
+    if (onPickFile != null) {
+      Box(
+        Modifier.size(44.dp).clip(HakuRadius.Button).clickable(role = Role.Button, onClickLabel = "แนบไฟล์", onClick = onPickFile),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(HakuIcons.Attach, "แนบไฟล์", tint = HakuColors.Ink, modifier = Modifier.size(20.dp))
+      }
+    }
     Box(Modifier.weight(1f)) {
       if (text.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = HakuColors.Muted)
       BasicTextField(
@@ -870,6 +1027,9 @@ private fun InputPill(
 /** One "ถามจากหมวด" chip: [label] is the category path ("ธุรกิจ › การตลาด"). */
 data class ChatScopeOption(val id: String, val label: String)
 
+/** Older topics above the open one on a narrow screen; more hide behind a button. */
+private const val FOLDED_SHOWN = 3
+
 private const val DELETE_FOLDER_CONFIRM = "แฟ้ม คำสั่งประจำ และประวัติแชทในแฟ้มนี้จะถูกลบ หน้าโน้ตและบันทึกในไดอารีไม่ถูกลบ"
 
 @Composable
@@ -878,7 +1038,6 @@ private fun FolderPicker(
   selected: String?,
   enabled: Boolean,
   onSelect: (String) -> Unit,
-  onImport: (() -> Unit)?,
   onExport: (() -> Unit)?,
   canDelete: (String) -> Boolean,
   onDelete: (String) -> Unit,
@@ -896,11 +1055,8 @@ private fun FolderPicker(
           modifier = Modifier.semantics { this.selected = f.id == current.id },
         )
       }
-      if (onImport != null || onExport != null || canDelete(current.id)) {
+      if (onExport != null || canDelete(current.id)) {
         HorizontalDivider()
-      }
-      if (onImport != null) {
-        DropdownMenuItem(text = { Text("＋ นำเข้าไฟล์ AGENT.md") }, onClick = { open = false; onImport() })
       }
       if (onExport != null) {
         DropdownMenuItem(text = { Text("ส่งออกไฟล์ AGENT.md") }, onClick = { open = false; onExport() })
@@ -932,21 +1088,6 @@ private fun ScopeRow(options: List<ChatScopeOption>, scope: Set<String>, onToggl
   ) {
     Text("ถามจากหมวด", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
     options.forEach { o -> FilterChip(text = o.label, selected = o.id in scope, onClick = { onToggle(o.id) }, role = Role.Checkbox) }
-  }
-}
-
-/** "ส่งถึง": one chat, several helpers. The last chip only opens a drawing of what is coming. */
-@Composable
-private fun TargetRow(target: ChatTarget, onPick: (ChatTarget) -> Unit, onOpenPcTasks: () -> Unit, onOpenTalk: () -> Unit, modifier: Modifier = Modifier) {
-  Row(
-    modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Text("ส่งถึง", style = MaterialTheme.typography.bodySmall, color = HakuColors.Muted)
-    ChatTarget.entries.forEach { FilterChip(text = it.label, selected = it == target, onClick = { onPick(it) }, role = Role.RadioButton) }
-    if (target == ChatTarget.PC) CapsuleButton(text = "ดูงานบนคอม", onClick = onOpenPcTasks, outline = true)
-    CapsuleButton(text = "AI ของคนอื่น · $DEVELOPING_LABEL", onClick = onOpenTalk, outline = true)
   }
 }
 

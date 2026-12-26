@@ -30,8 +30,11 @@ import com.bbpillow.haku.language.ThaiDateFormat
 import com.bbpillow.haku.memory.Provenance
 import com.bbpillow.haku.surface.chat.ChatAnswerOutput
 import com.bbpillow.haku.surface.chat.ChatAnswerSource
+import com.bbpillow.haku.surface.chat.ChatScopeOption
 import com.bbpillow.haku.surface.chat.ChatScreen
+import com.bbpillow.haku.surface.chat.ChatTopicSummary
 import com.bbpillow.haku.surface.chat.ChatTurn
+import com.bbpillow.haku.surface.chat.RunningPcTask
 import com.bbpillow.haku.surface.components.CapsuleButton
 import com.bbpillow.haku.surface.components.ScreenBackdrop
 import com.bbpillow.haku.surface.home.BriefPeriod
@@ -114,7 +117,27 @@ private fun ShowcaseTabs(start: Int, soon: String?) {
             )
           }
           4 -> FakeOnboarding()
-          5 -> ChatScreen(FakeChat, engineLabel = "Gemma 4", onAsk = {}, onOpenDay = {}, showTargets = true, hasHistory = true, topicStart = 3, onBack = { tab = 0 })
+          5 -> ChatScreen(
+            turns = FakeChat.takeLast(1),
+            engineLabel = "Gemma 4",
+            onAsk = {},
+            onOpenDay = {},
+            showTargets = true,
+            hasHistory = true,
+            topics = FakeTopics,
+            openTopicId = FakeTopics.last().id,
+            topicDateLabel = { id ->
+              when (id) {
+                1_000L -> "21 ก.ย."
+                2_000L -> "22 ก.ย."
+                3_000L -> "23 ก.ย."
+                else -> "วันนี้"
+              }
+            },
+            runningTasks = FakeRunningTasks,
+            scopeOptions = listOf(ChatScopeOption("work", "งาน"), ChatScopeOption("home", "เรื่องส่วนตัว")),
+            onBack = { tab = 0 },
+          )
           6 -> SoonHost(soonPath, { soonPath = it.ifEmpty { listOf(SOON_LIST) } }, PaddingValues(horizontal = 20.dp, vertical = 16.dp))
           else -> TransparencyScreen(
             memory,
@@ -135,6 +158,18 @@ private val FakeChat = listOf(
   ChatAnswerOutput("", "เรียนฝ่ายอาคาร ขอทราบขนาดป้ายหน้าร้านที่ติดตั้งได้ และวันที่เข้าติดตั้งได้ครับ", emptyList(), ChatAnswerSource.PC),
   ChatAnswerOutput("เมื่อวานไปไหนมา", "เมื่อวานอยู่ร้านช่วงเช้า แล้วไปพบบัญชีตอนบ่าย", emptyList(), ChatAnswerSource.MODEL),
 ).map { ChatTurn(it.question, it) }
+
+private val FakeTopics = listOf(
+  ChatTopicSummary(1_000L, "ทักทายตอนเช้า · นัดป้ายหน้าร้าน", 1_000L, 1, ChatAnswerSource.RETRIEVAL, hakuFirst = true),
+  ChatTopicSummary(2_000L, "ร่างอีเมลถามขนาดป้ายจากฝ่ายอาคาร", 2_000L, 2, ChatAnswerSource.PC, hakuFirst = false),
+  ChatTopicSummary(3_000L, "สรุปรายจ่ายเดือนนี้", 3_000L, 3, ChatAnswerSource.MODEL, hakuFirst = false),
+  ChatTopicSummary(4_000L, "เมื่อวานไปไหนมา", 4_000L, 1, ChatAnswerSource.MODEL, hakuFirst = false),
+)
+
+private val FakeRunningTasks = listOf(
+  RunningPcTask("task-1", "เช็คสต็อกและสรุปยอดขายสัปดาห์นี้", "กำลังอ่านไฟล์ในโฟลเดอร์งาน", topicId = 3_000L, stopping = false),
+  RunningPcTask("task-2", "ร่างใบเสนอราคาป้ายหน้าร้าน", "กำลังหยุดงาน…", topicId = null, stopping = true),
+)
 
 private const val FAKE_TODAY = "2026-09-24"
 

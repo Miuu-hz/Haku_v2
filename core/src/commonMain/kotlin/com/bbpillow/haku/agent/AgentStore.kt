@@ -9,7 +9,7 @@ data class AgentFolder(val id: String, val agent: AgentRecord, val builtIn: Bool
 
 /**
  * Agent folders as AGENT.md files under [root] (in production on `DataKeys.files`, D11 encrypted), one per folder,
- * named by id: names are Thai and change on rename. The two starting folders exist without a file until edited.
+ * named by id: names are Thai and change on rename. The starting diary folder exists without a file until edited.
  * Settings like skills: "ลืมทุกอย่าง" leaves them (the folders' memories go with the rest of memory).
  */
 class AgentStore(
@@ -19,7 +19,15 @@ class AgentStore(
 ) {
   /** Built-in folders first, then the user's by name. */
   fun all(): List<AgentFolder> {
-    val stored = if (fs.exists(root)) fs.list(root).filter { it.name.endsWith(EXT) }.mapNotNull { read(it.name.removeSuffix(EXT)) } else emptyList()
+    val stored = if (fs.exists(root)) {
+      fs.list(root)
+        .filter { it.name.endsWith(EXT) }
+        .map { it.name.removeSuffix(EXT) }
+        .filter { it != WORK }
+        .mapNotNull(::read)
+    } else {
+      emptyList()
+    }
     val byId = stored.associateBy { it.id }
     return DEFAULTS.map { d -> byId[d.id]?.copy(builtIn = true) ?: d } +
       stored.filter { s -> DEFAULTS.none { it.id == s.id } }.sortedBy { it.agent.name }
@@ -79,6 +87,7 @@ class AgentStore(
 
   companion object {
     const val DIARY = "diary"
+    /** Chats of the removed folder still carry this id. */
     const val WORK = "work"
     private const val EXT = ".md"
     private const val SELECTED = "selected"
@@ -93,11 +102,6 @@ class AgentStore(
           icon = "book",
           memory = listOf(AgentMemory.Own, AgentMemory.DiaryRead),
         ),
-        builtIn = true,
-      ),
-      AgentFolder(
-        WORK,
-        AgentRecord(name = "งานของคุณ", description = "เลขางาน สรุปเอกสาร ประชุม และข้อมูลจากบริการที่ต่อไว้", icon = "briefcase"),
         builtIn = true,
       ),
     )

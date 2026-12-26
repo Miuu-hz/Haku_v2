@@ -142,6 +142,8 @@ class ProactiveReplyHistoryTest {
     val answers = store.answers(ChatHistoryStore.MAIN_SESSION_ID)
     assertEquals(2, answers.size)
     assertEquals(turnId, answers[0].turnId)
+    assertEquals(t1, answers[0].topicId)
+    assertEquals(0L, answers[1].topicId)
     assertTrue(answers[0].hasRefs)
     assertFalse(answers[1].hasRefs)
     assertEquals(refs, store.refsForTurn(turnId))

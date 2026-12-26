@@ -1,9 +1,11 @@
 package com.bbpillow.haku.action
 
+import com.bbpillow.haku.network.external.A2aFileRef
 import com.bbpillow.haku.network.external.A2aTaskMode
 import com.bbpillow.haku.network.external.A2aTaskStartInput
 import com.bbpillow.haku.network.external.A2aTaskState
 import com.bbpillow.haku.network.external.A2aTaskSummaryRecord
+import com.bbpillow.haku.network.external.PcSectionTurn
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -64,6 +66,12 @@ class PcTaskActionTest {
   }
 
   @Test
+  fun aTaskThePcForgotEndsAtOnceAndAsksForNoResult() = runTest {
+    val text = PcTaskFollow.await("t1", { PcTaskFollow.unknownToPc(it).copy(title = "ร่างอีเมล") }, { error("nothing to read") })
+    assertTrue(text.startsWith("**งานบนคอมไม่สำเร็จ · ร่างอีเมล**") && "สั่งใหม่" in text)
+  }
+
+  @Test
   fun followGivesUpWhenThePcNeverAnswers() = runTest {
     assertEquals(PcTaskFollow.LOST_MESSAGE, PcTaskFollow.await("t1", { null }, { null }))
   }
@@ -72,5 +80,83 @@ class PcTaskActionTest {
   fun aFailureSaysWhyAndACutResultSaysWhereTheRestIs() {
     assertTrue("หมดโควตา" in PcTaskFollow.message(task(A2aTaskState.FAILED, error = "หมดโควตา"), null))
     assertTrue("หน้างานบนคอม" in PcTaskFollow.message(task(A2aTaskState.DONE, preview = "ต้น", chars = 900), null))
+  }
+
+  @Test
+  fun requestWithSectionAndFilesFormatsDetailWarningsDedupeKeyAndPassesToInput() = runTest {
+    val secId = "a3f91c00112233445566778899aabbcc"
+    val f1 = A2aFileRef("11".repeat(32), "bad|name\nline\r\nend.txt")
+    val f2 = A2aFileRef("22".repeat(32), "photo.jpg")
+    val lines = listOf("bad name line end.txt (12 KB)", "photo.jpg (300 KB)")
+
+    val noFilesSection = PcTaskArgs.toRequest(
+      prompt = "สรุปให้หน่อย",
+      desktopName = "PC บ้าน",
+      clientTaskId = "c-1",
+      sectionId = secId,
+    )
+    assertEquals("สรุปให้หน่อย", noFilesSection.detail)
+    assertTrue(noFilesSection.warning!!.startsWith("ข้อความด้านบนจะส่งไปให้ Claude ที่ PC บ้าน"))
+    assertTrue(noFilesSection.warning!!.endsWith("คอมเก็บบทสนทนาและไฟล์ของเรื่องนี้ไว้แบบเข้ารหัสไม่เกิน 30 วันเพื่อให้คุยต่อได้ ลบเรื่องนี้แล้วคอมจะลบด้วย"))
+
+    val withFilesFresh = PcTaskArgs.toRequest(
+      prompt = "สรุปไฟล์นี้",
+      desktopName = "PC บ้าน",
+      clientTaskId = "c-2",
+      sectionId = secId,
+      files = listOf(f1, f2),
+      fileLines = lines,
+    )
+    assertEquals("สรุปไฟล์นี้\n\nbad name line end.txt (12 KB)\nphoto.jpg (300 KB)", withFilesFresh.detail)
+    assertTrue(withFilesFresh.warning!!.startsWith("ข้อความและไฟล์ด้านบนจะส่งไปให้ Claude ที่ PC บ้าน"))
+    assertTrue(withFilesFresh.warning!!.endsWith("คอมเก็บบทสนทนาและไฟล์ของเรื่องนี้ไว้แบบเข้ารหัสไม่เกิน 30 วันเพื่อให้คุยต่อได้ ลบเรื่องนี้แล้วคอมจะลบด้วย"))
+    assertEquals(secId, withFilesFresh.arguments[PcTaskArgs.KEY_SECTION_ID])
+    assertEquals("${f1.fileId}|bad name line end.txt\n${f2.fileId}|photo.jpg", withFilesFresh.arguments[PcTaskArgs.KEY_FILES])
+    assertTrue(f1.fileId in withFilesFresh.dedupeKey && f2.fileId in withFilesFresh.dedupeKey)
+    assertTrue(withFilesFresh.dedupeKey != noFilesSection.dedupeKey)
+
+    val withFilesContinue = PcTaskArgs.toRequest(
+      prompt = "ดูเพิ่มอีกไฟล์",
+      desktopName = "PC บ้าน",
+      clientTaskId = "c-3",
+      continueTaskId = "0f".repeat(16),
+      sectionId = secId,
+      files = listOf(f2),
+      fileLines = listOf("photo.jpg"),
+    )
+    assertTrue(withFilesContinue.warning!!.startsWith("ข้อความและไฟล์ด้านบนจะส่งไปให้ Claude ที่ PC บ้าน"))
+    assertTrue("เรื่องใหม่" in withFilesContinue.warning!!)
+    assertTrue(withFilesContinue.warning!!.endsWith("คอมเก็บบทสนทนาและไฟล์ของเรื่องนี้ไว้แบบเข้ารหัสไม่เกิน 30 วันเพื่อให้คุยต่อได้ ลบเรื่องนี้แล้วคอมจะลบด้วย"))
+
+    val sent = mutableListOf<A2aTaskStartInput>()
+    val handler = PcTaskActionHandler { sent += it; null }
+    assertTrue(handler.run(withFilesFresh.arguments).ok)
+    val started = sent.single()
+    assertEquals(secId, started.sectionId)
+    assertEquals(
+      listOf(A2aFileRef(f1.fileId, "bad name line end.txt"), A2aFileRef(f2.fileId, "photo.jpg")),
+      started.files,
+    )
+  }
+
+  @Test
+  fun followMessageFormatsSyncedTurnsWithExistingHeadings() {
+    val doneTurn = PcSectionTurn(
+      seq = 1L,
+      taskId = "t1",
+      fromPc = true,
+      state = A2aTaskState.DONE,
+      title = "สรุปรายงาน",
+      prompt = "สรุปที",
+      resultText = "  ผลลัพธ์จากคอม  ",
+      finishedAtMs = 100L,
+    )
+    assertEquals("**ผลจากคอม · สรุปรายงาน**\n\nผลลัพธ์จากคอม", PcTaskFollow.message(doneTurn))
+
+    val stoppedTurn = doneTurn.copy(state = A2aTaskState.STOPPED, resultText = "บางส่วน", errorMessage = null)
+    assertEquals("**งานบนคอมถูกหยุด · สรุปรายงาน**\n\nบางส่วน", PcTaskFollow.message(stoppedTurn))
+
+    val failedTurn = doneTurn.copy(state = A2aTaskState.FAILED, resultText = null, errorMessage = "หมดเวลา")
+    assertEquals("**งานบนคอมไม่สำเร็จ · สรุปรายงาน**\n\nหมดเวลา", PcTaskFollow.message(failedTurn))
   }
 }

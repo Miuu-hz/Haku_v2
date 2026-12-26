@@ -75,7 +75,7 @@ path ใน core/src/commonMain/kotlin/com/bbpillow/haku/
 | `ImportantMailStore.kt` | ในไฟล์ | important_mails | 200 แถว, 7 วัน |
 | `TaskStore.kt` | ในไฟล์ | tasks, task_proposals | |
 | `ToolMemoryStore.kt` | ในไฟล์ | tool_results | 30 วัน |
-| `ChatHistoryStore.kt` | ในไฟล์ | chat_sessions, chat_turns, chat_citations, chat_turn_refs | 7 วันถ้าไม่ปักหมุด |
+| `ChatHistoryStore.kt` | ในไฟล์ | chat_sessions, chat_turns, chat_citations, chat_turn_refs, pc_sections (เรื่องไหนคู่กับ section ไหนบนคอม) | 7 วันถ้าไม่ปักหมุด · แถวที่ลบแล้วอยู่จนคอมยืนยัน |
 | `RouteExampleStore.kt` | ในไฟล์ | route_examples | 200 |
 | `AppointmentImportanceStore.kt` | ในไฟล์ | appointment_importance | |
 | `AppointmentInviteStore.kt` | ในไฟล์ | appointment_invites | |
@@ -165,7 +165,8 @@ intention ที่ตั้งไว้ถูกเช็กเมื่อม�
 | Haku Desktop ผ่าน relay https://relay.phopy.net | `PcLinkClient.kt`, `PcConnectController.kt`, `PcLinkModels.kt#PcLinkConstants`, `PcLinkCrypto.kt` | จับคู่ ECDH P-256 + ยืนยัน SAS 6 หลัก · request เซ็น · AES-GCM envelope · กัน replay | ใช้งานได้ |
 | AI chat gateway https://hakurelay.phopy.net (MCP ที่ /mcp) | slot AI_CHAT ใน `PcConnectConfig.kt`, `AiChatSetupRpc.kt` | ปิดเป็นค่าเริ่มต้น · enroll ไม่ใช้ SAS อาศัย TLS · รหัสเชื่อมมีอายุ · แยกสิทธิ์ต่อ client | รอทดสอบบนเครื่อง (ต่อกับ AI บนเว็บจริง) |
 | A2A: มือถือสั่งงานคอม | `A2aTaskController.kt`, `A2aTaskContract.kt`, `A2aTaskStateStore.kt` | ช่องเข้ารหัสเดิม · เฉพาะ slot desktop · อนุมัติแก้ไฟล์ต้อง biometric | บางส่วน: ส่งงานใช้งานได้ · อนุมัติแก้ไฟล์จริงรอทดสอบบนเครื่อง |
-| สั่งคอมจากแชท (`@pc`) | `PcTaskAction.kt`, `PcChatTasks.kt` | ใช้ช่อง A2A เดิม · CONFIRM ทุกครั้ง · ผลบันทึกในแชทที่สั่ง | ใช้งานได้ |
+| สั่งคอมจากแชท (`@pc`) | `PcTaskAction.kt`, `PcChatTasks.kt` | ใช้ช่อง A2A เดิม · CONFIRM ทุกครั้ง · หนึ่งเรื่องคู่กับหนึ่ง section บนคอม (`section.sync`) ผลรออยู่บนคอมจนมือถือรับ | ใช้งานได้ |
+| ส่งไฟล์ให้คอม | `PcFilePrep.kt`, `PcFileSender.kt` | ส่งเฉพาะข้อความ (gzip) หรือรูปย่อ ไม่ส่งไฟล์ต้นฉบับ · ทีละชิ้นไม่เกิน 128 KiB ต่อจากที่ค้างได้ | ใช้งานได้ |
 | งานที่จองให้ AI (ไม่เกิน 5) | `AiJob.kt`, `AiJobMemory.kt`, `AiJobRunner.kt`, `BookedJobs.kt`, `ExternalJobTools.kt` | คอมก่อนผ่าน A2A แบบ READ (อ่านไฟล์ในโฟลเดอร์งานได้ แก้ไม่ได้ · คอมไม่มีโฟลเดอร์หรือเป็นรุ่นเก่า ถอยไป THINK) · คอมทำไม่ได้ แชท AI รับผ่าน MCP · การกดจองคือความยินยอมต่อข้อความและหมวดความจำที่เลือก · ค้นความจำและตรวจล็อกใหม่ตอนเริ่มงาน ไม่ส่งหน้าล็อก ไดอารี core · ผลเป็นแชทใหม่ | บางส่วน: ทางคอมใช้งานได้บน Fold5 · ข้อเสนอและทางแชท AI รอทดสอบบนเครื่อง |
 | External AI (OpenAI-compatible) | `KtorExternalAiClient.kt`, `ExternalAiActionHandler.kt` | ผู้ใช้ใส่ URL และ key · HTTPS · ไม่ตาม redirect · CONFIRM ทุกครั้ง | ไม่ยืนยัน |
 | MCP client | `KtorMcpClient.kt`, `McpActionHandler.kt` | HTTPS (debug ยอม http loopback) · tool ใหม่ปิดไว้ · CONFIRM · ตัดผลลัพธ์ | ไม่ยืนยัน |

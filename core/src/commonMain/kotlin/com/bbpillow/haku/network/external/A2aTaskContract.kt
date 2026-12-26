@@ -95,6 +95,12 @@ data class A2aTaskAttachmentInput(
   val text: String,
 )
 
+/** One file attached to an outbound `task.start` within a section. */
+data class A2aFileRef(
+  val fileId: String,
+  val name: String,
+)
+
 /** Input payload for initiating a PC-side A2A task (`task.start`). */
 data class A2aTaskStartInput(
   val clientTaskId: String,
@@ -104,6 +110,8 @@ data class A2aTaskStartInput(
   val mode: A2aTaskMode = A2aTaskMode.THINK,
   /** A finished task the PC should carry on from; the PC keeps these in RAM only. */
   val continueTaskId: String? = null,
+  val sectionId: String? = null,
+  val files: List<A2aFileRef> = emptyList(),
 )
 
 /** Compact approval metadata embedded in [A2aTaskSummaryRecord] while `state == WAITING_APPROVAL`. */
@@ -184,6 +192,64 @@ data class A2aTaskSummaryRecord(
   val approvalCount: Int = 0,
   val pendingQuestion: A2aQuestionSummaryRecord? = null,
   val questionCount: Int = 0,
+  val sectionId: String? = null,
+  val fromPc: Boolean = false,
+)
+
+/** Phone sync cursor for one section sent in `section.sync`. */
+data class PcSectionCursor(
+  val sectionId: String,
+  val afterSeq: Long,
+)
+
+/** One finished task turn buffered on the PC for a section. */
+data class PcSectionTurn(
+  val seq: Long,
+  val taskId: String,
+  val clientTaskId: String? = null,
+  val fromPc: Boolean = false,
+  val state: A2aTaskState,
+  val title: String,
+  val prompt: String,
+  val resultText: String? = null,
+  val errorMessage: String? = null,
+  val finishedAtMs: Long,
+)
+
+/** Per-section delta and active tasks returned by `section.sync`. */
+data class PcSectionUpdate(
+  val sectionId: String,
+  val known: Boolean,
+  val turns: List<PcSectionTurn> = emptyList(),
+  val active: List<A2aTaskSummaryRecord> = emptyList(),
+)
+
+/** Wire kind for files uploaded into a section. */
+enum class PcFileKind(val wire: String) {
+  TEXT("text"),
+  IMAGE("image"),
+  ;
+
+  companion object {
+    fun fromWire(value: String?): PcFileKind? =
+      if (value == null) null else entries.firstOrNull { it.wire == value }
+  }
+}
+
+/** Prepared wire file ready for `file.begin` / `file.chunk` upload. */
+class PcFilePayload(
+  val fileId: String,
+  val name: String,
+  val kind: PcFileKind,
+  val gzip: Boolean,
+  val bytes: ByteArray,
+)
+
+/** Upload progress returned by `file.begin` and `file.chunk`. */
+data class PcFileState(
+  val fileId: String,
+  val receivedBytes: Int,
+  val complete: Boolean,
 )
 
 /** Full or partial task result returned by `task.result`. */
@@ -206,6 +272,9 @@ sealed interface A2aTaskRpcOutput {
   data class WorkspaceInfo(val workspace: A2aWorkspaceInfoRecord) : A2aTaskRpcOutput
   data class ApprovalDetail(val approval: A2aApprovalDetailRecord) : A2aTaskRpcOutput
   data class QuestionDetail(val task: A2aTaskSummaryRecord, val question: A2aQuestionDetailRecord) : A2aTaskRpcOutput
+  data class Sections(val updates: List<PcSectionUpdate>, val more: Boolean) : A2aTaskRpcOutput
+  data class Forgotten(val sectionIds: List<String>) : A2aTaskRpcOutput
+  data class File(val file: PcFileState) : A2aTaskRpcOutput
   data class Error(val error: A2aTaskErrorOutput) : A2aTaskRpcOutput
 }
 
@@ -244,10 +313,17 @@ object A2aTaskLimits {
   const val OP_APPROVAL_RESPOND = "approval.respond"
   const val OP_QUESTION_GET = "question.get"
   const val OP_QUESTION_ANSWER = "question.answer"
+  const val OP_SECTION_SYNC = "section.sync"
+  const val OP_SECTION_FORGET = "section.forget"
+  const val OP_FILE_BEGIN = "file.begin"
+  const val OP_FILE_CHUNK = "file.chunk"
 
   const val ERROR_QUESTION_EXPIRED = "question_expired"
   /** The PC no longer remembers [A2aTaskStartInput.continueTaskId]. */
   const val ERROR_CONTINUE_NOT_FOUND = "continue_not_found"
+  const val ERROR_FILE_NOT_FOUND = "file_not_found"
+  const val ERROR_FILE_TOO_LARGE = "file_too_large"
+  const val ERROR_FILE_REJECTED = "file_rejected"
 
   const val DEFAULT_PROJECT = "all"
 
@@ -261,6 +337,16 @@ object A2aTaskLimits {
   const val MAX_TITLE_CHARS = 80
   const val MAX_RECENT_TASKS = 20
   const val MAX_ACTIVE_TASKS = 5
+
+  const val MAX_FILES = 8
+  const val MAX_FILE_NAME_CHARS = 120
+  const val MAX_SECTIONS = 50
+  const val MAX_SYNC_REPLY_BYTES = 120_000
+  const val FILE_CHUNK_BYTES = 131_072
+  const val MAX_TEXT_WIRE_BYTES = 1_048_576
+  const val MAX_TEXT_UNZIPPED_BYTES = 1_048_576
+  const val MAX_IMAGE_WIRE_BYTES = 3_145_728
+  const val SECTION_TRUNCATION_SUFFIX = "\n\n…(ตัดทอนบางส่วน ดูฉบับเต็มได้บนคอม)"
 
   const val MAX_APPROVAL_DIFF_CHARS = 32_000
   const val MAX_APPROVALS_PER_TASK = 20
@@ -280,10 +366,17 @@ object A2aTaskRules {
   private val CLIENT_TASK_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
 
   private val HEX32_REGEX = Regex("^[0-9a-f]{32}$")
+  private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
   private const val REPLACEMENT = '\uFFFD'
 
-  /** True for exactly 32 lowercase hex characters (task / approval / question ids). */
+  /** True for exactly 32 lowercase hex characters (task / approval / question / section ids). */
   fun isHex32(value: String): Boolean = HEX32_REGEX.matches(value)
+
+  /** True for exactly 64 lowercase hex characters (SHA-256 hex digest). */
+  fun isSha256Hex(value: String): Boolean = SHA256_HEX_REGEX.matches(value)
+
+  /** Short display tag derived from [sectionId], e.g. `#A3F91C`. */
+  fun sectionLabel(sectionId: String): String = "#" + sectionId.take(6).uppercase()
 
   /** Lowercase hex SHA-256 of [text] encoded as UTF-8 (the exact `diffText` received). */
   fun sha256Hex(text: String): String = text.encodeUtf8().sha256().hex()
@@ -316,6 +409,29 @@ object A2aTaskRules {
     }
     if (input.continueTaskId != null && !isHex32(input.continueTaskId)) {
       return "Invalid continueTaskId format."
+    }
+    if (input.sectionId != null && !isHex32(input.sectionId)) {
+      return "Invalid sectionId format."
+    }
+    if (input.files.isNotEmpty()) {
+      if (input.sectionId == null) {
+        return "Files require a sectionId."
+      }
+      if (input.files.size > A2aTaskLimits.MAX_FILES) {
+        return "Files exceed ${A2aTaskLimits.MAX_FILES}."
+      }
+      val seen = HashSet<String>(input.files.size)
+      for (file in input.files) {
+        if (!isSha256Hex(file.fileId)) {
+          return "Invalid fileId format."
+        }
+        if (file.name.isBlank() || file.name.length > A2aTaskLimits.MAX_FILE_NAME_CHARS) {
+          return "File name must be 1..${A2aTaskLimits.MAX_FILE_NAME_CHARS} characters."
+        }
+        if (!seen.add(file.fileId)) {
+          return "Duplicate fileId."
+        }
+      }
     }
     if (input.project.isBlank()) {
       return "Project must not be blank."

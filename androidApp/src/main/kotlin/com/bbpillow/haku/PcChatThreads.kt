@@ -3,7 +3,7 @@ package com.bbpillow.haku
 import android.content.Context
 import com.bbpillow.haku.network.external.A2aTaskRules
 
-/** Chat sessionId to the last finished PC task of that chat, oldest first. Ids only, never text. */
+/** Topic id (or chat sessionId, for a chat without topics) to the last finished PC task of it, oldest first. Ids only, never text. */
 internal object PcThreadList {
   const val MAX = 20
 
@@ -35,11 +35,11 @@ class PcChatThreads(context: Context) {
   @Synchronized
   fun forgetTask(taskId: String) = write(PcThreadList.forget(read(), taskId))
 
-  /** "เรื่องใหม่": the next `@pc` of that chat starts fresh. */
+  /** The chat or topic was deleted. */
   @Synchronized
   fun forgetChat(sessionId: Long) = write(read().filter { it.first != sessionId })
 
-  /** When "เรื่องใหม่" was last pressed in the main chat: turns before it never go back to the model, also after a restart. */
+  /** When "เรื่องใหม่" was last pressed in the main chat: an older topic is not reopened by itself after a restart. */
   var topicSinceMs: Long
     get() = prefs.getLong(TOPIC_SINCE, 0L)
     set(value) = prefs.edit().putLong(TOPIC_SINCE, value).apply()

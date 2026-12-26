@@ -62,12 +62,12 @@ object AttachmentIntake {
   }
 
   /** Decodes [raw] (any format ImageDecoder knows), shrinks it, flattens transparency on white, writes a fresh JPEG; null if not a picture. */
-  fun stripToJpeg(raw: ByteArray): ByteArray? = runCatching {
+  fun stripToJpeg(raw: ByteArray, maxSide: Int = MAX_IMAGE_SIDE, quality: Int = JPEG_QUALITY): ByteArray? = runCatching {
     val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(raw))) { decoder, info, _ ->
       decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
       val longest = maxOf(info.size.width, info.size.height)
-      if (longest > MAX_IMAGE_SIDE) {
-        val k = MAX_IMAGE_SIDE.toFloat() / longest
+      if (longest > maxSide) {
+        val k = maxSide.toFloat() / longest
         decoder.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
       }
     }
@@ -78,7 +78,7 @@ object AttachmentIntake {
     } else {
       bitmap
     }
-    ByteArrayOutputStream().also { flat.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }.toByteArray()
+    ByteArrayOutputStream().also { flat.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
   }.getOrNull()
 
   /** Null when the stream is longer than [max]. */

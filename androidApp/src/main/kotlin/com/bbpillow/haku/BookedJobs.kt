@@ -123,7 +123,8 @@ class BookedJobs(private val graph: AppGraph) {
     return null
   }
 
-  suspend fun cancel(job: AiJobRecord) {
+  /** False = the PC could not be told to stop, so it may still be working on it; its result is dropped either way. */
+  suspend fun cancel(job: AiJobRecord): Boolean {
     // read again: the PC may have started it after the card was drawn
     val state = graph.safeIo {
       val current = aiJobs.find(job.id) ?: return@safeIo null // finished meanwhile: its task is ticked and stays
@@ -132,8 +133,19 @@ class BookedJobs(private val graph: AppGraph) {
       current.state
     }
     version.update { it + 1 }
-    if (state != AiJobState.ON_PC) return
-    graph.a2aTasks.state.value.tasks.firstOrNull { it.clientTaskId == job.id }?.let { graph.a2aTasks.stopTask(it.taskId) }
+    if (state != AiJobState.ON_PC) return true
+    val task = graph.a2aTasks.state.value.tasks.firstOrNull { it.clientTaskId == job.id } ?: return false
+    return task.state.isTerminal || graph.a2aTasks.stopTask(task.taskId) != null
+  }
+
+  /** "หยุด" on a running PC task: a booked one leaves the queue too, or an AI chat would pick it up again. */
+  suspend fun stopPcTask(taskId: String): Boolean {
+    val clientTaskId = graph.a2aTasks.state.value.tasks.firstOrNull { it.taskId == taskId }?.clientTaskId
+    val job = clientTaskId?.let { id -> graph.safeIo { aiJobs.find(id) } }
+    if (job != null) cancel(job)
+    // the job may have left ON_PC while its task still runs there, so the task itself is stopped too
+    val ended = graph.a2aTasks.state.value.tasks.firstOrNull { it.taskId == taskId }?.state?.isTerminal == true
+    return ended || graph.a2aTasks.stopTask(taskId) != null
   }
 
   /** The user deleted the task from the to-do list: its job goes too. */
@@ -151,7 +163,7 @@ class BookedJobs(private val graph: AppGraph) {
     val now = System.currentTimeMillis()
     val sessionId = ChatHistoryStore.MAIN_SESSION_ID
     val source = if (taskId != null) ChatAnswerSource.PC else ChatAnswerSource.CHAT_AI
-    data.chatHistory.append(sessionId, now, ChatAnswerOutput(ChatTarget.JOB.prefix + job.prompt, text, emptyList(), source))
+    data.chatHistory.append(sessionId, now, ChatAnswerOutput(ChatTarget.JOB.prefix + job.prompt, text, emptyList(), source), topicId = now)
     graph.mainChatVersion.update { it + 1 }
     // not remembered as the chat's PC thread: a job in the background must not take over what the user is discussing with the PC
     // work the user wrote for the AI is done with its result; their own task may need more than the AI's draft, so it stays open

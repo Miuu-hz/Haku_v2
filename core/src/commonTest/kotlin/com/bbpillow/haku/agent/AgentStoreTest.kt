@@ -13,8 +13,8 @@ class AgentStoreTest {
   private val store = AgentStore(fs, "/agents".toPath(), newId = { "a${++n}" })
 
   @Test
-  fun startsWithTheTwoBuiltInFoldersAndTheDiarySelected() {
-    assertEquals(listOf("ไดอารี่ส่วนตัว", "งานของคุณ"), store.all().map { it.agent.name })
+  fun startsWithTheDiaryBuiltInFolderAndSelected() {
+    assertEquals(listOf("ไดอารี่ส่วนตัว"), store.all().map { it.agent.name })
     assertTrue(store.all().all { it.builtIn })
     assertEquals(AgentStore.DIARY, store.selectedId())
     assertTrue(AgentMemory.DiaryRead in store.get(AgentStore.DIARY)!!.agent.memory)
@@ -25,18 +25,18 @@ class AgentStoreTest {
     store.create(AgentRecord("ร้านกาแฟ", "โปรเจกต์ร้าน", memory = listOf(AgentMemory.Category(listOf("ธุรกิจ", "การตลาด")))))
     store.create(AgentRecord("ข้าวมันไก่", "อีกร้าน", instructions = "ตอบสั้น ๆ"))
     val reopened = AgentStore(fs, "/agents".toPath())
-    assertEquals(listOf("ไดอารี่ส่วนตัว", "งานของคุณ", "ข้าวมันไก่", "ร้านกาแฟ"), reopened.all().map { it.agent.name })
+    assertEquals(listOf("ไดอารี่ส่วนตัว", "ข้าวมันไก่", "ร้านกาแฟ"), reopened.all().map { it.agent.name })
     assertEquals(listOf(AgentMemory.Category(listOf("ธุรกิจ", "การตลาด"))), reopened.get("a1")!!.agent.memory)
     assertEquals("ตอบสั้น ๆ", reopened.get("a2")!!.agent.instructions)
   }
 
   @Test
   fun aBuiltInFolderRenamesAndRemoveResetsItInsteadOfDeleting() {
-    store.put(AgentStore.WORK, store.get(AgentStore.WORK)!!.agent.copy(name = "งานร้าน"))
-    assertEquals("งานร้าน", store.get(AgentStore.WORK)!!.agent.name)
-    assertTrue(store.get(AgentStore.WORK)!!.builtIn)
-    store.remove(AgentStore.WORK)
-    assertEquals("งานของคุณ", store.get(AgentStore.WORK)!!.agent.name)
+    store.put(AgentStore.DIARY, store.get(AgentStore.DIARY)!!.agent.copy(name = "สมุดบันทึก"))
+    assertEquals("สมุดบันทึก", store.get(AgentStore.DIARY)!!.agent.name)
+    assertTrue(store.get(AgentStore.DIARY)!!.builtIn)
+    store.remove(AgentStore.DIARY)
+    assertEquals("ไดอารี่ส่วนตัว", store.get(AgentStore.DIARY)!!.agent.name)
   }
 
   @Test
@@ -54,7 +54,7 @@ class AgentStoreTest {
     store.create(AgentRecord("ร้านกาแฟ", "a"))
     assertEquals("ร้านกาแฟ (2)", store.create(AgentRecord("ร้านกาแฟ", "b")).agent.name)
     assertEquals("ร้านกาแฟ (3)", store.create(AgentRecord("ร้านกาแฟ", "c")).agent.name)
-    assertEquals("งานของคุณ (2)", store.create(AgentRecord("งานของคุณ", "d")).agent.name)
+    assertEquals("ไดอารี่ส่วนตัว (2)", store.create(AgentRecord("ไดอารี่ส่วนตัว", "d")).agent.name)
     assertEquals("ร้านกาแฟ (3)", AgentStore(fs, "/agents".toPath()).get("a3")!!.agent.name)
   }
 
@@ -63,7 +63,7 @@ class AgentStoreTest {
     store.put("nope", AgentRecord("x", "y"))
     store.select("nope")
     store.remove("../etc")
-    assertEquals(2, store.all().size)
+    assertEquals(1, store.all().size)
     assertEquals(AgentStore.DIARY, store.selectedId())
   }
 
@@ -71,6 +71,20 @@ class AgentStoreTest {
   fun aBrokenFileIsLeftOutNotFatal() {
     fs.createDirectories("/agents".toPath())
     fs.write("/agents/bad.md".toPath()) { writeUtf8("not an agent") }
-    assertEquals(2, store.all().size)
+    assertEquals(1, store.all().size)
+  }
+
+  @Test
+  fun selectedWorkWithLeftoverWorkFileFallsBackToDiaryWithoutDeletingFile() {
+    val root = "/agents".toPath()
+    fs.createDirectories(root)
+    val workFile = root / "${AgentStore.WORK}.md"
+    fs.write(workFile) { writeUtf8(AgentFormat.write(AgentRecord("งานของคุณ", "เดิม"))) }
+    fs.write(root / "selected") { writeUtf8(AgentStore.WORK) }
+
+    assertEquals(listOf(AgentStore.DIARY), store.all().map { it.id })
+    assertNull(store.get(AgentStore.WORK))
+    assertEquals(AgentStore.DIARY, store.selectedId())
+    assertTrue(fs.exists(workFile))
   }
 }

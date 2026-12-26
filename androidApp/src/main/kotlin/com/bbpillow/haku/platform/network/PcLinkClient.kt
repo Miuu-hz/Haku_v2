@@ -390,7 +390,8 @@ internal class PcLinkClient(
     }
   }
 
-  fun notifyUnpaired(link: PcLinkRecord) {
+  /** False = the PC was not told (offline, refused), so it still keeps what it has. */
+  fun notifyUnpaired(link: PcLinkRecord): Boolean {
     var rootKey: ByteArray? = null
     var authKey: ByteArray? = null
     try {
@@ -413,8 +414,10 @@ internal class PcLinkClient(
       if (resp.status != 200) {
         log("unpair_notify_http status=${resp.status} code=${parseErrorCode(resp.body) ?: "unknown"}")
       }
+      return resp.status == 200 || (resp.status == 401 && parseErrorCode(resp.body) == "unpaired")
     } catch (e: Exception) {
       log("unpair_notify_error type=${e::class.simpleName}")
+      return false
     } finally {
       rootKey?.fill(0)
       authKey?.fill(0)
